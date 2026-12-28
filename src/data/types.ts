@@ -173,7 +173,8 @@ export type Poll = {
   offset: number
   limit: number
   firstVisible?: number
-  anchor?: string
+  // Stable paper ID for a saved route, zero-based rank for an adjacent read.
+  anchor?: string | number
   omit?: string[]
   only?: string[]
 }

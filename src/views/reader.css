@@ -119,6 +119,16 @@
 .author-list .link {
   margin-left: 8px;
 }
+.reader-error {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.85rem;
+}
+.reader-error .link {
+  flex: none;
+  min-height: 2rem;
+}
 .reader-feedback {
   display: flex;
   flex-wrap: wrap;

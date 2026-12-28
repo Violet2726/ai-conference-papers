@@ -349,8 +349,15 @@ export class Engine {
       const selected = await this.idSet(only, signal)
       order = order.filter((n) => selected.has(n))
     }
-    const target = anchor ? await this.resolve(anchor, signal) : undefined
-    const position = target === undefined ? -1 : order.indexOf(target)
+    let position = -1
+    if (typeof anchor === 'number') {
+      if (!Number.isSafeInteger(anchor) || anchor < 0 || anchor >= order.length)
+        fail('INVALID_ARGUMENT', 'position')
+      position = anchor
+    } else if (anchor) {
+      const target = await this.resolve(anchor, signal)
+      if (target !== undefined) position = order.indexOf(target)
+    }
     const start =
       position >= 0
         ? Math.floor(position / limit) * limit

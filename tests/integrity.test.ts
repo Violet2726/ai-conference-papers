@@ -287,3 +287,21 @@ test('a deep link shares its detail block between the result and reader', async 
     }
   }
 })
+
+test('reader rank is relative to the filtered result and includes its zero index', async () => {
+  const e = new Engine(await Store.open(raw, pin))
+  const args = { q: queryFrom({}), offset: 0, limit: 3 }
+  const page = await e.search(args)
+  assert.equal(page.hits.length, 3)
+  const [a, b, c] = page.hits.map((h) => h.card.id)
+  const scope = { ...args, limit: 1, omit: [a!] }
+  for (const [anchor, id] of [b, c].entries()) {
+    const at = await e.search({ ...scope, anchor })
+    assert.equal(at.hits[0]?.card.id, id)
+    assert.equal(at.position, anchor)
+    assert.equal(at.offset, anchor)
+  }
+  for (const anchor of [-1, 0.5, page.total]) {
+    await assert.rejects(e.search({ ...scope, anchor }), { code: 'INVALID_ARGUMENT' })
+  }
+})

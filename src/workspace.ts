@@ -4,7 +4,18 @@ import { catalog } from './data/client.ts'
 import { parseSearch, searchPath } from './data/exchange.ts'
 import { queryFrom, emptyQuery } from './data/query.ts'
 import { CatalogFailure, fail, isId } from './data/types.ts'
-import type { CatalogInfo, Query, Page, Detail, Paper, Card, Hit, Review, Report } from './data/types.ts'
+import type {
+  CatalogInfo,
+  Query,
+  Poll,
+  Page,
+  Detail,
+  Paper,
+  Card,
+  Hit,
+  Review,
+  Report,
+} from './data/types.ts'
 import {
   comparing,
   initLibrary,
@@ -46,7 +57,7 @@ export const busy = ref(false),
   opening = ref(false)
 export const onlyUnread = ref(false)
 export const problem = shallowRef<unknown>()
-export const readerProblem = shallowRef<unknown>()
+export const readerProblem = shallowRef<{ cause: unknown; retry: () => void }>()
 // Page length is local navigation state. Only a successful query may change it.
 export const pageSizes = [10, 20, 50]
 let pageSize = 20
@@ -217,14 +228,14 @@ const mine = () => history.state?.session === session
 function depth() {
   return mine() ? Number(history.state.depth) || 0 : 0
 }
-function clearReader() {
+function clearReader(keepFocus = false) {
   catalog.cancel('detail')
   readTicket++
   opening.value = false
   readerProblem.value = undefined
   current.value = undefined
   preview.value = false
-  focused.value = false
+  if (!keepFocus) focused.value = false
 }
 function clearSearch() {
   destination.value = undefined
@@ -340,7 +351,7 @@ async function read(id: string, q: Query | undefined, peek: boolean) {
   } catch (e) {
     if (ticket === readTicket) {
       if (peek) notify(issue(e))
-      else readerProblem.value = e
+      else readerProblem.value = { cause: e, retry: () => openPaper(id) }
     }
   } finally {
     if (ticket === readTicket) opening.value = false
@@ -411,7 +422,7 @@ type SearchOptions = {
   mode?: HistoryMode
   page?: number
   limit?: number | undefined
-  anchor?: string | null
+  anchor?: Poll['anchor'] | null
   keep?: boolean
   fromReader?: boolean
   keepUnread?: boolean
@@ -430,7 +441,7 @@ export async function search(input: Partial<Query>, options: SearchOptions = {})
   const restore = mode === 'pop' ? priorAnchor : null
   priorAnchor = null
   const pending = destination.value
-  const anchor = restore
+  const requested = restore
     ? null
     : (options.anchor ?? (options.keep && inSearch.value ? (pending ?? route.value).paper : null))
   const pageNo = options.page ?? 1
@@ -444,7 +455,7 @@ export async function search(input: Partial<Query>, options: SearchOptions = {})
     (options.keepUnread || options.keep ? (pending?.unread ?? onlyUnread.value) : false)
   const cached =
     mode === 'pop'
-      ? anchor
+      ? requested != null
         ? searchHistory.get(history.state?.key)
         : undefined
       : options.retainOmissions
@@ -452,12 +463,18 @@ export async function search(input: Partial<Query>, options: SearchOptions = {})
         : undefined
   const omit = unread ? (cached ?? [...items.values()].filter((r) => r.read).map((r) => r.card.id)) : []
   const hadReader = route.value.paper
+  if (current.value) readerProblem.value = undefined
   // A failed title check must retry the original intent, including its filters.
   repeatSearch = () =>
-    void search(input, { ...options, mode: mode === 'pop' ? 'replace' : mode, anchor, unread })
+    void search(input, {
+      ...options,
+      mode: mode === 'pop' ? 'replace' : mode,
+      anchor: requested,
+      unread,
+    })
   try {
     const q = queryFrom(input)
-    const target = anchor || restore
+    const target = requested ?? restore
     const response = await catalog.call(
       'page',
       {
@@ -466,15 +483,19 @@ export async function search(input: Partial<Query>, options: SearchOptions = {})
         offset: (pageNo - 1) * limit,
         limit,
         firstVisible:
-          target || mode === 'pop'
+          target != null || mode === 'pop'
             ? 0
             : Math.min(6, Math.max(1, Math.ceil((window.innerHeight - 160) / 160))),
-        ...(target ? { anchor: target } : {}),
+        ...(target != null ? { anchor: target } : {}),
         ...(unread ? { omit } : {}),
       },
       { channel: 'query' },
     )
     if (ticket !== version) return
+    const anchor =
+      typeof requested === 'number'
+        ? (response.hits[requested - response.offset]?.card.id ?? fail('INTEGRITY_FAILED', 'position'))
+        : requested
     // A slow lookup may finish after the user has started composing the next one.
     const active = document.activeElement
     const edited = queryDraft.value.text !== text || queryDraft.value.field !== field
@@ -502,10 +523,7 @@ export async function search(input: Partial<Query>, options: SearchOptions = {})
         ? hadReader
         : null
     const returnTo = restore ?? backToItem ?? firstOnPage ?? null
-    if (!anchor) clearReader()
-    else if (anchor !== current.value?.paper.id) {
-      clearReader()
-    }
+    if (!anchor || anchor !== current.value?.paper.id) clearReader(!!anchor && options.fromReader)
     onlyUnread.value = unread
     excluding.value = omit
     suspended.value = undefined
@@ -553,6 +571,10 @@ export async function search(input: Partial<Query>, options: SearchOptions = {})
       anchorFocus(returnTo)
   } catch (e) {
     if (ticket !== version) return
+    if (options.fromReader && current.value) {
+      readerProblem.value = { cause: e, retry: repeatSearch }
+      return
+    }
     problem.value = e
     if (mode === 'pop' || !result.value) {
       clearReader()
@@ -642,38 +664,13 @@ export async function step(by: number) {
   }
   const page = result.value!
   const row = page.hits[next - page.offset]
-  if (row) {
-    await openInList(row.card.id)
-  } else {
-    const ticket = ++version
-    busy.value = true
-    try {
-      const pre = await catalog.call(
-        'page',
-        {
-          q: page.query,
-          offset: Math.floor(next / page.limit) * page.limit,
-          limit: page.limit,
-          ...(onlyUnread.value ? { omit: excluding.value } : {}),
-        },
-        { channel: 'query' },
-      )
-      if (ticket !== version) return
-      const id = pre.hits[next - pre.offset]?.card.id
-      if (id)
-        await search(page.query, {
-          page: Math.floor(next / page.limit) + 1,
-          anchor: id,
-          fromReader: true,
-          keepUnread: true,
-          retainOmissions: true,
-        })
-    } catch (e) {
-      if (ticket === version) problem.value = e
-    } finally {
-      if (ticket === version) busy.value = false
-    }
-  }
+  if (row) return openInList(row.card.id)
+  await search(page.query, {
+    anchor: next,
+    fromReader: true,
+    keepUnread: true,
+    retainOmissions: true,
+  })
 }
 async function locationChanged(mode: HistoryMode) {
   if (!info.value) return

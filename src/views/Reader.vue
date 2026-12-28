@@ -290,7 +290,7 @@ onMounted(() => document.addEventListener('selectionchange', getSelection))
 onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelection))
 </script>
 <template>
-  <section class="reader" :aria-label="t('论文阅读', 'Paper')" :aria-busy="opening">
+  <section class="reader" :aria-label="t('论文阅读', 'Paper')" :aria-busy="opening || busy">
     <header class="reader-top">
       <div class="stepper">
         <button class="text return" :title="returnLabel" :aria-label="returnLabel" @click="closeReader">
@@ -386,6 +386,18 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
         </button>
       </div>
     </header>
+    <div v-if="readerProblem" class="reader-error notice">
+      <span role="alert">{{ issue(readerProblem.cause) }}</span>
+      <button class="link" @click="readerProblem.retry()">{{ t('重试', 'Retry') }}</button>
+      <button
+        v-if="p"
+        class="icon"
+        :aria-label="t('关闭提示', 'Dismiss')"
+        @click="readerProblem = undefined"
+      >
+        <X />
+      </button>
+    </div>
     <div ref="pane" class="reader-body scroll" tabindex="0" :aria-label="t('阅读区', 'Paper content')">
       <article :key="card?.id" class="reader-page" :class="{ bilingual: canPair && show }">
         <div class="reader-paper">
@@ -453,17 +465,11 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
               </a>
             </div>
           </template>
-          <div v-if="readerProblem" :class="card ? 'reader-feedback' : 'blank'">
-            <p role="alert">{{ issue(readerProblem) }}</p>
-            <button class="button" @click="readerId && openPaper(readerId)">
-              {{ t('重试', 'Retry') }}
-            </button>
-          </div>
-          <div v-else-if="!p" class="reader-feedback" role="status">
+          <div v-if="!p && !readerProblem" class="reader-feedback" role="status">
             <LoaderCircle class="activity-indicator" aria-hidden="true" />
             {{ t('正在加载论文详情…', 'Loading paper details…') }}
           </div>
-          <template v-else>
+          <template v-if="p">
             <div class="paper-actions">
               <a
                 v-if="p.pdf_url"

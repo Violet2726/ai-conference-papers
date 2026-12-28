@@ -1223,6 +1223,43 @@ test('conference coverage and scoped abstract search agree with the SDK', async 
   }
 })
 
+test('crossing a result page keeps focus mode and retries the same read after a disconnect', async ({
+  page,
+  context,
+}) => {
+  test.skip(!full, 'requires ranked papers across multiple catalog blocks')
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await lookup(page)
+  await title(page).nth(19).click()
+  const reader = page.locator('.reader')
+  const focus = btn(reader, '专注阅读')
+  const stepper = reader.locator('.stepper')
+  await focus.click()
+  await expect(focus).toHaveAttribute('aria-pressed', 'true')
+  const heading = page.locator('#reader-title')
+  const original = await heading.innerText()
+  const before = page.url()
+  await context.setOffline(true)
+  try {
+    await btn(stepper, '下一篇').click()
+    await expect(reader.getByRole('alert')).toBeInViewport()
+    await expect(heading).toHaveText(original)
+    await expect(page).toHaveURL(before)
+    await expect(reader.locator('.paper-actions')).toBeVisible()
+  } finally {
+    await context.setOffline(false)
+  }
+  await btn(reader, '重试').click()
+  await expect(page).toHaveURL(/page=2/)
+  await expect(reader.locator('.ordinal')).toContainText('21')
+  await expect(focus).toHaveAttribute('aria-pressed', 'true')
+  await expect(heading).not.toHaveText(original)
+  await btn(stepper, '上一篇').click()
+  await expect(heading).toHaveText(original)
+  await expect(page).toHaveURL(before)
+  await expect(focus).toHaveAttribute('aria-pressed', 'true')
+})
+
 test('native back and page length changes keep a researcher on the relevant paper', async ({ page }) => {
   test.skip(!full, 'many pages of results')
   await page.setViewportSize({ width: 390, height: 844 })
