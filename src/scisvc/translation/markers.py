@@ -1,8 +1,9 @@
 """Normalize adjacent style markers and reconcile repeated literal values."""
 
 import re
+import unicodedata
 
-from scisvc.text_shape import MARKER_PATTERN
+from scisvc.text_shape import MARKER_PATTERN, RICH_TAG_PATTERN
 
 
 def _literal_variants(plain: str) -> list[str]:
@@ -162,3 +163,47 @@ def _space_glued_markers(candidate: str, protected_source: str, markers: dict[st
             rebuilt.append(" ")
     rebuilt.append(candidate[cursor:])
     return "".join(rebuilt)
+
+
+def restore_boundary_styles(candidate: str, source: str, missing: dict[str, str]) -> str | None:
+    """Only pure layout at a known endpoint has a predetermined position."""
+    if not candidate.strip():
+        return None
+    for token, tag in missing.items():
+        if (
+            source.startswith(token)
+            and tag.startswith("<style ")
+            and RICH_TAG_PATTERN.fullmatch(tag)
+        ):
+            candidate = token + candidate
+        elif source.endswith(token) and tag == "</style>":
+            candidate += token
+        else:
+            return None
+    return candidate
+
+
+def preserves_marker_positions(candidate: str, repaired: str, missing: dict[str, str]) -> bool:
+    """Undo just the insertions. Any existing value must stay at its original referent."""
+    visible = MARKER_PATTERN.sub(" ", candidate)
+
+    def undo(match: re.Match) -> str:
+        value = missing.get(match[0])
+        if value is None:
+            return match[0]
+        # A literal spelling may become its marker at the same position.
+        return value if value in visible else ""
+
+    def surface(text: str) -> str:
+        # A CJK sentence stop and a terminal period are equivalent.
+        # Keep decimal points, signs, superscripts and operators intact.
+        text = text.rstrip()
+        if text.endswith("。"):
+            text = text[:-1] + "."
+        return "".join(
+            unicodedata.normalize("NFKC", ch) if unicodedata.category(ch).startswith("P") else ch
+            for ch in text
+            if not ch.isspace()
+        )
+
+    return surface(candidate) == surface(MARKER_PATTERN.sub(undo, repaired))

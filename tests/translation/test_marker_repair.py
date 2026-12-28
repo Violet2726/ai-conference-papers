@@ -182,6 +182,39 @@ def test_marker_contract_reaches_batch_and_repair_prompts(monkeypatch):
     assert all("expected_numeric_tokens" not in content for content in user_contents)
 
 
+def test_paragraph_boundaries_restore_formatting_without_another_request(monkeypatch):
+    source, markers = protect(
+        "<style id='1'>Table </style>{v1}<style id='4'> reports accuracy by group.</style>"
+    )
+    opening, value, closing = markers
+    translator = _translator_with_completion(monkeypatch, lambda *_args, **_kw: pytest.fail())
+    prose = f"表 {value} 给出了各组的准确率。"
+    for candidate in (prose, opening + prose, prose + closing):
+        result, marked = restore_model_text(translator, candidate, source, markers)
+        assert marked == opening + prose + closing
+        assert result == "<style id='1'>表 </style>{v1}<style id='4'> 给出了各组的准确率。</style>"
+
+
+@pytest.mark.parametrize(
+    ("source", "candidate"),
+    [
+        ("<style id='1'>Results</style> for each class.", "[[V1]]各类结果。"),
+        ("{v2}<style id='3'> is an observed value.</style>", "为观测值。[[V2]]"),
+        ("<style id='2'>The difference is </style>{v3}", "[[V1]]差值为"),
+        ("<style id='2'>Observed values</style>", " "),
+    ],
+)
+def test_internal_tags_values_and_blank_prose_cannot_be_inferred_from_edges(
+    monkeypatch, source, candidate
+):
+    def completion(*_args, **_kwargs):
+        raise ServiceError("MODEL_UNAVAILABLE", "Offline", 503)
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    with pytest.raises(ServiceError, match="Offline"):
+        restore_model_text(translator, candidate, *protect(source))
+
+
 def test_marker_repair_restores_missing_marker_without_rewriting_translation(monkeypatch):
     source_request, markers = protect("The values are 95% and 30%.")
     first, second = markers
@@ -220,6 +253,26 @@ def test_marker_repair_cannot_rewrite_translated_prose(monkeypatch):
         restore_model_text(translator, candidate, source_request, markers)
 
     assert error.value.code == "MODEL_OUTPUT_INVALID"
+
+
+@pytest.mark.parametrize(
+    ("candidate", "proposal"),
+    [
+        ("若温度 < 0，改善幅度为。", "若温度 > 0，改善幅度为[[V1]]。"),
+        ("基线为 −2，改善幅度为。", "基线为 +2，改善幅度为[[V1]]。"),
+        ("阈值为 0.25，改善幅度为。", "阈值为 025，改善幅度为[[V1]]。"),
+        ("第一组提高 12%，第二组没有。", "第一组提高，第二组没有[[V1]]。"),
+    ],
+)
+def test_marker_repair_preserves_mathematical_relations_and_literal_placement(
+    monkeypatch, candidate, proposal
+):
+    def completion(_messages, *, json_mode):
+        return json.dumps({"output": proposal}, ensure_ascii=False)
+
+    session = _translator_with_completion(monkeypatch, completion)
+    with pytest.raises(ServiceError, match="changed translated text"):
+        restore_model_text(session, candidate, "The gain was [[V1]].", {"[[V1]]": "12%"})
 
 
 def test_marker_repair_accepts_original_protected_text_from_the_model(monkeypatch):
