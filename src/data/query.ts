@@ -18,8 +18,9 @@ export function emptyQuery(): Query {
     with_abstract: false,
   }
 }
-const stringFields = ['editions', 'venues', 'tracks', 'topics', 'presentations'] as const
+const filterFields = ['editions', 'venues', 'years', 'tracks', 'topics', 'presentations'] as const
 const invalid = (why: string): never => fail('INVALID_QUERY', why)
+const trim = (value: string) => value.replace(/[\ufeff\x85]/g, ' ').trim()
 const cleanText = (t: unknown, n: number): string => {
   if (
     typeof t !== 'string' ||
@@ -27,7 +28,7 @@ const cleanText = (t: unknown, n: number): string => {
     /[\x00-\x08\v\f\x0e-\x1f\ud800-\udfff]/u.test(t)
   )
     return invalid('invalid_text')
-  return t.trim()
+  return trim(t)
 }
 function filterList(key: string, v: unknown): unknown[] {
   if (!Array.isArray(v) || v.length > 128) return invalid('invalid_filter:' + key)
@@ -39,8 +40,18 @@ export function queryFrom(raw: unknown): Query {
     return invalid('unknown_field')
   if ('q' in raw) q.q = cleanText(raw.q, 512)
   if ('author' in raw) q.author = cleanText(raw.author, 160)
-  for (const key of stringFields) {
+  for (const key of filterFields) {
     if (!(key in raw)) continue
+    if (key === 'years') {
+      q.years = filterList(key, raw[key])
+        .map((v) =>
+          typeof v === 'number' && Number.isInteger(v) && v >= 1900 && v <= 2200
+            ? v
+            : invalid('invalid_filter:years'),
+        )
+        .sort((a, b) => a - b)
+      continue
+    }
     const values = filterList(key, raw[key]).map((v) => {
       if (
         typeof v !== 'string' ||
@@ -57,14 +68,6 @@ export function queryFrom(raw: unknown): Query {
     })
     q[key] = [...new Set(values)].sort(compareUnicode)
   }
-  if ('years' in raw)
-    q.years = filterList('years', raw.years)
-      .map((v) =>
-        typeof v === 'number' && Number.isInteger(v) && v >= 1900 && v <= 2200
-          ? v
-          : invalid('invalid_filter:years'),
-      )
-      .sort((a, b) => a - b)
   if ('sort' in raw) {
     if (!sorts.includes(raw.sort as Sort)) return invalid('invalid_option')
     q.sort = raw.sort as Sort
@@ -89,7 +92,7 @@ export function wireQuery(q: Query): WireQuery {
 
 export const PAPER_ID = /^([A-Za-z][a-zA-Z0-9]{1,15})-(\d{4})-([A-Za-z0-9_-][\w.-]*)$/
 const forum = /^[-_A-Za-z0-9]{8,14}$/
-const doi = /^10\.\d{4,9}\/[^\s<>]+$/u
+const doi = /^10\.\d{4,9}\/[^\s<>\x00-\x1f\x7f-\x9f]+$/u
 const arxiv = /^[0-9]{2}(?:0[1-9]|1[0-2])\.[0-9]{4,5}(?:v[1-9][0-9]*)?$/
 const originHosts = new Set([
   'papers.example.invalid',
@@ -107,9 +110,10 @@ const originHosts = new Set([
 ])
 export function identifier(text: string): { key: string; optional: boolean } | null {
   const target = (key: string, optional = false) => ({ key, optional })
+  text = trim(text)
   const id = text.match(PAPER_ID)
   if (id) return target('id:' + id[1]!.toLowerCase() + '-' + id[2] + '-' + id[3])
-  if (/^[a-z]{2,12}-\d{4}-/i.test(text)) return invalid('invalid_identifier')
+  if (/^[a-z][a-z0-9]{1,15}-\d{4}-/i.test(text)) return invalid('invalid_identifier')
   if (/^(doi\s*:|10\.\d{4,})/i.test(text)) {
     const d = text.replace(/^doi\s*:\s*/i, '')
     return doi.test(d) ? target('doi:' + d.toLowerCase()) : invalid('invalid_doi')
@@ -123,40 +127,38 @@ export function identifier(text: string): { key: string; optional: boolean } | n
     return forum.test(f) ? target('or:' + f) : invalid('invalid_identifier')
   }
   if (/^(?:[a-z]+:\/\/|(?:dx\.)?doi\.org\/|openreview\.net\/|arxiv\.org\/)/i.test(text)) {
+    // Do not let URL resolve a dot segment into another paper's path.
+    const raw = text.includes('://') ? text : 'https://' + text
+    const link = /^https?:\/\/([a-z0-9.-]+)(\/[^?#]*)(?:\?([^#]+))?$/i.exec(raw)
+    if (!link) return invalid('invalid_link')
+    const host = link[1]!.toLowerCase()
+    const query = link[3] ?? ''
+    let path: string, code: string
     try {
-      const raw = text.includes('://') ? text : 'https://' + text
-      const parsed = new URL(raw),
-        host = parsed.hostname
-      if (
-        !/^https?:$/i.test(parsed.protocol) ||
-        /[\s\\]/.test(raw) ||
-        parsed.hash ||
-        raw.split('/')[2]?.split('?')[0]?.toLowerCase() !== host
-      )
-        return invalid('invalid_link')
-      let path = decodeURIComponent(parsed.pathname)
-      if (host === 'dblp.org' && path.startsWith('/rec/')) path = path.replace(/\.html$/, '')
-      if ((host === 'doi.org' || host === 'dx.doi.org') && !parsed.search && doi.test(path.slice(1)))
-        return target('doi:' + path.slice(1).toLowerCase())
-      if (
-        host === 'openreview.net' &&
-        (path === '/pdf' || path === '/forum') &&
-        parsed.searchParams.size === 1
-      ) {
-        const code = parsed.searchParams.get('id')
-        if (code && forum.test(code) && !parsed.search.includes('&')) return target('or:' + code)
-      }
-      if (host === 'arxiv.org' && !parsed.search) {
-        const ref = /^\/(abs|pdf)\/([^/]+)\/?$/.exec(path)
-        if (!ref) return invalid('invalid_link')
-        const code = ref[1] === 'pdf' ? ref[2]!.replace(/\.pdf$/, '') : ref[2]!
-        return arxiv.test(code) ? target('arxiv:' + code) : invalid('invalid_link')
-      }
-      if (originHosts.has(host) && path.replaceAll('/', '') && !parsed.search)
-        return target('url:' + host + path.replace(/\/+$/, ''))
+      path = decodeURIComponent(link[2]!)
+      code = query.startsWith('id=') ? decodeURIComponent(query.slice(3)) : ''
     } catch {
       return invalid('invalid_link')
     }
+    if (
+      /[\s\\\x00-\x1f\x7f-\x9f]/u.test(path) ||
+      path.split('/').some((part) => part === '.' || part === '..')
+    )
+      return invalid('invalid_link')
+    if (host === 'openreview.net' && (path === '/pdf' || path === '/forum') && forum.test(code))
+      return target('or:' + code)
+    if (query) return invalid('invalid_link')
+    if ((host === 'doi.org' || host === 'dx.doi.org') && doi.test(path.slice(1)))
+      return target('doi:' + path.slice(1).toLowerCase())
+    if (host === 'arxiv.org') {
+      const ref = /^\/(abs|pdf)\/([^/]+)\/?$/.exec(path)
+      if (!ref) return invalid('invalid_link')
+      const code = ref[1] === 'pdf' ? ref[2]!.replace(/\.pdf$/, '') : ref[2]!
+      return arxiv.test(code) ? target('arxiv:' + code) : invalid('invalid_link')
+    }
+    if (host === 'dblp.org' && path.startsWith('/rec/')) path = path.replace(/\.html$/, '')
+    if (originHosts.has(host) && path.replaceAll('/', ''))
+      return target('url:' + host + path.replace(/\/+$/, ''))
     return invalid('invalid_link')
   }
   return forum.test(text) ? target('or:' + text, true) : null
@@ -177,9 +179,10 @@ export type Expression = {
   exploration: string[]
 }
 const tokenRE =
-  /\p{L}\*(?![\p{L}\p{N}])|[\p{L}\p{N}][\p{L}\p{N}\u0300-\u036f]*(?:(?:\+\+|#)(?![\p{L}\p{N}]))?/gu
+  /[\p{L}\p{Nl}\p{No}]\*(?![\p{L}\p{N}])|[\p{L}\p{N}][\p{L}\p{N}\u0300-\u036f]*(?:(?:\+\+|#)(?![\p{L}\p{N}]))?/gu
+const fold = (ch: string, lex: Lexicon) => known(lex.exceptions, ch) ?? ch.toLowerCase()
 export function normalize(x: string, lex: Lexicon) {
-  return Array.from(x.normalize('NFKC'), (ch) => known(lex.exceptions, ch) ?? ch.toLowerCase()).join('')
+  return Array.from(x.normalize('NFKC'), (ch) => fold(ch, lex)).join('')
 }
 const token = (s: string, lex: Lexicon) => known(lex.greek, s) ?? known(lex.forms, s) ?? s
 export function words(x: string, lex: Lexicon) {
@@ -194,20 +197,26 @@ export function spans(value: string, lex: Lexicon): Token[] {
       start: m.index,
       end: m.index + m[0].length,
     }))
-  // Map normalized UTF-16 boundaries back to Unicode code points in the original.
-  const start: number[] = [],
+  // The original and NFKC forms share NFKD coordinates. Map folded
+  // UTF-16 boundaries back to scalar offsets, including compositions.
+  const original: number[] = [],
+    start: number[] = [],
     end: number[] = []
-  let index = 0,
+  let index = 0
+  for (const ch of value) {
+    for (const _ of ch.normalize('NFKD')) original.push(index)
+    index++
+  }
+  let offset = 0,
     norm = ''
-  const pieces = new Intl.Segmenter('en', { granularity: 'grapheme' }).segment(value)
-  for (const { segment } of pieces) {
-    const part = normalize(segment, lex),
-      n = index + Array.from(segment).length
+  for (const ch of value.normalize('NFKC')) {
+    const part = fold(ch, lex)
+    const next = offset + Array.from(ch.normalize('NFKD')).length
     for (let j = 0; j < part.length; j++) {
-      start.push(index)
-      end.push(n)
+      start.push(original[offset]!)
+      end.push(original[next - 1]! + 1)
     }
-    index = n
+    offset = next
     norm += part
   }
   return [...norm.matchAll(tokenRE)].map((m) => ({

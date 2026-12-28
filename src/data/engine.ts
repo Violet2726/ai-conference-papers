@@ -162,6 +162,7 @@ export class Engine {
         (!q.venues.length || q.venues.includes(e.key.split('/')[0]!)) &&
         (!q.years.length || q.years.includes(e.year)),
     )
+    if (!allowed.length) fail('INVALID_QUERY', 'empty_scope')
     const inBox = fromInput && Array.from(q.q).length <= 504
     const candidate = titleCandidate(q, inBox && fromInput === 'paste')
     const phrase = candidate ? await this.titleMatches(candidate, signal) : []
@@ -179,7 +180,6 @@ export class Engine {
       exact = ids[0]
     }
     const single = exact ?? uniqueTitle
-    if (!allowed.length) fail('INVALID_QUERY', 'empty_scope')
     const [lexicon, cols] = await Promise.all([
       (q.q && exact === undefined) || q.author ? this.lexicon(signal) : undefined,
       this.columns(signal),

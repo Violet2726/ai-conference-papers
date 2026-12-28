@@ -52,6 +52,11 @@ test('production worker matches SDK in the browser', async ({ page }) => {
     const tag = JSON.stringify(c.input)
     if (c.error) {
       expect(got.code, tag).toBe(c.error)
+      if (c.details?.reason) {
+        const [reason, field] = got.error.split(':')
+        expect(reason, tag).toBe(c.details.reason)
+        if (field) expect(field, tag).toBe(c.details.field)
+      }
       continue
     }
     expect(got.ok, tag + ' ' + got.error).toBe(true)

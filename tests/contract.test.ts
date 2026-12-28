@@ -15,6 +15,7 @@ type Sample = {
   input: Partial<Query>
   query: Partial<Query>
   error?: string
+  details?: { reason?: string }
   ids: string[]
   matches: unknown[][]
   next_ids?: string[]
@@ -33,14 +34,21 @@ const base = 'tests/sample'
 const parse = async (p: string) => JSON.parse(await readFile(p, 'utf8'))
 const open = async (root: string, pin: Pin) =>
   new Engine(await Store.open(async (p) => new Uint8Array(await readFile(join(root, p))), pin))
-async function cases<T extends { error?: string }>(entries: T[], run: (c: T) => Promise<void>) {
+async function cases<T extends { error?: string; details?: { reason?: string } }>(
+  entries: T[],
+  run: (c: T) => Promise<void>,
+) {
   const errors: string[] = []
   for (const [i, c] of entries.entries()) {
     try {
       await run(c)
       if (c.error) errors.push('#' + i + ' missing error ' + c.error)
     } catch (e) {
-      if (!(e instanceof CatalogFailure && c.error === e.code))
+      if (!(
+        e instanceof CatalogFailure &&
+        c.error === e.code &&
+        (!c.details?.reason || e.message.split(':')[0] === c.details.reason)
+      ))
         errors.push('#' + i + ' ' + JSON.stringify(c).slice(0, 105) + ' ' + String(e).slice(0, 370))
     }
   }
