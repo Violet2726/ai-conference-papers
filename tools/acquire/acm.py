@@ -5,10 +5,10 @@ from __future__ import annotations
 import json
 import re
 
-from ..dataset import VENUES
+from ..dataset import VENUES, VOLUMES
 from . import acm_guide, acm_metadata
 from .http import Fetcher, FetchError
-from .text import clean, clean_or_none, title_key
+from .text import clean, clean_abstract, clean_or_none, title_key
 
 _VOLUMES = {
     "kdd": {
@@ -195,7 +195,6 @@ _KDD_CODES = {
     "bsi": "Blue Sky Ideas",
 }
 _SIGIR2024 = "https://sigir-2024.github.io/infofiles/sigir2024-papers.updated.v3.jsonl"
-_SIGIR2026 = "https://sigir2026.org/program.html"
 
 
 def _kdd_roster(year: int, fetcher: Fetcher) -> tuple[dict[str, tuple[str, list[str]]], list[str]]:
@@ -219,20 +218,35 @@ def _kdd_roster(year: int, fetcher: Fetcher) -> tuple[dict[str, tuple[str, list[
     return roster, [_KDD2026]
 
 
-def _sigir2026_metadata(html: str) -> dict[str, tuple[str | None, str | None]]:
+def sigir_program(html: str) -> dict[str, tuple[str | None, str, str | None]]:
+    """Join by published DOI. A paper can have both a talk and a poster."""
     metadata = {}
-    poster = html.find('id="tab-poster"')
-    blocks = list(re.finditer(r'<div class="paper"(?: [^>]*)?>', html))
-    for block, following in zip(blocks, blocks[1:] + [None], strict=False):
-        body = html[block.end() : following.start() if following else len(html)]
-        doi = re.search(r'<a class="ptitle" href="https://doi.org/(10\.1145/3805712\.\d+)"', body)
-        if doi is None:
-            continue
-        abstract = re.search(r'<div class="abstxt">(.*?)</div>', body, re.S)
-        presentation = ("Oral" if block.start() < poster else "Poster") if poster >= 0 else None
-        metadata.setdefault(doi[1], (clean_or_none(abstract[1]) if abstract else None, presentation))
+    for tab in re.split(r'(?=<div id="tab-(?:oral|poster)")', html)[1:]:
+        oral = tab.startswith('<div id="tab-oral"')
+        mode = "Oral" if oral else "Poster"
+        for session in re.split(r'(?=<span class="sname">)', tab):
+            heading, *papers = re.split(r'<div class="paper"(?: [^>]*)?>', session)
+            name = re.search(r'<span class="sname">(.*?)</span>', heading, re.S)
+            topic = clean_or_none(name[1]) if oral and name else None
+            # A numbered track or time slot conveys no research subject.
+            if topic and re.fullmatch(r"(?:\w+ )?Session (?:[IVXLCDM]+|\d+)", topic, re.I):
+                topic = None
+            for body in papers:
+                doi = re.search(r'<a class="ptitle" href="https://doi.org/(10\.1145/\d+\.\d+)"', body)
+                if doi is None:
+                    continue
+                abstract = re.search(r'<div class="abstxt">(.*?)</div>', body, re.S)
+                text = clean_abstract(abstract[1]) if abstract else None
+                key = doi[1]
+                if key in metadata:
+                    previous, presentation, _ = metadata[key]
+                    if mode == presentation or previous != text:
+                        raise FetchError(f"inconsistent program entries for {key}")
+                    if not oral:
+                        continue
+                metadata[key] = text, mode, topic
     if not metadata:
-        raise FetchError("no DOIs in the SIGIR 2026 technical program")
+        raise FetchError("no DOIs in the SIGIR technical program")
     return metadata
 
 
@@ -331,12 +345,14 @@ def collect(
                     record["track"] = track
 
         if key == ("sigir", 2026):
-            html = fetcher.fetch(_SIGIR2026, "acm/sigir/2026/program.html", "html").decode("utf-8")
-            sources.append(_SIGIR2026)
-            for doi, (abstract, presentation) in _sigir2026_metadata(html).items():
+            program = VOLUMES[f"{slug}/{year}"]["url"]
+            html = fetcher.fetch(program, f"acm/{slug}/{year}/program.html", "html").decode("utf-8")
+            sources.append(program)
+            for doi, (abstract, presentation, topic) in sigir_program(html).items():
                 if doi in records:
                     records[doi]["abstract"] = abstract or records[doi]["abstract"]
                     records[doi]["presentation"] = presentation
+                    records[doi]["topic"] = topic
 
         if not records:
             raise FetchError(f"no published main-conference papers for {slug} {year}")

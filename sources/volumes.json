@@ -166,5 +166,12 @@
     "observed_on": "2026-12-26",
     "sha256": "bda75d213b80dd096f73144a7d8c7a464fd762ed45002d3a68bb2738086a661e",
     "url": "https://proceedings.mlr.press/v306/assets/bib/bibliography.bib"
+  },
+  "sigir/2026": {
+    "file": "2026.sigir.html",
+    "observed_on": "2026-12-28",
+    "provider": "program",
+    "sha256": "9d5f3e954444a705a2947c19234a56e92235f62fca99c7083fcdf535d7385ceb",
+    "url": "https://sigir2026.org/program.html"
   }
 }

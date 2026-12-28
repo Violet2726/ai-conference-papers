@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from tools.acquire import acm, acm_metadata
 from tools.schema import check_record
 
@@ -50,20 +52,35 @@ def test_kdd_published_roster_omits_withdrawn_entries():
     assert sources == [acm._KDD2026]
 
 
-def test_sigir_official_program_extracts_paper_abstracts_and_presentation():
-    html = """
-    <div id="tab-oral"><div class="paper">
-      <a class="ptitle" href="https://doi.org/10.1145/3805712.101">Oral paper</a>
-      <details class="pabs"><summary>Abstract</summary><div class="abstxt">A <b>result</b>.</div></details>
-    </div></div>
-    <div id="tab-poster"><div class="paper" data-board="P001">
-      <a class="ptitle" href="https://doi.org/10.1145/3805712.102">Poster paper</a>
-    </div></div>
+def test_sigir_program_keeps_the_talk_topic_across_a_second_poster_appearance():
+    text = "We evaluate retrieval on a collection of multilingual image captions and compare two approaches for finding rare subjects."
+    html = f"""
+    <div id="tab-oral">
+      <div class="sessblock"><span class="sname">Language &amp; Vision</span>
+        <div class="paper">
+          <a class="ptitle" href="https://doi.org/10.1145/3805712.101">Oral paper</a>
+          <div class="abstxt"><em>{text}</em></div>
+        </div>
+      </div>
+      <div class="sessblock ind"><span class="sname">Industry Session II</span>
+        <div class="paper"><a class="ptitle" href="https://doi.org/10.1145/3805712.102">Talk</a></div>
+      </div>
+    </div>
+    <div id="tab-poster"><span class="sname">Poster Session 1</span>
+      <div class="paper" data-board="P001">
+        <a class="ptitle" href="https://doi.org/10.1145/3805712.101">Poster</a>
+        <div class="abstxt">{text}</div>
+      </div>
+      <div class="paper"><a class="ptitle" href="https://doi.org/10.1145/3805712.103">Short</a></div>
+    </div>
     """
-    assert acm._sigir2026_metadata(html) == {
-        "10.1145/3805712.101": ("A result.", "Oral"),
-        "10.1145/3805712.102": (None, "Poster"),
+    assert acm.sigir_program(html) == {
+        "10.1145/3805712.101": (text, "Oral", "Language & Vision"),
+        "10.1145/3805712.102": (None, "Oral", None),
+        "10.1145/3805712.103": (None, "Poster", None),
     }
+    with pytest.raises(acm.FetchError, match="inconsistent program"):
+        acm.sigir_program(html.replace("multilingual", "bilingual", 1))
 
 
 def test_dblp_preserves_signature_order_without_disambiguation_suffixes():

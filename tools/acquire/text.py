@@ -52,6 +52,29 @@ def clean_or_none(value: object) -> str | None:
     return text or None
 
 
+_INVALID_ABSTRACT = re.compile(
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ufffd\ufeff]|<(?:/?(?:jats:|mml:|span|script|font|sub>|sup>))"
+    r"|&(?:#\d+|nbsp|quot|apos|lt|gt|amp);|^\s*(?:this (?:paper|article|submission) (?:has been|is) )?withdrawn\b",
+    re.I,
+)
+
+
+def clean_abstract(value: str | None) -> str | None:
+    if not value:
+        return None
+    text = clean(unicodedata.normalize("NFC", value))
+    text = re.sub(
+        r"^\\begin(?:\{abstract\}|abstract\b)\s*|\s*\\end(?:\{abstract\}|abstract)$",
+        "",
+        text,
+        flags=re.I,
+    )
+    text = re.sub(r"^abstract\s*[:.]\s*", "", text, flags=re.I)
+    if _INVALID_ABSTRACT.search(text):
+        return None
+    return text if 100 <= len(text) <= 8000 else None
+
+
 def strip_tags(value: object) -> str:
     """For short labels (issue titles, headings) where any tag can go."""
     return clean(_ANY_TAG.sub(" ", str(value or "")))

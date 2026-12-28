@@ -65,7 +65,7 @@ def test_unregistered_abstract_evidence_cannot_enter_another_volume(tmp_path, mo
     from tools import volumes
     from tools.acquire.acl import parse
 
-    monkeypatch.setitem(volumes.PINS, "acl/2025", pin)
+    monkeypatch.setitem(volumes.VOLUMES, "acl/2025", pin)
     with pytest.raises(ValueError, match="unresolved article"):
         published(tmp_path, "acl/2025", parse(data, 2025))
 
@@ -331,18 +331,19 @@ def test_inactive_papers_and_withdrawn_notes_cannot_restore_text():
 
 
 def test_abstract_boundaries_preserve_mathematical_comparisons_and_real_words():
-    from tools.abstracts import cleaned
+    from tools.acquire.text import clean_abstract
 
     body = "Abstract visual reasoning is evaluated at thresholds < 0.05 and > 0.8. " * 2
-    assert cleaned(r"\begin{abstract}" + body + r"\end{abstract}") == body.strip()
-    assert cleaned("<em>Abstract</em>" + body[8:]) == body.strip()
+    assert clean_abstract(r"\begin{abstract}" + body + r"\end{abstract}") == body.strip()
+    assert clean_abstract(r"\beginabstract " + body + r"\endabstract") == body.strip()
+    assert clean_abstract("<em>Abstract</em>" + body[8:]) == body.strip()
     assert (
-        cleaned(
+        clean_abstract(
             "WWW '26: The ACM Web Conference 2026, Dubai, United Arab Emirates, April 13 - 17, 2026"
         )
         is None
     )
-    assert cleaned(body + "\x89") is None
+    assert clean_abstract(body + "\x89") is None
     assert (
         read_abstract(
             "Inductive Patterns\nAbstract\n"

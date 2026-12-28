@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.12.28.2
+
+- Added the 51 named SIGIR 2026 sessions as research topics for 287 papers. The schedule is linked as the source of 623 abstracts. Published titles and author order still come from the proceedings.
+- Removed TeX abstract delimiters from three records without changing the underlying prose.
+
 ## 2026.12.28.1
 
 - Resolve article and PDF URLs against the offline index without a second list of publishers. A valid but absent link returns NOT_FOUND. Malformed identifiers remain invalid.

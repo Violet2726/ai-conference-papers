@@ -89,8 +89,8 @@ def check_abstract(row: dict, *, synthetic: bool) -> None:
         and row["doi"]
         and re.fullmatch(r"https://www\.semanticscholar\.org/paper/[0-9a-f]{40}", locator)
         or provider == "program"
-        and row["venue"] == "ACM MM"
-        and locator == f"https://{row['year']}.acmmm.org/site/technical-programme.html"
+        and row["doi"]
+        and locator == evidence["publication"]
     ):
         raise IntegrityError("abstract")
 

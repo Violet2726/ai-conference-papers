@@ -13,9 +13,8 @@ from confpapers.codec import digest
 from confpapers.snapshot import Store
 
 from .abstracts import supplement
-from .dataset import EDITIONS
+from .dataset import EDITIONS, VOLUMES
 from .records import CORRECTABLE, DECISIONS, UNRESOLVED, check_edition, edition_digest, read_inputs
-from .volumes import PINS
 
 
 def review_inputs(source: Path, metadata: Path) -> dict:
@@ -54,7 +53,7 @@ def audit(source: Path, release: Path, snapshot: str) -> dict:
         same = before.keys() & after.keys()
         changed = {
             k: sum(before[pid][k] != after[pid][k] for pid in same)
-            for k in (*CORRECTABLE, "doi", "url", "track", "openreview_id")
+            for k in (*CORRECTABLE, "doi", "url", "track", "openreview_id", "topic", "presentation")
         }
         reasons = Counter(
             r["evidence"]["missing"]["abstract"] for r in after.values() if not r["abstract"]
@@ -66,7 +65,7 @@ def audit(source: Path, release: Path, snapshot: str) -> dict:
                 before[pid][field] != after[pid][field]
                 and after[pid][field] != DECISIONS.get(pid, {}).get(field, before[pid][field])
                 for field in CORRECTABLE
-                if field != "title" or key not in PINS
+                if field != "title" or key not in VOLUMES or VOLUMES[key].get("provider") == "program"
                 for pid in same
             )
             or changed["doi"]
@@ -77,13 +76,16 @@ def audit(source: Path, release: Path, snapshot: str) -> dict:
             )
             or changed["openreview_id"]
             or changed["track"]
+            or changed["presentation"]
+            or changed["topic"]
+            and VOLUMES.get(key, {}).get("provider") != "program"
         )
         report.append(
             dict(
                 **groups[key],
                 source_hosts=sorted({urlsplit(s).hostname for s in inputs[path]["sources"]}),
                 source_sha256=EDITIONS[key]["sha256"],
-                primary=PINS.get(key),
+                primary=VOLUMES.get(key),
                 added=sorted(after.keys() - before.keys()),
                 removed=sorted(before.keys() - after.keys()),
                 changed=changed,

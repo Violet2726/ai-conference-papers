@@ -11,9 +11,9 @@ from urllib.parse import urlsplit
 from confpapers.codec import digest, encode
 from confpapers.verify import check_abstract
 
-from .dataset import EDITIONS, REPO_DIR, VENUES
+from .dataset import EDITIONS, REPO_DIR, VENUES, VOLUMES
 from .schema import check_record
-from .volumes import PINS, publication, published
+from .volumes import publication, published
 
 SOURCES = REPO_DIR / "sources"
 DECISIONS = json.loads((SOURCES / "decisions.json").read_bytes())
@@ -29,6 +29,11 @@ def abstract_source(provider: str, locator: str, observed_on: str) -> dict:
         "observed_on": observed_on,
         "transform": "normalized_plain_text",
     }
+
+
+def known_incomplete(pid: str, text: str) -> bool:
+    rejected = DECISIONS.get(pid, {}).get("incomplete_sha256")
+    return bool(rejected and digest(text.encode()) == rejected)
 
 
 def admit(row: dict, edition: str, meta: dict, *, synthetic: bool = False) -> dict:
@@ -54,16 +59,19 @@ def admit(row: dict, edition: str, meta: dict, *, synthetic: bool = False) -> di
         record["authors"] = record["authors"].copy()
     if any("?" in name for name in record["authors"]):
         raise ValueError(f"{row['id']}: verify the author spelling against the publication")
-    if status in INACTIVE:
+    incomplete = record["abstract"] and known_incomplete(row["id"], record["abstract"])
+    if status in INACTIVE or incomplete:
         record["abstract"] = None
     missing = {k: "not_provided" for k, v in record.items() if v is None}
-    if status in INACTIVE:
+    if status in INACTIVE or incomplete:
         missing["abstract"] = "unverified"
     source = {} if synthetic else publication(edition, record)
     credit = None
     if record["abstract"]:
         provider, locator = "synthetic" if synthetic else "proceedings", record["url"]
-        if "abstract_sha256" in source and not source.get("corrections"):
+        if source.get("provider") == "program":
+            provider, locator = "program", source["url"]
+        elif "abstract_sha256" in source and not source.get("corrections"):
             provider, locator = "publisher_pdf", source["url"]
         credit = abstract_source(provider, locator, source.get("observed_on", meta["observed_on"]))
     correction = source if source.get("corrections") else {}
@@ -115,9 +123,9 @@ def read_inputs(root: Path, requested: list[str] | None = None) -> tuple[list[di
         ):
             raise ValueError(f"{key}: unreviewed input, inspect the diff before changing the registry")
         raw = [json.loads(line) for line in data.split(b"\n") if line]
-        if key in PINS:
+        if key in VOLUMES:
             published(root, key, raw)
-            meta = {**meta, "observed_on": PINS[key]["observed_on"]}
+            meta = {**meta, "observed_on": VOLUMES[key]["observed_on"]}
         group = [admit(r, key, meta) for r in raw]
         if (
             not group

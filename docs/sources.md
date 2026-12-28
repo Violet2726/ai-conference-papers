@@ -24,7 +24,7 @@
 - **ICLR、ICML 和已出版的 NeurIPS** 以正式卷册为名单。按论文链接、OpenReview forum ID 或双方唯一的规范化标题关联日程补充字段。NeurIPS DOI 通过该卷的 Crossref 记录匹配。遇到作者占位或题名前的数学符号缺失，按会议正式 PDF 首页核实，姓名无法唯一确认时停止构建。
 - **ICLR、ICML、NeurIPS 官方日程** 的论文按 OpenReview forum ID、活动关联和标题归并。仅保留目标轨道的论文活动，同一论文的多场展示取最高报告形式。占位链接不作为 OpenReview ID。
 - **CVPR、ICCV** 以 CVF 主会目录为准。IEEE 登记按卷册、题名、作者比对，必要时交叉检查正式 PDF 首页。作者名单冲突时保留署名并留空 DOI。只有主会论文页明确失效，且会议日程和出版方列出可验证的入口时，才提供对应海报和预印本链接。
-- **KDD、ACM MM、WWW、SIGIR** 用正式卷册的 DOI 确定出版归属，结合出版方目录、官方论文名单或核实过的卷册页码区间筛选轨道。ACM 在 Crossref 的登记用于补充书目信息，必要时以同卷 DOI 关联 DBLP 书目记录。SIGIR 2026 用会议日程中的同一 DOI 核对报告形式。报告形式只取正式日程证据。口头报告同时展示海报时记为口头报告。
+- **KDD、ACM MM、WWW、SIGIR** 用正式卷册的 DOI 确定出版归属，结合出版方目录、官方论文名单或核实过的卷册页码区间筛选轨道。ACM 在 Crossref 的登记用于补充书目信息，必要时以同卷 DOI 关联 DBLP 书目记录。[SIGIR 2026 官方日程](https://sigir2026.org/program.html)按 DOI 核对 626 篇论文。51 场有明确主题的口头报告对应 287 篇论文。场次序号和普通海报场不作为研究方向。12 篇同时有口头报告和海报的论文按口头报告收录。
 
 采集器共用文本清理和字段构造。构建阶段与数据校验统一检查分片中的 `id`、DOI、OpenReview ID 和论文页是否重复。不同论文可能恰好同名，校验会提示同名记录。缺失的可选字段记为 `null`，字段定义见 [数据格式](schema.md)。每个分片的来源入口、日期、记录数及字段覆盖见 [届次登记](../sources/editions.json)和发行目录根清单。
 
@@ -45,10 +45,10 @@
 | 来源 | 条数 | 核对方式 |
 |---|---:|---|
 | [ACL 与 PMLR 卷册](../sources/volumes.json) | 20,327 | 论文链接与题名核对，逐处校正卷册中的转义错误 |
-| [项目存档](https://github.com/Violet2726/ai-conference-papers/tree/f5fbfbe3daa08740befdc80bea181b82a9ece580/data) | 41,178 | 清单和逐届文件散列，论文 ID、题名、作者与稳定标识 |
+| [项目存档](https://github.com/Violet2726/ai-conference-papers/tree/f5fbfbe3daa08740befdc80bea181b82a9ece580/data) | 40,555 | 清单和逐届文件散列，论文 ID、题名、作者与稳定标识 |
 | [OpenReview](https://openreview.net/) | 35,170 | 同一论坛编号、录用状态、题名和署名 |
 | 出版稿首页 | 30 | PDF 和校阅文本分别校验。修复截断、错贴摘要和丢失的脚注链接 |
-| [ACM MM 会议日程](https://2026.acmmm.org/site/technical-programme.html) | 31 | 会议、题名与作者，绑定到具体出版记录 |
+| [ACM MM 日程](https://2026.acmmm.org/site/technical-programme.html)与 [SIGIR 日程](https://sigir2026.org/program.html) | 654 | 以出版记录核对日程。SIGIR 采用 623 条日程摘要，另两条空缺和一条截断使用核实过的其他来源 |
 | [Semantic Scholar](https://www.semanticscholar.org/) 与 [OpenAlex](https://openalex.org/) | 135 | 本届 DOI 与题名一致，保留单条来源 |
 | [arXiv 元数据](https://arxiv.org/) | 165 | 保留版本号，要求题名唯一、署名次序相符且无冲突 DOI |
 

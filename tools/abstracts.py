@@ -13,15 +13,10 @@ from pathlib import Path
 
 from confpapers.codec import digest
 
-from .acquire.text import clean
-from .records import DECISIONS, INACTIVE, SOURCES, abstract_source
+from .acquire.text import clean, clean_abstract
+from .records import DECISIONS, INACTIVE, SOURCES, abstract_source, known_incomplete
 
 PINS = json.loads((SOURCES / "abstracts.json").read_bytes())
-INVALID = re.compile(
-    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ufffd\ufeff]|<(?:/?(?:jats:|mml:|span|script|font|sub>|sup>))"
-    r"|&(?:#\d+|nbsp|quot|apos|lt|gt|amp);|^\s*(?:this (?:paper|article|submission) (?:has been|is) )?withdrawn\b",
-    re.I,
-)
 
 
 def checked(path: Path, expected: str) -> Path:
@@ -45,26 +40,16 @@ def title_key(value: str) -> str:
     )
 
 
-def cleaned(value: str | None) -> str | None:
-    if not value:
-        return None
-    text = clean(unicodedata.normalize("NFC", value))
-    text = re.sub(r"^\\begin\{abstract\}\s*|\s*\\end\{abstract\}$", "", text, flags=re.I)
-    text = re.sub(r"^abstract\s*[:.]\s*", "", text, flags=re.I)
-    if INVALID.search(text):
-        return None
-    return text if 100 <= len(text) <= 8000 else None
-
-
 def _attach(row: dict, provider: str, locator: str, abstract: str | None, date: str) -> None:
     if row["abstract"] is not None or row["status"] in INACTIVE:
         return
-    if text := cleaned(abstract):
-        incomplete = DECISIONS.get(row["id"], {}).get("incomplete_sha256")
-        if incomplete and digest(text.encode()) == incomplete:
+    if text := clean_abstract(abstract):
+        if known_incomplete(row["id"], text):
             row["evidence"]["missing"]["abstract"] = "unverified"
             return
         row["abstract"] = text
+        if provider == "program":
+            row["evidence"]["publication"] = locator
         row["evidence"]["abstract"] = abstract_source(provider, locator, date)
         row["evidence"]["missing"].pop("abstract", None)
 
@@ -174,7 +159,7 @@ def additional(rows: list[dict], root: Path) -> None:
                     item["locator"] != row["pdf_url"]
                     or proof["notice"] != row["pdf_url"]
                     or digest(item["abstract"].encode()) != proof["abstract_sha256"]
-                    or item["abstract"] != cleaned(item["abstract"])
+                    or item["abstract"] != clean_abstract(item["abstract"])
                 ):
                     raise ValueError(f"{pid}: inconsistent first-page transcription")
                 checked(root / (pid + ".pdf"), proof["sha256"])

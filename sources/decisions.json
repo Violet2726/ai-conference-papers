@@ -1867,6 +1867,7 @@
   "sigir-2026-3805712.3808412": {
     "basis": "The program cuts off the last sentence. The DOI and title match the complete record.",
     "effective_on": "2026-12-26",
+    "incomplete_sha256": "12bf0f395d1448d393449bf1ec346a03aa893f0e59bce496d27b7f179ab0e68b",
     "notice": "https://www.semanticscholar.org/paper/0fee2d3528465f851784e63c3d529f36fb99796b"
   },
   "www-2025-3696410.3714498": {

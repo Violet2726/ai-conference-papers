@@ -43,6 +43,7 @@ FIELDS = (
 
 REPO_DIR = Path(__file__).resolve().parents[1]
 EDITIONS = json.loads((REPO_DIR / "sources/editions.json").read_bytes())
+VOLUMES = json.loads((REPO_DIR / "sources/volumes.json").read_bytes())
 
 VenueArg = str | Iterable[str] | None
 YearArg = int | str | Iterable[int | str] | None

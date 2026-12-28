@@ -4,18 +4,16 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import json
 import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .acquire.acl import parse
+from .acquire.acm import sigir_program
 from .acquire.fulltext import from_pdf
 from .acquire.http import Fetcher
 from .acquire.text import clean, title_key
-from .dataset import REPO_DIR
-
-PINS = json.loads((REPO_DIR / "sources/volumes.json").read_bytes())
+from .dataset import VOLUMES
 
 
 def _text(value: str) -> str:
@@ -42,11 +40,21 @@ def _pmlr(data: bytes) -> dict[str, dict]:
 
 
 def published(root: Path, edition: str, rows: list[dict]) -> None:
-    """Replace programme text with the approved volume version before tokenization."""
-    pin = PINS[edition]
+    """Bind fields to the reviewed version before tokenization."""
+    pin = VOLUMES[edition]
     data = (root / "evidence" / pin["file"]).read_bytes()
     if hashlib.sha256(data).hexdigest() != pin["sha256"]:
         raise ValueError(f"{edition}: changed publisher metadata. Compare and review before use.")
+    if pin.get("provider") == "program":
+        # Proceedings determine membership, author order and title.
+        # The schedule supplies presentations and named research sessions.
+        schedule = sigir_program(data.decode("utf-8"))
+        for row in rows:
+            entry = schedule.get(row["doi"])
+            if entry is None or row["presentation"] != entry[1]:
+                raise ValueError(f"{row['id']}: schedule conflicts with the reviewed presentation")
+            row["abstract"], _, row["topic"] = entry
+        return
     primary = (
         {r["url"]: r for r in parse(data, int(edition.split("/")[1]))}
         if edition.startswith("acl/")
@@ -82,7 +90,7 @@ def published(root: Path, edition: str, rows: list[dict]) -> None:
 
 def publication(edition: str, row: dict) -> dict:
     """Cite the evidence actually used for the released abstract."""
-    pin = PINS.get(edition, {})
+    pin = VOLUMES.get(edition, {})
     for article in pin.get("articles", []):
         if row.get("pdf_url") == article["url"]:
             return article
@@ -90,9 +98,9 @@ def publication(edition: str, row: dict) -> dict:
 
 
 def _inputs(editions: list[str] | None):
-    for key in editions or list(PINS):
-        pin = PINS[key]
-        yield key, pin, "xml" if key.startswith("acl/") else "bib"
+    for key in editions or list(VOLUMES):
+        pin = VOLUMES[key]
+        yield key, pin, Path(pin["file"]).suffix[1:]
         for article in pin.get("articles", []):
             yield key, article, "pdf"
 
@@ -116,6 +124,6 @@ def acquire(dest: Path, editions: list[str] | None = None) -> None:
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--input", required=True, type=Path)
-    cli.add_argument("--edition", choices=sorted(PINS), action="append")
+    cli.add_argument("--edition", choices=sorted(VOLUMES), action="append")
     args = cli.parse_args()
     acquire(args.input / "evidence", args.edition)
