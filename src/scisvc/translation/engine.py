@@ -123,6 +123,7 @@ def _engine_config(root: Path, outputs: list[str], translator, figures, metrics:
             layout_model,
             figure_rows=figures,
             display_breaks=translator.display_breaks if translator is not None else None,
+            bibliography=translator.document_bibliography_rows if translator is not None else None,
         ),
         output_dir=root / "output",
         working_dir=root / "work",

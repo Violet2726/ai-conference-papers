@@ -2,7 +2,7 @@
 
 import re
 
-from scisvc.literals import literal_quoted_values
+from scisvc.literals import literal_source_values
 from scisvc.quality.rich_text import flatten_rich_text
 from scisvc.text_normalization import comparison_surface
 from scisvc.text_shape import CODE_PATTERN, FORMULA_PATTERN, MARKER_PATTERN, URL_PATTERN
@@ -146,7 +146,7 @@ def _without_valid_parenthetical_glosses(source: str, translated: str) -> str:
     return "".join(pieces)
 
 
-def _without_literal_quoted_values(
+def _without_literal_source_values(
     source: str, translated: str, literal_values: list[str] | None = None
 ) -> str:
     """Mask the source's quoted literal strings in the translation.
@@ -181,7 +181,7 @@ def _without_literal_quoted_values(
     repair, coverage gate) thus shares this one judgement and mask.
     """
     if literal_values is None:
-        literal_values = literal_quoted_values(source)
+        literal_values = literal_source_values(source)
     for value in literal_values:
         # Callers judge on the raw source while the surfaces masked
         # here are comparison surfaces; put the value on the same

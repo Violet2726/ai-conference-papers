@@ -58,6 +58,7 @@ class PageText:
 @dataclass(slots=True)
 class SourcePages(PageText):
     references: list[set[int]] = field(default_factory=list)
+    templates: dict[int, list[tuple[str, ...]]] = field(default_factory=dict)
     oblique: dict[int, Counter[Label]] = field(default_factory=dict)
     accents: dict[int, Counter[tuple[str, str]]] = field(default_factory=dict)
 

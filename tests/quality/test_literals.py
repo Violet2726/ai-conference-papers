@@ -6,7 +6,7 @@ from scripts.test_support import LocalOpenAIModel, reference_papers
 from scisvc.classification.decision import classify_row
 from scisvc.classification.people import is_author_line
 from scisvc.errors import ServiceError
-from scisvc.literals import literal_quoted_values
+from scisvc.literals import literal_source_values
 from scisvc.paragraph_validation import validate_paragraph
 from scisvc.protection import protect, restore
 from scisvc.quality.language import required_han_count, source_was_echoed
@@ -298,7 +298,7 @@ def test_plain_literal_template_survives_coverage_gate_serialization():
     def stripped(text):
         return re.sub(r"\{[vf]\d+\}", " ", text)
 
-    literal_values = literal_quoted_values(source)
+    literal_values = literal_source_values(source)
     assert literal_values == ["A photo of a {v1}label{v2}."]
     assert (
         _untranslated_english_fragments(stripped(source), stripped(translated), literal_values)
@@ -327,3 +327,32 @@ def test_plain_literal_template_survives_coverage_gate_serialization():
         validate_paragraph(stripped(source), leaked, required=True, literal_values=literal_values)
     doubled = stripped(translated) + " A photo of a label."
     assert _untranslated_english_fragments(stripped(source), doubled, literal_values)
+
+
+def test_a_typeset_specimen_with_a_parallel_gloss_remains_source_data():
+    specimen = "uma tarde na cidade, entre duas estações"
+    source = (
+        f'An example, <style id="4">{specimen}</style>, which means '
+        "“an afternoon in town, between two stations”, is ambiguous."
+    )
+    assert literal_source_values(source) == [specimen]
+    masked, markers = protect(source)
+    assert specimen not in masked and "an afternoon in town" in masked
+    assert restore(masked, markers) == source
+    assert not _untranslated_english_fragments(
+        source, f"例句 {specimen} 意为“城里两站之间的一个下午”，存在歧义。"
+    )
+    # Contrasting a method with a named baseline is not a gloss.
+    assert (
+        literal_source_values(
+            'We compare two methods, <style id="2">the larger and more accurate one</style>, '
+            "against the reference “baseline”."
+        )
+        == []
+    )
+    assert (
+        literal_source_values(
+            'The <style id="2">result</style>, which means “more accurate”, was significant.'
+        )
+        == []
+    )

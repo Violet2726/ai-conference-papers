@@ -22,7 +22,7 @@ from scisvc.quality.phrases import (
     _is_natural_title_case_prose,
     _maximal_source_phrase_leaves,
     _source_predicate_tails,
-    _without_literal_quoted_values,
+    _without_literal_source_values,
     _without_valid_parenthetical_glosses,
 )
 from scisvc.quality.rich_text import flatten_rich_text
@@ -46,7 +46,7 @@ def _untranslated_english_fragments(
     # not the lowercase prose fragments its pieces resemble.
     translated = comparison_surface(without_retained_labels(source, translated))
     source = comparison_surface(source)
-    translated = _without_literal_quoted_values(source, translated, literal_values)
+    translated = _without_literal_source_values(source, translated, literal_values)
     translated = _without_valid_parenthetical_glosses(source, translated)
     translated = TEMPLATE_FIELD_PATTERN.sub(" ", translated)
 

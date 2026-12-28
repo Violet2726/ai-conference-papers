@@ -13,7 +13,7 @@ from scisvc.classification.figures import (
     is_sentence_shaped_row,
 )
 from scisvc.classification.people import address_line, is_affiliation_line, is_author_line
-from scisvc.classification.provenance import bibliography_row_key
+from scisvc.classification.provenance import BibliographyProvenance, bibliography_row_key
 from scisvc.text_shape import URL_PATTERN
 from scisvc.translation.continuations import display_boundaries
 from scisvc.translation.diagram import add_panel, prose_panels
@@ -30,7 +30,7 @@ from scisvc.translation.geometry import (
 )
 from scisvc.translation.grids import GRID_LAYOUT, align_tables
 from scisvc.translation.line_edges import expand_prose, prose_lines, raised_number
-from scisvc.translation.structure import assign_steps, split_structured_rows
+from scisvc.translation.structure import assign_steps, reserve_inline_images, split_structured_rows
 
 
 def keep_byline(result, blocks):
@@ -289,7 +289,9 @@ class TextBoxLayoutModel:
         model,
         figure_rows: FigureTextProvenance | None = None,
         display_breaks: set[str] | None = None,
+        bibliography: BibliographyProvenance | None = None,
     ):
+        self._bibliography = bibliography
         self._display_breaks = display_breaks
         self._model = model
         self._figure_rows = figure_rows
@@ -341,6 +343,20 @@ class TextBoxLayoutModel:
                     # detector boxes rather than failing the document.
                     source_words = []
 
+            # A short reference can look like a heading. Resolve it before the
+            # engine uses a detected title as context for subsequent paragraphs.
+            if self._bibliography:
+                for box in result.boxes:
+                    if result.names[int(box.cls)] != "title":
+                        continue
+                    left, top, right, bottom = box.xyxy
+                    text = " ".join(
+                        w[4]
+                        for w in source_words
+                        if left < (w[0] + w[2]) / 2 < right and top < (w[1] + w[3]) / 2 < bottom
+                    )
+                    if bibliography_row_key(text) in self._bibliography:
+                        box.cls = layout_class(result, "plain text")
             align_text_boxes(result, source_words, text_label_ids, page_width)
             align_tables(result, source_words, source_blocks)
             if source_page is not None:
@@ -375,6 +391,11 @@ class TextBoxLayoutModel:
             )
             split_structured_rows(result, source_page, source_blocks, source_words, rules)
             if lines:
+                reserve_inline_images(
+                    result,
+                    source_words,
+                    [box for op, box in source_page.get_bboxlog() if op == "fill-image"],
+                )
                 split_footnotes(result, lines)
                 assign_steps(result, source_words, rules, lines)
                 protect_variable_groups(result, lines, rules)

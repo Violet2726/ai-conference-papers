@@ -99,7 +99,9 @@ def inspect_translation_tracking(
             ]
             page_translation_groups.append((page_number, paragraphs))
 
-    regions = index_regions(page_translation_groups, keyword_rows, bibliography_initial_inside)
+    regions = index_regions(
+        page_translation_groups, keyword_rows, bibliography_initial_inside, bibliography_provenance
+    )
     units = UnitEvidence(translations, document_vocabulary)
     ctx = InspectionContext(
         regions,

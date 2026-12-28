@@ -557,3 +557,36 @@ def test_wrapped_decimal_cannot_join_math_across_a_whole_column():
         _split_math_wraps(result, list(glyph_lines(p, ink=True)))
     assert len(result.boxes) == 2
     assert 30 < result.boxes[0].xyxy[3] == result.boxes[1].xyxy[1] < 44
+
+
+def test_repeated_fields_identify_printed_templates_without_absorbing_their_description():
+    from scisvc.translation.structure import template_rows
+
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=400, height=250)
+        lines = ("Read [input] carefully.", "Answer using the facts in [input].")
+        page.insert_text((30, 30), "This is the [input] for our example.", fontsize=10)
+        page.insert_text((30, 60), "\n".join(lines), fontname="cour", fontsize=10)
+        page.insert_text((30, 110), "The result is reported below.", fontsize=10)
+        page.insert_text(
+            (30, 150), "Single [field] and [field]\nOrdinary prose", fontname="cour", fontsize=10
+        )
+        assert template_rows(page, page.get_text()) == [lines]
+
+
+def test_only_a_word_sized_inline_image_gets_its_own_region():
+    from scisvc.translation.structure import reserve_inline_images
+
+    words = [(5, 20, 29, 30, "See"), (79, 20, 115, 30, "above")]
+    image = (31, 20, 72, 30)
+
+    def regions(words, image):
+        result = SimpleNamespace(
+            names={0: "plain text"}, boxes=[SimpleNamespace(cls=0, xyxy=[1, 1, 119, 59])]
+        )
+        reserve_inline_images(result, words, [image])
+        return [result.names[b.cls] for b in result.boxes if (54, 25) in pymupdf.Rect(b.xyxy)]
+
+    assert regions(words, image) == ["figure"]
+    assert regions(words + [(34, 20, 68, 30, "under")], image) == ["plain text"]
+    assert regions(words, (31, 2, 72, 49)) == ["plain text"]

@@ -5,7 +5,7 @@ from collections import Counter
 from decimal import Decimal
 
 from scisvc.errors import ServiceError
-from scisvc.literals import _literal_quoted_spans, _visible_stream
+from scisvc.literals import _literal_spans, _visible_stream
 from scisvc.text_shape import (
     AUTHOR_YEAR_CITATION,
     CODE_PATTERN,
@@ -217,7 +217,7 @@ def _protected_spans(text: str, formulas: dict[str, str] | None) -> list[tuple[i
     # quoted content (style tags and engine placeholders inside it
     # merge in below), while the quote marks stay prose punctuation
     # the model may render as Chinese quotes around the marker.
-    spans = _literal_quoted_spans(visible_text, visible_offsets, visible_runs)
+    spans = _literal_spans(visible_text, visible_offsets, visible_runs)
     spans.extend(formula_spans)
     for start, end in _typeset_literals(visible_text, formulas):
         spans.append((visible_offsets[start], visible_offsets[end - 1] + 1))

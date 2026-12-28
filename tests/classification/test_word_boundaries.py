@@ -16,6 +16,9 @@ def test_line_break_hyphens_rejoin_before_the_model_sees_the_row():
     # sentence asking the model to rejoin. The split is undone in the
     # input instead; genuine compounds keep their hyphen.
     assert rejoin_line_break_hyphens("shared ev- idence") == "shared evidence"
+    assert (
+        rejoin_line_break_hyphens("a naï- vely pro- cessed résumé") == "a naïvely processed résumé"
+    )
     assert rejoin_line_break_hyphens("Promo- tion of Science") == "Promotion of Science"
     assert rejoin_line_break_hyphens("HIDDEN- BENCH") == "HIDDEN-BENCH"
     assert rejoin_line_break_hyphens("ViT- L/16") == "ViT-L/16"

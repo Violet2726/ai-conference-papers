@@ -1,4 +1,4 @@
-"""Locate quoted code and literal templates without masking ordinary quoted prose."""
+"""Identify literal source material from typography, delimiters and parallel text."""
 
 import re
 
@@ -61,7 +61,15 @@ _MAX_LITERAL_CHARS = 480
 _MAX_TYPESET_LITERAL_CHARS = 200
 
 
-def _literal_quoted_spans(
+# An inline specimen can be set off typographically rather than in
+# quotes. Require the author to supply a quoted gloss in the same clause.
+_GLOSS = re.compile(r'[,;:]([ \t][^,;:.?!“"\n]*+)[“"][^”"\n]+[”"]')
+_GLOSS_RELATION = re.compile(
+    r"\b(?:translation|translated|gloss|means|reference of|rendered)\b", re.IGNORECASE
+)
+
+
+def _literal_spans(
     visible_text: str,
     visible_offsets: list[int],
     run_keys: list[tuple[tuple[str, str], ...]],
@@ -88,6 +96,30 @@ def _literal_quoted_spans(
         return True
 
     spans: list[tuple[int, int]] = []
+    for gloss in _GLOSS.finditer(visible_text):
+        end = gloss.start()
+        if (
+            not end
+            or not run_keys[end - 1]
+            or run_keys[end - 1] == run_keys[end]
+            or not _GLOSS_RELATION.search(gloss[1])
+        ):
+            continue
+        start = end - 1
+        while start and run_keys[start - 1] == run_keys[end - 1]:
+            start -= 1
+        before = start
+        while before and visible_text[before - 1].isspace():
+            before -= 1
+        # Emphasis inside the surrounding prose is still translatable.
+        if (
+            end - start <= _MAX_TYPESET_LITERAL_CHARS
+            and before
+            and visible_text[before - 1] in ",:;"
+            and not re.search(r'[.!?“”"]', visible_text[start:end])
+        ):
+            spans.append((visible_offsets[start], visible_offsets[end - 1] + 1))
+
     index = 0
     while index < len(visible_text):
         if not opener_at(index):
@@ -111,7 +143,7 @@ def _literal_quoted_spans(
         end = visible_offsets[last - 1] + 1
         spans.append((start, end))
         index = closing + 1
-    return spans
+    return sorted(spans)
 
 
 def _is_literal_quote(
@@ -195,8 +227,8 @@ def _visible_stream(
     return "".join(visible_chars), visible_offsets, visible_runs
 
 
-def literal_quoted_values(text: str) -> list[str]:
-    """The quoted literal strings protect() would hide in ``text``.
+def literal_source_values(text: str) -> list[str]:
+    """The literal strings protect() would hide in ``text``.
 
     Validation exempts exactly these values, in the form restoration
     returns them, instead of re-deriving literal-ness from the
@@ -208,5 +240,5 @@ def literal_quoted_values(text: str) -> list[str]:
     visible_text, visible_offsets, visible_runs = _visible_stream(text)
     return [
         text[start:end]
-        for start, end in _literal_quoted_spans(visible_text, visible_offsets, visible_runs)
+        for start, end in _literal_spans(visible_text, visible_offsets, visible_runs)
     ]

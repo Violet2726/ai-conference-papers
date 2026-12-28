@@ -339,3 +339,74 @@ def test_title_labeled_author_does_not_fail_translation_coverage(tmp_path):
     assert error is None, flags
     assert "translation_coverage_failed" not in flags
     assert metrics["preserved_document_label_paragraphs"] == 1
+
+
+def test_body_provenance_ends_retention_even_when_tracking_omits_the_appendix_heading(tmp_path):
+    from scisvc.classification.provenance import BibliographyProvenance, bibliography_row_key
+
+    reference = "A comparison of mathematical inference techniques"
+    body = "We evaluate the results and discuss the limitations of this experiment."
+    ref_key = bibliography_row_key(reference)
+    provenance = BibliographyProvenance(
+        frozenset([ref_key]), ref_key, (bibliography_row_key(body),)
+    )
+
+    def check(output):
+        record = {
+            "page": [
+                {
+                    "paragraph": [
+                        {
+                            "pdf_unicode": reference,
+                            "output": reference,
+                            "llm_translate_trackers": [],
+                        },
+                        {"pdf_unicode": body, "output": output, "llm_translate_trackers": []},
+                    ]
+                }
+            ]
+        }
+        (tmp_path / "translate_tracking.json").write_text(json.dumps(record))
+        return inspect_translation_tracking(
+            tmp_path,
+            required=True,
+            expected_pages=1,
+            bibliography_initial_inside=True,
+            bibliography_provenance=provenance,
+        )
+
+    metrics, flags, error = check("我们评估结果并讨论该实验的局限性。")
+    assert error is None and "no_translatable_content" not in flags
+    assert metrics["bibliography_region_rows"] == 1
+    assert check(body)[2] == "TRANSLATION_COVERAGE_FAILED"
+
+
+def test_template_evidence_is_consumed_separately_in_each_translation():
+    from scisvc.inspection.coverage import _scan_alignment
+    from scisvc.inspection.pages import OutputPages, SourcePages
+
+    rows = ("Read the next passage [text].", "Return only the key phrase from [text].")
+    text = "\n".join(rows)
+    source = SourcePages(
+        texts=[text],
+        blocks=[[text]],
+        geometry=[[(text, 0, 0, 100, 50)]],
+        references=[set()],
+        templates={1: [rows]},
+    )
+
+    def rendered(content, origin):
+        return OutputPages(
+            texts=[content],
+            blocks=[[content]],
+            widths=[100 + origin],
+            geometry=[[(content, origin, 0, origin + 100, 50)]],
+        )
+
+    outputs = {"monolingual": rendered(text, 0), "bilingual": rendered(text, 100)}
+    assert not _scan_alignment(source, outputs, {})[0]
+    outputs["bilingual"] = rendered(rows[1], 100)
+    assert _scan_alignment(source, outputs, {})[0] == [1]
+    outputs["bilingual"] = rendered(text, 100)
+    source.templates[1].append(rows)
+    assert _scan_alignment(source, outputs, {})[0] == [1]

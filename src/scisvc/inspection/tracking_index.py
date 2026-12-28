@@ -9,7 +9,9 @@ from scisvc.classification.bibliography import (
     bibliography_region,
 )
 from scisvc.classification.provenance import (
+    BibliographyProvenance,
     _seam_span_matches,
+    bibliography_row_key,
 )
 from scisvc.classification.surface import (
     KEYWORD_LIST_LABEL,
@@ -21,7 +23,7 @@ from scisvc.inspection.rows import (
     _tracking_layout,
     _translation_source_key,
 )
-from scisvc.literals import literal_quoted_values
+from scisvc.literals import literal_source_values
 from scisvc.paragraph_validation import validate_paragraph
 from scisvc.quality.rich_text import visible_prose
 
@@ -53,6 +55,7 @@ def index_regions(
     page_translation_groups: list[tuple[int, list[dict]]],
     keyword_rows: set[str],
     bibliography_initial_inside: bool,
+    provenance: BibliographyProvenance | None,
 ) -> RegionEvidence:
 
     # Bibliography membership is document structure, derived once
@@ -79,13 +82,15 @@ def index_regions(
             page_layout[id(paragraph)] = layout
             page_rows.append((paragraph.get("pdf_unicode") or "", layout[0]))
             page_paragraph_ids.append(id(paragraph))
-    bibliography_by_paragraph = dict(
-        zip(
-            page_paragraph_ids,
-            bibliography_region(page_rows, initial_inside=bibliography_initial_inside),
-            strict=True,
-        )
-    )
+    # The engine can omit a heading or report it in a cross-page group
+    # only. A tracked row proven to occur exclusively in the body cannot
+    # inherit a preceding reference section through that gap.
+    membership = bibliography_region(page_rows, initial_inside=bibliography_initial_inside)
+    bibliography_by_paragraph = {
+        pid: inside
+        and not (provenance and provenance.proves_body_row(bibliography_row_key(source)))
+        for pid, (source, _), inside in zip(page_paragraph_ids, page_rows, membership, strict=True)
+    }
     bibliography_region_rows = sum(bibliography_by_paragraph.values())
 
     # Cross-page and cross-column groups duplicate page content, so
@@ -195,7 +200,7 @@ class UnitEvidence:
                                 # Judged before the apparatus strip above
                                 # deletes the slot/style evidence, exactly
                                 # as the row gate below judges its row.
-                                literal_quoted_values(restored_unit_source),
+                                literal_source_values(restored_unit_source),
                             )
                         )
 

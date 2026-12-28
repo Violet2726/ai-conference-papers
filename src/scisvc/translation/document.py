@@ -33,6 +33,7 @@ from scisvc.text_shape import URL_PATTERN
 from scisvc.translation.formula_boxes import variable_accents
 from scisvc.translation.graphics import labels
 from scisvc.translation.source import punctuation_text
+from scisvc.translation.structure import template_rows
 
 
 def _document_labels(layouts) -> set[str]:
@@ -216,6 +217,8 @@ class DocumentContext:
             blocks = layer.extractBLOCKS()
             wrapped_urls.update(_wrapped_urls(layer, blocks))
             pages.add(page, layer.extractText(), blocks)
+            if templates := template_rows(page, pages.texts[-1]):
+                pages.templates[number] = templates
             if marks := Counter(pair for pair, _ in variable_accents(page)):
                 pages.accents[number] = marks
             layouts.append((float(page.cropbox.height), blocks))

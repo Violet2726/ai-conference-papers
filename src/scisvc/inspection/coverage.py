@@ -56,10 +56,24 @@ def _scan_alignment(
                 -bilingual_page_widths[local_index] / 2 if kind == "bilingual" else 0.0
             )
             alignment_status = {}
+            retained = list(tracking_retained_texts.get(local_index + 1, ()))
+            if templates := source.templates.get(local_index + 1):
+                # The bilingual text is already restricted to the translated half.
+                # A template is accounted for only if its complete field sequence
+                # survived, including duplicates. Never exempt neighbouring prose.
+                content = " ".join(outputs[kind].texts[local_index].split())
+                for lines in templates:
+                    expected = " ".join(" ".join(lines).split())
+                    if expected in content:
+                        retained.extend((line,) for line in lines)
+                        content = content.replace(expected, " ", 1)
+                    else:
+                        untranslated_pages.add(local_index + 1)
+
             unchanged_words, *_ = _unchanged_english_run(
                 source_geometry_blocks_by_page[local_index],
                 output_geometry_blocks,
-                retained_texts=tracking_retained_texts.get(local_index + 1, ()),
+                retained_texts=retained,
                 reference_blocks=reference_blocks_by_page[local_index],
                 output_x_offset=output_x_offset,
                 alignment_status=alignment_status,

@@ -37,10 +37,7 @@ def _hyphen_attested(vocabulary, left: str, right: str) -> bool:
     )
 
 
-_PLAIN_WORD = re.compile(r"[a-z]+|[A-Z][a-z]+")
-
-
-_BREAK_LEFT = r"[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*"
+_BREAK_LEFT = r"[^\W\d_][^\W_]*(?:-[^\W_]+)*"
 
 
 def _break_hyphen(vocabulary, left: str, right: str) -> str:
@@ -65,7 +62,11 @@ def _break_hyphen(vocabulary, left: str, right: str) -> str:
         return "-"
     if vocabulary is not None and vocabulary.attests_joined(left + right):
         return ""
-    if right[0].islower() and "-" not in left and _PLAIN_WORD.fullmatch(left):
+    if (
+        right[0].islower()
+        and left.isalpha()
+        and (left.islower() or (left.istitle() and len(left) > 1))
+    ):
         return ""
     return "-"
 
@@ -103,7 +104,7 @@ def rejoin_line_break_hyphens(text: str, vocabulary=None) -> str:
 
     return re.sub(
         rf"({_BREAK_LEFT})[-\u00ad]((?:<[^>]*>)*)\s+"
-        r"((?:<[^>]*>)*)([A-Za-z0-9]+)",
+        r"((?:<[^>]*>)*)([^\W_]+)",
         rejoin,
         text,
     )
@@ -112,7 +113,7 @@ def rejoin_line_break_hyphens(text: str, vocabulary=None) -> str:
 _SEAM_LEFT = re.compile(rf"({_BREAK_LEFT})[-\u00ad]((?:<[^>]*>)*)$")
 
 
-_SEAM_RIGHT = re.compile(r"((?:<[^>]*>)*)([A-Za-z0-9]+)")
+_SEAM_RIGHT = re.compile(r"((?:<[^>]*>)*)([^\W_]+)")
 
 
 _TAG_NAME = re.compile(r"<(/?)([A-Za-z][\w:-]*)\b[^>]*>")

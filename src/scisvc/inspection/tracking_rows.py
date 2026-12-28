@@ -30,7 +30,7 @@ from scisvc.inspection.rows import (
     _tracking_layout,
 )
 from scisvc.inspection.tracking_state import InspectionContext, RowCounts, Verdict
-from scisvc.literals import literal_quoted_values
+from scisvc.literals import literal_source_values
 from scisvc.paragraph_validation import validate_paragraph
 from scisvc.quality.claims import needs_claim_review
 from scisvc.text_normalization import without_engine_apparatus
@@ -129,7 +129,7 @@ def inspect_row(
         validation_source, ctx.document_vocabulary
     )
     # Literal templates require the original style and slot boundaries.
-    literal_values = literal_quoted_values(restored_validation_source)
+    literal_values = literal_source_values(restored_validation_source)
     validation_source = without_engine_apparatus(restored_validation_source)
     validation_output = without_engine_apparatus(validation_output)
     # Retained rows may match the extraction or the structured engine input.

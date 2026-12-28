@@ -6,6 +6,7 @@ import re
 import unicodedata
 from copy import copy
 from itertools import groupby, pairwise
+from math import floor
 from statistics import median
 
 import pymupdf
@@ -13,7 +14,7 @@ import pymupdf
 from scisvc.classification.annotations import _is_pseudocode_instruction_line, is_code_fragment
 from scisvc.classification.figures import is_sentence_shaped_row
 from scisvc.text_shape import ENUMERATED_ROW
-from scisvc.translation.formula_boxes import accent_groups
+from scisvc.translation.formula_boxes import accent_groups, glyph_lines
 from scisvc.translation.geometry import layout_class, overlap_area, subtract_box
 from scisvc.translation.grids import GRID_LAYOUT
 from scisvc.translation.line_groups import structured_row_bands
@@ -429,8 +430,22 @@ def _step_regions(frame, lines, words, fixed, rules):
                     yield "formula", token
 
 
+_FIELD = re.compile(r"\[[a-z][\w -]*\]|\{[a-z][\w -]*\}", re.IGNORECASE)
+
+
+def _template(rows):
+    """A substitution field must recur on different fixed-width lines."""
+    seen = set()
+    for line in rows:
+        fields = set(_FIELD.findall(line.casefold()))
+        if seen.intersection(fields):
+            return True
+        seen.update(fields)
+    return False
+
+
 def _listings(lines, fixed):
-    """A run of fixed-pitch source lines with multiple executable statements.
+    """A run of fixed-pitch source lines with executable statements or template fields.
 
     A layout detector may break a listing into several ordinary paragraphs.
     Use the printed run including indentation and comments as a single unit.
@@ -447,23 +462,36 @@ def _listings(lines, fixed):
         if not mono:
             continue
         rows = list(group)
-        if (
-            len(rows) < 2
-            or sum(is_code_fragment("".join(c["c"] for c, _ in row)) for row in rows) < 2
-        ):
+        if len(rows) < 2:
+            continue
+        text = ["".join(c["c"] for c, _ in row) for row in rows]
+        template = _template(text)
+        if not template and sum(map(is_code_fragment, text)) < 2:
             continue
         ink = pymupdf.Rect()
         for row in rows:
-            for ch, _ in row:
+            for ch, span in row:
                 if ch["c"].strip():
                     ink |= pymupdf.Rect(ch["bbox"])
+                    # Layout ownership uses the full em above a baseline.
+                    # A box around only the ink leaves tall glyphs in the
+                    # preceding paragraph after the engine pads it.
+                    ink.y0 = min(ink.y0, floor(ch["origin"][1] - span["size"]))
         # A page can emit the columns out of order. Never absorb
         # intervening paragraphs into the listing's bounding box.
         if not ink.is_empty and not any(
             not typewriter(line) and any(ch["origin"] in ink for ch, _ in line if ch["c"].strip())
             for line in lines
         ):
-            yield list(ink)
+            yield list(ink), tuple(text) if template else ()
+
+
+def template_rows(page, text):
+    """Keep each source template intact, including repeated field occurrences."""
+    if not _template(text.splitlines()):
+        return []
+    lines = list(glyph_lines(page, ink=True))
+    return [rows for _, rows in _listings(lines, _fixed_width(lines)) if rows]
 
 
 def _commands(lines, fixed):
@@ -492,7 +520,7 @@ def assign_steps(result, words, rules, lines):
         return
     fixed = _fixed_width(lines)
     frames = list(_frames(result, words, rules))
-    for rect in _listings(lines, fixed):
+    for rect, _ in _listings(lines, fixed):
         if any(
             overlap_area(rect, (left, top, right, bottom)) for left, top, right, _, bottom in frames
         ):
@@ -515,6 +543,32 @@ def assign_steps(result, words, rules, lines):
             token.cls = layout_class(result, "formula")
             token.xyxy = rect
             result.boxes.append(token)
+
+
+def reserve_inline_images(result, words, images):
+    """Keep reflow out of a raster expression embedded between words."""
+    for image in images:
+        a, y, r, b = image
+        if r - a < b - y or b <= y:
+            continue
+        for region in result.boxes:
+            if result.names[int(region.cls)] != "plain text":
+                continue
+            left, top, right, bottom = region.xyxy
+            if not (left < a < r < right and top < y < b < bottom):
+                continue
+            line = [
+                w for w in words if left < (w[0] + w[2]) / 2 < right and y < (w[1] + w[3]) / 2 < b
+            ]
+            if not line or not any(w[2] <= a for w in line) or not any(w[0] >= r for w in line):
+                continue
+            height = median(w[3] - w[1] for w in line)
+            if not 0.5 * height <= b - y <= 1.5 * height:
+                continue
+            if any(a < (w[0] + w[2]) / 2 < r and any(c.isalnum() for c in w[4]) for w in line):
+                continue
+            _replace_region(result, [("figure", image)], words)
+            break
 
 
 def _replace_region(result, layers, words):
