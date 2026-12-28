@@ -449,7 +449,8 @@ function save() {
             </div>
           </div>
           <div v-else-if="problem" class="blank" role="alert">
-            <h2>
+            <h2 v-if="mismatch">{{ t('链接来自另一版目录', 'This link uses a different catalog') }}</h2>
+            <h2 v-else>
               {{
                 result
                   ? t('检索未完成，仍显示上次结果', 'Previous results shown')
@@ -458,10 +459,9 @@ function save() {
             </h2>
             <p>{{ issue(problem) }}</p>
             <div class="row">
-              <button v-if="mismatch" class="button primary" @click="search(q)">
-                {{ t('在当前目录重新检索', 'Run in this catalog') }}
+              <button class="button" :class="{ primary: mismatch }" @click="retry">
+                {{ mismatch ? t('在当前目录重新检索', 'Run in this catalog') : t('重试', 'Retry') }}
               </button>
-              <button v-else class="button" @click="retry">{{ t('重试', 'Retry') }}</button>
               <button v-if="!mismatch" class="text" @click="sheet = 'help'">
                 {{ t('检索帮助', 'Search help') }}
               </button>

@@ -559,14 +559,11 @@ export async function search(input: Partial<Query>, options: SearchOptions = {})
       }
       return
     }
-    if (anchor)
-      document
-        .querySelector<HTMLElement>('[data-open="' + CSS.escape(anchor) + '"]')
-        ?.scrollIntoView({ block: 'nearest' })
-    else if (
-      returnTo ||
-      document.activeElement === document.body ||
-      (before === document.activeElement && !before?.closest('.rail'))
+    if (
+      !anchor &&
+      (returnTo ||
+        document.activeElement === document.body ||
+        (before === document.activeElement && !before?.closest('.rail')))
     )
       anchorFocus(returnTo)
   } catch (e) {
@@ -621,20 +618,26 @@ export function turn(page: number, limit?: number) {
 export function apply(patch: Partial<Query>, unread = onlyUnread.value) {
   void search({ ...route.value.q, ...patch }, { keep: true, unread })
 }
-async function openInList(id: string) {
-  void openPaper(id)
-  await nextTick()
-  document
-    .querySelector<HTMLElement>('[data-open="' + CSS.escape(id) + '"]')
-    ?.closest('.paper-row, .saved-translation')
-    ?.scrollIntoView({ block: 'nearest' })
-}
+// The compact list has different row heights. Wait for v-show to expose
+// the pane before scrolling, including when leaving focus mode.
+watch(
+  () => (split.value && (!inSearch.value || result.value) ? route.value : null),
+  async (target, previous) => {
+    if (!target?.paper) return
+    await nextTick()
+    if (route.value !== target || !split.value) return
+    document
+      .querySelector<HTMLElement>('[data-open="' + CSS.escape(target.paper) + '"]')
+      ?.closest('.paper-row, .saved-translation')
+      ?.scrollIntoView({ block: previous?.paper ? 'nearest' : 'center', behavior: 'instant' })
+  },
+)
 
 export function returnToPaper(id: string) {
   if (readerId.value === id) return
   if (inSearch.value && result.value) {
     const page = result.value
-    if (page.hits.some((h) => h.card.id === id)) return openInList(id)
+    if (page.hits.some((h) => h.card.id === id)) return openPaper(id)
     return search(page.query, {
       page: route.value.page,
       anchor: id,
@@ -643,7 +646,7 @@ export function returnToPaper(id: string) {
       retainOmissions: true,
     })
   }
-  if (libraryOrder.value.some((c) => c.id === id)) return openInList(id)
+  if (libraryOrder.value.some((c) => c.id === id)) return openPaper(id)
   if (inComparison.value && comparing.value.includes(id)) return go('compare', 'replace', id)
   if (suspended.value?.route.paper === id) return showSearch()
   return search({ q: id }, { anchor: id })
@@ -659,12 +662,12 @@ export async function step(by: number) {
   }
   if (!inSearch.value) {
     const c = libraryOrder.value[next]
-    if (c) await openInList(c.id)
+    if (c) await openPaper(c.id)
     return
   }
   const page = result.value!
   const row = page.hits[next - page.offset]
-  if (row) return openInList(row.card.id)
+  if (row) return openPaper(row.card.id)
   await search(page.query, {
     anchor: next,
     fromReader: true,
@@ -691,7 +694,11 @@ async function locationChanged(mode: HistoryMode) {
         priorAnchor = null
         clearSearch()
         clearReader()
+        onlyUnread.value = false
         route.value = { view: 'search', q, paper: null, page: 1 }
+        // Keep the paper off the active route until the reader accepts
+        // the new catalog. Resolve its position in the new ranking.
+        repeatSearch = () => void search(q, { anchor: paper, page, mode: 'replace' })
         problem.value = new CatalogFailure('SNAPSHOT_MISMATCH')
         return
       }

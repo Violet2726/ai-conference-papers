@@ -94,20 +94,8 @@ export const PAPER_ID = /^([A-Za-z][a-zA-Z0-9]{1,15})-(\d{4})-([A-Za-z0-9_-][\w.
 const forum = /^[-_A-Za-z0-9]{8,14}$/
 const doi = /^10\.\d{4,9}\/[^\s<>\x00-\x1f\x7f-\x9f]+$/u
 const arxiv = /^[0-9]{2}(?:0[1-9]|1[0-2])\.[0-9]{4,5}(?:v[1-9][0-9]*)?$/
-const originHosts = new Set([
-  'papers.example.invalid',
-  'openaccess.thecvf.com',
-  'cvpr.thecvf.com',
-  'aclanthology.org',
-  'proceedings.neurips.cc',
-  'proceedings.iclr.cc',
-  'proceedings.mlr.press',
-  'ojs.aaai.org',
-  'dl.acm.org',
-  'dblp.org',
-  'arxiv.org',
-  'raw.githubusercontent.com',
-])
+// Generic links only address the local index. The snapshot determines which hosts match.
+const publicHost = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/
 export function identifier(text: string): { key: string; optional: boolean } | null {
   const target = (key: string, optional = false) => ({ key, optional })
   text = trim(text)
@@ -147,9 +135,11 @@ export function identifier(text: string): { key: string; optional: boolean } | n
       return invalid('invalid_link')
     if (host === 'openreview.net' && (path === '/pdf' || path === '/forum') && forum.test(code))
       return target('or:' + code)
-    if (query) return invalid('invalid_link')
-    if ((host === 'doi.org' || host === 'dx.doi.org') && doi.test(path.slice(1)))
-      return target('doi:' + path.slice(1).toLowerCase())
+    if (query || host === 'openreview.net') return invalid('invalid_link')
+    if (host === 'doi.org' || host === 'dx.doi.org')
+      return doi.test(path.slice(1))
+        ? target('doi:' + path.slice(1).toLowerCase())
+        : invalid('invalid_link')
     if (host === 'arxiv.org') {
       const ref = /^\/(abs|pdf)\/([^/]+)\/?$/.exec(path)
       if (!ref) return invalid('invalid_link')
@@ -157,7 +147,7 @@ export function identifier(text: string): { key: string; optional: boolean } | n
       return arxiv.test(code) ? target('arxiv:' + code) : invalid('invalid_link')
     }
     if (host === 'dblp.org' && path.startsWith('/rec/')) path = path.replace(/\.html$/, '')
-    if (originHosts.has(host) && path.replaceAll('/', ''))
+    if (host.length <= 253 && publicHost.test(host) && path.replaceAll('/', ''))
       return target('url:' + host + path.replace(/\/+$/, ''))
     return invalid('invalid_link')
   }
