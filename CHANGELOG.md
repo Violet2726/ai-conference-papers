@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.12.28
+
+- Corrected 20 bylines against published first pages, including 12 missing author positions. Rechecked preprint matches without changing the set of papers or abstracts.
+- Aligned publisher links, query whitespace, evidence offsets and invalid scope errors with the reader. Paths with dot segments and malformed percent escapes are rejected before lookup.
+
 ## 2026.12.27
 
 - Preserve mathematical notation in ACL titles and abstracts. Five ACL abstracts have corrections checked against their published first pages. The snapshot still contains 97,150 records and 97,033 abstracts.

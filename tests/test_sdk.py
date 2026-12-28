@@ -535,6 +535,19 @@ def test_technical_symbols_and_combining_marks_are_searchable():
             parse_expression(Query(syntax))
 
 
+def test_reader_path_identity_and_scalar_offsets(db):
+    # URL resolution must not turn a malformed reference into a real record.
+    for path in ("dir/../a", "%2e/a", "dir/%2E%2e/a", "%00a", "a%0a", "%5Ca", "%FF", "%GG", "a#"):
+        with pytest.raises(InvalidQuery) as error:
+            db.search(Query("https://papers.example.invalid/" + path))
+        assert error.value.details["reason"] == "invalid_link"
+    assert db.resolve("https://papers.example.invalid/%61").id == A
+    assert Query("\ufeffone\u0085OR two").q == "one OR two"
+    text = "ﬀ 가 ﬁne e\u0301 β 𐐷"
+    assert [text[i:j] for _, i, j in spans(text)] == text.split()
+    assert tuple(word for word, _, _ in spans(text)) == words(text)
+
+
 def test_name_filter_prefers_original_spelling_and_preserves_ambiguity(tmp_path):
     rows, editions = fixture()
     for item, authors in zip(

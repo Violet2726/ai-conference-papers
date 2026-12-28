@@ -98,6 +98,18 @@ class Engine:
             return self._last[2]
         if any(name not in FACETS for name in facets):
             raise CatalogError(field="facets")
+        selected = set(query.editions)
+        if selected - {e["key"] for e in self.editions}:
+            raise InvalidQuery("unknown_edition", field="editions")
+        frozen = {i for i, e in enumerate(self.editions) if not selected or e["key"] in selected}
+        allowed = [
+            i
+            for i in sorted(frozen)
+            if (not query.venues or self.venues[i] in query.venues)
+            and (not query.years or self.years[i] in query.years)
+        ]
+        if not allowed:
+            raise InvalidQuery("empty_scope")
         literal = title_candidate(query)
         titles = self.store.find(title_lookup_key(literal)) if literal else []
         ids = None
@@ -117,18 +129,6 @@ class Engine:
             lexicon=self.index.lexicon if (query.explore or query.expand) and not ids else None,
         )
         cols = self.columns
-        selected = set(query.editions)
-        if selected - {e["key"] for e in self.editions}:
-            raise InvalidQuery("unknown_edition", field="editions")
-        frozen = {i for i, e in enumerate(self.editions) if not selected or e["key"] in selected}
-        allowed = [
-            i
-            for i in sorted(frozen)
-            if (not query.venues or self.venues[i] in query.venues)
-            and (not query.years or self.years[i] in query.years)
-        ]
-        if not allowed:
-            raise InvalidQuery("empty_scope")
         dimensions = cols["facets"]
         filters = {}
         for name in FACETS:

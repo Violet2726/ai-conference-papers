@@ -9,7 +9,7 @@ from dataclasses import asdict, dataclass, fields
 from dataclasses import field as data_field
 from itertools import pairwise
 from typing import Any
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import unquote
 
 from .errors import InvalidQuery
 
@@ -44,7 +44,8 @@ LEXEME = re.compile(r'(-?)(?:([A-Za-z]+):)?(?:"([^"]*)"|([^\s"]+))(?=$|\s)')
 PAPER_ID = re.compile(r"([a-zA-Z][a-zA-Z0-9]{1,15})-([0-9]{4})-([A-Za-z0-9_-][\w.-]*)", re.ASCII)
 ARXIV = re.compile(r"[0-9]{2}(?:0[1-9]|1[0-2])\.[0-9]{4,5}(?:v[1-9][0-9]*)?")
 OPENREVIEW = re.compile(r"[-_A-Za-z0-9]{8,14}")
-DOI = re.compile(r"10\.[0-9]{4,9}/[^\s<>]+")
+DOI = re.compile(r"10\.[0-9]{4,9}/[^\s<>\x00-\x1f\x7f-\x9f\ufeff]+")
+LINK = re.compile(r"(?ai:https?://([a-z0-9.-]+))(/[^?#]*)(?:\?([^#]+))?")
 HOSTS = frozenset(
     (
         "papers.example.invalid",
@@ -63,6 +64,11 @@ HOSTS = frozenset(
 )
 
 
+def _trim(value: str) -> str:
+    # Normalize the two whitespace characters on which Python and JS disagree.
+    return value.replace("\ufeff", " ").replace("\x85", " ").strip()
+
+
 def _checked_text(value: str, name: str, limit: int) -> str:
     if (
         not isinstance(value, str)
@@ -70,7 +76,7 @@ def _checked_text(value: str, name: str, limit: int) -> str:
         or re.search(r"[\0-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff]", value)
     ):
         raise InvalidQuery("invalid_text", field=name, limit=limit)
-    return value.strip()
+    return _trim(value)
 
 
 @dataclass(frozen=True, slots=True)
@@ -220,27 +226,16 @@ def spans(value: str) -> Iterator[tuple[str, int, int]]:
         for m in TOKEN.finditer(normalized):
             yield _term(m[0]), m.start(), m.end()
         return
+    # The source and its NFKC form have the same decomposed length.
+    # Use NFKD positions as a common coordinate system across composition
+    # (including Hangul) and expansion, then account for case folding.
+    original = [index for index, ch in enumerate(value) for _ in unicodedata.normalize("NFKD", ch)]
     offsets: list[tuple[int, int]] = []
-    parts = []
-    for m in re.finditer(r".[\u0300-\u036f]*", value, re.S):
-        piece = normalize(m[0])
-        parts.append(piece)
-        offsets.extend([m.span()] * len(piece))
-    if "".join(parts) != normalized:
-        # Hangul Jamo and less common combinations. Only needed for page-level evidence.
-        from difflib import SequenceMatcher
-
-        adjusted = []
-        for op, i, j, a, b in SequenceMatcher(
-            None, "".join(parts), normalized, autojunk=False
-        ).get_opcodes():
-            if op == "equal":
-                adjusted.extend(offsets[i:j])
-            elif a != b:
-                adjusted.extend(
-                    [(offsets[min(i, len(offsets) - 1)][0], offsets[max(0, j - 1)][1])] * (b - a)
-                )
-        offsets = adjusted
+    cursor = 0
+    for ch in unicodedata.normalize("NFKC", value):
+        end = cursor + len(unicodedata.normalize("NFKD", ch))
+        offsets.extend([(original[cursor], original[end - 1] + 1)] * len(ch.casefold()))
+        cursor = end
     for m in TOKEN.finditer(normalized):
         yield _term(m[0]), offsets[m.start()][0], offsets[m.end() - 1][1]
 
@@ -378,57 +373,61 @@ def parse_expression(
 
 def identifier(text: str) -> tuple[str, bool] | None:
     """Key and whether a miss may fall back to lexical search (bare forum tokens only)."""
-    text = text.strip()
+    text = _trim(text)
     if m := PAPER_ID.fullmatch(text):
         return ("id:" + m[1].lower() + "-" + m[2] + "-" + m[3], False)
-    if re.match(r"^[a-zA-Z]{2,12}-[0-9]{4}-", text):
+    if re.match(r"^[a-zA-Z][a-zA-Z0-9]{1,15}-[0-9]{4}-", text):
         raise InvalidQuery("invalid_identifier")
-    if re.match(r"^(?:doi\s*:|10\.[0-9]{4,})", text, re.I):
-        doi = re.sub(r"^doi\s*:\s*", "", text, flags=re.I)
+    if re.match(r"^(?:(?ai:doi)\s*:|10\.[0-9]{4,})", text):
+        doi = re.sub(r"^(?ai:doi)\s*:\s*", "", text)
         if DOI.fullmatch(doi):
             return ("doi:" + doi.lower(), False)
         raise InvalidQuery("invalid_doi")
-    if re.match(r"^arxiv:", text, re.I):
+    if re.match(r"^arxiv:", text, re.I | re.ASCII):
         value = text.split(":", 1)[1].strip()
         if not ARXIV.fullmatch(value):
             raise InvalidQuery("invalid_identifier")
         return ("arxiv:" + value, False)
-    if re.match(r"^openreview:", text, re.I):
+    if re.match(r"^openreview:", text, re.I | re.ASCII):
         value = text.split(":", 1)[1].strip()
         if not OPENREVIEW.fullmatch(value):
             raise InvalidQuery("invalid_identifier")
         return ("or:" + value, False)
-    if re.match(r"^(?:[a-z]+://|(?:dx\.)?doi\.org/|openreview\.net/|arxiv\.org/)", text, re.I):
+    if re.match(
+        r"^(?:[a-z]+://|(?:dx\.)?doi\.org/|openreview\.net/|arxiv\.org/)", text, re.I | re.ASCII
+    ):
+        # Match the supplied publisher path, never a browser-resolved alias.
+        # A dot segment could silently select a different paper.
+        link = LINK.fullmatch(text if "://" in text else "https://" + text)
+        if not link or re.search(r"%(?![a-fA-F0-9]{2})", text):
+            raise InvalidQuery("invalid_link")
+        host = link[1].lower()
+        query = link[3] or ""
         try:
-            url = urlsplit(text if "://" in text else "https://" + text)
-            host = url.hostname
-            path = unquote(url.path, errors="strict")
-            if (
-                not host
-                or url.scheme not in ("https", "http")
-                or url.netloc.lower() != host
-                or re.search(r"[\s\\]", text)
-                or url.fragment
-            ):
-                raise ValueError()
-            if host in ("doi.org", "dx.doi.org") and not url.query and DOI.fullmatch(path[1:]):
-                return ("doi:" + path[1:].lower(), False)
-            if host == "arxiv.org" and not url.query:
-                if match := re.fullmatch(r"/(abs|pdf)/([^/]+)/?", path):
-                    value = match[2].removesuffix(".pdf") if match[1] == "pdf" else match[2]
-                    if ARXIV.fullmatch(value):
-                        return ("arxiv:" + value, False)
-                raise ValueError()
-            if host == "openreview.net" and path in ("/forum", "/pdf"):
-                args = parse_qs(url.query, keep_blank_values=True, strict_parsing=True)
-                if set(args) == {"id"} and len(args["id"]) == 1 and OPENREVIEW.fullmatch(args["id"][0]):
-                    return ("or:" + args["id"][0], False)
-            if host == "dblp.org" and path.startswith("/rec/"):
-                path = path.removesuffix(".html")
-            if host in HOSTS and path.strip("/") and not url.query:
-                return ("url:" + host + path.rstrip("/"), False)
-        except (ValueError, UnicodeError):
-            pass
+            path = unquote(link[2], errors="strict")
+            code = unquote(query[3:], errors="strict") if query.startswith("id=") else ""
+        except UnicodeError:
+            raise InvalidQuery("invalid_link") from None
+        if re.search(r"[\s\\\x00-\x1f\x7f-\x9f\ufeff]", path) or any(
+            part in {".", ".."} for part in path.split("/")
+        ):
+            raise InvalidQuery("invalid_link")
+        if host == "openreview.net" and path in ("/forum", "/pdf") and OPENREVIEW.fullmatch(code):
+            return ("or:" + code, False)
+        if query:
+            raise InvalidQuery("invalid_link")
+        if host in ("doi.org", "dx.doi.org") and DOI.fullmatch(path[1:]):
+            return ("doi:" + path[1:].lower(), False)
+        if host == "arxiv.org":
+            if match := re.fullmatch(r"/(abs|pdf)/([^/]+)/?", path):
+                value = match[2].removesuffix(".pdf") if match[1] == "pdf" else match[2]
+                if ARXIV.fullmatch(value):
+                    return ("arxiv:" + value, False)
+            raise InvalidQuery("invalid_link")
+        if host == "dblp.org" and path.startswith("/rec/"):
+            path = path.removesuffix(".html")
+        if host in HOSTS and path.strip("/"):
+            return ("url:" + host + path.rstrip("/"), False)
         raise InvalidQuery("invalid_link")
     if OPENREVIEW.fullmatch(text):
         return ("or:" + text, True)

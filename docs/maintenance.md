@@ -33,7 +33,7 @@ python3.12 -m tools.assess work/rebuilt --snapshot "$PIN" --reports work/reports
 4. 在独立目录编译。新快照完成审阅后将 `confpapers/data/` 和 `confpapers/pin.json` 一起提交到 Git。工具的 `--release` 是本地目录版本名。
 
 ~~~sh
-python -m tools.compile --input work/input --metadata work/metadata --release data-2026.12.27 --output work/full > work/full.json
+python -m tools.compile --input work/input --metadata work/metadata --release data-2026.12.28 --output work/full > work/full.json
 PIN=$(python -c 'import json; print(json.load(open("work/full.json"))["snapshot"])')
 python -m tools.audit --input work/input --release work/full --snapshot "$PIN" > work/audit.json
 python -m tools.assess work/full --snapshot "$PIN" --reports work/reports

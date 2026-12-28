@@ -525,6 +525,25 @@
     "notice": "https://proceedings.iclr.cc/paper_files/paper/2025/file/a730abbcd6cf4a371ca9545db5922442-Paper-Conference.pdf",
     "sha256": "0c582c631910b1e6c3ca8460ff78612c358e8676771411349abecd28886aef44"
   },
+  "iclr-2025-66NzcRQuOq": {
+    "authors": [
+      "Yang Jin",
+      "Zhicheng Sun",
+      "Ningyuan Li",
+      "Kun Xu",
+      "Kun Xu",
+      "Hao Jiang",
+      "Nan Zhuang",
+      "Quzhe Huang",
+      "Yang Song",
+      "Yadong Mu",
+      "Zhouchen Lin"
+    ],
+    "basis": "Byline as printed on page one. The same name is printed in separate author positions.",
+    "effective_on": "2026-12-28",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2025/file/3ab228c4703c4459b1a600ebadc5732c-Paper-Conference.pdf",
+    "sha256": "879b35787e02aa8478efc56b76edaec313cf10a1ce3f8598706b11282e1b7f2a"
+  },
   "iclr-2025-7pDI74iOyu": {
     "authors": [
       "Yunlu Yan",
@@ -687,6 +706,54 @@
     "notice": "https://proceedings.iclr.cc/paper_files/paper/2025/file/4c802fa246c3bbcbd18e78b30bae86ca-Paper-Conference.pdf",
     "sha256": "a6f35a8ecd95be228f16c7ded5e6cef39db461fbf05e66a051ff8afb8c4d6051"
   },
+  "iclr-2025-vgt2rSf6al": {
+    "authors": [
+      "Guangyin Bao",
+      "Qi Zhang",
+      "Zixuan Gong",
+      "Zhuojia Wu",
+      "Duoqian Miao"
+    ],
+    "basis": "Byline as printed on page one. The proceedings list omits a contributor.",
+    "effective_on": "2026-12-28",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2025/file/bf121b033db3bac31c3193e8a0dcbf66-Paper-Conference.pdf",
+    "sha256": "087b58b125bd03eeff00f48bdefb37077243d6f427cd3d76a0310b06d7739288"
+  },
+  "iclr-2025-xJDxVDG3x2": {
+    "authors": [
+      "Liang Wang",
+      "Shaozhen Liu",
+      "Yu Rong",
+      "Deli Zhao",
+      "Qiang Liu",
+      "Shu Wu",
+      "Liang Wang"
+    ],
+    "basis": "Byline as printed on page one. The same name is printed in separate author positions.",
+    "effective_on": "2026-12-28",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2025/file/d7eb232f196124894f2e65b9010a5c57-Paper-Conference.pdf",
+    "sha256": "89155809bdbf2402cc1c6a30f607cf06cfe37e2a59082f0e911008f875841da4"
+  },
+  "iclr-2025-yVQcr4qjD6": {
+    "authors": [
+      "Qiqiang Lin",
+      "Muning Wen",
+      "Qiuying Peng",
+      "Guanyu Nie",
+      "Junwei Liao",
+      "Jun Wang",
+      "Xiaoyun Mo",
+      "Jiamu Zhou",
+      "Cheng Cheng",
+      "Yin Zhao",
+      "Jun Wang",
+      "Weinan Zhang"
+    ],
+    "basis": "Byline as printed on page one. The same name is printed in separate author positions.",
+    "effective_on": "2026-12-28",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2025/file/d45e0bfb5a39477d56b55c0824200008-Paper-Conference.pdf",
+    "sha256": "d52a7274bfb1b5396c98a003206ee01192ebc38bada40eb597c9cc33a9681d3d"
+  },
   "iclr-2026-259xBeNyDV": {
     "authors": [
       "Shawn Li",
@@ -730,6 +797,18 @@
     "effective_on": "2026-12-26",
     "notice": "https://proceedings.iclr.cc/paper_files/paper/2026/file/80b3224c35ad857b951b8bfccfd32fa5-Paper-Conference.pdf",
     "sha256": "40f46926b480a09c823ff678841edf112b194cba0367c80966365b1480ee8222"
+  },
+  "iclr-2026-4ZAwmIaA9y": {
+    "authors": [
+      "Yanke Li",
+      "Ruirui Wang",
+      "Manuel Günther",
+      "Diego Paez-Granados"
+    ],
+    "basis": "Byline as printed on page one. Preserves the published order and spelling.",
+    "effective_on": "2026-12-28",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2026/file/a312bac7497de5faa991dfd15b19e4b8-Paper-Conference.pdf",
+    "sha256": "e02bea65b89f5386d02a8012c0d23b43759383ac036b4225d656654f9f9a6014"
   },
   "iclr-2026-57YfUhcYXd": {
     "authors": [
@@ -874,6 +953,23 @@
     "notice": "https://proceedings.iclr.cc/paper_files/paper/2026/file/4078c8b648dc107aedbdf561dd4edc2a-Paper-Conference.pdf",
     "sha256": "906f2062fec4687d2ba6373db01ff86254e5e330c293f1a50a070e389a1eb09f"
   },
+  "iclr-2026-O7fxz7D6vf": {
+    "authors": [
+      "Xun Huang",
+      "Simeng Qin",
+      "Xiaoshuang Jia",
+      "Ranjie Duan",
+      "Huanqian Yan",
+      "Zhitao Zeng",
+      "Fei Yang",
+      "Yang Liu",
+      "Xiaojun Jia"
+    ],
+    "basis": "Byline as printed on page one. The proceedings list omits a contributor.",
+    "effective_on": "2026-12-28",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2026/file/737e7cc0767dd7d08c87370409131cdc-Paper-Conference.pdf",
+    "sha256": "da1fc30fe3b7a57bb2145c90882ce93bc5bf5dec16fb66f6649008ce7efbb7c7"
+  },
   "iclr-2026-WdP1NVSzsz": {
     "authors": [
       "Weicheng Meng",
@@ -983,6 +1079,23 @@
     "notice": "https://proceedings.iclr.cc/paper_files/paper/2026/file/ce65173b994cf7c925c71b482ee14a8d-Paper-Conference.pdf",
     "sha256": "3d20368933ddfca549e78cb98252cd906fb74f3e1dce1fc0dc057b1a9c5f68bf"
   },
+  "iclr-2026-tXsE2wKPvx": {
+    "authors": [
+      "Yilian Liu",
+      "Xiaojun Jia",
+      "Guoshun Nan",
+      "Jiuyang Lyu",
+      "Zhican Chen",
+      "Tao Guan",
+      "Shuyuan Luo",
+      "Zhongyi Zhai",
+      "Yang Liu"
+    ],
+    "basis": "Byline as printed on page one. The proceedings list omits a contributor.",
+    "effective_on": "2026-12-28",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2026/file/8b1008098947ad59144c18a78337f937-Paper-Conference.pdf",
+    "sha256": "1749004f0fafe5dc3674b6b9aac7bfeec900daa29bdfd57869c95032a835687e"
+  },
   "iclr-2026-z28PLIEj6l": {
     "authors": [
       "Zhiyuan Zeng",
@@ -1046,6 +1159,39 @@
     "notice": "https://proceedings.neurips.cc/paper_files/paper/2023/file/0f6931a9e339a012a9909306d7c758b4-Paper-Conference.pdf",
     "sha256": "f2b0c80e4c83c2a05dcc92b8537675ce2c013e6cf6c27a87983a32500bb8cb40"
   },
+  "neurips-2023-2s7ZZUhEGS": {
+    "authors": [
+      "Ruibin Yuan",
+      "Yinghao Ma",
+      "Yizhi Li",
+      "Ge Zhang",
+      "Xingran Chen",
+      "Hanzhi Yin",
+      "Le Zhuo",
+      "Yiqi Liu",
+      "Jiawen Huang",
+      "Zeyue Tian",
+      "Binyue Deng",
+      "Ningzhi Wang",
+      "Chenghua Lin",
+      "Emmanouil Benetos",
+      "Anton Ragni",
+      "Norbert Gyenge",
+      "Roger Dannenberg",
+      "Wenhu Chen",
+      "Gus Xia",
+      "Wei Xue",
+      "Si Liu",
+      "Shi Wang",
+      "Ruibo Liu",
+      "Yike Guo",
+      "Jie Fu"
+    ],
+    "basis": "Byline as printed on page one. Preserves the published order and spelling.",
+    "effective_on": "2026-12-28",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2023/file/7cbeec46f979618beafb4f46d8f39f36-Paper-Datasets_and_Benchmarks.pdf",
+    "sha256": "9c91e1fbcee5da21fbfb68ab299c69782e32e9c235d35b6fef7546ba916f3a6b"
+  },
   "neurips-2023-5Exz7eaBXH": {
     "authors": [
       "Hsiao-Yu Tung",
@@ -1063,6 +1209,19 @@
     "notice": "https://proceedings.neurips.cc/paper_files/paper/2023/file/d3e8011c912e651ab2a76e7935a1e464-Paper-Datasets_and_Benchmarks.pdf",
     "sha256": "cbe72fcf94fa6cddfc7a398b94e241b918b287ac1c5df88f7de77204861627ed"
   },
+  "neurips-2023-6URyQ9QhYv": {
+    "authors": [
+      "Abeba Birhane",
+      "Vinay Prabhu",
+      "Sang Han",
+      "Vishnu Naresh Boddeti",
+      "Alexandra Sasha Luccioni"
+    ],
+    "basis": "Byline as printed on page one. Preserves the published order and spelling.",
+    "effective_on": "2026-12-28",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2023/file/42f225509e8263e2043c9d834ccd9a2b-Paper-Datasets_and_Benchmarks.pdf",
+    "sha256": "95e1577e9db218fa6f4c3a9f20fb6760622bd1cf0cd5cf9620f1fe4af8b86ffd"
+  },
   "neurips-2023-7bghy0Gq75": {
     "authors": [
       "Noah Wiederhold",
@@ -1076,6 +1235,27 @@
     "notice": "https://proceedings.neurips.cc/paper_files/paper/2023/file/d8c6a37c4c94e9a63e53d296f1f668ae-Paper-Datasets_and_Benchmarks.pdf",
     "sha256": "4dd2f53bc9b95362b05e5c53e073acc6a62502bd16180766a04a9e6fca24af2f"
   },
+  "neurips-2023-AIeeXKsspI": {
+    "authors": [
+      "Andy Zhou",
+      "Samuel Li",
+      "Pranav Sriram",
+      "Xiang Li",
+      "Jiahua Dong",
+      "Ansh Sharma",
+      "Yuanyi Zhong",
+      "Shirui Luo",
+      "Maria Jaromin",
+      "Volodymyr Kindratenko",
+      "George Heintz",
+      "Christopher Zallek",
+      "Yu-Xiong Wang"
+    ],
+    "basis": "Byline as printed on page one. The proceedings list omits a contributor.",
+    "effective_on": "2026-12-28",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2023/file/acffd5024f52c3a9ecc8ccb4b75b4e5c-Paper-Datasets_and_Benchmarks.pdf",
+    "sha256": "5bf6fc508a51804c187a061758ba847e934298c44963de0bbdcdcc04e01f9ad3"
+  },
   "neurips-2023-CG0L2PFrb1": {
     "authors": [
       "Kushal Tirumala",
@@ -1088,6 +1268,18 @@
     "notice": "https://proceedings.neurips.cc/paper_files/paper/2023/file/a8f8cbd7f7a5fb2c837e578c75e5b615-Paper-Datasets_and_Benchmarks.pdf",
     "sha256": "d8a485090915f1ca11838c9585a26774d92c3f6c2467032c0a0f7a173ede3769"
   },
+  "neurips-2023-EkcO9tHm6S": {
+    "authors": [
+      "Huanjing Yue",
+      "Yijia Cheng",
+      "Xin Liu",
+      "Jingyu Yang"
+    ],
+    "basis": "Byline as printed on page one. The proceedings list omits a contributor.",
+    "effective_on": "2026-12-28",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2023/file/7f05193e5487287a890df7fbc3554427-Paper-Conference.pdf",
+    "sha256": "57d9b74b1249937db077ac0f8e06070509b802ba3930a272dd07793b4f51e39f"
+  },
   "neurips-2023-GfITbjrIOd": {
     "authors": [
       "Nina L. Corvelo Benz",
@@ -1097,6 +1289,22 @@
     "effective_on": "2026-12-26",
     "notice": "https://proceedings.neurips.cc/paper_files/paper/2023/file/2f1d1196426ba84f47d115cac3dcb9d8-Paper-Conference.pdf",
     "sha256": "7713409aca1a3734b98a39bd1386d808fb6314dd1aad94363080d42c7f77b782"
+  },
+  "neurips-2023-GjNvvswoUL": {
+    "authors": [
+      "Lora Aroyo",
+      "Alex S. Taylor",
+      "Mark Díaz",
+      "Christopher M. Homan",
+      "Alicia Parrish",
+      "Greg Serapio-García",
+      "Vinodkumar Prabhakaran",
+      "Ding Wang"
+    ],
+    "basis": "Byline as printed on page one. Preserves the published order and spelling.",
+    "effective_on": "2026-12-28",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2023/file/a74b697bce4cac6c91896372abaa8863-Paper-Datasets_and_Benchmarks.pdf",
+    "sha256": "06402578525f1798c861d54fd1d1a99ade8774359f4719bd24a11ccef9bf4f5d"
   },
   "neurips-2023-JVlWseddak": {
     "authors": [
@@ -1108,6 +1316,21 @@
     "effective_on": "2026-12-26",
     "notice": "https://proceedings.neurips.cc/paper_files/paper/2023/file/90ce332aff156b910b002ce4e6880dec-Paper-Datasets_and_Benchmarks.pdf",
     "sha256": "acf10f1c9478ab424baa493f2d4cfd5155d3a829b42463d7a308446ff60440c0"
+  },
+  "neurips-2023-YfPKQycBDE": {
+    "authors": [
+      "Kushin Mukherjee",
+      "Holly Huey",
+      "Xuanchen Lu",
+      "Yael Vinker",
+      "Rio Aguina-Kang",
+      "Ariel Shamir",
+      "Judith E. Fan"
+    ],
+    "basis": "Byline as printed on page one. Preserves the published order and spelling.",
+    "effective_on": "2026-12-28",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2023/file/d43621ff2dfe39d298dcd4a41937c912-Paper-Datasets_and_Benchmarks.pdf",
+    "sha256": "610e7de598a4506c2408f3382a0727a1e744ed398bb14f4d5b61ffe9fbc33072"
   },
   "neurips-2023-d7a5TpePV7": {
     "authors": [
@@ -1158,6 +1381,19 @@
     "notice": "https://proceedings.neurips.cc/paper_files/paper/2023/file/4c8f197b24e9b05d22028c2de16a45d2-Paper-Datasets_and_Benchmarks.pdf",
     "sha256": "42ec01165bf92c6aba93b1900fec7205c96c1a6eb5079b3b1564a637fec29135"
   },
+  "neurips-2023-n2wW7goGky": {
+    "authors": [
+      "Sachin Kumar Chauhan",
+      "Sayan Ranu",
+      "Rijurekha Sen",
+      "Zeel B Patel",
+      "Nipun Batra"
+    ],
+    "basis": "Byline as printed on page one. Preserves the published order and spelling.",
+    "effective_on": "2026-12-28",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2023/file/ee799aff607fcf39c01df6391e96f92c-Paper-Datasets_and_Benchmarks.pdf",
+    "sha256": "63c68f554b71161b28c2a1c02e4defcb488dd9df16835b7f073c155482649be5"
+  },
   "neurips-2023-nvX3MiQM0G": {
     "authors": [
       "Brahma S. Pavse",
@@ -1167,6 +1403,40 @@
     "effective_on": "2026-12-26",
     "notice": "https://proceedings.neurips.cc/paper_files/paper/2023/file/83dc5747870ea454cab25e30bef4eb8a-Paper-Conference.pdf",
     "sha256": "6ddda92c3d87a100ec2e1f962da98122880f2b83fbbffa455c7cf588da711987"
+  },
+  "neurips-2023-pX5xlL1T4C": {
+    "authors": [
+      "Rok Roškar",
+      "Chandrasekhar Ramakrishnan",
+      "Michele Volpi",
+      "Fernando Perez-Cruz",
+      "Mohammad Alisafaee",
+      "Philipp Fischer",
+      "Lilian Gasser",
+      "Eliza Jean Harris",
+      "Firat Ozdemir",
+      "Patrick Paitz",
+      "Carl Remlinger",
+      "Luis Salamanca",
+      "Ralf Grubenmann",
+      "Tasko Olevski",
+      "Elisabet Capón García",
+      "Lorenzo Cavazzi",
+      "Jakub Chrobasik",
+      "Andrea Cordoba",
+      "Alessandro Degano",
+      "Jimena Dupré",
+      "Wesley Johnson",
+      "Eike Kettner",
+      "Laura Kinkead",
+      "Seán Murphy",
+      "Flora Thiebaut",
+      "Olivier Verscheure"
+    ],
+    "basis": "Byline as printed on page one. Preserves the published order and spelling.",
+    "effective_on": "2026-12-28",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2023/file/838694e9ab6b0a193b84daaafcac0eed-Paper-Datasets_and_Benchmarks.pdf",
+    "sha256": "cb8b498f744d737c629bb693688562c1316a820180000223b0fec18e9fbc3211"
   },
   "neurips-2023-qs4swxtIAQ": {
     "authors": [
@@ -1205,6 +1475,17 @@
     "notice": "https://proceedings.neurips.cc/paper_files/paper/2024/file/4620a66570e554a3ff0e39dc59bcb07a-Paper-Conference.pdf",
     "sha256": "2f8bc35545054aa85299e946a5a036e39ca021baca1fc634cd10b3aac34ebd55"
   },
+  "neurips-2024-bioHNTRnQk": {
+    "authors": [
+      "Elvis Dohmatob",
+      "Yunzhen Feng",
+      "Julia Kempe"
+    ],
+    "basis": "The published PDF byline and OpenReview agree on the second author. The proceedings HTML mixes scripts within the given name.",
+    "effective_on": "2026-12-28",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2024/file/53dbd7e34fab703a639964e2d3ee9e84-Paper-Conference.pdf",
+    "sha256": "189fe6c013b1d4e1f1890fbc7238c8de5702b2e4161302280d5949c258d623ba"
+  },
   "neurips-2024-oCGkSH7ys2": {
     "authors": [
       "Pengyu Cheng",
@@ -1229,6 +1510,30 @@
     "effective_on": "2026-12-26",
     "notice": "https://proceedings.neurips.cc/paper_files/paper/2025/file/ef3a55fa15aa5fe39b7a2617b3a5d06e-Paper-Conference.pdf",
     "sha256": "79750c097bb47a16e9a320c3e48a32c8219da025634627dd5bab03bdbcd643c0"
+  },
+  "neurips-2025-B1vCImy6yI": {
+    "authors": [
+      "Yiming Wang",
+      "Pei Zhang",
+      "Jialong Tang",
+      "Haoran Wei",
+      "Baosong Yang",
+      "Rui Wang",
+      "Chenshu Sun",
+      "Feitong Sun",
+      "Jiran Zhang",
+      "Junxuan Wu",
+      "Qiqian Cang",
+      "Yichang Zhang",
+      "Fei Huang",
+      "Junyang Lin",
+      "Fei Huang",
+      "Jingren Zhou"
+    ],
+    "basis": "Byline as printed on page one. The same name is printed in separate author positions.",
+    "effective_on": "2026-12-28",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2025/file/3d5aa9a7ce28cdc710fbd044fd3610f3-Paper-Datasets_and_Benchmarks_Track.pdf",
+    "sha256": "bf3296ac25c2e2e626438e1125c9d1770589a5e15097c11308fc9cbab4cc810c"
   },
   "neurips-2025-Hqoywh28zV": {
     "authors": [
@@ -1274,6 +1579,24 @@
     "effective_on": "2026-12-26",
     "notice": "https://proceedings.neurips.cc/paper_files/paper/2025/file/dabdd0930e28cbda8da623129f6971b8-Paper-Datasets_and_Benchmarks_Track.pdf",
     "sha256": "80a5961cfbfde3250a4387e63b59a135263626304cee312af7f013ea611d4236"
+  },
+  "neurips-2025-KR6tnkb6h4": {
+    "authors": [
+      "Ning Li",
+      "Xiangmou Qu",
+      "Jiamu Zhou",
+      "Jun Wang",
+      "Muning Wen",
+      "Kounianhua Du",
+      "Xingyu Lou",
+      "Qiuying Peng",
+      "Jun Wang",
+      "Weinan Zhang"
+    ],
+    "basis": "Byline as printed on page one. The same name is printed in separate author positions.",
+    "effective_on": "2026-12-28",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2025/file/3994410d63ec68ce9a66011a34c9a2c4-Paper-Conference.pdf",
+    "sha256": "4893222a110a9bc0a758b17bcf5c155c0a2bf3ed5985261aaadb0b785cc9ff1b"
   },
   "neurips-2025-MgN8Px0NA5": {
     "authors": [
@@ -1371,6 +1694,20 @@
     "notice": "https://proceedings.neurips.cc/paper_files/paper/2025/file/2a4179ef39846557e99f6bfac580ea2e-Paper-Conference.pdf",
     "sha256": "e14c2c305e324ae0d89ab1f9677658d3c922141b786c6e2fad928eabcb70d5ae"
   },
+  "neurips-2025-jtMDzggo6M": {
+    "authors": [
+      "Zherui Yang",
+      "Zhehao Li",
+      "Kangbo Lyu",
+      "Yixuan Li",
+      "Tao Du",
+      "Ligang Liu"
+    ],
+    "basis": "Byline as printed on page one. The proceedings list omits a contributor.",
+    "effective_on": "2026-12-28",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2025/file/23fcc63005ac1a6e460ec4e209d17607-Paper-Conference.pdf",
+    "sha256": "267027f04b06053293257e028486f2bcb57e0db9dc2cb19b264c4466513328e1"
+  },
   "neurips-2025-neZSGqhxDa": {
     "authors": [
       "Andrew Zhao",
@@ -1442,6 +1779,21 @@
     "effective_on": "2026-12-26",
     "notice": "https://proceedings.neurips.cc/paper_files/paper/2025/file/794a72b1a9d5fc4c040eb3110d94c8a1-Paper-Conference.pdf",
     "sha256": "a42787483ad95a9931a195187ffc4b2b9afe46a33b883b4fd69de2ae6f9946d1"
+  },
+  "neurips-2025-vzgkhVS5EC": {
+    "authors": [
+      "Jia-Nuo Liew",
+      "Shenghan Lin",
+      "Bowen Chen",
+      "Wei Zhang",
+      "Xiaowei Zhu",
+      "Wei Zhang",
+      "Xiaolin Hu"
+    ],
+    "basis": "Byline as printed on page one. The same name is printed in separate author positions.",
+    "effective_on": "2026-12-28",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2025/file/f11922f49803b5327c904df814ac5964-Paper-Conference.pdf",
+    "sha256": "5bbf2c02b27e7bbd41187e22f9ea2780d4cf8f3c94e038b43c406cfe71791d9b"
   },
   "neurips-2025-xgiMK8FtSI": {
     "authors": [

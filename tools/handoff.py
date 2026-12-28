@@ -74,6 +74,34 @@ def cases(name: str):
     if name == "full":
         common.extend(
             [
+                # Resolve real publisher links without silently rewriting the path.
+                dict(q="HTTPS://DOI.ORG/10.18653%2Fv1%2F2023.acl-short.133"),
+                dict(q="https://openreview.net/forum?id=r90KYcuB7%4aS"),
+                dict(q="https://openreview.net/forum?id=r90KYcuB7JS&"),
+                dict(q="https://openreview.net/pdf?id%3Dr90KYcuB7JS"),
+                dict(q="https://aclanthology.org/unused/%2e%2E/2023.acl-short.133/"),
+                dict(q="https://aclanthology.org/%5C2023.acl-short.133/"),
+                dict(q="https://aclanthology.org/%e0%a4"),
+                dict(q="https://doi.org/10.1234/%GG"),
+                dict(q="https://arxiv.org/pdf/2402.07712v2.pdf"),
+                dict(q="10.52202/079017-1490", author="Yunzhen Feng"),
+                dict(q='title:"model collapse demystified"', author="Yunzhen Feng"),
+                dict(q="iclr-2025-xJDxVDG3x2", author="Liang Wang"),
+                dict(q="neurips-2025-jtMDzggo6M", author="Zherui Yang"),
+                dict(q="\ufeffdiffusion\u0085OR title:retrieval", sort="oldest"),
+                dict(
+                    q='abstract:"graph neural" OR title:geometry -survey',
+                    sort="year",
+                    years=[2023, 2025],
+                ),
+                dict(q="ﬁne-tuning", author="Li", sort="title"),
+                dict(q="𝐑ＡＧ", expand=True, years=[2024]),
+                dict(q="title:ΦFlow OR title:physics"),
+                dict(q="DOİ:10.18653/v1/2023.acl-short.133"),
+                dict(q="unknown:word", years=[1900]),
+                dict(q="https://unknown.test/paper", editions=["never/2040"]),
+                dict(q="word", topics=["unknown"], years=[2023]),
+                dict(q="term", years=[1800], tracks=[""]),
                 dict(q='"high dimensional spheres"', editions=["iclr/2023"]),
                 dict(q="iclr-2023-r90KYcuB7JS"),
                 dict(q="ICLR-2023-r90KYcuB7JS"),
@@ -252,6 +280,8 @@ def generate(name: str, folder: Path | None = None) -> dict:
                 if ids:
                     item["url"] = db.review_link(query, paper=ids[0])
                     if name == "full" and query.q in {
+                        "iclr-2025-xJDxVDG3x2",
+                        "10.52202/079017-1490",
                         "C++",
                         "C#",
                         "β-VAE",
