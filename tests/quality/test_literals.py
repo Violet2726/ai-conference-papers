@@ -356,3 +356,14 @@ def test_a_typeset_specimen_with_a_parallel_gloss_remains_source_data():
         )
         == []
     )
+
+
+def test_typeset_source_spacing_is_preserved_when_a_long_specimen_wraps():
+    from scisvc.translation.source import _restore_source_surface
+
+    specimen = "quando era criança, o futuro parecia distante"
+    run = f'<style id="3">{specimen}</style>'
+    source = f"An example, {run}, translated as “when I was a child, the future seemed far away”."
+    target = f"原句 {run} 的意思是“我小时候觉得未来很遥远”。"
+    assert specimen.replace(" ", "\xa0") in _restore_source_surface(source, target)
+    assert _restore_source_surface(source, source) == source

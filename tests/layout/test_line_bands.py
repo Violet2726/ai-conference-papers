@@ -590,3 +590,32 @@ def test_only_a_word_sized_inline_image_gets_its_own_region():
     assert regions(words, image) == ["figure"]
     assert regions(words + [(34, 20, 68, 30, "under")], image) == ["plain text"]
     assert regions(words, (31, 2, 72, 49)) == ["plain text"]
+
+
+def test_unnumbered_loop_with_no_input_label_separates_comments_from_assignments():
+    from scisvc.translation.formula_boxes import glyph_lines
+    from scisvc.translation.geometry import horizontal_rules
+    from scisvc.translation.grids import GRID_LAYOUT
+    from scisvc.translation.structure import assign_steps
+
+    with pymupdf.open() as doc:
+        p = doc.new_page(width=320, height=200)
+        for y in (20, 38, 110):
+            p.draw_line((21, y), (291, y), width=0.4)
+        p.insert_text((21, 32), "Algorithm 1 Count samples", fontsize=10)
+        p.insert_text((24, 53), "while n > 1 do", fontsize=10)
+        p.insert_text((32, 70), "s = s + n", fontsize=10)
+        p.insert_text((150, 70), "// Update the total", fontsize=10, fontname="cour")
+        p.insert_text((24, 92), "end while", fontsize=10)
+        result = SimpleNamespace(
+            names={0: "plain text"}, boxes=[SimpleNamespace(cls=0, xyxy=[20, 20, 292, 111])]
+        )
+        assign_steps(
+            result, p.get_text("words"), list(horizontal_rules(p)), list(glyph_lines(p, ink=True))
+        )
+        editable = [
+            pymupdf.Rect(b.xyxy) for b in result.boxes if result.names[b.cls] == "list_item"
+        ]
+        assert any(result.names[b.cls] == GRID_LAYOUT for b in result.boxes)
+        assert all(any((x, y) in r for r in editable) for x, y in [(27, 51), (187, 68), (27, 90)])
+        assert not any((35, 68) in r for r in editable)

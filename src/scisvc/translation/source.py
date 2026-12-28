@@ -7,6 +7,7 @@ from scisvc.classification.surface import (
     plain_text,
     rejoin_line_break_hyphens,
 )
+from scisvc.literals import literal_source_values
 
 
 def punctuation_text(text: str) -> str:
@@ -242,13 +243,15 @@ def _restore_source_surface(source: str, translated: str, document_text: str = "
     # prints "Mnihet al." / "Mnih etal." even though the restored
     # citation text is correct. A non-breaking space inside the run
     # is a real character the typesetter must place. Only short
-    # runs (citation authors, names) qualify -- a long retained
-    # phrase must stay breakable -- and an echoed row keeps the
-    # source text exactly, as above.
+    # runs (citations, names) and exact source literals are indivisible.
+    # Long prose stays breakable and an echoed row remains unchanged.
     if plain_text(translated) != plain:
+        literals = set(literal_source_values(source)) if "<style" in translated else set()
 
         def keep_run_separation(match: re.Match[str]) -> str:
             opening, content, closing = match.groups()
+            if content in literals:
+                return opening + content.replace(" ", chr(0xA0)) + closing
             if len(content) > 40:
                 return match.group(0)
             content = re.sub(r"(?<=[A-Za-z]) (?=[A-Za-z&])", chr(0xA0), content)

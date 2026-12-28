@@ -340,7 +340,11 @@ def _step_regions(frame, lines, words, fixed, rules):
         for x, y, r, z, t, *_ in words
         if left <= (x + r) / 2 <= right and divider < (y + z) / 2 < bottom
     ]
-    if not labels and not any(_is_pseudocode_instruction_line(t) for _, _, _, t in body):
+    # Control flow often spans several fonts and words (condition,
+    # variable, operator, terminator). Test the printed line as a unit.
+    if not labels and not any(
+        _is_pseudocode_instruction_line("".join(ch["c"] for ch, _ in row)) for row in rows if row
+    ):
         return
     gutter = min([left] + [a for _, a, _, _ in labels])
     comments = [(x, y) for x, y, _, t in body if t.startswith(("⊲", "▷", "//"))]

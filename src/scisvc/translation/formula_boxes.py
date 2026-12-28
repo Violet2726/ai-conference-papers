@@ -36,8 +36,9 @@ def _contains(rect, x, y):
 def separate_formulas(result, source_blocks, source_words, text_label_ids) -> None:
     """Assign every source block once, using its words to resolve conflicts.
 
-    A word and its translatable block must both belong to the text box.
-    Cut a formula only when that *same word* is also inside the formula.
+    Reserve words from touching a neighbouring display after padding.
+    For overlapping detections, require the same word and translatable
+    source block in both regions before removing the overlap.
     """
     if "isolate_formula" not in result.names.values() or not source_words:
         return
@@ -50,6 +51,10 @@ def separate_formulas(result, source_blocks, source_words, text_label_ids) -> No
         for i, b in enumerate(result.boxes)
         if result.names[int(b.cls)] == "isolate_formula"
     }
+    # The engine gives displays priority for even a sliver of glyph ink.
+    # Its extra margin must not capture a bracket or ascender in the
+    # neighbouring text line. Respect both the detector and the word.
+    padding = {i: engine_bounds(f) for i, f in formulas.items()}
     cuts: dict[int, set[tuple[float, ...]]] = {}
     decisions = {}
     clipped = {}
@@ -58,7 +63,7 @@ def separate_formulas(result, source_blocks, source_words, text_label_ids) -> No
             continue
         label = result.names[int(box.cls)]
         bounds = tuple(map(float, box.xyxy[:4]))
-        neighbours = {j: f for j, f in formulas.items() if overlap_area(bounds, f)}
+        neighbours = {j: f for j, f in formulas.items() if overlap_area(bounds, padding[j])}
         regions = set()
         for block in source_blocks:
             if len(block) < 6 or not overlap_area(bounds, block[:4]):
@@ -71,6 +76,10 @@ def separate_formulas(result, source_blocks, source_words, text_label_ids) -> No
             shared = [p for p in runs if _covers(bounds, p)]
             if not shared:
                 continue
+            for j, (left, top, right, bottom) in neighbours.items():
+                for word in shared:
+                    if (bottom <= word[1] or word[3] <= top) and overlap_area(padding[j], word):
+                        cuts.setdefault(j, set()).add((left, word[1], right, word[3]))
             # A math font's taller line box can extend past a prose detector.
             # Resolve overlap for that line without shrinking the prose box.
             if not inside and not (

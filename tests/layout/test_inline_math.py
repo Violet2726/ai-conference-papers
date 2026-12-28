@@ -422,3 +422,22 @@ def test_count_repeated_attached_marks_in_the_translated_half_only(tmp_path, kin
             doc.save(path)
         rendered = OutputPages.read(path, source, kind, False)
         assert rendered.unverified_accents == ([1] if loose else [])
+
+
+def test_display_padding_never_takes_parentheses_from_a_neighbouring_sentence():
+    from scisvc.translation.formula_boxes import separate_formulas
+    from scisvc.translation.geometry import engine_bounds
+
+    # Extraction joins prose to both neighbouring equations in one block.
+    boxes = [
+        SimpleNamespace(cls=0, xyxy=[5, 17.6, 40, 29]),
+        SimpleNamespace(cls=1, xyxy=[15, 5, 60, 17.1]),
+        SimpleNamespace(cls=1, xyxy=[15, 29.9, 60, 44]),
+    ]
+    words = [(6, 18.5, 19, 29, "For", 0), (21, 18.5, 38, 29, "f(x)", 0)]
+    block = (5, 5, 60, 44, "a=b\nFor f(x)\nc=d", 0)
+    result = SimpleNamespace(names={0: "plain text", 1: "isolate_formula"}, boxes=boxes)
+    separate_formulas(result, [block], words, {0})
+    upper, lower = [engine_bounds(b.xyxy) for b in result.boxes if b.cls == 1]
+    assert 17 <= upper[3] <= 18.5
+    assert 29 <= lower[1] <= 30
