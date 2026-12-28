@@ -23,6 +23,7 @@ from scisvc.text_shape import (
     SPLIT_IDENTIFIER,
     TEMPLATE_FIELD_PATTERN,
     URL_PATTERN,
+    formula_calls,
     glued_prose_spans,
     is_uppercase_heading,
     uppercase_styled_ranges,
@@ -84,7 +85,7 @@ _NUMERIC_CITATION = re.compile(r"\[(?:\d+)(?:\s*[,;–-]\s*\d+)*\]")
 # pattern alone protects only the first side, leaving "x256" visible
 # for the model to drop or re-space ("256x256" beside "256 × 256").
 _DIMENSION = re.compile(
-    r"(?<![A-Za-z0-9_])\d+(?:\.\d+)?(?:\s*[x×]\s*\d+(?:\.\d+)?)+(?![A-Za-z0-9_])"
+    r"(?<![A-Za-z0-9_])\d+(?:\.\d+)?(?:\s*[xX×]\s*\d+(?:\.\d+)?)+(?![A-Za-z0-9_])"
 )
 
 
@@ -134,7 +135,6 @@ MEASUREMENT = re.compile(rf"{_OPERAND}\s*(?:±\s*{_OPERAND}|\(\s*(?:±\s*)?{_OPE
 # when commas have their own PDF style runs. A prose argument is visible.
 _SLOT = ENGINE_PLACEHOLDER_PATTERN.pattern
 _CURRENCY = re.compile(rf"\\?\$(?=[+−-]?(?:\d|\.\d|{_SLOT}))", re.I)
-_APPLICATION = re.compile(rf"{_SLOT}\(\s*{_SLOT}(?:\s*,\s*{_SLOT})+\s*\)", re.I)
 
 
 def _split_delimiters(text: str):
@@ -260,7 +260,11 @@ def _protected_spans(text: str, formulas: dict[str, str] | None) -> list[tuple[i
     # and split operators depend on the visible order across style boundaries.
     for pattern in (MARKER_PATTERN, CODE_PATTERN, _FRACTION, DOTTED_LEADERS_PATTERN):
         spans.extend(match.span() for match in pattern.finditer(text))
-    for pattern in (_CURRENCY, MEASUREMENT, _APPLICATION):
+    spans.extend(
+        (visible_offsets[a], visible_offsets[b - 1] + 1)
+        for a, b in formula_calls(visible_text, formulas)
+    )
+    for pattern in (_CURRENCY, MEASUREMENT):
         spans.extend(
             (visible_offsets[m.start()], visible_offsets[m.end() - 1] + 1)
             for m in pattern.finditer(visible_text)

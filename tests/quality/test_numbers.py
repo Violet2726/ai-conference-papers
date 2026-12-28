@@ -10,6 +10,18 @@ from scisvc.text_normalization import without_engine_apparatus
 from scisvc.translation.contents import _render_dotted_leaders
 
 
+def test_digit_led_identifiers_move_whole_and_keep_the_numeric_tail():
+    for name in ("2029AB0489", "3D2D", "1View2Shapes", "8x13B"):
+        source = f"{name} is used for training."
+        masked, values = protect(source)
+        assert masked == "[[V1]] is used for training."
+        assert restore("用[[V1]]训练。", values) == f"用{name}训练。"
+        _validate_preserved_numbers(source, f"用{name}训练。")
+        with pytest.raises(ServiceError, match="identifier"):
+            _validate_preserved_numbers(source, f"用{name[:-1]}训练。")
+    assert protect("3Analogously, 5.1points.")[0] == "[[V1]]Analogously, [[V2]]points."
+
+
 def test_part_whole_relation_must_not_invert():
     source = "It outperforms the baseline on 21 out of 27 datasets."
     with pytest.raises(ServiceError):

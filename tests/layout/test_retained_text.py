@@ -85,7 +85,10 @@ def test_detached_author_requires_affiliation_in_original_block():
         page.insert_text((60, 100), "Feng Liu\nThe University of Melbourne")
         page.insert_text((60, 210), "Related Work\nThe University of Melbourne")
         page.insert_text((60, 310), "John Doe")
-        assert DocumentContext.read(document).labels == {"feng liu"}
+        page.insert_text((60, 365), "Nora Smith Jr.\nnora@example.org\nFaculty of Engineering")
+        labels = DocumentContext.read(document).labels
+        assert {"feng liu", "nora smith jr."} <= labels
+        assert not {"related work", "john doe"} & labels
 
 
 def test_a_leading_label_and_its_colon_can_be_duplicated_as_one_unit():

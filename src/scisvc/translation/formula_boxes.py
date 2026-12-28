@@ -347,10 +347,10 @@ def _word_bounds(line):
             while i < len(line) and line[i][1] is style and line[i][0]["c"].isalpha():
                 rect |= pymupdf.Rect(line[i][0]["bbox"])
                 i += 1
-        # A superscript can be well above the fraction bar. Its base
-        # establishes which row owns it. Group adjacent, smaller ink in
-        # that row before measuring the width and centre of the fraction.
-        if char["c"].isalnum():
+        # Subscripts can belong to an entire delimited expression,
+        # such as a matrix norm. Its closing fence is the script base.
+        c = char["c"]
+        if c.isalnum() or unicodedata.category(c) == "Pe" or c in "|‖∥":
             top, bottom = rect.y0, rect.y1
             start = i
             while i < len(line):

@@ -299,13 +299,11 @@ def align_text_boxes(result, source_words, text_label_ids, page_width) -> None:
                 if position != index and int(result.boxes[position].cls) in text_label_ids
             ]
             bounds = detector_bounds[index]
-            if result.names[int(box.cls)] in {"plain text", "title"}:
-                obstacles = [b for i, b in enumerate(detector_bounds) if i != index]
-                left, right = expand_prose(bounds, lines, obstacles)
-                bounds = (left, bounds[1], right, bounds[3])
-            left, right = snap_edges(bounds, source_words, neighbours, page_width)
-            box.xyxy[0] = left
-            box.xyxy[2] = right
+            obstacles = [b for i, b in enumerate(detector_bounds) if i != index]
+            left, right = expand_prose(bounds, lines, obstacles)
+            box.xyxy[0], box.xyxy[2] = snap_edges(
+                (left, bounds[1], right, bounds[3]), source_words, neighbours, page_width
+            )
 
 
 class TextBoxLayoutModel:

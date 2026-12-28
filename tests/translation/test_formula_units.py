@@ -125,3 +125,39 @@ def test_functions_keep_arguments_punctuation_and_style_inside_one_slot():
     )
     assert markers["[[V1]]"] == call
     assert restore(protected, markers) == text
+
+
+def test_function_names_and_styled_symbolic_arguments_keep_their_spelling():
+    from scisvc.protection import protect, restore
+
+    for call in (
+        "<style id='1'>Map</style>({v2}<style id='3'>,</style>{v4})",
+        "Cost<style id='1'>(</style>{v2}<style id='3'>)</style>",
+        "Project(·, ·)",
+    ):
+        source = f"Apply {call} to the signal."
+        masked, tokens = protect(source, formulas={"{v2}": "·", "{v4}": "θ"})
+        assert masked == "Apply [[V1]] to the signal."
+        assert restore(masked, tokens) == source
+    assert protect("as shown({v2}).", formulas={"{v2}": "2024"})[0] == "as shown([[V1]])."
+
+
+def test_symbolic_label_is_not_retranslated_without_its_glyphs(monkeypatch):
+    from scisvc.classification.decision import classify_row
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("a protected symbol needs no translation")
+
+    text = "Scale<style id='1'>(</style>{v3}<style id='4'>)</style>"
+    row = dict(
+        id=0, input=text, layout_label="fallback_line", formula_placeholders_hint="{'{v3}': '·'}"
+    )
+    translator = _translator_with_completion(monkeypatch, unexpected)
+    prompt = "## Here is the input:\n" + json.dumps([row])
+    result = translator.do_llm_translate(prompt, {"request_json_mode": True})
+    assert json.loads(result) == [{"id": 0, "output": text}]
+    assert translator.do_translate(text) == text
+    assert classify_row("Scale(·)", "fallback_line").preserve
+    assert classify_row(
+        "Scale the result by the estimated factor.", "fallback_line"
+    ).should_translate

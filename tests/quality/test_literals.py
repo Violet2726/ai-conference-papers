@@ -84,7 +84,7 @@ def test_capital_typeset_prose_is_not_hidden_as_acronyms():
     title = "AN IMAGE IS WORTH 16X16 WORDS: TRANSFORMERS FOR IMAGE RECOGNITION AT SCALE"
     protected, markers = protect(title)
     assert "IMAGE" in protected and "TRANSFORMERS" in protected
-    assert list(markers.values()) == ["16"]
+    assert list(markers.values()) == ["16X16"]
     assert required_han_count(title, layout_label="title") >= 5
     assert not is_author_line(title)
     assert not classify_row(title, "title").preserve

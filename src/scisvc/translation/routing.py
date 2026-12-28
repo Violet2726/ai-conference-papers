@@ -224,13 +224,9 @@ def plan_batch(session: BoundedOpenAITranslator, source_rows: list[dict]) -> Bat
             context.annotation = annotations[row_id] = parts
             source = parts[2]
         protected, markers = protect_row(source, formulas)
-        if (
-            row_id not in annotations
-            and "://" in source
-            and not MARKER_PATTERN.sub("", protected).strip()
-        ):
-            # An unchanged row can be requested again without its glyph
-            # readings. Keep the exact address under the same layout label.
+        if row_id not in annotations and markers and not MARKER_PATTERN.sub("", protected).strip():
+            # This row contains only protected values. An individual
+            # callback may no longer carry the glyph readings proving it.
             session.translations.remember(source, label, source)
             exact_preserved_rows.add(row_id)
             continue

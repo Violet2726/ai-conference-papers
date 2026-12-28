@@ -331,7 +331,7 @@ def _validate_preserved_numbers(source: str, translated: str) -> None:
     # A multiplier at line start ("4X efficiency gain") is a value,
     # not a footnote marker: the glued word must be a real word.
     leading_footnote = re.match(r"^(\s*)(\d{1,3})(?=[A-Z][a-z])", source_text)
-    if leading_footnote:
+    if leading_footnote and not IDENTIFIER_WITH_DIGIT_PATTERN.match(source_text.lstrip()):
         marker = leading_footnote.group(2)
         start, end = leading_footnote.span(2)
         source_text = source_text[:start] + source_text[end:]

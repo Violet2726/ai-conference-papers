@@ -58,6 +58,34 @@ TEMPLATE_FIELD_PATTERN = re.compile(rf"\{{(?![vf]\d+\}}){_FIELD_NAME}\}}|</?{_FI
 OPTIMIZER_PATTERN = re.compile(r"(?<![A-Za-z])arg\s*(?:min|max)(?![A-Za-z])", re.I)
 
 
+_ARG = rf"(?:{ENGINE_PLACEHOLDER_PATTERN.pattern}|[·⋅])"
+_APPLICATION = re.compile(
+    rf"({ENGINE_PLACEHOLDER_PATTERN.pattern}|(?<![a-z0-9_])[a-z][a-z0-9_]*)"
+    rf"\(\s*({_ARG}(?:\s*,\s*{_ARG})*)\s*\)",
+    re.I,
+)
+
+
+def formula_calls(text: str, formulas: dict[str, str] | None = None):
+    """Preserve the written name and arguments of an inline function together."""
+    if "(" not in text:
+        return
+    readings = formulas or {}
+    for match in _APPLICATION.finditer(text):
+        name, args = match.groups()
+        if name.startswith("{"):
+            # One opaque token beside another might be a citation.
+            if "," not in args:
+                continue
+        else:
+            # The parentheses of an ordinary word can enclose a year or
+            # reference. Only a variable or an argument hole attests a call.
+            glyphs = (readings.get(k, "").strip() for k in ENGINE_PLACEHOLDER_PATTERN.findall(args))
+            if not all(len(g) == 1 and (g.isalpha() or g in "·⋅") for g in glyphs):
+                continue
+        yield match.span()
+
+
 # Extraction glue can weld an English prose word onto a digit-bearing
 # value, and the welded token then matches the identifier pattern
 # whole: "close to1", "The10,000 dimension", "L2-regularized". The
@@ -266,9 +294,12 @@ SPLIT_IDENTIFIER = re.compile(
 )
 
 
+# A digit-led name needs evidence beyond a number glued to prose:
+# a capitalized component with a numeric suffix, or a named multiplier.
+# Protecting only the leading number leaves the suffix out of both checks.
 IDENTIFIER_WITH_DIGIT_PATTERN = re.compile(
-    r"(?<![A-Za-z0-9_])\d+x[A-Z][A-Za-z0-9]*|"
-    r"(?<![A-Za-z0-9_])(?:[A-Za-z][A-Za-z0-9_./:+-]*\d[A-Za-z0-9_./:+-]*)(?<![.:])(?![A-Za-z0-9_])"
+    r"(?<![A-Za-z0-9_])(?:\d+(?:[A-Z][A-Za-z]*\d|x\d*[A-Z])[A-Za-z0-9_]*"
+    r"|[A-Za-z][A-Za-z0-9_./:+-]*\d[A-Za-z0-9_./:+-]*(?<![.:]))(?![A-Za-z0-9_])"
 )
 
 

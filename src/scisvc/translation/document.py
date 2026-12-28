@@ -42,8 +42,8 @@ def _document_labels(layouts) -> set[str]:
             if len(block) < 5:
                 continue
             text = str(block[4]).strip()
-            # Layout detection can detach an author from the affiliation
-            # printed immediately beneath it in the original PDF block.
+            # A layout heading may be a name detached from its address
+            # or affiliation. The original text block still ties them together.
             if page_number == 0 and block[1] < height / 2:
                 # A standalone address supplies layout evidence independent
                 # of a callback which can merge names, affiliations and emails.
@@ -55,7 +55,8 @@ def _document_labels(layouts) -> set[str]:
                     affiliation
                     and is_author_line(name, allow_single=True)
                     and not classify_row(name, "plain text").should_translate
-                    and classify_row(affiliation, "plain text").evidence == "affiliation"
+                    and classify_row(affiliation, "plain text").evidence
+                    in {"affiliation", "contact"}
                 ):
                     authors.add(normalize_text(name))
             key = normalize_text(text)

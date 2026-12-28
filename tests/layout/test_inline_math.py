@@ -518,3 +518,9 @@ def test_fraction_width_uses_attached_scripts_but_not_a_neighbouring_word():
     rule = [(12, 24.5, 50)]
     assert list(_stacked([numerator, bottom], rule)) == [pymupdf.Rect(12, 41, 24.5, 59)]
     assert not list(_stacked([numerator], rule))
+    # A subscript set on the right fence determines the denominator's width.
+    for end in (")", "∥"):
+        bottom = [glyph("Q", 12, 59, 8), glyph(end, 16, 59, 8), glyph("p", 20, 62, 5)]
+        assert list(_stacked([[glyph("x", 15, 50, 8)], bottom], [(12, 22.5, 50)])) == [
+            pymupdf.Rect(12, 42, 22.5, 62)
+        ]

@@ -3,7 +3,7 @@
 import re
 
 from scisvc.classification.people import _PROSE_MARKERS
-from scisvc.text_shape import LAYOUT_TOKEN_PATTERN, OPTIMIZER_PATTERN
+from scisvc.text_shape import LAYOUT_TOKEN_PATTERN, OPTIMIZER_PATTERN, formula_calls
 
 _MATH_PROSE_WORDS = frozenset(
     {
@@ -415,6 +415,8 @@ def _is_math_only_fragment(text: str) -> bool:
     plain = LAYOUT_TOKEN_PATTERN.sub(" ", plain).strip()
     if plain.endswith("."):
         plain = plain[:-1].rstrip()
+    if any(start == 0 and end == len(plain) for start, end in formula_calls(plain)):
+        return True
     if OPTIMIZER_PATTERN.fullmatch(re.sub(r"^\d+\s*:\s*", "", plain)):
         return True
     binary_unicode_minus = _unicode_minus_operands(plain)
