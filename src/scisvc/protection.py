@@ -201,6 +201,25 @@ def _typeset_literals(text: str, formulas: dict[str, str] | None):
                 yield start, end - text[end - 1].isspace()
 
 
+_VALUES = (
+    ENGINE_PLACEHOLDER_PATTERN,
+    TEMPLATE_FIELD_PATTERN,
+    OPTIMIZER_PATTERN,
+    _DIMENSION,
+    _LATEX_REF,
+    AUTHOR_YEAR_CITATION,
+    _NARRATIVE_AUTHOR_YEAR_CITATION,
+    _NUMERIC_CITATION,
+    ACRONYM,
+    URL_PATTERN,
+    EMAIL_PATTERN,
+    SPLIT_IDENTIFIER,
+    IDENTIFIER_WITH_DIGIT_PATTERN,
+    NUMBER_PATTERN,
+    _UNIT,
+)
+
+
 def _protected_spans(text: str, formulas: dict[str, str] | None) -> list[tuple[int, int]]:
     # Single-letter units can also be prose or variables in a markerized formula.
     visible_text, visible_offsets, visible_runs = _visible_stream(text)
@@ -237,122 +256,54 @@ def _protected_spans(text: str, formulas: dict[str, str] | None) -> list[tuple[i
     if marker := ENUMERATED_ROW.match(visible_text):
         spans.append((visible_offsets[0], visible_offsets[marker.end() - 1] + 1))
     spans.extend(_split_delimiters(text))
-    spans += [
-        match.span()
-        for pattern in (
-            MARKER_PATTERN,
-            ENGINE_PLACEHOLDER_PATTERN,
-            TEMPLATE_FIELD_PATTERN,
-            OPTIMIZER_PATTERN,
-            _DIMENSION,
-            _LATEX_REF,
-            AUTHOR_YEAR_CITATION,
-            _NARRATIVE_AUTHOR_YEAR_CITATION,
-            _NUMERIC_CITATION,
-            ACRONYM,
-            CODE_PATTERN,
-            URL_PATTERN,
-            EMAIL_PATTERN,
-            SPLIT_IDENTIFIER,
-            IDENTIFIER_WITH_DIGIT_PATTERN,
-            _FRACTION,
-            NUMBER_PATTERN,
-            _UNIT,
-            DOTTED_LEADERS_PATTERN,
+    # Literal markup and syntax are read from the original. Measurements
+    # and split operators depend on the visible order across style boundaries.
+    for pattern in (MARKER_PATTERN, CODE_PATTERN, _FRACTION, DOTTED_LEADERS_PATTERN):
+        spans.extend(match.span() for match in pattern.finditer(text))
+    for pattern in (_CURRENCY, MEASUREMENT, _APPLICATION):
+        spans.extend(
+            (visible_offsets[m.start()], visible_offsets[m.end() - 1] + 1)
+            for m in pattern.finditer(visible_text)
         )
-        for match in pattern.finditer(text)
-        if not (
-            pattern is _UNIT
-            and len(match.group()) == 1
-            and not (
-                re.search(r"\d\s*$", text[: match.start()])
-                or any(
-                    formula_start <= match.start() and match.end() <= formula_end
-                    for formula_start, formula_end in formula_spans
-                )
-            )
-        )
-        if not (
-            pattern is ACRONYM
-            and (
-                uppercase_prose
-                or any(
-                    match.start() < styled_end and match.end() > styled_start
-                    for styled_start, styled_end in styled_raw
-                )
-            )
-        )
-    ]
-    if visible_offsets:
-        # A style boundary can glue "and" to 29.7 in the visible stream.
-        # Keep the decimal point inside the marker even in that case.
-        for decimal in re.finditer(r"\d+\.\d+", visible_text):
-            start, end = decimal.span()
-            if visible_offsets[end - 1] - visible_offsets[start] > end - start - 1:
-                spans.append((visible_offsets[start], visible_offsets[end - 1] + 1))
-        for pattern in (
-            _CURRENCY,
-            MEASUREMENT,
-            _APPLICATION,
-            ENGINE_PLACEHOLDER_PATTERN,
-            TEMPLATE_FIELD_PATTERN,
-            OPTIMIZER_PATTERN,
-            _DIMENSION,
-            _LATEX_REF,
-            AUTHOR_YEAR_CITATION,
-            _NARRATIVE_AUTHOR_YEAR_CITATION,
-            _NUMERIC_CITATION,
-            ACRONYM,
-            URL_PATTERN,
-            EMAIL_PATTERN,
-            SPLIT_IDENTIFIER,
-            IDENTIFIER_WITH_DIGIT_PATTERN,
-            NUMBER_PATTERN,
-            _UNIT,
-        ):
-            for match in pattern.finditer(visible_text):
-                if pattern is IDENTIFIER_WITH_DIGIT_PATTERN:
-                    # A style boundary can hide the glue from
-                    # separate_model_name ("The<style>10,000</style>",
-                    # "L2-<style>regularized</style>"): the visible
-                    # stream still proves a prose word is welded to
-                    # the value, so the identifier span must not
-                    # swallow it. The number/unit spans below still
-                    # protect the value itself.
-                    if glued_prose_spans(match.group()):
-                        continue
-                    number = re.search(r"\d", match.group())
-                    # A linked number can include a letter prefix. Look at
-                    # the actual run break, not just the first digit.
-                    if any(
-                        visible_offsets[i] > visible_offsets[i - 1] + 1
-                        and precedes_quantity(visible_text[:i])
-                        for i in range(match.start() + 1, match.start() + number.start() + 1)
-                    ):
-                        continue
+
+    def collect(surface: str, *, joined: bool = False) -> None:
+        for pattern in _VALUES:
+            for match in pattern.finditer(surface):
+                start, end = match.span()
+                if joined:
+                    # Joining styles can turn a label and a value into a
+                    # fictitious identifier. The original runs disambiguate it.
+                    if pattern is IDENTIFIER_WITH_DIGIT_PATTERN:
+                        number = re.search(r"\d", match[0])
+                        if glued_prose_spans(match[0]) or any(
+                            visible_offsets[i] > visible_offsets[i - 1] + 1
+                            and precedes_quantity(surface[:i])
+                            for i in range(start + 1, start + number.start() + 1)
+                        ):
+                            continue
+                    start, end = visible_offsets[start], visible_offsets[end - 1] + 1
                 if pattern is ACRONYM and (
-                    uppercase_prose
-                    or any(
-                        match.start() < styled_end and match.end() > styled_start
-                        for styled_start, styled_end in styled_visible
-                    )
+                    uppercase_prose or any(start < b and end > a for a, b in styled_raw)
                 ):
                     continue
                 if (
                     pattern is _UNIT
-                    and len(match.group()) == 1
+                    and len(match[0]) == 1
                     and not (
-                        re.search(r"\d\s*$", visible_text[: match.start()])
-                        or any(
-                            formula_start <= match.start() and match.end() <= formula_end
-                            for formula_start, formula_end in visible_formula_spans
-                        )
+                        re.search(r"\d\s*$", surface[: match.start()])
+                        or any(a <= start and end <= b for a, b in formula_spans)
                     )
                 ):
                     continue
-                start = visible_offsets[match.start()]
-                end = visible_offsets[match.end() - 1] + 1
                 spans.append((start, end))
+
+    collect(text)
+    if visible_text != text:
+        collect(visible_text, joined=True)
+        for decimal in re.finditer(r"\d+\.\d+", visible_text):
+            start, end = decimal.span()
+            if visible_offsets[end - 1] - visible_offsets[start] > end - start - 1:
+                spans.append((visible_offsets[start], visible_offsets[end - 1] + 1))
     # When a single protected value fills a run, include any padding
     # inside its tags. Otherwise the model can place prose inside a link.
     boundaries = set()

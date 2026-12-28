@@ -4,7 +4,13 @@ import pytest
 
 from scisvc.errors import ServiceError
 from scisvc.protection import protect, restore
-from scisvc.translation.roles import formula_values, label_expressions, marker_guidance, readings
+from scisvc.translation.roles import (
+    formula_values,
+    label_expressions,
+    marker_guidance,
+    readings,
+    shared_readings,
+)
 
 
 def test_role_hints_come_only_from_closed_categories():
@@ -37,6 +43,7 @@ def test_style_transitions_bind_only_the_connected_markers_in_a_row():
         ]
     )
     assert "exact order" in guide
+    assert "[[V5]]…[[V6]]" in guide and "[[V1]]…" not in guide
     assert "[[V1]] [[V4]] / [[V5]] [[V6]]" in guide
     assert "inline expressions" in guide and "[[V3]]" in guide
     for value in ("[[V2]]", "[[V7]]", "plain", "italic", "<style", "v28", "v31"):
@@ -54,7 +61,7 @@ def test_measurement_hint_keeps_style_order_without_revealing_the_numbers():
             }
         ]
     )
-    assert "measured results" in guide
+    assert "measured results" in guide and "formatting pairs" not in guide
     assert "[[V1]] [[V2]] [[V3]]" in guide
     for value in ("0.981", "v17", ".3%", "style"):
         assert value not in guide
@@ -118,3 +125,17 @@ def test_cross_references_keep_whole_links_when_chinese_reverses_the_order():
     _validate_rich_tags(source, rendered)
     assert "[[Table_" not in marker_guidance([markers])
     assert "A" in protect("<style id='1'>A</style><style id='2'> new method</style>")[0]
+
+
+def test_merged_readings_need_identical_evidence_in_every_fragment():
+    rows = [
+        {
+            "input": "See {v1} and {v2} with {f3} {v4}",
+            "formula_placeholders_hint": str({"{v1}": "a", "{v2}": "b", "{f3}": "c", "{v4}": "d"}),
+        },
+        {
+            "input": "for {v1} and {v2} in {f3}",
+            "formula_placeholders_hint": str({"{v1}": "a", "{v2}": "z", "{v4}": "unused"}),
+        },
+    ]
+    assert shared_readings(iter(rows)) == {"{v1}": "a", "{v4}": "d"}

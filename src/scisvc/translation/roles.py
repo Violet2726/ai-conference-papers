@@ -86,6 +86,23 @@ def formula_values(row: dict) -> dict[str, str]:
     return values
 
 
+def shared_readings(rows: Iterable[dict]) -> dict[str, str]:
+    """Placeholder numbering restarts in each layout fragment.
+
+    Only a reading shared by every occurrence is valid for the joined text.
+    """
+    values: dict[str, set[str]] = defaultdict(set)
+    for row in rows:
+        hints = formula_values(row)
+        for slot in ENGINE_PLACEHOLDER_PATTERN.findall(row["input"]):
+            values[slot].add(hints.get(slot, ""))
+    return {
+        key: next(iter(forms))
+        for key, forms in values.items()
+        if len(forms) == 1 and "" not in forms
+    }
+
+
 def readings(markers: dict[str, str], formulas: dict[str, str]) -> dict[str, str]:
     """Read-only glyph cues belong to the paper data, never to system instructions."""
     context = {}
@@ -105,9 +122,11 @@ def marker_guidance(groups: Iterable[dict[str, str]]) -> str:
     """Only generated marker names and a closed set of categories enter the role prompt."""
     kinds: dict[str, list[str]] = defaultdict(list)
     boundaries: list[str] = []
+    pairs: list[str] = []
     named = False
     for markers in groups:
         ordered: list[str] = []
+        opening = None
         for token, value in markers.items():
             if not MARKER_PATTERN.fullmatch(token):
                 continue
@@ -147,6 +166,15 @@ def marker_guidance(groups: Iterable[dict[str, str]]) -> str:
                 ].append(token)
             elif _format_boundary(value):
                 ordered.append(token)
+                # A boundary with an embedded scientific value is not an
+                # empty formatting tag and must not be described as one.
+                if not RICH_TAG_PATTERN.fullmatch(value):
+                    opening = None
+                elif not value.startswith("</"):
+                    opening = token
+                elif opening:
+                    pairs.append(f"{opening}…{token}")
+                    opening = None
         if len(ordered) > 1:
             boundaries.append(" ".join(ordered))
     hints: list[str] = []
@@ -161,6 +189,12 @@ def marker_guidance(groups: Iterable[dict[str, str]]) -> str:
             "Keep them in this exact order within each row. Rephrase the Chinese around them "
             "to keep each variable with its referent. If the last boundary ends the source, "
             "end the translation at that boundary. Sequences: " + " / ".join(boundaries) + "."
+        )
+    if pairs:
+        hints.append(
+            "The following are formatting pairs, not values. Enclose the Chinese equivalent "
+            "of the original words between each pair. Keep adjacent content outside and "
+            "preserve whether the original span contains text. Pairs: " + " / ".join(pairs) + "."
         )
     if named:
         hints.append(

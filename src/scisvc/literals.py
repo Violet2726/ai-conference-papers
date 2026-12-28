@@ -1,6 +1,7 @@
 """Identify literal source material from typography, delimiters and parallel text."""
 
 import re
+from collections.abc import Sequence
 
 from scisvc.text_shape import RICH_TAG_PATTERN
 
@@ -71,7 +72,7 @@ _GLOSS_RELATION = re.compile(
 
 def _literal_spans(
     visible_text: str,
-    visible_offsets: list[int],
+    visible_offsets: Sequence[int],
     run_keys: list[tuple[tuple[str, str], ...]],
 ) -> list[tuple[int, int]]:
     def opener_at(index: int) -> bool:
@@ -189,7 +190,9 @@ def _is_literal_quote(
 
 def _visible_stream(
     text: str,
-) -> tuple[str, list[int], list[tuple[tuple[str, str], ...]]]:
+) -> tuple[str, Sequence[int], list[tuple[tuple[str, str], ...]]]:
+    if not RICH_TAG_PATTERN.search(text):
+        return text, range(len(text)), [()] * len(text)
     visible_chars = []
     visible_offsets = []
     # The rich-tag stack around each visible character names the

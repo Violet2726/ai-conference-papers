@@ -118,8 +118,9 @@ class BoundedOpenAITranslator(OpenAITranslator):
         *,
         preceding_context: str | None = None,
         titles: str = "",
+        formulas: dict[str, str] | None = None,
     ):
-        context = self.terminology.context(text, markers)
+        context = self.terminology.context(text, markers, formulas)
         system = ACADEMIC_TRANSLATION_PROMPT + " " + _MARKER_CONTRACT
         if preceding_context:
             prefix = (

@@ -87,6 +87,8 @@ def test_batch_attaches_recovered_sentence_to_the_given_heading_only(monkeypatch
 
 
 def test_detached_section_labels_keep_their_source_position():
+    import pymupdf
+
     from scisvc.translation.geometry import heading_number
 
     bounds = (50, 10, 300, 30)
@@ -96,3 +98,12 @@ def test_detached_section_labels_keep_their_source_position():
     assert heading_number(bounds, [(*first[:4], "3.1", 0, 0, 0), body]) == [51, 12, 59, 22]
     assert not heading_number(bounds, [first, (63, 11, 110, 23, "Study", 0, 0, 1)])
     assert not heading_number(bounds, [first, (75, 23, 110, 35, "Study", 0, 1, 0)])
+
+    bold = {"flags": pymupdf.TEXT_FONT_BOLD}
+    label = ({"origin": (51, 19), "c": "A"}, bold)
+    word = ({"origin": (73, 19), "c": "M"}, bold)
+    assert heading_number(bounds, [first, body], prose_lines=[[label], [word]]) == [51, 12, 59, 22]
+    assert not heading_number(
+        bounds, [first, body], prose_lines=[[label], [(word[0], {"flags": 0})]]
+    )
+    assert not heading_number(bounds, [first, body], prose_lines=[[word]])

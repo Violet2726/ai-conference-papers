@@ -7,13 +7,7 @@ import re
 from collections import Counter
 from typing import TYPE_CHECKING
 
-from scisvc.classification.rows import (
-    layout_label,
-)
-from scisvc.classification.surface import (
-    join_continuation_slices,
-    plain_text,
-)
+from scisvc.classification.surface import plain_text
 from scisvc.errors import ServiceError
 from scisvc.json_input import model_json
 from scisvc.protection import restore
@@ -26,20 +20,17 @@ from scisvc.quality.fields import (
 from scisvc.quality.language import _has_han
 from scisvc.quality.numbers import _validate_preserved_numbers
 from scisvc.quality.rich_text import _validate_rich_tags, space_rich_boundaries
-from scisvc.text_shape import MARKER_PATTERN
+from scisvc.text_shape import ENGINE_PLACEHOLDER_PATTERN, MARKER_PATTERN
 from scisvc.translation.continuations import (
-    _ENGINE_PLACEHOLDER_IDENTITY,
     _STYLE_ID,
     _atomic_value_spans,
-    _continuation_separator,
     _split_continuation_translation,
     _split_title_translation,
     _strip_foreign_style_tags,
+    joined_source,
 )
-from scisvc.translation.prompts import (
-    _MARKER_CONTRACT,
-)
-from scisvc.translation.roles import marker_guidance
+from scisvc.translation.prompts import _MARKER_CONTRACT
+from scisvc.translation.roles import marker_guidance, shared_readings
 
 if TYPE_CHECKING:
     from scisvc.translation.translator import BoundedOpenAITranslator
@@ -94,7 +85,11 @@ def translate_title(
                     {
                         "title": protected_title,
                         "abstract": "",
-                        **session.terminology.context(protected_title, combined_markers),
+                        **session.terminology.context(
+                            protected_title,
+                            combined_markers,
+                            shared_readings(source_rows_by_id[i] for i in ids),
+                        ),
                     },
                     ensure_ascii=False,
                 ),
@@ -182,29 +177,12 @@ def translate_continuation(
     cache, and BabelDOC's per-row fallback retries each slice
     (later ones with their preceding context) unchanged.
     """
-    # Join the raw slices and protect the joined paragraph once.
-    # Concatenating separately protected inputs left the seam
-    # hyphen inside the word ("of-ten", "compro-mises") and each
-    # slice's seam style tags as markers inside it
-    # ("super-<marker><marker>vision"); join_continuation_slices
-    # restores the seam word first, so validation source and
-    # model input are the same joined form.
-    joined_raw = rows[0]["input"]
-    for previous, row in zip(rows, rows[1:], strict=False):
-        separator = _continuation_separator(
-            previous["input"],
-            row["input"],
-            layout_label(previous),
-            layout_label(row),
-        )
-        joined_raw = join_continuation_slices(
-            joined_raw,
-            row["input"],
-            separator,
-            getattr(session, "document_vocabulary", None),
-        )
-    joined_protected, combined_markers = session._protect_engine_input(joined_raw)
-    messages = session.prompt(joined_protected, combined_markers)
+    joined_raw = joined_source(rows, session.document_vocabulary)
+    formulas = shared_readings(rows)
+    joined_protected, combined_markers = session._protect_engine_input(
+        joined_raw, formulas=formulas
+    )
+    messages = session.prompt(joined_protected, combined_markers, formulas=formulas)
     messages[0]["content"] += (
         " The source is one continuous paragraph; translate it as a "
         "single unit and place every constituent where Chinese word "
@@ -223,9 +201,7 @@ def translate_continuation(
         layout_label="plain text",
     )
     weights = [max(1, len(plain_text(row["input"]))) for row in rows]
-    placeholder_counts = [
-        Counter(_ENGINE_PLACEHOLDER_IDENTITY.findall(row["input"])) for row in rows
-    ]
+    placeholder_counts = [Counter(ENGINE_PLACEHOLDER_PATTERN.findall(row["input"])) for row in rows]
     parts = _split_continuation_translation(
         translated,
         weights,

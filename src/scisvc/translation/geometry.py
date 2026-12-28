@@ -6,6 +6,8 @@ import re
 from itertools import islice
 from math import ceil, floor
 
+import pymupdf
+
 from scisvc.translation.continuations import _is_continuation_slice
 from scisvc.translation.line_edges import margin_counters, same_line_detection
 
@@ -28,7 +30,7 @@ def engine_bounds(box):
     return floor(left) - 1, ceil(top) - 1, floor(right) + 1, ceil(bottom) + 1
 
 
-def heading_number(bounds, words):
+def heading_number(bounds, words, *, prose_lines=None):
     """A separate number in the heading margin occupies its own PDF run.
 
     A word gap and separate runs on the same baseline distinguish a section marker from
@@ -59,6 +61,20 @@ def heading_number(bounds, words):
         and abs(y + z - body[1] - body[3]) < 0.5 * em
         and any(c.isalpha() for c in body[4])
     ):
+        # Plain-text detections need independent heading evidence. A
+        # bold detached marker and a bold first word share the baseline;
+        # an isolated chart tick or list number is not enough.
+        if prose_lines is not None:
+            bold = [
+                char["origin"][0]
+                for line in prose_lines
+                for char, font in line
+                if font["flags"] & pymupdf.TEXT_FONT_BOLD
+                and char["c"].isalnum()
+                and y <= char["origin"][1] <= z
+            ]
+            if not all(any(word[0] <= pos <= word[2] for pos in bold) for word in first):
+                return
         return [x + 1, y + 1, r - 1, z - 1]
 
 

@@ -16,14 +16,13 @@ from scisvc.classification.rows import (
 )
 from scisvc.classification.surface import (
     KEYWORD_LIST_LABEL,
-    join_continuation_slices,
     plain_text,
 )
 from scisvc.text_shape import MARKER_PATTERN
 from scisvc.translation.contents import _translated_fixed_label
 from scisvc.translation.continuations import (
-    _continuation_separator,
     _continuation_shape,
+    joined_source,
 )
 from scisvc.translation.references import is_reference_row, reference_ids
 from scisvc.translation.roles import formula_values
@@ -127,19 +126,7 @@ def group_continuations(
             candidate = group[:end]
             if sum(_word_count(row) for row in candidate) < 7:
                 continue
-            joined = candidate[0]["input"]
-            for previous, row in zip(candidate, candidate[1:], strict=False):
-                joined = join_continuation_slices(
-                    joined,
-                    row["input"],
-                    _continuation_separator(
-                        previous["input"],
-                        row["input"],
-                        layout_label(previous),
-                        layout_label(row),
-                    ),
-                    getattr(session, "document_vocabulary", None),
-                )
+            joined = joined_source(candidate, session.document_vocabulary)
             joined_classification = classify_row(joined, "plain text")
             if joined_classification.should_translate and not joined_classification.preserve:
                 continuation_groups.append(candidate)

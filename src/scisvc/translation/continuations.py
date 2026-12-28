@@ -7,13 +7,15 @@ from itertools import accumulate
 from math import ceil
 
 from scisvc.classification.decision import classify_row
+from scisvc.classification.rows import layout_label
 from scisvc.classification.surface import (
+    join_continuation_slices,
     plain_text,
 )
 from scisvc.errors import ServiceError
 from scisvc.literals import _visible_stream
 from scisvc.quality.rich_text import flatten_rich_text
-from scisvc.text_shape import MARKER_PATTERN, RICH_TAG_PATTERN
+from scisvc.text_shape import ENGINE_PLACEHOLDER_PATTERN, MARKER_PATTERN, RICH_TAG_PATTERN
 from scisvc.translation.pieces import _SENTENCE_ABBREVIATIONS
 from scisvc.vocabulary import FUNCTION_WORDS
 
@@ -259,6 +261,17 @@ def _continuation_separator(
     return " "
 
 
+def joined_source(rows: list[dict], vocabulary) -> str:
+    """Routing and translation must see the same words at each layout seam."""
+    source = rows[0]["input"]
+    for previous, row in zip(rows, rows[1:], strict=False):
+        separator = _continuation_separator(
+            previous["input"], row["input"], layout_label(previous), layout_label(row)
+        )
+        source = join_continuation_slices(source, row["input"], separator, vocabulary)
+    return source
+
+
 def _atomic_value_spans(translated: str, markers: dict[str, str]) -> list[tuple[int, int]]:
     """Keep styled runs balanced and match protected values in visible text.
 
@@ -289,9 +302,6 @@ def _atomic_value_spans(translated: str, markers: dict[str, str]) -> list[tuple[
     return spans
 
 
-_ENGINE_PLACEHOLDER_IDENTITY = re.compile(r"\{[vf]\d+\}", re.IGNORECASE)
-
-
 def _split_continuation_translation(
     translated: str,
     weights: list[int],
@@ -319,7 +329,7 @@ def _split_continuation_translation(
     """
     occurrences = [
         (match.start(), match.end(), match.group())
-        for match in _ENGINE_PLACEHOLDER_IDENTITY.finditer(translated)
+        for match in ENGINE_PLACEHOLDER_PATTERN.finditer(translated)
     ]
     cuts: list[int] = []
     total_weight = sum(weights)

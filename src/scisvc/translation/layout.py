@@ -379,7 +379,11 @@ class TextBoxLayoutModel:
                 kind = result.names[int(box.cls)]
                 if kind in {"title", "figure_caption", "table_caption"}:
                     box.xyxy = fit_headings(box.xyxy, prose, lines)
-                if kind == "title" and (marker := heading_number(box.xyxy, source_words)):
+                if kind in {"title", "plain text"} and (
+                    marker := heading_number(
+                        box.xyxy, source_words, prose_lines=lines if kind == "plain text" else None
+                    )
+                ):
                     number = copy(box)
                     number.xyxy = marker
                     number.cls = layout_class(result, "number")
