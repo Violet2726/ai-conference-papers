@@ -33,6 +33,12 @@ export SCISVC_TEST_BWRAP=/usr/bin/bwrap
   --assets "$SCISVC_TEST_ASSETS" --bwrap "$SCISVC_TEST_BWRAP"
 ~~~
 
+## Full workspace check
+
+[The system workflow](../.github/workflows/system.yml) runs on service changes and can be called by the frontend branch. It logs both revisions and the SDK pin, uses the production build, runs Bubblewrap and BabelDOC, and drives upload, receipt recovery, reading and verified downloads in Chromium. The model is a local fixed responder. No hosted key, private paper or deployment is involved.
+
+To repeat the browser step, build the frontend with its pinned catalog, install Playwright Chromium and run the final workflow step from that checkout. Set `ACP_TEST_SERVICE` to this checkout with the PDF environment above. The public layout assets are checked against the locked engine's digest inventory before rendering.
+
 ## Optional local experiments
 
 [Public layout inputs](../scripts/layout_acceptance.py) are identified by their digest and original publication. Obtain them separately under the [applicable terms](third-party-notices.md). The layout experiment does not translate. It exercises range extraction, processing and separate checks of the resulting files. Use a new output directory each time.
