@@ -34,6 +34,7 @@ def inspect_translation_tracking(
     document_labels: set[str] | None = None,
     source_pages: list[str] | None = None,
     retained_texts: dict[int, list[tuple[str, ...]]] | None = None,
+    literal_texts: dict[int, list[str]] | None = None,
     bibliography_initial_inside: bool = False,
     keyword_rows: set[str] | None = None,
     bibliography_provenance: BibliographyProvenance | None = None,
@@ -115,6 +116,7 @@ def inspect_translation_tracking(
         source_pages,
         final_translation_pages,
         retained_texts,
+        literal_texts,
         tracked_pages,
         expected_pages,
     )

@@ -29,6 +29,7 @@ class InspectionContext:
     source_pages: list[str] | None
     final_translation_pages: dict[str, list[str]] | None
     retained_texts: dict[int, list[tuple[str, ...]]] | None
+    literal_texts: dict[int, list[str]] | None
     tracked_pages: int
     expected_pages: int | None
 

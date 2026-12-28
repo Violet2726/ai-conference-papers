@@ -34,12 +34,34 @@ def unpack_block(
     return str(block), None
 
 
+def _mask_verbatim(source: list[str], output: list[str], values: Counter[str]) -> list[str]:
+    """Ignore only complete, equally frequent values, even across line and block breaks."""
+    original = "\n".join(source)
+    printed = "\n".join(output)
+    for value, count in values.items():
+        words = value.split()
+        if not words or not any(c.isascii() and c.islower() for c in value):
+            continue
+        pattern = re.compile(
+            r"(?<![a-zA-Z0-9])" + r"\s+".join(map(re.escape, words)) + r"(?![a-zA-Z0-9])"
+        )
+        if len(pattern.findall(original)) == count == len(pattern.findall(printed)):
+            printed = pattern.sub(lambda m: " " * len(m[0]), printed)
+    pieces = []
+    offset = 0
+    for block in output:
+        pieces.append(printed[offset : offset + len(block)])
+        offset += len(block) + 1
+    return pieces
+
+
 def _unchanged_english_run(
     source_blocks: list[str | tuple[str, float, float, float, float]],
     output_blocks: list[str | tuple[str, float, float, float, float]],
     *,
     minimum_words: int = 10,
     retained_texts: Iterable[str | tuple[str, ...]] = (),
+    verbatim: Counter[str] | None = None,
     reference_blocks: frozenset[int] | set[int] = frozenset(),
     output_x_offset: float = 0.0,
     alignment_status: dict[str, object] | None = None,
@@ -74,6 +96,8 @@ def _unchanged_english_run(
         prose.translatable_blocks,
         alignment_status,
     )
+    if verbatim:
+        output_blocks = _mask_verbatim(source_blocks, output_blocks, verbatim)
     output_text_by_mapping: dict[tuple[int, ...], str] = {}
     output_words_by_mapping: dict[tuple[int, ...], list[str]] = {}
     output_windows_by_mapping: dict[tuple[int, ...], set[tuple[str, ...]]] = {}

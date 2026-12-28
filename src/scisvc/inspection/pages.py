@@ -17,7 +17,7 @@ from scisvc.inspection.rendered import (
     rule_collision_pages,
 )
 from scisvc.inspection.words import _token_coverage
-from scisvc.translation.formula_boxes import variable_accents
+from scisvc.translation.formula_boxes import accent_groups, glyph_lines, script_groups
 from scisvc.translation.graphics import Label, labels
 
 type TextBlock = tuple[str, float, float, float, float]
@@ -47,6 +47,23 @@ class PageText:
     blocks: list[list[str]] = field(default_factory=list)
     geometry: list[list[TextBlock]] = field(default_factory=list)
     widths: list[float] = field(default_factory=list)
+
+    script_names: dict[int, Counter[str]] = field(default_factory=dict)
+
+    def read_marks(self, page, left: float = 0.0) -> Counter[tuple[str, str]]:
+        """Index attached marks and spelled-out subscripts from the same printed lines."""
+        marks = Counter()
+        names = Counter()
+        for line in glyph_lines(page):
+            marks.update(pair for pair, _ in accent_groups(line, left))
+            names.update(
+                name
+                for rect, name in script_groups(line)
+                if rect.x0 >= left and len(name) >= 3 and name.isalpha()
+            )
+        if names:
+            self.script_names[len(self.texts)] = names
+        return marks
 
     def add(self, page, text: str, blocks: list) -> None:
         self.texts.append(text)
@@ -117,10 +134,11 @@ class OutputPages(PageText):
                         pages.add(page, page.get_text("text"), page.get_text("blocks"))
                     # Count attached pairs, not isolated characters. The original
                     # half of a bilingual PDF cannot prove the translation intact.
-                    if not parse_only and (expected := source.accents.get(index + 1)):
-                        left = clip.x0 if clip is not None else 0.0
-                        rendered = Counter(pair for pair, _ in variable_accents(page, left=left))
-                        if expected - rendered:
+                    if not parse_only and (
+                        index + 1 in source.accents or index + 1 in source.script_names
+                    ):
+                        rendered = pages.read_marks(page, clip.x0 if clip is not None else 0.0)
+                        if (expected := source.accents.get(index + 1)) and expected - rendered:
                             pages.unverified_accents.append(index + 1)
                     if not parse_only and (angles := source.oblique.get(index + 1)):
                         blocks = page.get_text("dict", flags=pymupdf.TEXTFLAGS_TEXT, clip=clip)[

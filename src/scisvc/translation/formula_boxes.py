@@ -281,7 +281,7 @@ def _split_math_wraps(result, lines):
             break
 
 
-def _scripts(chars):
+def script_groups(chars):
     """Group a base with both scripts, even if they occupy separate PDF lines."""
     for i, ((base, font), (_, style)) in enumerate(pairwise(chars)):
         if font is style or not base["c"].isalpha() or font["size"] <= 0:
@@ -294,7 +294,7 @@ def _scripts(chars):
             base["c"], ""
         ).startswith(("MATHEMATICAL", "GREEK"))
         edge = {True: rect.x1, False: rect.x1}
-        found = False
+        end = i + 1
         for j in range(i + 1, len(chars)):
             char, span = chars[j]
             value = char["c"]
@@ -306,11 +306,11 @@ def _scripts(chars):
             if not -0.28 * size <= char["bbox"][0] - edge[rise > 0] <= 0.37 * size:
                 break
             variable |= rise < 0 or value in "′″‴"
-            found = True
+            end = j + 1
             edge[rise > 0] = char["bbox"][2]
             rect |= pymupdf.Rect(char["bbox"])
-        if found and variable:
-            yield rect
+        if end > i + 1 and variable:
+            yield rect, "".join(char["c"] for char, _ in chars[i:end])
 
 
 def _annotated_identifiers(line):
@@ -409,7 +409,7 @@ def protect_variable_groups(result, lines, rules) -> None:
         return
     _split_math_wraps(result, lines)
     boxes = list(_stacked(lines, rules))
-    boxes.extend(_scripts([g for line in lines for g in line]))
+    boxes.extend(rect for rect, _ in script_groups([g for line in lines for g in line]))
     for chars in lines:
         boxes.extend(rect for _, rect in accent_groups(chars))
         boxes.extend(_annotated_identifiers(chars))

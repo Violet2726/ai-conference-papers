@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-from collections import Counter
 from dataclasses import dataclass
 
 import pymupdf
@@ -30,7 +29,6 @@ from scisvc.classification.surface import (
 )
 from scisvc.inspection.pages import SourcePages
 from scisvc.text_shape import URL_PATTERN
-from scisvc.translation.formula_boxes import variable_accents
 from scisvc.translation.graphics import labels
 from scisvc.translation.source import punctuation_text
 from scisvc.translation.structure import template_rows
@@ -219,7 +217,7 @@ class DocumentContext:
             pages.add(page, layer.extractText(), blocks)
             if templates := template_rows(page, pages.texts[-1]):
                 pages.templates[number] = templates
-            if marks := Counter(pair for pair, _ in variable_accents(page)):
+            if marks := pages.read_marks(page):
                 pages.accents[number] = marks
             layouts.append((float(page.cropbox.height), blocks))
             text_blocks = layer.extractDICT()["blocks"]

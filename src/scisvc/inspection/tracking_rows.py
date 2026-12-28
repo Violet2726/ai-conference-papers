@@ -130,6 +130,8 @@ def inspect_row(
     )
     # Literal templates require the original style and slot boundaries.
     literal_values = literal_source_values(restored_validation_source)
+    if section == "page" and literal_values and ctx.literal_texts is not None:
+        ctx.literal_texts.setdefault(counts.absolute_page, []).extend(literal_values)
     validation_source = without_engine_apparatus(restored_validation_source)
     validation_output = without_engine_apparatus(validation_output)
     # Retained rows may match the extraction or the structured engine input.

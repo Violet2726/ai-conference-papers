@@ -376,3 +376,51 @@ def test_final_pdf_check_anchors_a_translated_title_with_shrunk_geometry():
     assert (count, excerpt, block_index) == (0, "", -1)
     assert heading_status["geometry_anchor_count"] == 1
     assert not heading_status["alignment_unverified"]
+
+
+def test_only_accounted_inline_text_is_excluded_from_the_rendered_prose_scan():
+    from collections import Counter
+
+    from scisvc.inspection.english import _mask_verbatim
+
+    original = ["We use the phrase small red\nobjects to measure the difference."]
+    output = ["我们使用 small", "red\u00a0objects 衡量差异。"]
+    evidence = Counter(["small red objects"])
+    masked = _mask_verbatim(original, output, evidence)
+    assert [s.strip() for s in masked] == ["我们使用", "衡量差异。"]
+    assert [len(s) for s in masked] == list(map(len, output))
+    for uncertain in (
+        output + ["small red objects"],
+        ["small red"],
+        ["small red objects2"],
+        ["smaller red objects"],
+    ):
+        assert _mask_verbatim(original, uncertain, evidence) == uncertain
+    untranslated = "We use the phrase small red objects to measure the difference."
+    assert _unchanged_english_run(original, [untranslated], verbatim=evidence)[0] > 0
+
+
+def test_a_script_name_needs_the_same_printed_attachment_in_each_output():
+    from collections import Counter
+
+    from scisvc.inspection.coverage import _scan_alignment
+    from scisvc.inspection.pages import OutputPages, SourcePages
+
+    text = "We use θnew to update the parameters in the next step."
+    rendered = "我们使用 θnew 更新下一步的参数。"
+    scripts = {1: Counter(["θnew"])}
+    source = SourcePages(
+        texts=[text],
+        blocks=[[text]],
+        geometry=[[(text, 0, 0, 100, 30)]],
+        references=[set()],
+        script_names=scripts,
+    )
+    output = OutputPages(
+        texts=[rendered],
+        blocks=[[rendered]],
+        geometry=[[(rendered, 0, 0, 100, 30)]],
+    )
+    assert _scan_alignment(source, {"monolingual": output}, {})[0] == [1]
+    output.script_names = scripts
+    assert not _scan_alignment(source, {"monolingual": output}, {})[0]

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import time
+from collections import Counter
 from pathlib import Path
 
 from scisvc.classification.figures import is_sentence_shaped_row
@@ -32,6 +33,7 @@ def _scan_alignment(
     outputs: dict[str, OutputPages],
     tracking_retained_texts: dict[int, list[tuple[str, ...]]],
     vocabulary=None,
+    literals: dict[int, list[str]] | None = None,
 ) -> tuple[list[int], list[dict]]:
     source_geometry_blocks_by_page = source.geometry
     if vocabulary:
@@ -70,10 +72,17 @@ def _scan_alignment(
                     else:
                         untranslated_pages.add(local_index + 1)
 
+            number = local_index + 1
+            # Inline specimens need their source style. Script names require
+            # physical evidence of the same attachment in both documents.
+            verbatim = Counter((literals or {}).get(number, ()))
+            if names := source.script_names.get(number):
+                verbatim.update(names & outputs[kind].script_names.get(number, Counter()))
             unchanged_words, *_ = _unchanged_english_run(
                 source_geometry_blocks_by_page[local_index],
                 output_geometry_blocks,
                 retained_texts=retained,
+                verbatim=verbatim,
                 reference_blocks=reference_blocks_by_page[local_index],
                 output_x_offset=output_x_offset,
                 alignment_status=alignment_status,
@@ -160,6 +169,7 @@ def evaluate_coverage(
     page_count = len(source.texts)
     flags = set()
     retained: dict[int, list[tuple[str, ...]]] = {}
+    literals: dict[int, list[str]] = {}
     tracking: dict = {}
     residual = []
     alignments = []
@@ -177,6 +187,7 @@ def evaluate_coverage(
             keyword_rows=translator.keyword_rows,
             source_pages=source.texts,
             retained_texts=retained,
+            literal_texts=literals,
             bibliography_initial_inside=bibliography_initial_inside,
             bibliography_provenance=translator.document_bibliography_rows,
             figure_provenance=translator.figure_rows,
@@ -194,7 +205,7 @@ def evaluate_coverage(
                     )
         progress["stage"] = "final_validation"
         visible, alignments = _scan_alignment(
-            source, outputs, retained, translator.document_vocabulary
+            source, outputs, retained, translator.document_vocabulary, literals
         )
         residual = sorted(set(visible).union(tracking["uncertain_pages"]))
         ids = identifier_fidelity_records(source.texts, final_text)
