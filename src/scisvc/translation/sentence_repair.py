@@ -55,7 +55,6 @@ def repair_short_line(
                     "unchanged. "
                     + _MARKER_CONTRACT
                     + marker_guidance([markers])
-                    + session.terminology.instruction(protected_source)
                     + " Return a JSON "
                     'object with one string field named "translation".'
                 ),
@@ -66,6 +65,7 @@ def repair_short_line(
                     {
                         "protected_source": protected_source,
                         "expected_markers": list(markers),
+                        **session.terminology.context(protected_source, markers),
                     },
                     ensure_ascii=False,
                 ),
@@ -144,7 +144,6 @@ def translate_piece(
                         + _MARKER_CONTRACT
                         + marker_guidance([piece_markers])
                         + feedback
-                        + session.terminology.instruction(protected_source)
                         + " Return a JSON "
                         'object with one string field named "translation".'
                     ),
@@ -156,6 +155,7 @@ def translate_piece(
                             "protected_source": piece,
                             "paragraph_context": protected_source,
                             "expected_markers": list(piece_markers),
+                            **session.terminology.context(piece, piece_markers),
                         },
                         ensure_ascii=False,
                     ),

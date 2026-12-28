@@ -114,36 +114,39 @@ class BoundedOpenAITranslator(OpenAITranslator):
         self.translate_call_count += 1
         return self.do_llm_translate(text, rate_limit_params)
 
-    def prompt(self, text, *, preceding_context: str | None = None):
-        if preceding_context:
-            user_content = (
+    def prompt(
+        self,
+        text: str,
+        markers: dict[str, str],
+        *,
+        preceding_context: str | None = None,
+        engine_prompt: tuple[str, str] | None = None,
+    ):
+        context = self.terminology.context(text, markers)
+        system = self.SYSTEM + " " + _MARKER_CONTRACT
+        if engine_prompt:
+            role, prefix = engine_prompt
+            system = _system_with_paper_boundary(role, markers=True)
+        elif preceding_context:
+            prefix = (
                 "Translate only the target fragment below. Use preceding paper text only "
                 "to understand its continuation; do not translate or include that context. "
                 "Return only the translated target fragment.\n\n"
-                + json.dumps(
-                    {"preceding_context": preceding_context, "target_fragment": text},
-                    ensure_ascii=False,
-                )
             )
-            glossary_source = f"{preceding_context}\n{text}"
+            text = json.dumps(
+                {"preceding_context": preceding_context, "target_fragment": text},
+                ensure_ascii=False,
+            )
         else:
-            user_content = (
+            prefix = (
                 f"Translate this academic text from {self.lang_in} into {self.lang_out}. "
                 "Translate prose and headings only. Keep names and identifiers unchanged. "
-                "Return only the translated content.\n\n" + text
+                "Return only the translated content.\n\n"
             )
-            glossary_source = text
+        reference = json.dumps(context, ensure_ascii=False) + "\n\n" if context else ""
         return [
-            {
-                "role": "system",
-                "content": (
-                    self.SYSTEM
-                    + " "
-                    + _MARKER_CONTRACT
-                    + self.terminology.instruction(glossary_source)
-                ),
-            },
-            {"role": "user", "content": user_content},
+            {"role": "system", "content": system + marker_guidance([markers])},
+            {"role": "user", "content": reference + prefix + text},
         ]
 
     def _preceding_fragment_context(self, source_rows: list[dict], row_index: int) -> str | None:
@@ -227,8 +230,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
     def _translate_inline_annotation(self, parts: tuple[str, str, str, str], label: str) -> str:
         annotation = parts[2]
         protected, markers = self._protect_engine_input(annotation)
-        messages = self.prompt(protected)
-        messages[0]["content"] += marker_guidance([markers])
+        messages = self.prompt(protected, markers)
         candidate = self._completion_with_empty_retry(messages)
         translated_annotation, _candidate = restore_model_text(self, candidate, protected, markers)
         return self._assemble_inline_annotation(parts, translated_annotation, label)
@@ -284,19 +286,9 @@ class BoundedOpenAITranslator(OpenAITranslator):
             self.translations.remember(text, label, translated)
             return translated
         protected, markers = self._protect_engine_input(text)
-        if engine_prompt:
-            system, prefix = engine_prompt
-            messages = [
-                {
-                    "role": "system",
-                    "content": _system_with_paper_boundary(system, markers=True)
-                    + self.terminology.instruction(text),
-                },
-                {"role": "user", "content": prefix + protected},
-            ]
-        else:
-            messages = self.prompt(protected, preceding_context=context.preceding)
-        messages[0]["content"] += marker_guidance([markers])
+        messages = self.prompt(
+            protected, markers, preceding_context=context.preceding, engine_prompt=engine_prompt
+        )
         if label == KEYWORD_LIST_LABEL:
             messages[0]["content"] += _KEYWORD_LIST_GUIDANCE
         candidate = self._completion_with_empty_retry(messages)

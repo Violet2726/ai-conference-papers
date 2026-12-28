@@ -269,13 +269,13 @@ def repair_translation(
             else ""
         )
         + marker_guidance([expected_markers])
-        + session.terminology.instruction(source_request)
     )
     request = {
         "protected_source": source_request,
         "candidate": candidate,
         "expected_markers": list(expected_markers),
         "duplicated_literals": duplicated,
+        **session.terminology.context(source_request, expected_markers),
     }
     messages = [
         {"role": "system", "content": system_prompt},

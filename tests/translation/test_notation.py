@@ -278,7 +278,7 @@ def test_assignment_target_stays_fixed_while_operands_move_with_the_prose(monkey
         translation = "涉及[[V1]]和[[V2]]的随机解"
         if parsed := paragraph_input(content):
             item = parsed[1][0]
-            assert item["notation"] == {"[[V1]]": "P", "[[V2]]": "f"}
+            assert item["notation"] == {"V1": "P", "V2": "f"}
             return json.dumps([{"id": 0, "output": translation}])
         assert "[[V3]]" not in content
         return translation

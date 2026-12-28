@@ -79,8 +79,7 @@ def translate_title(
                     "Return JSON with title and abstract string keys. "
                     + TITLE_COMPLETENESS_GUIDANCE
                     + " "
-                    + ACADEMIC_CHINESE_GUIDANCE
-                    + session.terminology.instruction(context["source_title"]),
+                    + ACADEMIC_CHINESE_GUIDANCE,
                     markers=True,
                 )
                 + marker_guidance([combined_markers]),
@@ -88,7 +87,11 @@ def translate_title(
             {
                 "role": "user",
                 "content": json.dumps(
-                    {"title": protected_title, "abstract": ""},
+                    {
+                        "title": protected_title,
+                        "abstract": "",
+                        **session.terminology.context(protected_title, combined_markers),
+                    },
                     ensure_ascii=False,
                 ),
             },
@@ -197,8 +200,7 @@ def translate_continuation(
             getattr(session, "document_vocabulary", None),
         )
     joined_protected, combined_markers = session._protect_engine_input(joined_raw)
-    messages = session.prompt(joined_protected)
-    messages[0]["content"] += marker_guidance([combined_markers])
+    messages = session.prompt(joined_protected, combined_markers)
     messages[0]["content"] += (
         " The source is one continuous paragraph; translate it as a "
         "single unit and place every constituent where Chinese word "

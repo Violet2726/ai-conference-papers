@@ -26,7 +26,7 @@ from scisvc.translation.continuations import (
     _continuation_shape,
 )
 from scisvc.translation.references import is_reference_row, reference_ids
-from scisvc.translation.roles import formula_values, readings
+from scisvc.translation.roles import formula_values
 
 if TYPE_CHECKING:
     from scisvc.translation.translator import BoundedOpenAITranslator
@@ -253,8 +253,7 @@ def plan_batch(session: BoundedOpenAITranslator, source_rows: list[dict]) -> Bat
         row = dict(source_row)
         row["input"] = protected
         row.pop("formula_placeholders_hint", None)
-        if formulas and (notation := readings(markers, formulas)):
-            row["notation"] = notation
+        row.update(session.terminology.context(protected, markers, formulas))
         model_rows.append(row)
 
     continuation_groups = group_continuations(

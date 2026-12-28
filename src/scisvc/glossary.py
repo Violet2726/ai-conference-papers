@@ -95,18 +95,7 @@ def _term_occurs(source: str, term: str) -> bool:
 def _supported_glossary_terms(
     candidates: list[dict], source: str, *, limit: int = 60
 ) -> list[dict[str, str]]:
-    """Keep only glossary entries evidenced by the paper text itself.
-
-    One consolidated glossary replaces BabelDOC's per-chunk term
-    extraction: in the BERT full-paper run that stage cost 68 of 220
-    model requests and 108k of 443k tokens (completion exceeding
-    prompt, as every chunk generated its own unbounded list), while
-    the page-range successes that never ran it showed no terminology
-    deficit. A bounded list per engine part, merged across parts and
-    injected only into requests whose source contains the term,
-    keeps the consistency mechanism at a fraction of the cost: one
-    glossary request per part instead of one per chunk.
-    """
+    """Keep only unambiguous renderings attested by this paper."""
     accepted: dict[str, dict[str, str]] = {}
     conflicts: set[str] = set()
     for candidate in candidates[:200]:
@@ -223,28 +212,29 @@ def _reviewable_glossary_terms(
     return [term for term in terms if _HAN.search(term["tgt"]) and term["tgt"] != term["src"]]
 
 
-def _term_contexts(source: str, term: str, *, limit: int = 2) -> list[str]:
-    """The term's own contexts from the part text, for tgt review.
-
-    First and last occurrence, so a sense that only the appendix
-    usage disambiguates is in front of the reviewer; each context
-    is a bounded window around the occurrence, plain text only.
-    """
-    plain = _plain_row_text(source)
-    occurrences = list(re.finditer(rf"(?<!\w){re.escape(term)}(?!\w)", plain, re.IGNORECASE))
-    if not occurrences:
-        return []
-    chosen = [occurrences[0]]
-    if len(occurrences) > 1:
-        chosen.append(occurrences[-1])
-    contexts = []
-    for match in chosen[:limit]:
-        start = max(0, match.start() - 160)
-        end = min(len(plain), match.end() + 160)
-        context = re.sub(r"\s+", " ", plain[start:end]).strip()
-        if context and context not in contexts:
-            contexts.append(context)
-    return contexts
+def _term_excerpts(source: str, terms: list[str], *, review: bool) -> str:
+    """Merge overlapping evidence windows in paper order before sending them."""
+    plain = re.sub(r"\s+", " ", _plain_row_text(source))
+    # Selection sees the opening even when no expression recurs.
+    # Review sees both uses when the last section disambiguates a term.
+    spans = [] if review else [(0, 1400)]
+    for term in terms:
+        occurrences = re.finditer(rf"(?<!\w){re.escape(term)}(?!\w)", plain, re.IGNORECASE)
+        if first := next(occurrences, None):
+            spans.append((max(0, first.start() - 140), first.end() + 140))
+            if review:
+                last = first
+                for occurrence in occurrences:
+                    last = occurrence
+                if last != first:
+                    spans.append((max(0, last.start() - 140), last.end() + 140))
+    merged: list[tuple[int, int]] = []
+    for start, end in sorted(spans):
+        if merged and start <= merged[-1][1]:
+            merged[-1] = merged[-1][0], max(merged[-1][1], end)
+        else:
+            merged.append((start, end))
+    return " … ".join(plain[start:end] for start, end in merged)
 
 
 def _apply_glossary_review(

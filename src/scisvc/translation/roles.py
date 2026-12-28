@@ -85,6 +85,8 @@ def readings(markers: dict[str, str], formulas: dict[str, str]) -> dict[str, str
     context = {}
     for token, raw in markers.items():
         value = RICH_TAG_PATTERN.sub("", raw).strip()
+        if ACRONYM.fullmatch(value):
+            context[token] = value
         if not ENGINE_PLACEHOLDER_PATTERN.search(value):
             continue
         display = ENGINE_PLACEHOLDER_PATTERN.sub(lambda m: formulas.get(m[0], m[0]), value)

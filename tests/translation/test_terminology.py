@@ -40,9 +40,7 @@ def test_term_chunks_cost_no_model_request_and_build_one_glossary(monkeypatch):
     # consolidated glossary is built once, on first translation,
     # plus one bounded tgt-review request for the build.
     assert calls == []
-    instruction = translator.terminology.instruction(
-        "Bayesian neural networks and AdamW are evaluated."
-    )
+    context = translator.terminology.context("Bayesian neural networks and AdamW are evaluated.")
     assert len(calls) == 2
     assert "paper terminology glossary" in calls[0][0][0]["content"]
     assert translator.terminology.status == "complete"
@@ -58,11 +56,11 @@ def test_term_chunks_cost_no_model_request_and_build_one_glossary(monkeypatch):
         # to the name itself.
         {"src": "AdamW", "tgt": "AdamW"},
     ]
-    assert "Bayesian neural networks \u2192 贝叶斯神经网络" in instruction
-    assert "AdamW" not in instruction
-    assert "图像分类" not in instruction
+    assert context["glossary"]["Bayesian neural networks"] == "贝叶斯神经网络"
+    assert "AdamW" not in context["glossary"]
+    assert "图像分类" not in context["glossary"].values()
     # A second request reuses the built glossary.
-    assert translator.terminology.instruction("AdamW again.") == ""
+    assert translator.terminology.context("AdamW again.") == {}
     assert len(calls) == 2
 
 
@@ -105,7 +103,7 @@ def test_bibliography_chunks_never_enter_glossary_prompt(monkeypatch):
             _term_chunk_prompt(text), {"request_json_mode": True}
         )
         assert response == "[]"
-    translator.terminology.instruction("Bayesian neural networks are evaluated.")
+    translator.terminology.context("Bayesian neural networks are evaluated.")
     assert len(calls) == 2  # build + tgt review
     prompt = calls[0][1]["content"]
     assert "Bayesian neural networks estimate uncertainty." in prompt
@@ -122,7 +120,7 @@ def test_glossary_failure_is_reported_not_fatal(monkeypatch):
         _term_chunk_prompt("Bayesian neural networks."),
         {"request_json_mode": True},
     )
-    assert translator.terminology.instruction("Bayesian neural networks.") == ""
+    assert translator.terminology.context("Bayesian neural networks.") == {}
     assert translator.terminology.status == "incomplete"
     assert translator.terminology.count == 0
     assert translator.terminology.entries == []
@@ -153,17 +151,15 @@ def test_later_part_terms_merge_into_glossary(monkeypatch):
 
     translator = _translator_with_completion(monkeypatch, completion)
     translator.terminology.collect("The diffusion model generates samples.")
-    instruction = translator.terminology.instruction("The diffusion model samples.")
-    assert "diffusion model \u2192 扩散模型" in instruction
+    context = translator.terminology.context("The diffusion model samples.")
+    assert context["glossary"]["diffusion model"] == "扩散模型"
     assert len(prompts) == 1
     assert translator.terminology.builds == 1
 
     # A later part starts: its chunks queue for a merge build on
     # the next translation request.
     translator.terminology.collect("The variational bound tightens the diffusion model objective.")
-    instruction = translator.terminology.instruction(
-        "The variational bound and the diffusion model."
-    )
+    context = translator.terminology.context("The variational bound and the diffusion model.")
     assert len(prompts) == 2
     assert translator.terminology.builds == 2
     assert translator.terminology.status == "complete"
@@ -171,8 +167,8 @@ def test_later_part_terms_merge_into_glossary(monkeypatch):
         {"src": "diffusion model", "tgt": "扩散模型"},
         {"src": "variational bound", "tgt": "变分界"},
     ]
-    assert "variational bound \u2192 变分界" in instruction
-    assert "扩散式模型" not in instruction
+    assert context["glossary"]["variational bound"] == "变分界"
+    assert "扩散式模型" not in context["glossary"].values()
     # The merge build is told what already exists so it selects
     # only additional terms instead of re-proposing the table.
     assert "diffusion model \u2192 扩散模型" in prompts[1]
@@ -181,7 +177,7 @@ def test_later_part_terms_merge_into_glossary(monkeypatch):
     # The same chunk arriving again (repeated caption) is not a
     # new part and costs no further request.
     translator.terminology.collect("The variational bound tightens the diffusion model objective.")
-    translator.terminology.instruction("The variational bound again.")
+    translator.terminology.context("The variational bound again.")
     assert len(prompts) == 2
 
 
@@ -200,14 +196,14 @@ def test_glossary_build_retries_until_term_chunks_arrive(monkeypatch):
     translator = _translator_with_completion(monkeypatch, completion)
     # A translation request before any term chunk must not freeze
     # an empty glossary for the rest of the task.
-    assert translator.terminology.instruction("Bayesian neural networks.") == ""
+    assert translator.terminology.context("Bayesian neural networks.") == {}
     assert calls == []
     translator.do_llm_translate(
         _term_chunk_prompt("Bayesian neural networks estimate uncertainty."),
         {"request_json_mode": True},
     )
-    instruction = translator.terminology.instruction("Bayesian neural networks.")
-    assert "贝叶斯神经网络" in instruction
+    context = translator.terminology.context("Bayesian neural networks.")
+    assert "贝叶斯神经网络" in context["glossary"].values()
     assert translator.terminology.status == "complete"
 
 
@@ -235,3 +231,29 @@ def test_retained_name_uses_document_spelling_without_hiding_untranslated_prose(
     with pytest.raises(ServiceError):
         validate_paragraph(restored, "River Stone 模型在两种视图中都达到了 better accuracy。")
     assert translator._restore_input_spaces("river stoneware") == "river stoneware"
+
+
+def test_only_the_matching_row_gets_a_phrase_with_a_protected_abbreviation(monkeypatch):
+    from scisvc.glossary import _term_excerpts
+    from scisvc.translation.routing import plan_batch
+
+    translator = _translator_with_completion(monkeypatch, lambda *_: pytest.fail("no model call"))
+    translator.terminology._terms = [{"src": "inference with PCA", "tgt": "采用 PCA 推断"}]
+    rows = [
+        {"id": 1, "input": "We evaluate inference with PCA."},
+        {"id": 2, "input": "We evaluate inference with SVM."},
+    ]
+    a, b = plan_batch(translator, rows).model_rows
+    assert a["input"] == "We evaluate inference with [[V1]]."
+    assert a["notation"] == {"V1": "PCA"}
+    assert a["glossary"] == {"inference with PCA": "采用 PCA 推断"}
+    assert b["notation"] == {"V2": "SVM"}
+    assert "glossary" not in b
+    role, data = translator.prompt(a["input"], {"[[V1]]": "PCA"})
+    assert "PCA" not in role["content"] and "采用 PCA 推断" not in role["content"]
+    assert data["content"].count("[[V1]]") == 1
+    assert "采用 PCA 推断" in data["content"]
+    source = "Initial inference with PCA." + " More details." * 2000 + "Final inference with PCA."
+    excerpts = _term_excerpts(source, ["PCA", "inference with PCA"], review=True)
+    assert excerpts.count("Initial") == excerpts.count("Final") == 1
+    assert len(excerpts) < 500
