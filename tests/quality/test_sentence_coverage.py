@@ -100,9 +100,9 @@ async def test_title_abstract_prompt_states_marker_contract_and_repairs_value_du
                     {"title": "少步扩散采样", "abstract": abstract}, ensure_ascii=False
                 ), None
             assert request_kind == "title_abstract_repair"
-            payload = json.loads(messages[1]["content"])
-            assert payload["validation_error"] == "PROTECTED_CONTENT_MISMATCH"
-            markers = re.findall(r"\[\[V[1-9][0-9]*\]\]", payload["source"])
+            source = messages[1]["content"]
+            assert "17.5%" not in source and "Few-Step" not in source
+            markers = re.findall(r"\[\[V[1-9][0-9]*\]\]", source)
             return "该方法将误差降低了 " + markers[0] + "。", None
 
     title, abstract, _usage = await translate_summary(

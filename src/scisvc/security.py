@@ -46,7 +46,7 @@ def authorized(
         requests=min(
             settings.max_model_requests,
             supplied.requests,
-            4 if request.kind == "summary" else 10000,
+            3 if request.kind == "summary" else 10000,
         ),
         input_tokens=min(settings.max_input_tokens, supplied.input_tokens),
         output_tokens=min(settings.max_output_tokens, supplied.output_tokens),

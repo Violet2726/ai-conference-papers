@@ -52,7 +52,7 @@ def test_provider_key_is_needed_for_new_work_and_never_for_receipt_lookup(tmp_pa
                 (5 * usage["prompt_tokens"] + 15 * usage["completion_tokens"]) / 1e6, 8
             )
             assert usage["cost_estimate_source"] == "operator_rates"
-            assert final["limits"]["requests"] == 4
+            assert final["limits"]["requests"] == 3
             replay = client.post(PATH, headers=headers(token, op), json=body)
             assert replay.json()["id"] == rid and len(model.requests) == 1
             for url in (PATH, PATH + "/" + rid, "/v1/session", "/v1/operations/" + op):

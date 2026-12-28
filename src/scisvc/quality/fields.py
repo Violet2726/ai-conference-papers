@@ -34,10 +34,17 @@ TITLE_COMPLETENESS_GUIDANCE = (
 )
 
 
-_TOKEN_LEVEL_TITLE = re.compile(r"\btoken[-\s]level\b", re.IGNORECASE)
-
-
-_TOKEN_LEVEL_TITLE_TRANSLATION = re.compile(r"(?:词元(?:级|层级)|token[-\s]level)", re.IGNORECASE)
+# Linguistic units express a scale. General "-level" compounds can be
+# idioms, and a faithful translation need not contain a literal level.
+_TEXT_GRANULARITY = re.compile(
+    r"\b(?:character|subword|token|word|phrase|sentence|paragraph|document)[\s‐‑-]level\b",
+    re.IGNORECASE,
+)
+_GRANULARITY_CUE = re.compile(
+    r"粒度|为单位|(?:逐|每|按)(?:个)?(?:[字词句段篇]|标记|文档|token)"
+    r"|(?:[字词符元句段篇档牌记]|句子|段落|短语|token)(?:层|级)|\blevel\b",
+    re.IGNORECASE,
+)
 
 
 FORMULA_PROSE_GUIDANCE = (
@@ -204,16 +211,14 @@ def _validate_translation_field(source: str, translated: str, field: str) -> Non
         )
     if (
         field == "title"
-        and _TOKEN_LEVEL_TITLE.search(source)
-        and not _TOKEN_LEVEL_TITLE_TRANSLATION.search(translated)
+        and _TEXT_GRANULARITY.search(source)
+        and not _GRANULARITY_CUE.search(translated)
     ):
-        error = ServiceError(
+        raise ServiceError(
             "MODEL_OUTPUT_INCOMPLETE",
-            "The translated title omitted the Token-Level qualifier.",
+            "The translated title appears to omit the text granularity.",
             422,
         )
-        error.details = {"missing_title_qualifiers": ["Token-Level"]}
-        raise error
     validate_text_integrity(source, translated)
     if _looks_like_repeated_placeholder(source, translated):
         raise ServiceError(

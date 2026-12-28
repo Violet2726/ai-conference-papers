@@ -194,7 +194,11 @@ def test_footnote_rows_with_emails_and_urls_translate_concisely():
 
 
 def test_minimum_translation_length_scales_with_source_content():
-    assert required_han_count("A Bayesian Method", field="title") >= 5
+    _validate_translation_field("A Bayesian Method", "贝叶斯方法", "title")
+    _validate_translation_field("Dynamic Point Fields", "动态点场", "title")
+    with pytest.raises(ServiceError) as error:
+        _validate_translation_field("A Bayesian Method", "贝叶斯", "title")
+    assert error.value.code == "MODEL_OUTPUT_INCOMPLETE"
     assert required_han_count("Results", layout_label="title") == 1
     assert required_han_count("A long academic paragraph " * 12) > 40
     # Identifier-only rows have no prose to render into Han characters;

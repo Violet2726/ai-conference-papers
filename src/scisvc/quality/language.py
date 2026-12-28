@@ -93,8 +93,8 @@ def _is_identifier_word(word: str) -> bool:
 
 
 def required_han_count(source: str, *, field: str = "paragraph", layout_label: str = "") -> int:
-    plain, _ = protect(source)
-    plain = MARKER_PATTERN.sub(" ", plain)
+    protected_source, source_markers = protect(source)
+    plain = MARKER_PATTERN.sub(" ", protected_source)
     plain = LAYOUT_TOKEN_PATTERN.sub(" ", plain)
     plain = CODE_PATTERN.sub(" ", plain)
     heading = re.sub(r"^[\s\d.()]+|[\s\d.()]+$", "", plain).casefold()
@@ -130,8 +130,6 @@ def required_han_count(source: str, *, field: str = "paragraph", layout_label: s
         # emails, URL paths, affiliations, and names that stay in
         # English; counting every letter demands more Han characters
         # than a faithful translation of the prose can contain.
-        plain = re.sub(r"(?:[\w.+-]+,\s*)*[\w.+-]+(?:\{\s*\})?\s*@[\w.-]+", " ", plain)
-        plain = re.sub(r"\S*/\S*", " ", plain)
         # Word fragments touching a {vN} placeholder are parts of a
         # styled identifier or formula run, not standalone prose:
         # "Each pair of (yw{v1}idxs{v2}i{v3}yl{v4}idxs{v5}i{v6})
@@ -142,7 +140,6 @@ def required_han_count(source: str, *, field: str = "paragraph", layout_label: s
         # plain form above has already stripped the placeholders.
         # protect() hides each {vN} inside a marker; adjacency is read
         # against those markers, before markers themselves are stripped.
-        protected_source, source_markers = protect(source)
         placeholder_markers = [
             re.escape(marker)
             for marker, value in source_markers.items()
@@ -182,7 +179,9 @@ def required_han_count(source: str, *, field: str = "paragraph", layout_label: s
     if field == "title":
         if letters <= 2 and plain.strip().isupper():
             return 0
-        return max(5, ceil(letters * 0.15))
+        # A two- or three-word title may be complete in three or four Han.
+        # Longer titles keep both the prose floor and the length check.
+        return max(min(5, len(words) + 1), ceil(letters * 0.15))
     if layout_label in {"figure_caption", "fallback_line"}:
         return 2 if letters <= 50 else max(4, ceil(letters * 0.2))
     if layout_label == "title":

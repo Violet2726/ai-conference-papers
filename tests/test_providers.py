@@ -11,6 +11,7 @@ from scisvc.provider.budget import CompletionUsage, RequestBudget
 from scisvc.provider.gateway import ModelGateway
 from scisvc.provider.profile import ProviderInput
 from scisvc.provider.summary import _json_object, _summary_text, translate_summary
+from scisvc.quality.fields import _validate_translation_field
 from scisvc.quality.residual import _unexpected_english_tokens
 
 
@@ -36,9 +37,9 @@ async def test_token_level_title_qualifier_uses_one_targeted_repair():
                     ensure_ascii=False,
                 ), None
             assert request_kind == "title_abstract_repair"
-            payload = json.loads(messages[1]["content"])
-            assert payload["validation_error"] == "MODEL_OUTPUT_INCOMPLETE"
-            assert payload["details"] == {"missing_title_qualifiers": ["Token-Level"]}
+            source = messages[1]["content"]
+            assert source_title in source and "This method" not in source
+            assert "面向序列" not in source
             return "用于序列到序列学习的词元级自我演化训练", None
 
     title, _abstract, _usage = await translate_summary(
@@ -47,6 +48,20 @@ async def test_token_level_title_qualifier_uses_one_targeted_repair():
 
     assert title == "用于序列到序列学习的词元级自我演化训练"
     assert [kind for kind, _ in calls] == ["title_abstract", "title_abstract_repair"]
+
+
+@pytest.mark.parametrize(
+    ("source", "translation"),
+    [
+        ("Token-Level Matching for Short Text", "用于短文本的标记级匹配"),
+        ("Character‐Level Embeddings", "按字符进行嵌入"),
+        ("Word-Level Alignment", "逐词对齐"),
+        ("Document-Level Alignment", "以文档为单位的对齐"),
+        ("College-Level Physics", "大学物理"),
+    ],
+)
+def test_segment_scale_is_independent_of_a_specific_term(source, translation):
+    _validate_translation_field(source, translation, "title")
 
 
 def test_output_cap_right_sizes_short_requests_and_respects_ceiling():
@@ -335,10 +350,18 @@ async def test_only_the_damaged_abstract_is_retranslated(phrase, reason):
                     ensure_ascii=False,
                 ), None
             assert request_kind == "title_abstract_repair"
-            request = json.loads(messages[1]["content"])
-            assert request["details"] == reason
+            source = messages[1]["content"]
+            assert "gravitational laws" in source and phrase not in source
+            assert "Evaluation of" not in source and "评估新语言模型" not in source
             return "物理学中对引力定律的表述影响了后续科学思想。", None
 
+    with pytest.raises(ServiceError) as error:
+        _validate_translation_field(
+            "The formulation of gravitational laws in physics shaped later scientific thought.",
+            f"物理学中引力定律的{phrase}影响了后续科学思想。",
+            "abstract",
+        )
+    assert error.value.details == reason
     title, abstract, _usage = await translate_summary(
         StubGateway(),
         "Evaluation of New Language Models",

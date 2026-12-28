@@ -12,86 +12,49 @@ from scisvc.provider.profile import ProviderInput
 from scisvc.provider.summary import translate_summary
 
 
-async def test_title_and_abstract_repairs_fit_after_marker_recovery():
+async def test_summary_repairs_each_damaged_field_once_within_three_calls():
     calls = []
-    title_source = "Token-Level Methods for Robust Reasoning"
+    title_source = "Sentence-Level Methods for Robust Reasoning"
     abstract_source = (
         "First work studies models. Second work tests methods. Third work reports 95% gains."
     )
 
     class StubGateway:
-        def __init__(self, provider, budget, base_url):
-            self.budget = budget
-            self.base_url = base_url
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_args):
-            return None
+        budget = RequestBudget(
+            ProviderInput(
+                base_url="https://models.example/v1",
+                api_key="unit-test-key",
+                model="unit-test-model",
+                max_model_requests=3,
+            )
+        )
 
         async def complete(self, messages, request_kind, json_mode=False):
-            calls.append((request_kind, messages))
+            calls.append(request_kind)
             ticket = self.budget.estimate(messages, request_kind)
             self.budget.begin(ticket)
+            text = messages[1]["content"]
             if request_kind == "title_abstract":
-                result = json.dumps(
-                    {
-                        "title": "稳健推理的方法",
-                        "abstract": "目前摘要仅译出第一句，其余两句内容被遗漏。95%",
-                    },
-                    ensure_ascii=False,
-                )
-            elif request_kind == "marker_repair":
-                payload = json.loads(messages[1]["content"])
-                marker = re.search(r"\[\[V[1-9][0-9]*\]\]", payload["source"]["abstract"]).group()
-                result = json.dumps(
-                    {
-                        "title": payload["candidate"]["title"],
-                        "abstract": "目前摘要仅译出第一句，其余两句内容被遗漏。" + marker,
-                    },
-                    ensure_ascii=False,
-                )
+                result = json.dumps({"title": "稳健推理的方法", "abstract": "损坏的摘要。95%"})
+            elif title_source in text:
+                assert "First work" not in text and "稳健推理" not in text
+                result = "用于稳健推理的句子级方法"
             else:
-                assert request_kind == "title_abstract_repair"
-                payload = json.loads(messages[1]["content"])
-                if payload["details"].get("missing_title_qualifiers"):
-                    result = "用于稳健推理的词元级方法"
-                else:
-                    assert payload["details"] == {
-                        "source_sentences": 3,
-                        "translated_sentences": 1,
-                    }
-                    marker = re.search(r"\[\[V[1-9][0-9]*\]\]", payload["source"]).group()
-                    result = (
-                        "第一项研究考察模型。第二项研究测试方法。第三项研究报告了 "
-                        + marker
-                        + " 的提升。"
-                    )
+                assert "First work" in text and "损坏" not in text and title_source not in text
+                marker = re.search(r"\[\[V[1-9][0-9]*\]\]", text).group()
+                result = (
+                    "第一项研究考察模型。第二项研究测试方法。第三项研究报告了 "
+                    + marker
+                    + " 的提升。"
+                )
             self.budget.complete(ticket, CompletionUsage(1, 1))
             return result, None
 
-    provider = ProviderInput(
-        base_url="https://models.example/v1",
-        api_key="unit-test-key",
-        model="unit-test-model",
-    )
-    gateway = StubGateway(
-        provider,
-        RequestBudget(provider.model_copy(update={"max_model_requests": 4})),
-        provider.base_url,
-    )
-    title, abstract, usage = await translate_summary(gateway, title_source, abstract_source)
-
-    assert title == "用于稳健推理的词元级方法"
+    title, abstract, usage = await translate_summary(StubGateway(), title_source, abstract_source)
+    assert title == "用于稳健推理的句子级方法"
     assert abstract == "第一项研究考察模型。第二项研究测试方法。第三项研究报告了 95% 的提升。"
-    assert [kind for kind, _ in calls] == [
-        "title_abstract",
-        "marker_repair",
-        "title_abstract_repair",
-        "title_abstract_repair",
-    ]
-    assert usage.model_requests == 4
+    assert calls == ["title_abstract", "title_abstract_repair", "title_abstract_repair"]
+    assert usage.model_requests == 3
 
 
 def test_provider_secret_is_write_only_and_hidden_from_repr():

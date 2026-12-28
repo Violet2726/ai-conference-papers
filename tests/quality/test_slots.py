@@ -50,24 +50,27 @@ async def test_one_summary_reserves_distinct_title_and_abstract_slots():
 
     class MixedFields:
         async def complete(self, messages, request_kind, json_mode=False):
-            payload = json.loads(messages[1]["content"])
             calls.append(request_kind)
+            text = messages[1]["content"]
             if request_kind == "title_abstract":
+                payload = json.loads(text)
                 assert payload["title"] == "Results from [[V1]] trials"
                 assert payload["abstract"] == "We collected [[V2]] measurements."
-            else:
-                assert request_kind == "marker_repair"
-                assert json_mode
-            return json.dumps(
-                {"title": "来自 [[V2]] 次试验的结果", "abstract": "我们收集了 [[V1]] 项测量值。"}
-            ), None
+                return json.dumps(
+                    {
+                        "title": "来自 [[V2]] 次试验的结果",
+                        "abstract": "我们收集了 [[V1]] 项测量值。",
+                    }
+                ), None
+            assert "Results from [[V1]] trials" in text and "[[V2]]" not in text
+            return "来自 [[V2]] 次试验的结果", None
 
     with pytest.raises(ServiceError) as exc:
         await translate_summary(
             MixedFields(), "Results from 30 trials", "We collected 53 measurements."
         )
     assert exc.value.code == "PROTECTED_CONTENT_MISMATCH"
-    assert calls == ["title_abstract", "marker_repair"]
+    assert calls == ["title_abstract", "title_abstract_repair"]
 
 
 def test_nonsequential_row_ids_and_duplicate_source_do_not_share_slots(monkeypatch):
