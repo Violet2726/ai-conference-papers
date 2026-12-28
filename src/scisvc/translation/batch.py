@@ -6,6 +6,7 @@ import json
 from typing import TYPE_CHECKING
 
 from scisvc.classification.rows import (
+    INPUT_ROWS_DELIMITER,
     layout_label,
     terminal_formula_prose_source,
 )
@@ -16,10 +17,9 @@ from scisvc.errors import ServiceError
 from scisvc.json_input import model_json
 from scisvc.paragraph_validation import validate_paragraph
 from scisvc.translation.prompts import (
-    _INPUT_ROWS_DELIMITER,
     _KEYWORD_LIST_GUIDANCE,
-    _split_babeldoc_prompt,
-    _system_with_paper_boundary,
+    PARAGRAPH_PROMPT,
+    paper_context,
 )
 from scisvc.translation.roles import marker_guidance
 
@@ -35,24 +35,23 @@ from scisvc.translation.routing import plan_batch
 
 def _complete_rows(
     session: BoundedOpenAITranslator,
-    system_prompt: str,
-    user_prefix: str,
-    leading_space: str,
+    prefix: str,
     model_rows: list[dict],
     markers: dict[int, dict[str, str]],
 ) -> list[dict]:
     guidance, notes = heading_hint(session.heading_contexts, model_rows)
+    titles = session._restore_input_spaces(paper_context(prefix))
     user_prompt = (
-        user_prefix
+        (titles + "\n" if titles else "")
         + notes
-        + _INPUT_ROWS_DELIMITER
-        + leading_space
+        + INPUT_ROWS_DELIMITER
+        + "\n"
         + json.dumps(model_rows, ensure_ascii=False, separators=(",", ":"))
     )
     messages = [
         {
             "role": "system",
-            "content": _system_with_paper_boundary(system_prompt, markers=True)
+            "content": PARAGRAPH_PROMPT
             + marker_guidance(markers[row["id"]] for row in model_rows)
             + guidance
             + (
@@ -91,26 +90,7 @@ def _complete_rows(
     return parsed
 
 
-def translate_batch(
-    session: BoundedOpenAITranslator, prefix: str, source_rows: list[dict], leading_space: str
-) -> str:
-    prompt_parts = _split_babeldoc_prompt(prefix)
-    if prompt_parts is None:
-        raise ServiceError(
-            "MODEL_OUTPUT_INVALID", "BabelDOC sent an unknown paragraph prompt.", 422
-        )
-    system_prompt, user_prefix = prompt_parts
-    # The prefix carries paper-derived context (the first
-    # and most recent titles) beside the template rules.
-    # Titles bypassed the row input path, so a glued title
-    # ("6.3 English ConstituencyParsing") reached the model
-    # as context in every batch under it. The same
-    # document-evidence restore applies: template words
-    # split only on a spaced phrase the paper itself
-    # proves, which instruction text does not supply.
-    vocabulary = getattr(session, "document_vocabulary", None)
-    if vocabulary is not None:
-        user_prefix = vocabulary.restore_glued_spaces(user_prefix)
+def translate_batch(session: BoundedOpenAITranslator, prefix: str, source_rows: list[dict]) -> str:
     source_rows_by_id = {row["id"]: row for row in source_rows}
 
     plan = plan_batch(session, source_rows)
@@ -166,9 +146,7 @@ def translate_batch(
         model_translations.update(parts)
 
     if plan.model_rows:
-        parsed = _complete_rows(
-            session, system_prompt, user_prefix, leading_space, plan.model_rows, plan.marker_maps
-        )
+        parsed = _complete_rows(session, prefix, plan.model_rows, plan.marker_maps)
         for model_row in parsed:
             row_id = model_row["id"]
             source_row = source_rows_by_id[row_id]

@@ -33,7 +33,7 @@ def test_bibliographic_rows_reach_the_model_and_may_stay_unchanged(monkeypatch):
     observed = {}
 
     def completion(messages, *, json_mode=False):
-        _prefix, rows, _space = paragraph_input(messages[-1]["content"])
+        _prefix, rows = paragraph_input(messages[-1]["content"])
         observed["rows"] = rows
         year_marker = re.search(r"\[\[V[1-9][0-9]*\]\]", rows[1]["input"]).group()
         outputs = {

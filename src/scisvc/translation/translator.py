@@ -46,8 +46,7 @@ from scisvc.translation.prompts import (
     _MARKER_CONTRACT,
     _ORDINARY_TEXT_DELIMITER,
     ACADEMIC_TRANSLATION_PROMPT,
-    _split_babeldoc_prompt,
-    _system_with_paper_boundary,
+    paper_context,
 )
 from scisvc.translation.recovery import restore_model_text
 from scisvc.translation.references import is_reference_row, retained_by_selection
@@ -60,8 +59,6 @@ from scisvc.translation.terminology import DocumentGlossary
 
 class BoundedOpenAITranslator(OpenAITranslator):
     """The BabelDOC callback adapter, with bounded OpenAI-compatible calls."""
-
-    SYSTEM = ACADEMIC_TRANSLATION_PROMPT
 
     def __init__(self, model: str, lang_in: str, lang_out: str, gateway: Completions):
         BaseTranslator.__init__(self, lang_in=lang_in, lang_out=lang_out, ignore_cache=True)
@@ -120,14 +117,11 @@ class BoundedOpenAITranslator(OpenAITranslator):
         markers: dict[str, str],
         *,
         preceding_context: str | None = None,
-        engine_prompt: tuple[str, str] | None = None,
+        titles: str = "",
     ):
         context = self.terminology.context(text, markers)
-        system = self.SYSTEM + " " + _MARKER_CONTRACT
-        if engine_prompt:
-            role, prefix = engine_prompt
-            system = _system_with_paper_boundary(role, markers=True)
-        elif preceding_context:
+        system = ACADEMIC_TRANSLATION_PROMPT + " " + _MARKER_CONTRACT
+        if preceding_context:
             prefix = (
                 "Translate only the target fragment below. Use preceding paper text only "
                 "to understand its continuation; do not translate or include that context. "
@@ -139,10 +133,11 @@ class BoundedOpenAITranslator(OpenAITranslator):
             )
         else:
             prefix = (
-                f"Translate this academic text from {self.lang_in} into {self.lang_out}. "
-                "Translate prose and headings only. Keep names and identifiers unchanged. "
-                "Return only the translated content.\n\n"
+                f"Translate this fragment into {self.lang_out}. "
+                "Return only the translated content.\n\n" + _ORDINARY_TEXT_DELIMITER + "\n\n"
             )
+        if titles:
+            prefix = self._restore_input_spaces(titles) + "\n" + prefix
         reference = json.dumps(context, ensure_ascii=False) + "\n\n" if context else ""
         return [
             {"role": "system", "content": system + marker_guidance([markers])},
@@ -249,7 +244,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
             return None
         return self.layout_text(text, self._single_row(text))
 
-    def _single_row(self, text: str, *, engine_prompt: tuple[str, str] | None = None) -> str:
+    def _single_row(self, text: str, *, titles: str = "") -> str:
         """Apply the same ownership, reuse and validation policy to both callback forms."""
         context = self._batch_rows.get(text) or RowContext("")
         label = context.label
@@ -287,7 +282,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
             return translated
         protected, markers = self._protect_engine_input(text)
         messages = self.prompt(
-            protected, markers, preceding_context=context.preceding, engine_prompt=engine_prompt
+            protected, markers, preceding_context=context.preceding, titles=titles
         )
         if label == KEYWORD_LIST_LABEL:
             messages[0]["content"] += _KEYWORD_LIST_GUIDANCE
@@ -340,13 +335,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
             # per chunk: the chunk source is collected for the single
             # consolidated glossary (see _ensure_glossary) and BabelDOC
             # is told there are no per-chunk terms to inject itself.
-            prompt_parts = _split_babeldoc_prompt(text)
-            if prompt_parts is None:
-                raise ServiceError(
-                    "MODEL_OUTPUT_INVALID", "BabelDOC sent an unknown term-extraction prompt.", 422
-                )
-            _system_prompt, user_prompt = prompt_parts
-            source_text = _term_extraction_source(user_prompt)
+            source_text = _term_extraction_source(text)
             if not source_text:
                 raise ServiceError(
                     "MODEL_OUTPUT_INVALID",
@@ -356,25 +345,13 @@ class BoundedOpenAITranslator(OpenAITranslator):
             self.terminology.collect(source_text)
             return "[]"
 
-        prompt_parts = _split_babeldoc_prompt(text)
-        if prompt_parts is None:
-            raise ServiceError(
-                "MODEL_OUTPUT_INVALID", "BabelDOC sent an unknown translation prompt.", 422
-            )
-        system_prompt, user_content = prompt_parts
-        marker_position = user_content.find(_ORDINARY_TEXT_DELIMITER)
-        if marker_position < 0:
+        prefix, delimiter, source = text.partition(_ORDINARY_TEXT_DELIMITER)
+        if not delimiter:
             raise ServiceError(
                 "MODEL_OUTPUT_INVALID",
                 "BabelDOC sent an unsupported translation request shape.",
                 422,
             )
-        source_start = marker_position + len(_ORDINARY_TEXT_DELIMITER)
-        newline_end = source_start
-        while newline_end < len(user_content) and user_content[newline_end] in "\r\n":
-            newline_end += 1
-        source = user_content[newline_end:].strip()
-        translated = self._single_row(
-            source, engine_prompt=(system_prompt, user_content[:newline_end])
-        )
+        source = source.strip()
+        translated = self._single_row(source, titles=paper_context(prefix))
         return self.layout_text(source, translated)

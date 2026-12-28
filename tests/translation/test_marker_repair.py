@@ -70,7 +70,7 @@ def test_batched_pseudocode_comment_is_sent_without_code_expression(monkeypatch)
     def completion(messages, *, json_mode=False):
         request = messages[-1]["content"]
         requests.append(request)
-        input_rows = json.loads(request.split("## Here is the input:\n\n", 1)[1])
+        input_rows = paragraph_input(request)[1]
         assert input_rows == [{"id": 0, "input": "Keep track", "layout_label": "fallback_line"}]
         return json.dumps([{"id": 0, "output": "持续跟踪"}], ensure_ascii=False)
 
@@ -92,7 +92,7 @@ def test_batched_parenthetical_annotation_is_sent_without_expression(monkeypatch
     def completion(messages, *, json_mode=False):
         request = messages[-1]["content"]
         requests.append(request)
-        input_rows = json.loads(request.split("## Here is the input:\n\n", 1)[1])
+        input_rows = paragraph_input(request)[1]
         assert input_rows == [
             {"id": 0, "input": "Initialize moment vector", "layout_label": "plain text"}
         ]
@@ -322,3 +322,26 @@ def test_missing_marker_repair_preserves_existing_concept_positions(monkeypatch,
             restore_model_text(session, candidate, source, markers)[0]
             == "模型{v1}为每个样本{v3}预测标签{v2}。"
         )
+
+
+def test_extra_marker_must_be_retranslated_with_its_clause(monkeypatch):
+    from scisvc.translation.paragraphs import validate_candidate
+
+    source = "Without CNN the model outperforms the model with CNN."
+    protected, markers = protect(source)
+    a, b = markers
+    candidate = f"不含 {a} 的不使用 {a} 的模型优于使用 {b} 的模型。"
+    calls = []
+
+    def completion(messages, *, request_kind, json_mode=False, **kwargs):
+        calls.append(request_kind)
+        request = json.loads(messages[-1]["content"])
+        assert request["extra_markers"] == [a]
+        assert request["candidate"] == candidate
+        return json.dumps({"translation": f"不使用 {a} 的模型优于使用 {b} 的模型。"})
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    assert validate_candidate(translator, source, protected, candidate, markers) == (
+        "不使用 CNN 的模型优于使用 CNN 的模型。"
+    )
+    assert calls == ["paragraph_repair"]

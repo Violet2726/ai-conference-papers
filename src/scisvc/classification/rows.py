@@ -15,7 +15,7 @@ from scisvc.vocabulary import COMMON_HEADINGS, FUNCTION_WORDS
 # parsing and the row-level judgments live with classification rather
 # than in the engine adapter (inspection must not import the adapter).
 
-_INPUT_ROWS_DELIMITER = "## Here is the input:"
+INPUT_ROWS_DELIMITER = "## Here is the input:"
 
 
 _FORMULA_PLACEHOLDER = re.compile(r"\{\s*v\s*\d+\s*\}", re.IGNORECASE)
@@ -32,17 +32,16 @@ def normalize_text(value: str) -> str:
     return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", value)).strip().casefold()
 
 
-def paragraph_input(prompt: str) -> tuple[str, list[dict], str] | None:
+def paragraph_input(prompt: str) -> tuple[str, list[dict]] | None:
     """Read BabelDOC's trailing paragraph array by schema, not its prose instructions."""
     positions = []
     cursor = 0
-    while (position := prompt.find(_INPUT_ROWS_DELIMITER, cursor)) >= 0:
+    while (position := prompt.find(INPUT_ROWS_DELIMITER, cursor)) >= 0:
         positions.append(position)
-        cursor = position + len(_INPUT_ROWS_DELIMITER)
+        cursor = position + len(INPUT_ROWS_DELIMITER)
     for position in reversed(positions):
-        suffix = prompt[position + len(_INPUT_ROWS_DELIMITER) :]
+        suffix = prompt[position + len(INPUT_ROWS_DELIMITER) :]
         candidate = suffix.lstrip()
-        leading = len(suffix) - len(candidate)
         try:
             rows, consumed = json.JSONDecoder().raw_decode(candidate)
         except json.JSONDecodeError:
@@ -61,7 +60,7 @@ def paragraph_input(prompt: str) -> tuple[str, list[dict], str] | None:
             ids.append(row["id"])
         else:
             if len(ids) == len(set(ids)):
-                return prompt[:position], rows, suffix[:leading]
+                return prompt[:position], rows
     return None
 
 

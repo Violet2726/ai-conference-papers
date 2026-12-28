@@ -224,7 +224,7 @@ def test_heading_shares_the_paragraph_batch_request(monkeypatch):
 
     def completion(messages, *, json_mode=False):
         calls.append(messages)
-        payload = json.loads(messages[-1]["content"].split("## Here is the input:")[-1])
+        payload = paragraph_input(messages[-1]["content"])[1]
         marker = re.search(r"\[\[V[1-9][0-9]*\]\]", payload[0]["input"]).group()
         outputs = {
             0: f"{marker} 消融研究",
@@ -264,7 +264,7 @@ def test_echoed_heading_is_repaired_not_accepted(monkeypatch):
             request = json.loads(messages[-1]["content"])
             marker = re.search(r"\[\[V[1-9][0-9]*\]\]", request["protected_source"]).group()
             return json.dumps({"translation": f"{marker} 消融研究"}, ensure_ascii=False)
-        payload = json.loads(messages[-1]["content"].split("## Here is the input:")[-1])
+        payload = paragraph_input(messages[-1]["content"])[1]
         return json.dumps([{"id": 0, "output": payload[0]["input"]}], ensure_ascii=False)
 
     translator = _translator_with_completion(monkeypatch, completion)

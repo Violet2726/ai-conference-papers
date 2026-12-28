@@ -18,9 +18,11 @@ def test_repair_names_added_and_missing_values(monkeypatch):
     # values are the candidate's own text and are named; missing
     # values are counted without listing what hides behind markers.
     systems = []
+    requests = []
 
     def completion(messages, *, json_mode=False):
         systems.append(messages[0]["content"])
+        requests.append(json.loads(messages[-1]["content"]))
         return json.dumps({"translation": "我们测量该方法的准确率。"}, ensure_ascii=False)
 
     translator = _translator_with_completion(monkeypatch, completion)
@@ -35,7 +37,8 @@ def test_repair_names_added_and_missing_values(monkeypatch):
             "missing_numeric_tokens": {"95": 1},
         },
     )
-    assert "adds values that are not in the source: 1, arXiv:1810.04805" in systems[0]
+    assert "arXiv:1810.04805" not in systems[0]
+    assert requests[0]["added_values"] == ["1", "arXiv:1810.04805"]
     assert "drops 1 value(s)" in systems[0]
     assert "95" not in systems[0]
 
@@ -84,7 +87,8 @@ def test_short_untranslated_fragment_enters_bounded_repair_flow(monkeypatch):
         markers = re.findall(r"\[\[V[1-9][0-9]*\]\]", request["protected_source"])
         request_kinds.append("paragraph_repair")
         assert len(markers) == 2
-        assert "versus" in messages[0]["content"]
+        assert "versus" not in messages[0]["content"]
+        assert "versus" in request["untranslated_fragments"]
         assert "A protected marker or adjacent identifier" in messages[0]["content"]
         return json.dumps(
             {"translation": f"该概率为 {markers[0]} 与 {markers[1]}。"},
@@ -113,7 +117,8 @@ def test_untranslated_camelcase_fragment_enters_generic_repair_flow(monkeypatch)
         assert len(markers) == 1
         # No sample-specific gloss: the generic fragment instruction names
         # the untranslated fragment and requires translating it in context.
-        assert "rankcutoff" in messages[0]["content"]
+        assert "rankcutoff" in request["untranslated_fragments"]
+        assert "rankcutoff" not in messages[0]["content"]
         assert "RankCutoff means" not in messages[0]["content"]
         request_kinds.append("paragraph_repair")
         return json.dumps({"translation": f"{markers[0]} 监督式排序截断"}, ensure_ascii=False)

@@ -98,3 +98,23 @@ def test_open_notation_at_a_layout_boundary_is_distinct_from_a_closed_value():
     guide = marker_guidance([{"[[V1]]": "({v2}", "[[V2]]": "({v3})"}])
     assert "opening brackets" in guide and "[[V1]]" in guide
     assert "[[V2]]" not in guide and "{v2}" not in guide
+
+
+def test_cross_references_keep_whole_links_when_chinese_reverses_the_order():
+    from scisvc.quality.rich_text import _validate_rich_tags
+
+    source = (
+        "<style id='1'>See Table </style><style id='2'>7</style>"
+        "<style id='3'> in Section </style><style id='4'>B</style><style id='5'>.</style>"
+    )
+    masked, markers = label_expressions(*protect(source))
+    assert masked == "[[V1]]See Table [[Table_V2]] in Section [[Section_V3]].[[V4]]"
+    assert restore(masked, markers) == source
+    rendered = restore("[[V1]]见[[Section_V3]]节中的表[[Table_V2]]。[[V4]]", markers)
+    assert rendered == (
+        "<style id='1'>见</style><style id='4'>B</style>"
+        "<style id='5'>节中的表</style><style id='2'>7</style><style id='3'>。</style>"
+    )
+    _validate_rich_tags(source, rendered)
+    assert "[[Table_" not in marker_guidance([markers])
+    assert "A" in protect("<style id='1'>A</style><style id='2'> new method</style>")[0]

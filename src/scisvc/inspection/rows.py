@@ -114,7 +114,7 @@ def _tracking_layout(paragraph: dict, trackers: list[dict]) -> tuple[str, bool]:
         input_rows = paragraph_input(prompt)
         if input_rows is None:
             continue
-        _prefix, rows, _space = input_rows
+        _prefix, rows = input_rows
         if position >= len(rows):
             continue
         _contexts, forced_ids = title_fragment_context(rows)

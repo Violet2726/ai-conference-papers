@@ -20,7 +20,6 @@ from scisvc.translation.prompts import (
     _MARKER_CONTRACT,
     ACADEMIC_TRANSLATION_PROMPT,
     _complete_terminal_math_quantifier,
-    _system_with_paper_boundary,
 )
 
 if TYPE_CHECKING:
@@ -46,7 +45,7 @@ def repair_short_line(
         [
             {
                 "role": "system",
-                "content": _system_with_paper_boundary(
+                "content": (
                     f"Translate academic writing faithfully from {session.lang_in} "
                     f"to {session.lang_out}. " + ACADEMIC_TRANSLATION_PROMPT + " "
                     "Translate only this one short line, such as a heading or "
@@ -135,7 +134,7 @@ def translate_piece(
             [
                 {
                     "role": "system",
-                    "content": _system_with_paper_boundary(
+                    "content": (
                         f"Translate academic writing faithfully from {session.lang_in} "
                         f"to {session.lang_out}. " + ACADEMIC_TRANSLATION_PROMPT + " "
                         "Translate only the part in protected_source, one part of a longer "

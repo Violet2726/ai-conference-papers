@@ -1,6 +1,7 @@
 """Protect and restore formulas, quantities, citations, identifiers and literals."""
 
 import re
+from bisect import bisect_left
 from collections import Counter
 from decimal import Decimal
 
@@ -368,7 +369,14 @@ def _protected_spans(text: str, formulas: dict[str, str] | None) -> list[tuple[i
                     value = text[opened : tag.start()]
                     left = tag.start() - len(value.lstrip())
                     right = opened + len(value.rstrip())
-                    if starts.get(left) == right:
+                    # A separately typeset cross-reference can be a letter.
+                    # Keep the label translatable, and move the ID with its link.
+                    if starts.get(left) == right or (
+                        re.fullmatch("[A-Z]", value.strip())
+                        and _REFERENCE_LABEL.search(
+                            visible_text[: bisect_left(visible_offsets, left)].rstrip()
+                        )
+                    ):
                         spans.append((opened, tag.start()))
                     elif (
                         opened in starts

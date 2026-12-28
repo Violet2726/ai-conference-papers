@@ -9,7 +9,7 @@ from collections.abc import Iterable
 
 from scisvc.protection import ACRONYM, MEASUREMENT
 from scisvc.text_shape import ENGINE_PLACEHOLDER_PATTERN, MARKER_PATTERN, RICH_TAG_PATTERN
-from scisvc.vocabulary import FUNCTION_WORDS
+from scisvc.vocabulary import FUNCTION_WORDS, REFERENCE_LABEL_WORDS
 
 _YEAR = re.compile(r"(?:19|20)\d{2}[a-z]?")
 _PERCENT = re.compile(r"[+−-]?\d+(?:\.\d+)?[%‰]")
@@ -17,7 +17,7 @@ _RATIO = re.compile(r"\d{1,3}/\d{1,3}")
 
 
 _INLINE = re.compile(
-    rf"</style>\s*{ENGINE_PLACEHOLDER_PATTERN.pattern}\s*<style\s+id=['\"]\d+['\"]>",
+    r"</style>(.+)<style\s+id=['\"]\d+['\"]>",
     re.IGNORECASE,
 )
 
@@ -40,11 +40,17 @@ _EXPRESSION = re.compile(
 )
 
 
-def _movable(value: str) -> bool:
-    if _INLINE.fullmatch(value):
-        return True
-    return bool(
-        _EXPRESSION.fullmatch(RICH_TAG_PATTERN.sub("", value)) and not _format_boundary(value)
+def _movable(value: str, word: str = "") -> bool:
+    # An inline value between runs may be a complete link with its own style.
+    # In either order it must close and reopen the surrounding prose exactly once.
+    if inline := _INLINE.fullmatch(value):
+        value = inline[1]
+    if _format_boundary(value):
+        return False
+    payload = RICH_TAG_PATTERN.sub("", value).strip()
+    return bool(_EXPRESSION.fullmatch(payload)) or (
+        word.casefold() in REFERENCE_LABEL_WORDS
+        and (payload.isdecimal() or re.fullmatch("[A-Z]", payload) is not None)
     )
 
 
@@ -56,7 +62,7 @@ def label_expressions(text: str, markers: dict[str, str]) -> tuple[str, dict[str
     """
     labels = {}
     for word, token in _BEFORE_EXPRESSION.findall(text):
-        if word.casefold() not in FUNCTION_WORDS and _movable(markers[token].strip()):
+        if word.casefold() not in FUNCTION_WORDS and _movable(markers[token].strip(), word):
             labels[token] = f"[[{word}_{token[2:]}"
     if len(labels) < 2:
         return text, markers
