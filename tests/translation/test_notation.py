@@ -1,10 +1,9 @@
 import json
 import re
 
-from scisvc.classification.rows import paragraph_input
 from scisvc.protection import protect, restore
 from scisvc.translation.translator import BoundedOpenAITranslator
-from tests.translation.support import _translator_with_completion
+from tests.translation.support import _batch_context, _batch_texts, _translator_with_completion
 
 
 def test_engine_protects_signed_decimals_across_rich_style_runs():
@@ -155,10 +154,10 @@ def test_formula_placeholder_keeps_definition_prose_translatable(monkeypatch):
     observed = {}
 
     def completion(messages, *, json_mode=False):
-        rows = paragraph_input(messages[-1]["content"])[1]
-        markers = re.findall(r"\[\[V[1-9][0-9]*\]\]", rows[0]["input"])
+        rows = _batch_texts(messages[-1]["content"])
+        markers = re.findall(r"\[\[V[1-9][0-9]*\]\]", rows[0])
         observed["markers"] = markers
-        return json.dumps([{"id": 0, "output": f"预测准确率为{markers[0]}。"}], ensure_ascii=False)
+        return json.dumps({0: f"预测准确率为{markers[0]}。"}, ensure_ascii=False)
 
     translator = _translator_with_completion(monkeypatch, completion)
     result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
@@ -276,10 +275,10 @@ def test_assignment_target_stays_fixed_while_operands_move_with_the_prose(monkey
     def completion(messages, *, json_mode=False):
         content = messages[-1]["content"]
         translation = "涉及[[V1]]和[[V2]]的随机解"
-        if parsed := paragraph_input(content):
-            item = parsed[1][0]
+        if "## Here is the input:" in content:
+            item = _batch_context(content)[0]
             assert item["notation"] == {"V1": "P", "V2": "f"}
-            return json.dumps([{"id": 0, "output": translation}])
+            return json.dumps({0: translation})
         assert "[[V3]]" not in content
         return translation
 

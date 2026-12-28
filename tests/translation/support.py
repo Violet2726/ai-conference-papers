@@ -41,3 +41,14 @@ def _batch_prompt(rows):
         "Do NOT merge paragraphs or move content between paragraphs.\n"
         "## Here is the input:\n\n" + json.dumps(rows, ensure_ascii=False)
     )
+
+
+def _batch_texts(user: str) -> dict[int, str]:
+    texts = json.loads(user.rsplit("\n## Here is the input:\n", 1)[1])
+    assert all(isinstance(value, str) for value in texts.values())
+    return {int(key): value for key, value in texts.items()}
+
+
+def _batch_context(user: str) -> dict[int, dict]:
+    raw = user.rsplit("Reference only, by row ID:\n", 1)[1].split("\n", 1)[0]
+    return {int(key): value for key, value in json.loads(raw).items()}

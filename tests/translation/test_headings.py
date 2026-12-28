@@ -62,24 +62,28 @@ def test_bounded_context():
 
 
 def test_batch_attaches_recovered_sentence_to_the_given_heading_only(monkeypatch):
-    from scisvc.classification.rows import paragraph_input
-    from tests.translation.support import _batch_prompt, _translator_with_completion
+    from tests.translation.support import (
+        _batch_context,
+        _batch_prompt,
+        _batch_texts,
+        _translator_with_completion,
+    )
 
     observed = []
 
     def completion(messages, **kwargs):
         observed.append(messages)
-        return json.dumps([{"id": 14, "output": "超出平均情况"}])
+        return json.dumps({14: "超出平均情况"})
 
     translator = _translator_with_completion(monkeypatch, completion)
     translator.heading_contexts = context()
-    translator.terminology._terms = []
     result = translator.do_llm_translate(_batch_prompt(ROWS), {"request_json_mode": True})
     assert json.loads(result) == [dict(id=14, output="超出平均情况")]
     assert len(observed) == 1
     system, user = observed[0]
     assert LEAD not in system["content"] and LEAD in user["content"]
-    assert paragraph_input(user["content"])[1] == ROWS
+    assert _batch_texts(user["content"]) == {14: TITLE}
+    assert _batch_context(user["content"])[14]["layout_label"] == "title"
 
 
 def test_detached_section_labels_keep_their_source_position():

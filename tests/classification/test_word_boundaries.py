@@ -1,13 +1,12 @@
 import json
 
-from scisvc.classification.rows import paragraph_input
 from scisvc.classification.surface import (
     DocumentVocabulary,
     join_continuation_slices,
     rejoin_line_break_hyphens,
 )
 from scisvc.translation.translator import BoundedOpenAITranslator
-from tests.translation.support import _translator_with_completion
+from tests.translation.support import _batch_texts, _translator_with_completion
 
 
 def test_line_break_hyphens_rejoin_before_the_model_sees_the_row():
@@ -224,14 +223,13 @@ def test_batch_title_hints_restore_glued_spaces(monkeypatch):
 
     def completion(messages, *, json_mode=False):
         seen.append(messages[-1]["content"])
-        rows = paragraph_input(messages[-1]["content"])[1]
+        rows = _batch_texts(messages[-1]["content"])
         return json.dumps(
-            [{"id": row["id"], "output": "我们评估这些方法在留出数据上的表现。"} for row in rows],
+            {row_id: "我们评估这些方法在留出数据上的表现。" for row_id in rows},
             ensure_ascii=False,
         )
 
     translator = _translator_with_completion(monkeypatch, completion)
-    translator.terminology._terms = []
     translator.document_vocabulary = DocumentVocabulary.from_document_text(
         "English constituency parsing with a large training data set "
         "and the encoder and decoder stacks of the model."

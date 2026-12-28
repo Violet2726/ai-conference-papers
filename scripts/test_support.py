@@ -325,20 +325,15 @@ class LocalOpenAIModel:
             if "calibration quality" in user:
                 terms.append({"src": "calibration quality", "tgt": "校准质量"})
             return json.dumps(terms, ensure_ascii=False)
-        if "## Here is the input:" in user:
-            source = self._trailing_rows(user)
+        if "\n## Here is the input:\n" in user:
+            texts = json.loads(user.rsplit("\n## Here is the input:\n", 1)[1])
             return json.dumps(
-                [
-                    {
-                        "id": item["id"],
-                        "output": (
-                            "简体中文译文：" + item["input"]
-                            if self.echo_source
-                            else self._reference_translation(item["input"])
-                        ),
-                    }
-                    for item in source
-                ],
+                {
+                    key: "简体中文译文：" + text
+                    if self.echo_source
+                    else self._reference_translation(text)
+                    for key, text in texts.items()
+                },
                 ensure_ascii=False,
             )
         if "Now translate the following text:\n\n" in user:
@@ -347,21 +342,6 @@ class LocalOpenAIModel:
                 return "简体中文译文：" + source
             return self._reference_translation(source)
         return "受控协议检查响应。"
-
-    @staticmethod
-    def _trailing_rows(prompt: str) -> list[dict]:
-        delimiter = "## Here is the input:"
-        for start in reversed(
-            [match.start() for match in re.finditer(re.escape(delimiter), prompt)]
-        ):
-            candidate = prompt[start + len(delimiter) :].lstrip()
-            try:
-                rows, consumed = json.JSONDecoder().raw_decode(candidate)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(rows, list) and candidate[consumed:].strip() == "":
-                return rows
-        raise ValueError("The request did not end in a paragraph array")
 
     def close(self) -> None:
         self.server.shutdown()

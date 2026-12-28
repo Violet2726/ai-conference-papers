@@ -250,10 +250,12 @@ def plan_batch(session: BoundedOpenAITranslator, source_rows: list[dict]) -> Bat
         representative_by_source[source_row["input"]] = row_id
         protected_inputs[row_id] = protected
         marker_maps[row_id] = markers
-        row = dict(source_row)
-        row["input"] = protected
-        row.pop("formula_placeholders_hint", None)
-        row.update(session.terminology.context(protected, markers, formulas))
+        row = {
+            "id": row_id,
+            "input": protected,
+            "layout_label": label,
+            **session.terminology.context(protected, markers, formulas),
+        }
         model_rows.append(row)
 
     continuation_groups = group_continuations(

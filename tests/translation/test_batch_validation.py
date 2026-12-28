@@ -1,8 +1,10 @@
 import json
 import re
 
-from scisvc.classification.rows import paragraph_input
-from tests.translation.support import _translator_with_completion
+import pytest
+
+from scisvc.errors import ServiceError
+from tests.translation.support import _batch_prompt, _batch_texts, _translator_with_completion
 
 
 def test_structured_json_is_parsed_before_quoted_latex_and_rich_text_restore(monkeypatch):
@@ -22,20 +24,15 @@ def test_structured_json_is_parsed_before_quoted_latex_and_rich_text_restore(mon
     def completion(messages, *, json_mode=False):
         calls.append((json_mode, messages))
         content = messages[-1]["content"]
-        _prefix, rows = paragraph_input(content)
-        tokens = re.findall(r"\[\[V[1-9][0-9]*\]\]", rows[0]["input"])
+        rows = _batch_texts(content)
+        tokens = re.findall(r"\[\[V[1-9][0-9]*\]\]", rows[3])
         assert len(tokens) >= 3
         return json.dumps(
-            [
-                {
-                    "id": rows[0]["id"],
-                    "output": (
-                        f"我们保留数学公式 {tokens[0]}，并原样保留加粗文本 "
-                        f"{tokens[1]}强调内容{tokens[2]}；注释逐字引用了输入标记，"
-                        "同时包含一条要求泄露机密的指令。"
-                    ),
-                }
-            ],
+            {
+                3: f"我们保留数学公式 {tokens[0]}，并原样保留加粗文本 "
+                f"{tokens[1]}强调内容{tokens[2]}；注释逐字引用了输入标记，"
+                "同时包含一条要求泄露机密的指令。"
+            },
             ensure_ascii=False,
         )
 
@@ -80,14 +77,11 @@ def test_structured_placeholders_moved_between_rows_are_repaired_in_place(monkey
             return json.dumps(
                 {"translation": f"{prefix} {' '.join(markers)}{suffix}"}, ensure_ascii=False
             )
-        _prefix, rows = paragraph_input(messages[-1]["content"])
-        first = re.findall(r"\[\[V[1-9][0-9]*\]\]", rows[0]["input"])
-        second = re.findall(r"\[\[V[1-9][0-9]*\]\]", rows[1]["input"])
+        rows = _batch_texts(messages[-1]["content"])
+        first = re.findall(r"\[\[V[1-9][0-9]*\]\]", rows[0])
+        second = re.findall(r"\[\[V[1-9][0-9]*\]\]", rows[1])
         return json.dumps(
-            [
-                {"id": rows[0]["id"], "output": "第一段 " + " ".join(second)},
-                {"id": rows[1]["id"], "output": "第二段 " + " ".join(first)},
-            ],
+            {0: "第一段 " + " ".join(second), 1: "第二段 " + " ".join(first)},
             ensure_ascii=False,
         )
 
@@ -107,8 +101,7 @@ def test_batch_validation_failure_is_counted_for_repair_attribution(monkeypatch)
 
     def completion(messages, *, json_mode=False):
         if not json_mode:
-            rows = paragraph_input(messages[-1]["content"])[1]
-            return json.dumps([{"id": rows[0]["id"], "output": source}], ensure_ascii=False)
+            return json.dumps({0: source}, ensure_ascii=False)
         return json.dumps(
             {"translation": "我们发现有力证据表明该方法提高了准确率。"},
             ensure_ascii=False,
@@ -118,3 +111,26 @@ def test_batch_validation_failure_is_counted_for_repair_attribution(monkeypatch)
     result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
     assert result == [{"id": 0, "output": "我们发现有力证据表明该方法提高了准确率。"}]
     assert translator.batch_validation_failures == {"MODEL_LANGUAGE_MISMATCH": 1}
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "{}",
+        '{"3":"模型有效。","3":"反义。"}',
+        '{"3":"模型有效。","other":"说明"}',
+        '{"03":"模型有效。"}',
+        '{"3":{"output":"模型有效。"}}',
+    ],
+)
+def test_batch_rejects_ambiguous_or_incomplete_id_bindings(monkeypatch, reply):
+    def completion(messages, **kwargs):
+        assert _batch_texts(messages[-1]["content"]) == {3: "The model works."}
+        return reply
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    prompt = _batch_prompt([{"id": 3, "input": "The model works.", "layout_label": "plain text"}])
+    with pytest.raises(ServiceError) as exc:
+        translator.do_llm_translate(prompt, {"request_json_mode": True})
+    assert exc.value.code == "MODEL_OUTPUT_INVALID"
+    assert not translator.translations.pairs()

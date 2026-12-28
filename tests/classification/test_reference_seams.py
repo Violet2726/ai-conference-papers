@@ -2,9 +2,12 @@ import json
 
 import pymupdf
 
-from scisvc.classification.rows import paragraph_input
 from scisvc.translation.document import DocumentContext, selected_reference_prefix
-from tests.translation.support import _batch_prompt, _translator_with_completion
+from tests.translation.support import (
+    _batch_prompt,
+    _batch_texts,
+    _translator_with_completion,
+)
 
 
 def test_merged_reference_row_provenance_and_split_appendix_heading(monkeypatch):
@@ -134,12 +137,10 @@ def test_reference_line_slices_retained_on_direct_fragment_proof(monkeypatch):
     sent_rows = []
 
     def completion(messages, *, json_mode=False):
-        parsed_input = paragraph_input(messages[-1]["content"])
-        assert parsed_input is not None
-        rows = parsed_input[1]
-        sent_rows.extend(row["input"] for row in rows)
+        rows = _batch_texts(messages[-1]["content"])
+        sent_rows.extend(rows.values())
         return json.dumps(
-            [{"id": row["id"], "output": "模型。"} for row in rows],
+            {row_id: "模型。" for row_id in rows},
             ensure_ascii=False,
         )
 

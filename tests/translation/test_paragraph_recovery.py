@@ -3,10 +3,9 @@ import re
 
 import pytest
 
-from scisvc.classification.rows import paragraph_input
 from scisvc.errors import ServiceError
 from scisvc.translation.prompts import ACADEMIC_TRANSLATION_PROMPT
-from tests.translation.support import _translator_with_completion
+from tests.translation.support import _batch_texts, _translator_with_completion
 
 
 @pytest.mark.parametrize("broken", ["", "我们研究不确定性，结果不能证\ufffd明因果效应。"])
@@ -23,8 +22,7 @@ def test_incomplete_paragraph_uses_one_targeted_repair(monkeypatch, broken):
             return json.dumps(
                 {"translation": "我们研究不确定性，结果不能证明因果效应。"}, ensure_ascii=False
             )
-        rows = paragraph_input(messages[-1]["content"])[1]
-        return json.dumps([{"id": rows[0]["id"], "output": broken or source}])
+        return json.dumps({0: broken or source})
 
     translator = _translator_with_completion(monkeypatch, completion)
     result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
@@ -44,8 +42,7 @@ def test_empty_batch_paragraph_is_repaired_from_the_complete_source(monkeypatch)
 
     def completion(messages, *, json_mode=False):
         if not json_mode:
-            rows = paragraph_input(messages[-1]["content"])[1]
-            return json.dumps([{"id": rows[0]["id"], "output": ""}], ensure_ascii=False)
+            return json.dumps({0: ""}, ensure_ascii=False)
         repair_prompt = messages[0]["content"]
         repairs.append(repair_prompt)
         return json.dumps(
@@ -76,8 +73,7 @@ def test_failed_paragraph_repair_falls_back_to_sentence_decomposition(monkeypatc
 
     def completion(messages, *, json_mode=False):
         if not json_mode:
-            rows = paragraph_input(messages[-1]["content"])[1]
-            return json.dumps([{"id": rows[0]["id"], "output": ""}], ensure_ascii=False)
+            return json.dumps({0: ""}, ensure_ascii=False)
         if "only the part in protected_source" not in messages[0]["content"]:
             return json.dumps({"translation": ""}, ensure_ascii=False)
         request = json.loads(messages[-1]["content"])
@@ -126,8 +122,7 @@ def test_caption_decomposition_keeps_style_pair_in_one_piece(monkeypatch):
 
     def completion(messages, *, json_mode=False):
         if not json_mode:
-            rows = paragraph_input(messages[-1]["content"])[1]
-            return json.dumps([{"id": rows[0]["id"], "output": ""}], ensure_ascii=False)
+            return json.dumps({0: ""}, ensure_ascii=False)
         if "only the part in protected_source" not in messages[0]["content"]:
             return json.dumps({"translation": ""}, ensure_ascii=False)
         request = json.loads(messages[-1]["content"])
@@ -165,8 +160,7 @@ def test_failed_sentence_piece_retries_once_with_check_feedback(monkeypatch):
 
     def completion(messages, *, json_mode=False):
         if not json_mode:
-            rows = paragraph_input(messages[-1]["content"])[1]
-            return json.dumps([{"id": rows[0]["id"], "output": ""}], ensure_ascii=False)
+            return json.dumps({0: ""}, ensure_ascii=False)
         if "only the part in protected_source" not in messages[0]["content"]:
             return json.dumps({"translation": ""}, ensure_ascii=False)
         request = json.loads(messages[-1]["content"])
@@ -226,8 +220,7 @@ def test_dense_list_paragraph_decomposes_by_clause_not_sentence(monkeypatch):
 
     def completion(messages, *, json_mode=False):
         if not json_mode:
-            rows = paragraph_input(messages[-1]["content"])[1]
-            return json.dumps([{"id": rows[0]["id"], "output": ""}], ensure_ascii=False)
+            return json.dumps({0: ""}, ensure_ascii=False)
         if "only the part in protected_source" not in messages[0]["content"]:
             return json.dumps({"translation": ""}, ensure_ascii=False)
         request = json.loads(messages[-1]["content"])
@@ -269,15 +262,10 @@ def test_glued_marker_spacing_is_restored_from_source_layout(monkeypatch):
 
     def completion(messages, *, json_mode=False):
         assert not json_mode
-        rows = paragraph_input(messages[-1]["content"])[1]
-        markers = re.findall(r"\[\[V[1-9][0-9]*\]\]", rows[0]["input"])
+        rows = _batch_texts(messages[-1]["content"])
+        markers = re.findall(r"\[\[V[1-9][0-9]*\]\]", rows[0])
         return json.dumps(
-            [
-                {
-                    "id": rows[0]["id"],
-                    "output": f"训练期间应用{markers[0]}of{markers[1]}的权重衰减。",
-                }
-            ],
+            {0: f"训练期间应用{markers[0]}of{markers[1]}的权重衰减。"},
             ensure_ascii=False,
         )
 
@@ -295,8 +283,7 @@ def test_paragraph_repair_missing_marker_uses_marker_repair(monkeypatch):
 
     def completion(messages, *, json_mode=False):
         if not json_mode:
-            rows = paragraph_input(messages[-1]["content"])[1]
-            return json.dumps([{"id": rows[0]["id"], "output": ""}], ensure_ascii=False)
+            return json.dumps({0: ""}, ensure_ascii=False)
         if "Repair protected markers only" in messages[0]["content"]:
             request = json.loads(messages[-1]["content"])
             first, second = request["expected_markers"]
@@ -326,8 +313,7 @@ def test_single_sentence_repair_failure_still_fails_closed(monkeypatch):
 
     def completion(messages, *, json_mode=False):
         if not json_mode:
-            rows = paragraph_input(messages[-1]["content"])[1]
-            return json.dumps([{"id": rows[0]["id"], "output": ""}], ensure_ascii=False)
+            return json.dumps({0: ""}, ensure_ascii=False)
         if "only the part in protected_source" in messages[0]["content"]:
             sentence_calls.append(messages)
         return json.dumps({"translation": ""}, ensure_ascii=False)

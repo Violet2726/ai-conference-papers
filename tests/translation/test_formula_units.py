@@ -1,10 +1,9 @@
 import json
 import re
 
-from scisvc.classification.rows import paragraph_input
 from scisvc.translation.prompts import _complete_terminal_math_quantifier
 from scisvc.translation.routing import RowContext
-from tests.translation.support import _translator_with_completion
+from tests.translation.support import _batch_texts, _translator_with_completion
 
 
 def test_math_fragment_completes_a_split_terminal_universal_quantifier(monkeypatch):
@@ -32,12 +31,12 @@ def test_batched_formula_placeholders_keep_short_fallback_prose_translatable(mon
 
     def completion(messages, *, json_mode=False):
         assert json_mode is False
-        rows = paragraph_input(messages[-1]["content"])[1]
+        rows = _batch_texts(messages[-1]["content"])
         assert len(rows) == 1
-        protected = rows[0]["input"]
+        protected = rows[7]
         assert re.search(r"\[\[V[1-9][0-9]*\]\]", protected)
         translated = protected.replace("If ", "如果 ")
-        return json.dumps([{"id": 7, "output": translated}], ensure_ascii=False)
+        return json.dumps({7: translated}, ensure_ascii=False)
 
     translator = _translator_with_completion(monkeypatch, completion)
     result = translator.do_llm_translate(prompt, {"request_json_mode": True})
@@ -101,9 +100,9 @@ def test_formula_markers_in_theorem_prose_trigger_repair_after_echo(monkeypatch)
                 .replace("with probability one.", "以概率一成立。")
             )
             return json.dumps({"translation": translated}, ensure_ascii=False)
-        row = paragraph_input(messages[-1]["content"])[1][0]
-        calls.append(row["input"])
-        return json.dumps([{"id": row["id"], "output": row["input"]}], ensure_ascii=False)
+        rows = _batch_texts(messages[-1]["content"])
+        calls.append(rows[0])
+        return json.dumps(rows, ensure_ascii=False)
 
     translator = _translator_with_completion(monkeypatch, completion)
     translated = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))

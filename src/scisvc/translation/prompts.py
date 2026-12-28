@@ -56,8 +56,8 @@ PARAGRAPH_PROMPT = (
     + _MARKER_CONTRACT
     + "\nTranslate each input into Simplified Chinese. Use neighbouring rows and titles "
     "only for context. Keep each fragment in its own row, even for a split sentence. "
-    'Return only a JSON array of {"id": integer, "output": "translation"} objects, '
-    "one per input, with exactly the same IDs in the same order."
+    "Return only a JSON object mapping each input ID to its translated string. "
+    "Keep all keys unchanged. No other fields."
 )
 
 

@@ -3,10 +3,10 @@ import re
 
 import pytest
 
-from scisvc.classification.rows import normalize_text, paragraph_input
+from scisvc.classification.rows import normalize_text
 from scisvc.classification.surface import DocumentVocabulary
 from scisvc.errors import ServiceError
-from tests.translation.support import _batch_prompt, _translator_with_completion
+from tests.translation.support import _batch_prompt, _batch_texts, _translator_with_completion
 
 
 def test_fallback_translation_uses_preceding_context_for_split_prose(monkeypatch):
@@ -53,7 +53,6 @@ def test_fallback_translation_uses_preceding_context_for_split_prose(monkeypatch
         return f"{translated}{marker}\u3002"
 
     translator = _translator_with_completion(monkeypatch, completion)
-    translator.terminology._terms = []
     with pytest.raises(ServiceError):
         translator.do_llm_translate(request, {"request_json_mode": True})
     translated = translator.do_translate(fragment)
@@ -89,7 +88,6 @@ def test_continuation_pair_translates_as_one_semantic_unit(monkeypatch):
         )
 
     translator = _translator_with_completion(monkeypatch, completion)
-    translator.terminology._terms = []
     result = json.loads(
         translator.do_llm_translate(
             _batch_prompt(
@@ -184,7 +182,6 @@ def test_continuation_seam_word_reaches_the_model_whole(monkeypatch):
             return "".join(markers) + text
 
         translator = _translator_with_completion(monkeypatch, completion)
-        translator.terminology._terms = []
         translator.document_vocabulary = DocumentVocabulary.from_document_text(
             "pre-training is an efficient task, often with compromises"
         )
@@ -226,18 +223,14 @@ def test_ordinary_neighbours_do_not_merge(monkeypatch):
 
         def completion(messages, *, json_mode=False, requests=requests):
             requests.append(messages)
-            rows = paragraph_input(messages[-1]["content"])[1]
-            assert [row["id"] for row in rows] == [0, 1]
+            rows = _batch_texts(messages[-1]["content"])
+            assert list(rows) == [0, 1]
             return json.dumps(
-                [
-                    {"id": 0, "output": "该模型提高了留出集上的准确率。"},
-                    {"id": 1, "output": "训练对语料中的每条评论使用噪声。"},
-                ],
+                {0: "该模型提高了留出集上的准确率。", 1: "训练对语料中的每条评论使用噪声。"},
                 ensure_ascii=False,
             )
 
         translator = _translator_with_completion(monkeypatch, completion)
-        translator.terminology._terms = []
         result = json.loads(
             translator.do_llm_translate(
                 _batch_prompt(
@@ -265,12 +258,11 @@ def test_preserved_or_cached_neighbour_does_not_merge(monkeypatch):
 
         def completion(messages, *, json_mode=False, requests=requests):
             requests.append(messages)
-            rows = paragraph_input(messages[-1]["content"])[1]
-            assert [row["id"] for row in rows] == [0]
-            return json.dumps([{"id": 0, "output": "在训练期间对特征施加噪声"}], ensure_ascii=False)
+            rows = _batch_texts(messages[-1]["content"])
+            assert list(rows) == [0]
+            return json.dumps({0: "在训练期间对特征施加噪声"}, ensure_ascii=False)
 
         translator = _translator_with_completion(monkeypatch, completion)
-        translator.terminology._terms = []
         if mode == "preserved":
             translator.document_labels = {normalize_text(second)}
         else:

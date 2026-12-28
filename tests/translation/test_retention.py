@@ -6,9 +6,8 @@ import pytest
 from scisvc.classification.decision import classify_row
 from scisvc.classification.figures import FigureTextProvenance
 from scisvc.classification.provenance import bibliography_row_key
-from scisvc.classification.rows import paragraph_input
 from scisvc.errors import ServiceError
-from tests.translation.support import _translator_with_completion
+from tests.translation.support import _batch_texts, _translator_with_completion
 
 
 def test_bibliographic_rows_reach_the_model_and_may_stay_unchanged(monkeypatch):
@@ -33,23 +32,23 @@ def test_bibliographic_rows_reach_the_model_and_may_stay_unchanged(monkeypatch):
     observed = {}
 
     def completion(messages, *, json_mode=False):
-        _prefix, rows = paragraph_input(messages[-1]["content"])
+        rows = _batch_texts(messages[-1]["content"])
         observed["rows"] = rows
-        year_marker = re.search(r"\[\[V[1-9][0-9]*\]\]", rows[1]["input"]).group()
+        year_marker = re.search(r"\[\[V[1-9][0-9]*\]\]", rows[1]).group()
         outputs = {
-            0: rows[0]["input"],
+            0: rows[0],
             1: f"会议论文集。版权所有 {year_marker}，作者保留所有权利。",
             2: "我们评估模型质量。",
             3: "",
         }
         return json.dumps(
-            [{"id": row["id"], "output": outputs[row["id"]]} for row in rows],
+            {row_id: outputs[row_id] for row_id in rows},
             ensure_ascii=False,
         )
 
     translator = _translator_with_completion(monkeypatch, completion)
     result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
-    assert [row["id"] for row in observed["rows"]] == [0, 1, 2, 3]
+    assert list(observed["rows"]) == [0, 1, 2, 3]
     # The retained contact row returns with its placeholders spaced
     # from the prose they were welded to: the placeholder stood at
     # a line boundary in the source, and the restored space is
@@ -127,10 +126,10 @@ def test_batch_bibliography_rows_are_retained_not_sent(monkeypatch):
     outputs = {0: "我们提出一种方法。", 4: "我们报告进一步结果。"}
 
     def completion(messages, *, json_mode=False):
-        sent_rows = paragraph_input(messages[-1]["content"])[1]
-        sent.append([row["id"] for row in sent_rows])
+        sent_rows = _batch_texts(messages[-1]["content"])
+        sent.append(list(sent_rows))
         return json.dumps(
-            [{"id": row["id"], "output": outputs[row["id"]]} for row in sent_rows],
+            {row_id: outputs[row_id] for row_id in sent_rows},
             ensure_ascii=False,
         )
 
@@ -195,17 +194,14 @@ def test_figure_rows_retain_while_caption_and_prose_translate(monkeypatch):
     sent = []
 
     def completion(messages, *, json_mode=False):
-        rows = paragraph_input(messages[-1]["content"])[1]
-        sent.extend(row["input"] for row in rows)
+        rows = _batch_texts(messages[-1]["content"])
+        sent.extend(rows.values())
         return json.dumps(
-            [
-                {
-                    "id": row["id"],
-                    "output": "译文内容段落研究方法实验结果分析模型数据。"
-                    + " ".join(re.findall(r"\[\[V[1-9][0-9]*\]\]", row["input"])),
-                }
-                for row in rows
-            ],
+            {
+                row_id: "译文内容段落研究方法实验结果分析模型数据。"
+                + " ".join(re.findall(r"\[\[V[1-9][0-9]*\]\]", value))
+                for row_id, value in rows.items()
+            },
             ensure_ascii=False,
         )
 
@@ -253,17 +249,14 @@ def test_figure_label_repeated_in_body_retains_on_its_page(monkeypatch):
     sent = []
 
     def completion(messages, *, json_mode=False):
-        rows = paragraph_input(messages[-1]["content"])[1]
-        sent.extend(row["input"] for row in rows)
+        rows = _batch_texts(messages[-1]["content"])
+        sent.extend(rows.values())
         return json.dumps(
-            [
-                {
-                    "id": row["id"],
-                    "output": "译文内容段落研究方法实验结果分析模型数据。"
-                    + " ".join(re.findall(r"\[\[V[1-9][0-9]*\]\]", row["input"])),
-                }
-                for row in rows
-            ],
+            {
+                row_id: "译文内容段落研究方法实验结果分析模型数据。"
+                + " ".join(re.findall(r"\[\[V[1-9][0-9]*\]\]", value))
+                for row_id, value in rows.items()
+            },
             ensure_ascii=False,
         )
 

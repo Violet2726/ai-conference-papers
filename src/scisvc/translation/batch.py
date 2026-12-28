@@ -38,15 +38,25 @@ def _complete_rows(
     prefix: str,
     model_rows: list[dict],
     markers: dict[int, dict[str, str]],
-) -> list[dict]:
+) -> dict[int, str]:
     guidance, notes = heading_hint(session.heading_contexts, model_rows)
     titles = session._restore_input_spaces(paper_context(prefix))
+    # Keep the shape to be translated independent of optional reference
+    # data. All layout and formula metadata stay outside the output schema.
+    inputs = {str(row["id"]): row["input"] for row in model_rows}
+    references = {
+        str(row["id"]): {k: v for k, v in row.items() if k not in {"id", "input"}}
+        for row in model_rows
+    }
     user_prompt = (
         (titles + "\n" if titles else "")
         + notes
+        + "Reference only, by row ID:\n"
+        + json.dumps(references, ensure_ascii=False, separators=(",", ":"))
+        + "\n"
         + INPUT_ROWS_DELIMITER
         + "\n"
-        + json.dumps(model_rows, ensure_ascii=False, separators=(",", ":"))
+        + json.dumps(inputs, ensure_ascii=False, separators=(",", ":"))
     )
     messages = [
         {
@@ -64,30 +74,17 @@ def _complete_rows(
     ]
     response = session._completion(messages, json_mode=False, request_kind="paragraph_batch")
     parsed = model_json(response)
-    if not isinstance(parsed, list) or len(parsed) != len(model_rows):
-        raise ServiceError(
-            "MODEL_OUTPUT_INVALID",
-            "The paragraph translator returned the wrong number of rows.",
-            422,
-        )
-    expected_ids = [row["id"] for row in model_rows]
     if (
-        any(
-            not isinstance(row, dict)
-            or set(row) != {"id", "output"}
-            or type(row.get("id")) is not int
-            or not isinstance(row.get("output"), str)
-            for row in parsed
-        )
-        or [row["id"] for row in parsed] != expected_ids
+        not isinstance(parsed, dict)
+        or parsed.keys() != inputs.keys()
+        or any(not isinstance(text, str) for text in parsed.values())
     ):
         raise ServiceError(
             "MODEL_OUTPUT_INVALID",
-            "The paragraph translator changed IDs, order, or output fields.",
+            "The paragraph translator must return a string for every input ID and no other fields.",
             422,
         )
-
-    return parsed
+    return {row["id"]: parsed[str(row["id"])] for row in model_rows}
 
 
 def translate_batch(session: BoundedOpenAITranslator, prefix: str, source_rows: list[dict]) -> str:
@@ -147,8 +144,7 @@ def translate_batch(session: BoundedOpenAITranslator, prefix: str, source_rows: 
 
     if plan.model_rows:
         parsed = _complete_rows(session, prefix, plan.model_rows, plan.marker_maps)
-        for model_row in parsed:
-            row_id = model_row["id"]
+        for row_id, candidate in parsed.items():
             source_row = source_rows_by_id[row_id]
             source = source_row["input"]
             label = layout_label(source_row)
@@ -156,7 +152,7 @@ def translate_batch(session: BoundedOpenAITranslator, prefix: str, source_rows: 
                 if annotation := plan.annotations.get(row_id):
                     translated_annotation, _candidate = restore_model_text(
                         session,
-                        model_row["output"],
+                        candidate,
                         plan.protected_inputs[row_id],
                         plan.marker_maps[row_id],
                     )
@@ -168,7 +164,7 @@ def translate_batch(session: BoundedOpenAITranslator, prefix: str, source_rows: 
                         session,
                         source,
                         plan.protected_inputs[row_id],
-                        model_row["output"],
+                        candidate,
                         plan.marker_maps[row_id],
                         layout_label=label,
                     )

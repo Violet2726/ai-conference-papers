@@ -2,9 +2,13 @@ import json
 
 import pytest
 
-from scisvc.classification.rows import paragraph_input
 from scisvc.errors import ServiceError
-from tests.translation.support import _batch_prompt, _translator_with_completion
+from tests.translation.support import (
+    _batch_context,
+    _batch_prompt,
+    _batch_texts,
+    _translator_with_completion,
+)
 
 
 def test_duplicate_and_repeated_rows_cost_one_model_row(monkeypatch):
@@ -22,13 +26,10 @@ def test_duplicate_and_repeated_rows_cost_one_model_row(monkeypatch):
     sent = []
 
     def completion(messages, *, json_mode=False):
-        sent_rows = paragraph_input(messages[-1]["content"])[1]
-        sent.append([row["id"] for row in sent_rows])
-        outputs = {0: "我们研究贝叶斯模型。", 2: "该方法提高了准确率。"}
-        return json.dumps(
-            [{"id": row["id"], "output": outputs[row["id"]]} for row in sent_rows],
-            ensure_ascii=False,
-        )
+        sent_rows = _batch_texts(messages[-1]["content"])
+        sent.append(list(sent_rows))
+        # Object keys bind results even when the response order differs.
+        return json.dumps({2: "该方法提高了准确率。", 0: "我们研究贝叶斯模型。"})
 
     translator = _translator_with_completion(monkeypatch, completion)
     translated = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
@@ -54,15 +55,14 @@ def test_running_header_costs_one_translation_across_layout_labels(monkeypatch):
     sent = []
 
     def completion(messages, *, json_mode=False):
-        sent_rows = paragraph_input(messages[-1]["content"])[1]
-        sent.append([row["id"] for row in sent_rows])
+        sent_rows = _batch_texts(messages[-1]["content"])
+        sent.append(list(sent_rows))
         return json.dumps(
-            [{"id": row["id"], "output": translated_header} for row in sent_rows],
+            {row_id: translated_header for row_id in sent_rows},
             ensure_ascii=False,
         )
 
     translator = _translator_with_completion(monkeypatch, completion)
-    translator.terminology._terms = []
     batch = json.loads(
         translator.do_llm_translate(
             _batch_prompt(
@@ -96,16 +96,17 @@ def test_retained_optional_row_does_not_satisfy_required_label(monkeypatch):
     sent = []
 
     def completion(messages, *, json_mode=False):
-        sent_rows = paragraph_input(messages[-1]["content"])[1]
-        sent.append([row["layout_label"] for row in sent_rows])
+        sent_rows = _batch_texts(messages[-1]["content"])
+        sent.append(
+            [ref["layout_label"] for ref in _batch_context(messages[-1]["content"]).values()]
+        )
         output = header if len(sent) == 1 else translated_header
         return json.dumps(
-            [{"id": row["id"], "output": output} for row in sent_rows],
+            {row_id: output for row_id in sent_rows},
             ensure_ascii=False,
         )
 
     translator = _translator_with_completion(monkeypatch, completion)
-    translator.terminology._terms = []
     first = json.loads(
         translator.do_llm_translate(
             _batch_prompt([{"id": 0, "input": header, "layout_label": "abandon"}]),
@@ -144,10 +145,7 @@ def test_one_failing_row_does_not_discard_the_batch(monkeypatch):
             return json.dumps({"translation": bad}, ensure_ascii=False)
         if "Here is the input" in messages[-1]["content"]:
             return json.dumps(
-                [
-                    {"id": 0, "output": "我们研究贝叶斯模型。"},
-                    {"id": 1, "output": bad},
-                ],
+                {0: "我们研究贝叶斯模型。", 1: bad},
                 ensure_ascii=False,
             )
         return "该方法显著提高了准确率。"

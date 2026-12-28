@@ -4,11 +4,11 @@ import re
 import pymupdf
 import pytest
 
-from scisvc.classification.rows import paragraph_input, title_fragment_context
+from scisvc.classification.rows import title_fragment_context
 from scisvc.inspection.tracking import inspect_translation_tracking
 from scisvc.translation.contents import _translated_fixed_label
 from scisvc.translation.document import DocumentContext
-from tests.translation.support import _translator_with_completion
+from tests.translation.support import _batch_texts, _translator_with_completion
 
 
 @pytest.mark.parametrize("layout_label", ["title", "plain text", "fallback_line"])
@@ -93,9 +93,9 @@ def test_document_labels_are_preserved_and_excluded_from_translation_coverage(
     def completion(messages, *, json_mode=False):
         nonlocal completion_calls
         completion_calls += 1
-        rows = paragraph_input(messages[-1]["content"])[1]
-        observed_rows.extend(rows)
-        return json.dumps([{"id": 1, "output": "我们研究贝叶斯模型。"}], ensure_ascii=False)
+        rows = _batch_texts(messages[-1]["content"])
+        observed_rows.extend(rows.values())
+        return json.dumps({1: "我们研究贝叶斯模型。"}, ensure_ascii=False)
 
     translator = _translator_with_completion(monkeypatch, completion)
     translator.document_labels = document_labels
@@ -103,7 +103,7 @@ def test_document_labels_are_preserved_and_excluded_from_translation_coverage(
     assert translator.do_translate(header) == header
 
     assert completion_calls == 1
-    assert [row["input"] for row in observed_rows] == ["We study Bayesian models."]
+    assert observed_rows == ["We study Bayesian models."]
     assert result == [
         {"id": 0, "output": header},
         {"id": 1, "output": "我们研究贝叶斯模型。"},
@@ -181,9 +181,9 @@ def test_split_title_is_translated_as_a_unit_and_distributed_by_fragment(monkeyp
                 ensure_ascii=False,
             )
         calls.append("paragraphs")
-        rows = paragraph_input(messages[-1]["content"])[1]
-        assert [row["id"] for row in rows] == [2]
-        return json.dumps([{"id": 2, "output": "我们将模型与基线进行比较。"}], ensure_ascii=False)
+        rows = _batch_texts(messages[-1]["content"])
+        assert list(rows) == [2]
+        return json.dumps({2: "我们将模型与基线进行比较。"}, ensure_ascii=False)
 
     translator = _translator_with_completion(monkeypatch, completion)
     result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
@@ -224,14 +224,14 @@ def test_heading_shares_the_paragraph_batch_request(monkeypatch):
 
     def completion(messages, *, json_mode=False):
         calls.append(messages)
-        payload = paragraph_input(messages[-1]["content"])[1]
-        marker = re.search(r"\[\[V[1-9][0-9]*\]\]", payload[0]["input"]).group()
+        payload = _batch_texts(messages[-1]["content"])
+        marker = re.search(r"\[\[V[1-9][0-9]*\]\]", payload[0]).group()
         outputs = {
             0: f"{marker} 消融研究",
             1: "我们对模型的每个组件进行消融实验。",
         }
         return json.dumps(
-            [{"id": row["id"], "output": outputs[row["id"]]} for row in payload],
+            {row_id: outputs[row_id] for row_id in payload},
             ensure_ascii=False,
         )
 
@@ -264,8 +264,8 @@ def test_echoed_heading_is_repaired_not_accepted(monkeypatch):
             request = json.loads(messages[-1]["content"])
             marker = re.search(r"\[\[V[1-9][0-9]*\]\]", request["protected_source"]).group()
             return json.dumps({"translation": f"{marker} 消融研究"}, ensure_ascii=False)
-        payload = paragraph_input(messages[-1]["content"])[1]
-        return json.dumps([{"id": 0, "output": payload[0]["input"]}], ensure_ascii=False)
+        payload = _batch_texts(messages[-1]["content"])
+        return json.dumps({0: payload[0]}, ensure_ascii=False)
 
     translator = _translator_with_completion(monkeypatch, completion)
     result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
@@ -282,16 +282,16 @@ def test_layout_labels_do_not_suppress_readable_prose_translation(monkeypatch, l
     observed = {}
 
     def completion(messages, *, json_mode=False):
-        rows = paragraph_input(messages[-1]["content"])[1]
+        rows = _batch_texts(messages[-1]["content"])
         observed["row"] = rows[0]
         return json.dumps(
-            [{"id": rows[0]["id"], "output": "我们评估该情境下的预测不确定性。"}],
+            {0: "我们评估该情境下的预测不确定性。"},
             ensure_ascii=False,
         )
 
     translator = _translator_with_completion(monkeypatch, completion)
     result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
-    assert observed["row"]["input"] == source
+    assert observed["row"] == source
     assert result == [{"id": 0, "output": "我们评估该情境下的预测不确定性。"}]
 
 

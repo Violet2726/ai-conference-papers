@@ -3,14 +3,13 @@ import re
 
 import pytest
 
-from scisvc.classification.rows import paragraph_input
 from scisvc.classification.surface import DocumentVocabulary
 from scisvc.errors import ServiceError
 from scisvc.paragraph_validation import validate_paragraph
 from scisvc.protection import protect
 from scisvc.quality.fields import ACADEMIC_CHINESE_GUIDANCE, FORMULA_PROSE_GUIDANCE
 from scisvc.translation.recovery import repair_translation, restore_model_text
-from tests.translation.support import _translator_with_completion
+from tests.translation.support import _batch_context, _batch_texts, _translator_with_completion
 
 
 def test_glued_identifier_validates_against_restored_source(monkeypatch):
@@ -37,7 +36,6 @@ def test_glued_identifier_validates_against_restored_source(monkeypatch):
         )
 
     translator = _translator_with_completion(monkeypatch, completion)
-    translator.terminology._terms = []
     translator.document_vocabulary = DocumentVocabulary.from_document_text(
         "trained on the ImageNet-1k and ImageNet-21k datasets for "
         "the benchmark evaluation of the model"
@@ -70,12 +68,12 @@ def test_batched_pseudocode_comment_is_sent_without_code_expression(monkeypatch)
     def completion(messages, *, json_mode=False):
         request = messages[-1]["content"]
         requests.append(request)
-        input_rows = paragraph_input(request)[1]
-        assert input_rows == [{"id": 0, "input": "Keep track", "layout_label": "fallback_line"}]
-        return json.dumps([{"id": 0, "output": "持续跟踪"}], ensure_ascii=False)
+        input_rows = _batch_texts(request)
+        assert input_rows == {0: "Keep track"}
+        assert _batch_context(request)[0]["layout_label"] == "fallback_line"
+        return json.dumps({0: "持续跟踪"}, ensure_ascii=False)
 
     translator = _translator_with_completion(monkeypatch, completion)
-    translator.terminology._terms = []
     response = translator.do_llm_translate(prompt, {"request_json_mode": True})
 
     assert len(requests) == 1
@@ -92,14 +90,12 @@ def test_batched_parenthetical_annotation_is_sent_without_expression(monkeypatch
     def completion(messages, *, json_mode=False):
         request = messages[-1]["content"]
         requests.append(request)
-        input_rows = paragraph_input(request)[1]
-        assert input_rows == [
-            {"id": 0, "input": "Initialize moment vector", "layout_label": "plain text"}
-        ]
-        return json.dumps([{"id": 0, "output": "初始化矩向量"}], ensure_ascii=False)
+        input_rows = _batch_texts(request)
+        assert input_rows == {0: "Initialize moment vector"}
+        assert _batch_context(request)[0]["layout_label"] == "plain text"
+        return json.dumps({0: "初始化矩向量"}, ensure_ascii=False)
 
     translator = _translator_with_completion(monkeypatch, completion)
-    translator.terminology._terms = []
     response = translator.do_llm_translate(prompt, {"request_json_mode": True})
 
     assert len(requests) == 1
@@ -116,16 +112,11 @@ def test_batched_translation_reorders_protected_values_without_repair(monkeypatc
     def completion(messages, *, json_mode=False):
         calls.append(json_mode)
         assert json_mode is False
-        rows = paragraph_input(messages[-1]["content"])[1]
-        markers = re.findall(r"\[\[V[1-9][0-9]*\]\]", rows[0]["input"])
+        rows = _batch_texts(messages[-1]["content"])
+        markers = re.findall(r"\[\[V[1-9][0-9]*\]\]", rows[0])
         assert len(markers) == 2
         return json.dumps(
-            [
-                {
-                    "id": 0,
-                    "output": f"方法 B 的准确率为 {markers[1]}，方法 A 为 {markers[0]}。",
-                }
-            ],
+            {0: f"方法 B 的准确率为 {markers[1]}，方法 A 为 {markers[0]}。"},
             ensure_ascii=False,
         )
 
@@ -156,10 +147,10 @@ def test_marker_contract_reaches_batch_and_repair_prompts(monkeypatch):
                 {"translation": f"该方法在 {markers[1]} 年达到 {markers[0]}。"},
                 ensure_ascii=False,
             )
-        rows = paragraph_input(messages[-1]["content"])[1]
-        markers = re.findall(r"\[\[V[1-9][0-9]*\]\]", rows[0]["input"])
+        rows = _batch_texts(messages[-1]["content"])
+        markers = re.findall(r"\[\[V[1-9][0-9]*\]\]", rows[0])
         return json.dumps(
-            [{"id": 0, "output": f"该方法在 {markers[1]} 年达到 {markers[0]}。"}],
+            {0: f"该方法在 {markers[1]} 年达到 {markers[0]}。"},
             ensure_ascii=False,
         )
 

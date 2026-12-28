@@ -124,7 +124,6 @@ def test_untranslated_camelcase_fragment_enters_generic_repair_flow(monkeypatch)
         return json.dumps({"translation": f"{markers[0]} 监督式排序截断"}, ensure_ascii=False)
 
     translator = _translator_with_completion(monkeypatch, completion)
-    translator.terminology._terms = []
     translated = translator.do_translate("3.3 Supervised Rank Cutoff")
 
     assert request_kinds == ["paragraph_fallback", "paragraph_repair"]
@@ -143,7 +142,6 @@ def test_short_heading_echo_gets_bounded_second_repair_without_candidate(monkeyp
         return json.dumps({"translation": "逆命题的适用范围。"}, ensure_ascii=False)
 
     translator = _translator_with_completion(monkeypatch, completion)
-    translator.terminology._terms = []
     translated = translator.do_translate("Scope of the converse.")
 
     assert translated == "逆命题的适用范围。"
@@ -164,7 +162,6 @@ def test_short_heading_triple_echo_still_fails_closed(monkeypatch):
         return json.dumps({"translation": "Scope of the converse."})
 
     translator = _translator_with_completion(monkeypatch, completion)
-    translator.terminology._terms = []
     with pytest.raises(ServiceError) as error:
         translator.do_translate("Scope of the converse.")
 
@@ -189,7 +186,6 @@ def test_short_line_empty_returns_get_bounded_second_repair(monkeypatch):
         return json.dumps({"translation": "每一对索引代表一个偏好对。"}, ensure_ascii=False)
 
     translator = _translator_with_completion(monkeypatch, completion)
-    translator.terminology._terms = []
     translated = translator.do_translate("Each pair of indices represents the preference pair.")
 
     assert translated == "每一对索引代表一个偏好对。"
@@ -212,7 +208,6 @@ def test_long_paragraph_language_mismatch_skips_short_line_repair(monkeypatch):
         return json.dumps({"translation": source})
 
     translator = _translator_with_completion(monkeypatch, completion)
-    translator.terminology._terms = []
     with pytest.raises(ServiceError) as error:
         translator.do_translate(source)
 

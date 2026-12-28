@@ -178,7 +178,6 @@ def test_continuation_pair_with_placeholders_keeps_ownership(monkeypatch):
         )
 
     translator = _translator_with_completion(monkeypatch, completion)
-    translator.terminology._terms = []
     result = json.loads(
         translator.do_llm_translate(
             _batch_prompt(
@@ -229,7 +228,6 @@ def test_footnote_slices_merge_across_decimal_seam(monkeypatch):
         return "我们使用的数值分别为" + "、".join(markers) + "，分别如此。"
 
     translator = _translator_with_completion(monkeypatch, completion)
-    translator.terminology._terms = []
     result = json.loads(
         translator.do_llm_translate(
             _batch_prompt(
@@ -279,7 +277,6 @@ def test_continuation_split_strips_foreign_style_tags(monkeypatch):
         )
 
     translator = _translator_with_completion(monkeypatch, completion)
-    translator.terminology._terms = []
     result = json.loads(
         translator.do_llm_translate(
             _batch_prompt(
