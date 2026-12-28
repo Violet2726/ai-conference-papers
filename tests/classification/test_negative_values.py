@@ -1,7 +1,4 @@
-from scisvc.classification.decision import (
-    _should_translate,
-    classify_row,
-)
+from scisvc.classification.decision import classify_row
 from scisvc.classification.rows import title_fragment_context
 
 
@@ -18,7 +15,7 @@ def test_standalone_section_title_is_an_ordinary_batch_row():
 
     assert contexts == []
     assert required_ids == set()
-    assert _should_translate(source, "title")
+    assert classify_row(source, "title").should_translate
 
 
 def test_compact_unicode_minus_does_not_hide_surrounding_prose():

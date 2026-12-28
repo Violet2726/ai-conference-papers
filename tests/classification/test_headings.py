@@ -3,12 +3,7 @@ import pytest
 
 from scisvc.classification.annotations import is_code_fragment
 from scisvc.classification.citations import _is_bibliographic_reference
-from scisvc.classification.decision import (
-    _preserve_source_content,
-    _retention_evidence,
-    _should_translate,
-    classify_row,
-)
+from scisvc.classification.decision import classify_row
 from scisvc.classification.rows import preserve_document_label
 from scisvc.errors import ServiceError
 from scisvc.paragraph_validation import validate_paragraph
@@ -75,9 +70,9 @@ def test_latexit_figure_annotation_is_retained_not_translated():
         "dnzBzYrcb8zK+lU/gazhJK6atuiB4YODM+T/n+8YJZwY6nW/vRvuzVu/U7967/"
         "/latexit",
     ):
-        assert _retention_evidence(source, "fallback_line") == "annotation"
-        assert _preserve_source_content(source, "fallback_line")
-        assert not _should_translate(source, "fallback_line")
+        assert classify_row(source, "fallback_line").evidence == "annotation"
+        assert classify_row(source, "fallback_line").preserve
+        assert not classify_row(source, "fallback_line").should_translate
         validate_paragraph(source, source, layout_label="fallback_line")
 
 
@@ -86,8 +81,8 @@ def test_prose_mentioning_latexit_still_translates():
         "We typeset the figure equations with latexit and export each "
         "annotation as /latexit-delimited metadata for later editing."
     )
-    assert not _preserve_source_content(source)
-    assert _should_translate(source)
+    assert not classify_row(source).preserve
+    assert classify_row(source).should_translate
     with pytest.raises(ServiceError):
         validate_paragraph(source, source)
 
@@ -98,8 +93,8 @@ def test_technical_prose_with_control_words_and_math_is_not_code():
         "posteriors outperform the Bayes posterior"
     )
     assert not is_code_fragment(source)
-    assert not _preserve_source_content(source)
-    assert _should_translate(source)
+    assert not classify_row(source).preserve
+    assert classify_row(source).should_translate
 
 
 def test_all_caps_section_and_table_headings_are_translated():
@@ -107,10 +102,10 @@ def test_all_caps_section_and_table_headings_are_translated():
     assert is_uppercase_heading("LAPLACE PRIOR")
     assert not is_uppercase_heading("CIFAR-100 VI")
     assert not is_uppercase_heading("MAP")
-    assert _should_translate("K.1.2. EXISTING EVIDENCE", "plain text")
-    assert _should_translate("LAPLACE PRIOR", "plain text")
-    assert not _should_translate("CIFAR-100 VI", "plain text")
-    assert not _should_translate("MAP", "plain text")
+    assert classify_row("K.1.2. EXISTING EVIDENCE", "plain text").should_translate
+    assert classify_row("LAPLACE PRIOR", "plain text").should_translate
+    assert not classify_row("CIFAR-100 VI", "plain text").should_translate
+    assert not classify_row("MAP", "plain text").should_translate
     protected, markers = protect("HUMAN EVAL.")
     assert protected == "HUMAN EVAL."
     assert markers == {}
@@ -130,8 +125,8 @@ def test_multi_entry_bibliography_column_is_retained_as_reference():
         "Neural Information Processing Systems, pages 3608-3618."
     )
     assert _is_bibliographic_reference(column)
-    assert _preserve_source_content(column, "plain text")
-    assert not _should_translate(column, "plain text")
+    assert classify_row(column, "plain text").preserve
+    assert not classify_row(column, "plain text").should_translate
     # Body prose citing two papers is not a bibliography column.
     prose = (
         "Deng, Bakhtin, and Szlam proposed residual energy models in 2020, "
@@ -139,7 +134,7 @@ def test_multi_entry_bibliography_column_is_retained_as_reference():
         "on both lines of work and compare against them in the experiments."
     )
     assert not _is_bibliographic_reference(prose)
-    assert _should_translate(prose)
+    assert classify_row(prose).should_translate
 
 
 def test_legal_notice_row_has_retention_evidence():
@@ -147,8 +142,8 @@ def test_legal_notice_row_has_retention_evidence():
         "Proceedings of the 42nd International Conference on Machine Learning, "
         "PMLR 267, 2025. Copyright 2025 by the author(s). License: CC BY 4.0."
     )
-    assert _retention_evidence(row, "abandon") == "legal"
-    assert not _should_translate(row, "abandon")
+    assert classify_row(row, "abandon").evidence == "legal"
+    assert not classify_row(row, "abandon").should_translate
 
 
 def test_title_repeated_as_running_head_is_not_preserved_by_text_alone():

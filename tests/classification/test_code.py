@@ -1,12 +1,7 @@
 import pytest
 
 from scisvc.classification.annotations import is_code_fragment
-from scisvc.classification.decision import (
-    _preserve_source_content,
-    _retention_evidence,
-    _should_translate,
-    classify_row,
-)
+from scisvc.classification.decision import classify_row
 from scisvc.inspection.annotations import _has_retained_english_annotation
 from scisvc.inspection.english import _unchanged_english_run
 
@@ -21,8 +16,8 @@ from scisvc.inspection.english import _unchanged_english_run
 )
 def test_inline_code_does_not_preserve_the_surrounding_research_paragraph(source):
     assert not is_code_fragment(source)
-    assert not _preserve_source_content(source)
-    assert _should_translate(source)
+    assert not classify_row(source).preserve
+    assert classify_row(source).should_translate
 
 
 def test_a_paragraph_that_is_only_code_remains_protected():
@@ -54,8 +49,8 @@ def test_code_listing_rows_with_engine_placeholders_are_code():
         "rewards {v4}beta* (pi{v5}logps - ref{v6}logps).detach()",
     ):
         assert is_code_fragment(source)
-        assert _retention_evidence(source, "plain text") == "code"
-        assert _preserve_source_content(source, "plain text")
+        assert classify_row(source, "plain text").evidence == "code"
+        assert classify_row(source, "plain text").preserve
     # The docstring prose inside the same listing, and formula-dense
     # prose generally, carries the sentence apparatus code never
     # has and stays required translation.
@@ -64,7 +59,7 @@ def test_code_listing_rows_with_engine_placeholders_are_code():
         "The loss {v1} where {v2} denotes the reference policy and {v3} the reward",
     ):
         assert not is_code_fragment(source)
-        assert _should_translate(source, "plain text")
+        assert classify_row(source, "plain text").should_translate
 
 
 def test_listing_return_line_and_parameter_docstring_are_code():
@@ -81,8 +76,8 @@ def test_listing_return_line_and_parameter_docstring_are_code():
         "indices, yl{v4}idxs: dispreferred completion indices",
     ):
         assert is_code_fragment(source)
-        assert _retention_evidence(source, "plain text") == "code"
-        assert _preserve_source_content(source, "plain text")
+        assert classify_row(source, "plain text").evidence == "code"
+        assert classify_row(source, "plain text").preserve
     # Prose opening with "return", and a lone styled identifier entry,
     # stay required translation.
     for source in (
@@ -101,19 +96,19 @@ def test_wrapped_author_list_fragment_is_retained():
     # are retained like the reference they came from; a concept list
     # without initials stays translatable.
     source = "iyarov, aaronrmm, F. Milo, Daniel, D. King, D. Shin, E. Kim, J. Wei,"
-    assert _retention_evidence(source, "fallback_line") == "author_fragment"
-    assert _preserve_source_content(source, "fallback_line")
-    assert not _should_translate(source, "fallback_line")
+    assert classify_row(source, "fallback_line").evidence == "author_fragment"
+    assert classify_row(source, "fallback_line").preserve
+    assert not classify_row(source, "fallback_line").should_translate
     for prose in (
         "Precision, Recall, and Accuracy, F1 Score, AUROC,",
         "temperature, pressure, volume, density, viscosity,",
     ):
-        assert _retention_evidence(prose, "fallback_line") != "author_fragment"
+        assert classify_row(prose, "fallback_line").evidence != "author_fragment"
     # Surname-initial author list cut before its title, extracted as
     # a plain-text row (SAC references): retained the same way.
     surname_initial = "Schulman, J., Wolski, F., Dhariwal, P., Radford, A., and"
-    assert _retention_evidence(surname_initial, "plain text") == "author_fragment"
-    assert _preserve_source_content(surname_initial, "plain text")
+    assert classify_row(surname_initial, "plain text").evidence == "author_fragment"
+    assert classify_row(surname_initial, "plain text").preserve
     # A pseudocode control line extracted on its own (SAC Algorithm 1)
     # is instruction prose and translates.
     assert not is_code_fragment("for each iteration do")
@@ -139,9 +134,9 @@ def test_pseudocode_block_is_retained_not_reflowed():
         "for each mini-batch do Add transformation end for return N"
     )
     for source in (adam, batchnorm):
-        assert _retention_evidence(source) == "code"
-        assert _preserve_source_content(source)
-        assert not _should_translate(source)
+        assert classify_row(source).evidence == "code"
+        assert classify_row(source).preserve
+        assert not classify_row(source).should_translate
         assert _has_retained_english_annotation([source], [source])
     for prose in (
         "Algorithm 1: Adam, our proposed algorithm for stochastic "
@@ -151,9 +146,9 @@ def test_pseudocode_block_is_retained_not_reflowed():
         "We require that the stepsize decays while training proceeds, "
         "and return the final parameters when the loss converges.",
     ):
-        assert _retention_evidence(prose) != "code"
-        assert not _preserve_source_content(prose)
-        assert _should_translate(prose)
+        assert classify_row(prose).evidence != "code"
+        assert not classify_row(prose).preserve
+        assert classify_row(prose).should_translate
 
 
 def test_algorithm_lines_translate_instructions_and_annotations():
@@ -226,9 +221,9 @@ def test_numbered_pseudocode_continuation_split_by_pdf_blocks_is_retained():
         "9:\nUpdate parameters by backward propagation\n10: end for"
     )
 
-    assert _retention_evidence(continuation) == "code"
-    assert _preserve_source_content(continuation)
-    assert not _should_translate(continuation)
+    assert classify_row(continuation).evidence == "code"
+    assert classify_row(continuation).preserve
+    assert not classify_row(continuation).should_translate
     assert _unchanged_english_run([continuation], [continuation])[0] == 0
     assert _has_retained_english_annotation([continuation], [continuation])
     translated = continuation.replace("Compute the mini-batch loss", "计算小批次损失").replace(

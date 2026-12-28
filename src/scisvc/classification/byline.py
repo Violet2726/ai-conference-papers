@@ -124,34 +124,21 @@ def byline_evidence(text: str, layout_label: str) -> str | None:
         # Heading-shaped rows stay accountable: heading and function
         # words disqualify, as do digits (section/page numbers).
         return "marked_name"
-    # An affiliation number can be attached to one surname and
-    # separated from the next. Only accept a repeated final marker.
-    if layout_label in TITLE_LABELS:
-        plain = re.sub(
-            r"([A-Za-z])(\d{1,2})\s+([A-Z][a-z]+\s+[A-Z][a-z]+)\s+\2$",
-            r"\1\2 \3\2",
-            plain,
-        )
+    # A superscript can be glued to a surname or extracted as a
+    # separate word. A detached number needs a matching affiliation.
+    numbers = re.findall(r"\d+(?:\.\d+)*", plain)
     if (
-        layout_label in TITLE_LABELS
-        and is_author_line(text)
-        and re.search(r"[^\W\d_]\d{1,2}(?=$|[\s,;])", plain)
-        and not re.search(r"(?:^|\s)\d", plain)
+        numbers
+        and all(n.isdigit() and len(n) <= 2 for n in numbers)
+        and not plain.lstrip()[:1].isdigit()
         and ":" not in plain
+        and (numbers[-1] in numbers[:-1] or re.search(r"[^\W\d_]\d{1,2}$", plain))
+        and re.search(r"\d{1,2}$", plain)
+        and is_author_line(text)
         and not any(
             word.casefold() in HEADING_WORDS or word.casefold() in FUNCTION_WORDS for word in words
         )
     ):
-        # The affiliation superscript flattened into the text itself
-        # ("Anonymous Authors1", "John Smith1, Jane Doe2") is the same
-        # marker as the {vN}/symbol/slot serializations above, and the
-        # author-line reading is the evidence: layout engines label
-        # such first-page author rows "title", and requiring
-        # translation there rejected the model's correct echo as
-        # untranslated prose. Standalone digits disqualify -- a
-        # table-of-contents heading ("7 Related Work 39") carries
-        # section and page numbers as separate tokens, never glued
-        # to a name -- as do heading and function words.
         return "marked_name"
     if layout_label in TITLE_LABELS:
         # A title-labelled row without contact, organization, or marker
@@ -166,13 +153,12 @@ def byline_evidence(text: str, layout_label: str) -> str | None:
         # formula fragment whose markers hide the mathematics
         # ("{v1} for every", "where {v1}and {v2}.").
         return "short_fragment"
-    digit_tokens = re.findall(r"\d+(?:\.\d+)*", plain)
     if (
         len(words) >= 6
         # Affiliation superscripts are short standalone integers between
         # names; table-of-contents rows carry section numbers, page
         # numbers, or dotted leaders instead.
-        and all(len(token) <= 2 and token.isdigit() for token in digit_tokens)
+        and all(len(token) <= 2 and token.isdigit() for token in numbers)
         and not plain.lstrip()[:1].isdigit()
         and ". ." not in plain
         and all(word[:1].isupper() for word in words)

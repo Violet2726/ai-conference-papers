@@ -197,10 +197,7 @@ def inspect_row(
         # silently self-certifying.
         counts.reference_evidence_outside_region += 1
     english_retention_allowed = (
-        preserved_document_label
-        or in_bibliography
-        or in_figure
-        or (evidence is not None and not classification.should_translate)
+        preserved_document_label or in_bibliography or in_figure or classification.allows_unchanged
     )
     if (
         section == "page"

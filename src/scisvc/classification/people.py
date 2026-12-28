@@ -319,7 +319,29 @@ def _is_author_affiliation_row(plain: str) -> bool:
         (index for index, word in enumerate(folded) if word in _ORGANIZATION_WORDS),
         None,
     )
-    if org_index is None or len(words) - org_index > 25:
+    if org_index is None:
+        # An organization acronym after the byline is ambiguous on its own.
+        # Require a comma-delimited postal address and no trailing prose.
+        address = plain.rsplit(",", 2)
+        if len(address) != 3 or not all(
+            part.strip() and all(word[0].isupper() for word in part.split()) for part in address[1:]
+        ):
+            return False
+        org_index = next(
+            (
+                i
+                for i, match in enumerate(words)
+                if match.group().isupper() and len(match.group()) > 1
+            ),
+            None,
+        )
+        if org_index is None or not all(
+            match.group()[0].isupper()
+            or (match.group() == "s" and plain[match.start() - 1] in "'’")
+            for match in words[org_index:]
+        ):
+            return False
+    if len(words) - org_index > 25:
         return False
     prefix = plain[: words[org_index].start()]
     segments = []

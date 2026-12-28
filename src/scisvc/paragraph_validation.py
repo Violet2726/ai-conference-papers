@@ -10,8 +10,7 @@ instead of inside the engine adapter.
 import re
 
 from scisvc.classification.annotations import inline_annotation_parts
-from scisvc.classification.decision import _is_section_heading
-from scisvc.classification.decision import _should_translate as should_translate_row
+from scisvc.classification.decision import _is_section_heading, classify_row
 from scisvc.classification.people import is_author_line
 from scisvc.classification.surface import KEYWORD_LIST_LABEL, plain_text
 from scisvc.errors import ServiceError
@@ -171,7 +170,7 @@ def validate_paragraph(
     translated: str,
     *,
     layout_label: str = "",
-    required: bool = False,
+    required: bool | None = None,
     minimum_han_source: str | None = None,
     integrity_only: bool = False,
     literal_values: list[str] | None = None,
@@ -211,7 +210,9 @@ def validate_paragraph(
             "The model repeated a short phrase instead of translating the paragraph.",
             422,
         )
-    if not (required or should_translate_row(source, layout_label)):
+    if required is None:
+        required = classify_row(source, layout_label).should_translate
+    if not required:
         return
     if _repeated_cjk_term_before_enumeration(source, translated):
         raise ServiceError(

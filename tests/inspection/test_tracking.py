@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from scisvc.classification.decision import _retention_evidence
+from scisvc.classification.decision import classify_row
 from scisvc.inspection.english import _unchanged_english_run
 from scisvc.inspection.rows import _restore_babeldoc_placeholders
 from scisvc.inspection.tracking import inspect_translation_tracking
@@ -248,7 +248,7 @@ def test_tracking_fails_when_a_readable_paragraph_is_missing_or_untranslated(tmp
 def test_tracking_checks_numbers_in_a_changed_optional_venue_row(tmp_path):
     source = "Proceedings of the 42nd International Conference on Machine Learning, PMLR 267, 2025."
     changed = source.replace("2025.", "2024.")
-    assert _retention_evidence(source) == "venue"
+    assert classify_row(source).evidence == "venue"
 
     work_dir = tmp_path / "tracking-changed-venue"
     work_dir.mkdir()

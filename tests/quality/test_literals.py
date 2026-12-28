@@ -3,7 +3,7 @@ import re
 import pytest
 from scripts.test_support import LocalOpenAIModel, reference_papers
 
-from scisvc.classification.decision import _preserve_source_content, _should_translate
+from scisvc.classification.decision import classify_row
 from scisvc.classification.people import is_author_line
 from scisvc.errors import ServiceError
 from scisvc.literals import literal_quoted_values
@@ -87,8 +87,8 @@ def test_capital_typeset_prose_is_not_hidden_as_acronyms():
     assert list(markers.values()) == ["16"]
     assert required_han_count(title, layout_label="title") >= 5
     assert not is_author_line(title)
-    assert not _preserve_source_content(title, "title")
-    assert _should_translate(title, "title")
+    assert not classify_row(title, "title").preserve
+    assert classify_row(title, "title").should_translate
     assert source_was_echoed(title, title + " 词")
     with pytest.raises(ServiceError):
         validate_paragraph(title, title, layout_label="title", required=True)

@@ -57,9 +57,7 @@ def validate_candidate(
     source = session._restore_input_spaces(source)
     minimum_han_source = terminal_formula_prose_source(source)
     classification = classify_row(source, layout_label)
-    evidence = classification.evidence
-    required = classification.should_translate
-    if evidence and not required:
+    if classification.allows_unchanged:
         # Optional bibliographic rows never justify a marker-repair
         # request: an empty, echoed, or marker-damaged result simply
         # retains the source row.
@@ -76,6 +74,7 @@ def validate_candidate(
                 source,
                 translated,
                 layout_label=layout_label,
+                required=classification.should_translate,
                 minimum_han_source=minimum_han_source,
             )
         except ServiceError as error:
@@ -104,6 +103,7 @@ def validate_candidate(
                 source,
                 translated,
                 layout_label=layout_label,
+                required=classification.should_translate,
                 minimum_han_source=minimum_han_source,
             )
         except ServiceError as error:
@@ -135,6 +135,7 @@ def validate_candidate(
                 source,
                 translated,
                 layout_label=layout_label,
+                required=classification.should_translate,
                 minimum_han_source=minimum_han_source,
             )
         except ServiceError as repair_error:

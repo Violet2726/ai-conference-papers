@@ -1,8 +1,5 @@
 from scisvc.classification.citations import _is_bibliographic_reference
-from scisvc.classification.decision import (
-    _preserve_source_content,
-    _should_translate,
-)
+from scisvc.classification.decision import classify_row
 
 
 def test_formal_bibliography_entries_stay_verifiable_but_body_citations_translate():
@@ -60,8 +57,8 @@ def test_formal_bibliography_entries_stay_verifiable_but_body_citations_translat
     )
 
     assert _is_bibliographic_reference(author_list)
-    assert _preserve_source_content(author_list)
-    assert not _should_translate(author_list)
+    assert classify_row(author_list).preserve
+    assert not classify_row(author_list).should_translate
     # Author-title-venue-year shape (ICLR bibliography): the year
     # closes the entry, and venue/year may hide behind protection
     # markers. Unrecognized, these entries reached the model while
@@ -90,13 +87,13 @@ def test_formal_bibliography_entries_stay_verifiable_but_body_citations_translat
     author_title_leading_debris = "ta, and Kaiming He. Non-local neural networks. In CVPR, 2018."
     leading_debris_body = "accuracy, and Kaiming He. Non-local neural networks. In CVPR, 2018."
     assert _is_bibliographic_reference(author_title_leading_debris, "plain text")
-    assert _preserve_source_content(author_title_leading_debris, "plain text")
-    assert not _should_translate(author_title_leading_debris, "plain text")
+    assert classify_row(author_title_leading_debris, "plain text").preserve
+    assert not classify_row(author_title_leading_debris, "plain text").should_translate
     assert not _is_bibliographic_reference(leading_debris_body, "plain text")
-    assert _should_translate(leading_debris_body, "plain text")
+    assert classify_row(leading_debris_body, "plain text").should_translate
     assert _is_bibliographic_reference(author_title_venue)
-    assert _preserve_source_content(author_title_venue)
-    assert not _should_translate(author_title_venue)
+    assert classify_row(author_title_venue).preserve
+    assert not classify_row(author_title_venue).should_translate
     # Question-mark title plus a full-version tail, and the same
     # entry with extraction-glued author conjunction and names (the
     # flattened pdf_unicode spacing): both representations must be
@@ -124,8 +121,8 @@ def test_formal_bibliography_entries_stay_verifiable_but_body_citations_translat
         author_title_year_glued_conjunction,
     ):
         assert _is_bibliographic_reference(entry, "plain text")
-        assert _preserve_source_content(entry, "plain text")
-        assert not _should_translate(entry, "plain text")
+        assert classify_row(entry, "plain text").preserve
+        assert not classify_row(entry, "plain text").should_translate
     # A question title and full-version mention in body prose after
     # an author mention still translate: the author segment is not
     # exclusively name-shaped.
@@ -134,7 +131,7 @@ def test_formal_bibliography_entries_stay_verifiable_but_body_citations_translat
         "paper, 2024. Full version available at our website."
     )
     assert not _is_bibliographic_reference(question_body, "plain text")
-    assert _should_translate(question_body, "plain text")
+    assert classify_row(question_body, "plain text").should_translate
     # Continuation fragments whose tail is an arXiv identifier, a
     # URL, or page numbers: the entry was split before its author
     # segment, so only the publication tail remains. Unrecognized,
@@ -153,7 +150,7 @@ def test_formal_bibliography_entries_stay_verifiable_but_body_citations_translat
     ]
     for fragment in continuation_fragments:
         assert _is_bibliographic_reference(fragment, "plain text")
-        assert _preserve_source_content(fragment, "plain text")
+        assert classify_row(fragment, "plain text").preserve
     # Journal-on venue with volume(issue):pages tail, and a backtick
     # accent fragment inside a surname.
     journal_on_entry = (
@@ -162,7 +159,7 @@ def test_formal_bibliography_entries_stay_verifiable_but_body_citations_translat
         "SIAM Journal on optimization, 20(4):1956–1982, 2010."
     )
     assert _is_bibliographic_reference(journal_on_entry, "plain text")
-    assert _preserve_source_content(journal_on_entry, "plain text")
+    assert classify_row(journal_on_entry, "plain text").preserve
     # A lowercase body continuation that merely cites an arXiv
     # identifier still translates.
     citing_body = (
@@ -170,7 +167,7 @@ def test_formal_bibliography_entries_stay_verifiable_but_body_citations_translat
         "cited for the dataset split we follow in our experiments here."
     )
     assert not _is_bibliographic_reference(citing_body, "plain text")
-    assert _should_translate(citing_body, "plain text")
+    assert classify_row(citing_body, "plain text").should_translate
     assert _is_bibliographic_reference(author_title_arxiv)
     assert _is_bibliographic_reference(author_title_marker_venue)
     # Body prose after an author mention is not a reference entry.
@@ -180,7 +177,7 @@ def test_formal_bibliography_entries_stay_verifiable_but_body_citations_translat
         "every benchmark we evaluate."
     )
     assert not _is_bibliographic_reference(author_mention_body)
-    assert _should_translate(author_mention_body)
+    assert classify_row(author_mention_body).should_translate
     assert _is_bibliographic_reference(author_list_venue_acronym)
     assert _is_bibliographic_reference(author_list_technical_report)
     assert not _is_bibliographic_reference(author_list_body)
@@ -225,9 +222,9 @@ def test_formal_bibliography_entries_stay_verifiable_but_body_citations_translat
         "Algorithms and applications. Neural Netw., ( - ): – , May ."
     )
     assert _is_bibliographic_reference(issue_range, "plain text")
-    assert _preserve_source_content(issue_range, "plain text")
+    assert classify_row(issue_range, "plain text").preserve
     assert _is_bibliographic_reference(issue_range_skeleton, "plain text")
-    assert _preserve_source_content(issue_range_skeleton, "plain text")
+    assert classify_row(issue_range_skeleton, "plain text").preserve
     # A bare ratio after a heading-shaped segment is body prose,
     # not volume:pages apparatus.
     ratio_body = (
@@ -237,19 +234,19 @@ def test_formal_bibliography_entries_stay_verifiable_but_body_citations_translat
         "reduce that usage by up to 12:30 in practice."
     )
     assert not _is_bibliographic_reference(ratio_body, "plain text")
-    assert _should_translate(ratio_body, "plain text")
+    assert classify_row(ratio_body, "plain text").should_translate
     # The same entry split before its author segment leaves only
     # the hidden volume:pages skeleton as a continuation fragment;
     # body prose carrying the skeleton shape still translates.
     volume_pages_fragment = "optimization. J. Mach. Learn. Res., : – ,July . - ."
     assert _is_bibliographic_reference(volume_pages_fragment, "plain text")
-    assert _preserve_source_content(volume_pages_fragment, "plain text")
+    assert classify_row(volume_pages_fragment, "plain text").preserve
     skeleton_body = (
         "We sweep the ratio, : – , and report the best setting for "
         "each model in the table that follows here."
     )
     assert not _is_bibliographic_reference(skeleton_body, "plain text")
-    assert _should_translate(skeleton_body, "plain text")
+    assert classify_row(skeleton_body, "plain text").should_translate
     # An odd single-word concept list is not an inverted author
     # list, and a complete body sentence after paired names (no
     # publication apparatus, proper ending) stays translatable.
@@ -262,19 +259,19 @@ def test_formal_bibliography_entries_stay_verifiable_but_body_citations_translat
         "every benchmark we evaluate in this study."
     )
     assert not _is_bibliographic_reference(concept_list_body)
-    assert _should_translate(concept_list_body)
+    assert classify_row(concept_list_body).should_translate
     assert not _is_bibliographic_reference(paired_names_body)
-    assert _should_translate(paired_names_body)
+    assert classify_row(paired_names_body).should_translate
     assert _is_bibliographic_reference(reference)
     assert _is_bibliographic_reference(reference_with_doi)
     assert _is_bibliographic_reference(reference_column_fragment)
     assert _is_bibliographic_reference(reference_column_continuation)
     assert _is_bibliographic_reference(reference_compound_surname)
-    assert _preserve_source_content(reference_column_continuation)
-    assert not _should_translate(reference_column_continuation)
-    assert _preserve_source_content(reference)
+    assert classify_row(reference_column_continuation).preserve
+    assert not classify_row(reference_column_continuation).should_translate
+    assert classify_row(reference).preserve
     assert not _is_bibliographic_reference(body)
-    assert _should_translate(body)
+    assert classify_row(body).should_translate
 
 
 def test_author_shaped_fragments_require_structural_provenance():
@@ -289,18 +286,18 @@ def test_author_shaped_fragments_require_structural_provenance():
     ]
     for fragment in fragments:
         assert not _is_bibliographic_reference(fragment, "plain text")
-        assert not _preserve_source_content(fragment, "plain text")
-        assert _should_translate(fragment, "plain text")
+        assert not classify_row(fragment, "plain text").preserve
+        assert classify_row(fragment, "plain text").should_translate
     # A comma list of single-word concepts is not an author list, a
     # lowercase prose word after the names makes the row body text,
     # and a title-labelled heading still translates.
     assert not _is_bibliographic_reference("Precision, Recall, and Accuracy", "plain text")
     body = "Jacob Devlin, Ming-Wei Chang, and Kenton Lee introduced BERT in this work"
     assert not _is_bibliographic_reference(body, "plain text")
-    assert _should_translate(body, "plain text")
+    assert classify_row(body, "plain text").should_translate
     heading = "Input Embeddings, Output Embeddings, and Attention Layers"
     assert not _is_bibliographic_reference(heading, "title")
-    assert _should_translate(heading, "title")
+    assert classify_row(heading, "title").should_translate
 
     # Authors. Title, YEAR. entries (plain natbib) match neither the
     # author-year nor the author-title-venue shape. Unrecognized,
@@ -319,13 +316,13 @@ def test_author_shaped_fragments_require_structural_provenance():
     )
     for entry in (title_year, title_year_marker_hidden, short_title_year):
         assert _is_bibliographic_reference(entry, "plain text")
-        assert _preserve_source_content(entry, "plain text")
-        assert not _should_translate(entry, "plain text")
+        assert classify_row(entry, "plain text").preserve
+        assert not classify_row(entry, "plain text").should_translate
     # Body prose after an author mention stays translatable even
     # when it ends in a comma-year.
     mention = "John Smith, Jane Doe, and Richard Roe. We study translation quality in depth, 2019."
     assert not _is_bibliographic_reference(mention, "plain text")
-    assert _should_translate(mention, "plain text")
+    assert classify_row(mention, "plain text").should_translate
 
     # Authors. Title. <publication tail> entries continue past the
     # venue with pages, a DOI, a URL, or an arXiv identifier, so the
@@ -347,8 +344,8 @@ def test_author_shaped_fragments_require_structural_provenance():
     ]
     for entry in publication_tails:
         assert _is_bibliographic_reference(entry, "plain text")
-        assert _preserve_source_content(entry, "plain text")
-        assert not _should_translate(entry, "plain text")
+        assert classify_row(entry, "plain text").preserve
+        assert not classify_row(entry, "plain text").should_translate
     # Body prose after an author mention has no publication
     # apparatus in its tail and stays translatable.
     # A long collaboration's author segment exceeds the old length
@@ -370,8 +367,8 @@ def test_author_shaped_fragments_require_structural_provenance():
         "2020.emnlp-demos.6."
     )
     assert _is_bibliographic_reference(long_authors, "plain text")
-    assert _preserve_source_content(long_authors, "plain text")
-    assert not _should_translate(long_authors, "plain text")
+    assert classify_row(long_authors, "plain text").preserve
+    assert not classify_row(long_authors, "plain text").should_translate
     for body_tail in (
         "John Smith, Jane Doe, and Richard Roe. Translation quality "
         "improves steadily. In this paper we evaluate every benchmark.",
@@ -379,4 +376,4 @@ def test_author_shaped_fragments_require_structural_provenance():
         "improves steadily. In Section 3 we describe the procedure.",
     ):
         assert not _is_bibliographic_reference(body_tail, "plain text")
-        assert _should_translate(body_tail, "plain text")
+        assert classify_row(body_tail, "plain text").should_translate

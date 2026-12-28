@@ -139,7 +139,7 @@ def index_source(
         row_counts: Counter[str] = Counter()
         for line in lines:
             classification = classify_row(line, "fallback_line")
-            if classification.evidence and not classification.should_translate:
+            if classification.allows_unchanged:
                 row_counts.update(_english_words(line, retained=True))
         if row_counts:
             untracked_label_word_counts[block_index] = row_counts

@@ -4,7 +4,7 @@ import re
 import unicodedata
 from collections import Counter
 
-from scisvc.classification.decision import _retention_evidence
+from scisvc.classification.decision import classify_row
 from scisvc.text_normalization import comparison_surface, without_engine_apparatus
 from scisvc.text_shape import MARKER_PATTERN
 from scisvc.vocabulary import FUNCTION_WORDS
@@ -31,7 +31,7 @@ def _english_words(block: str, *, retained: bool = False) -> list[str]:
     # Only blocks with positive retention evidence (names, references,
     # venue lines) are exempt from the unchanged-English check; a prose
     # block misread by any classifier still counts.
-    if not block.strip() or (not retained and _retention_evidence(block)):
+    if not block.strip() or (not retained and classify_row(block).allows_unchanged):
         return []
     # Word extraction must agree between a PyMuPDF block fragment and
     # the retained row it came from: NFKC folds ligatures (ﬁ -> fi),

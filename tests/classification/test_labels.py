@@ -2,12 +2,7 @@ import pytest
 
 from scisvc.classification.annotations import _is_proceedings_masthead
 from scisvc.classification.citations import _is_bibliographic_reference
-from scisvc.classification.decision import (
-    _preserve_source_content,
-    _retention_evidence,
-    _should_translate,
-    classify_row,
-)
+from scisvc.classification.decision import classify_row
 from scisvc.classification.people import is_author_line
 from scisvc.quality.fields import _is_refusal
 
@@ -25,7 +20,7 @@ def test_refusal_detection_is_source_aware_and_author_lines_are_preserved():
         "Correspondence to: Gábor Pituk <pitukgabor@gmail.com>."
     )
     assert is_author_line(contact_line, allow_single=True)
-    assert _retention_evidence(contact_line, "abandon")
+    assert classify_row(contact_line, "abandon").evidence
 
 
 @pytest.mark.parametrize("layout_label", ["fallback_line", "plain text"])
@@ -240,8 +235,8 @@ def test_reference_continuation_fragments_are_retained():
     ]
     for fragment in continuations:
         assert _is_bibliographic_reference(fragment, "plain text")
-        assert _preserve_source_content(fragment, "plain text")
-        assert not _should_translate(fragment, "plain text")
+        assert classify_row(fragment, "plain text").preserve
+        assert not classify_row(fragment, "plain text").should_translate
     # Body prose that cites a proceedings volume opens like prose
     # and stays translatable, as do headings and captions carrying
     # the same apparatus.
@@ -255,7 +250,7 @@ def test_reference_continuation_fragments_are_retained():
     ]
     for body in body_rows:
         assert not _is_bibliographic_reference(body, "plain text")
-        assert _should_translate(body, "plain text")
+        assert classify_row(body, "plain text").should_translate
     heading = "deep learning. arXiv preprint , a."
     assert not _is_bibliographic_reference(heading, "title")
     assert not _is_bibliographic_reference(heading, "figure_caption")
@@ -277,8 +272,8 @@ def test_reference_title_fragments_are_retained():
     ]
     for fragment in fragments:
         assert _is_bibliographic_reference(fragment, "plain text")
-        assert _preserve_source_content(fragment, "plain text")
-        assert not _should_translate(fragment, "plain text")
+        assert classify_row(fragment, "plain text").preserve
+        assert not classify_row(fragment, "plain text").should_translate
     # Body sentences after a name, and lowercase body continuations,
     # stay translatable.
     body_rows = [
@@ -289,7 +284,7 @@ def test_reference_title_fragments_are_retained():
     ]
     for body in body_rows:
         assert not _is_bibliographic_reference(body, "plain text")
-        assert _should_translate(body, "plain text")
+        assert classify_row(body, "plain text").should_translate
 
 
 def test_formula_placeholders_do_not_create_a_hidden_year_reference():
@@ -392,25 +387,22 @@ def test_split_dataset_model_legend_tail_is_retained():
     ).should_translate
 
 
-@pytest.mark.parametrize(
-    "source",
-    [
-        "amazon-ratings",
-        "roman-empire",
-        "minesweeper",
-        "tolokers",
-        "questions",
-        "flickr",
-        "yelp",
-    ],
-)
-def test_benchmark_name_stays_an_identifier(source):
-    row = classify_row(source, "fallback_line")
+def test_chart_label_needs_geometry_not_a_benchmark_dictionary():
+    from scisvc.classification.figures import FigureTextProvenance, figure_retention_applies
+    from scisvc.classification.provenance import bibliography_row_key
 
-    assert row.evidence == "no_prose"
-    assert row.preserve
-    assert not row.should_translate
-    assert classify_row(f"We evaluate {source} on the benchmark.", "fallback_line").should_translate
+    for word in ("Questions", "River-Basin", "forest-samples", "minesweeper"):
+        assert not classify_row(word, "fallback_line").preserve
+        key = bibliography_row_key(word)
+        geometry = FigureTextProvenance(document_page_line_keys=[[key], [key]])
+        geometry.register_page(0, [word])
+        assert figure_retention_applies(word, "fallback_line", geometry, 0)
+        assert not figure_retention_applies(word, "fallback_line", geometry, 1)
+        assert not figure_retention_applies(word, "title", geometry, 0)
+        assert classify_row(word, "title").should_translate
+        assert classify_row(
+            f"We evaluate {word} on the benchmark.", "fallback_line"
+        ).should_translate
 
 
 def test_hyphenated_acronym_method_label_is_not_sent_as_prose():
@@ -439,6 +431,12 @@ def test_research_institute_author_row_is_preserved_as_affiliation():
     row = classify_row("Ruoxi Sun CSIRO’s Data61 Adelaide, SA, Australia", "plain text")
     assert row.evidence == "affiliation"
     assert not row.should_translate
+    assert (
+        classify_row("Adele Smith RND Labs Denver, CO, USA", "plain text").evidence == "affiliation"
+    )
+    assert classify_row(
+        "Ruoxi Sun CSIRO’s Data61 shows higher scores on the benchmark.", "plain text"
+    ).should_translate
     assert classify_row(
         "CSIRO’s Data61 has introduced a new security framework.",
         "plain text",

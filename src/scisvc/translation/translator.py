@@ -270,7 +270,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
         classification = classify_row(text, label)
         if classification.preserve:
             return _retained_source_text(text)
-        if classification.evidence and not classification.should_translate:
+        if classification.allows_unchanged:
             # BabelDOC retries unchanged batch rows one by one. A
             # bibliographic row already offered to the model in the
             # batch and retained on positive evidence must not cost a

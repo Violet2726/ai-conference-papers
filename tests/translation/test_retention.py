@@ -3,7 +3,7 @@ import re
 
 import pytest
 
-from scisvc.classification.decision import _retention_evidence, _should_translate
+from scisvc.classification.decision import classify_row
 from scisvc.classification.figures import FigureTextProvenance
 from scisvc.classification.provenance import bibliography_row_key
 from scisvc.classification.rows import paragraph_input
@@ -73,8 +73,8 @@ def test_misread_prose_without_retention_evidence_is_not_silently_retained(monke
         "<style id='1'>10</style><style id='3'>3.1 Language Modeling, Cloze, "
         "and Completion Tasks . . . . . . . . . . . . . . . . . . . . . .</style>"
     )
-    assert _retention_evidence(toc, "plain text") is None
-    assert _should_translate(toc, "plain text")
+    assert classify_row(toc, "plain text").evidence is None
+    assert classify_row(toc, "plain text").should_translate
     calls = []
 
     def completion(messages, *, json_mode=False):
