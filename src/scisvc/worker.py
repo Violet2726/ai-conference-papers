@@ -200,7 +200,9 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
         if within(output_dir, path) and path.is_file()
     }
     if not parse_only:
-        phase_metrics["reflow_corrections"] = repair_reflow(source_path, link_candidates)
+        phase_metrics["reflow_corrections"] = repair_reflow(
+            source_path, link_candidates, context.source.oblique
+        )
     progress_state["stage"] = "link_restore"
     hyperlink_metrics = restore_source_links(
         source_path,

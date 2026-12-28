@@ -1,0 +1,201 @@
+"""Filter original PDF drawing operators without rewriting glyphs or unrelated content."""
+
+from collections import Counter
+from math import hypot
+
+import pymupdf as pdf
+from pymupdf import mupdf
+
+
+def _tokens(data):
+    source = mupdf.fz_open_buffer(mupdf.fz_new_buffer_from_copied_data(data))
+    lexer = mupdf.PdfLexbuf(mupdf.PDF_LEXBUF_SMALL)
+    while True:
+        start = mupdf.fz_tell(source)
+        kind = mupdf.pdf_lex(source, lexer)
+        if kind == mupdf.PDF_TOK_EOF:
+            return
+        end = mupdf.fz_tell(source)
+        if kind == mupdf.PDF_TOK_ERROR:
+            raise ValueError("Invalid content stream")
+        if kind in (mupdf.PDF_TOK_NAME, mupdf.PDF_TOK_KEYWORD):
+            token = data[start:end].strip()
+            if token == b"BI":
+                raise ValueError("Inline image")
+            yield token, end
+
+
+def _reset_text_origins(page):
+    # BT resets both text matrices. Make the identity explicit so removing
+    # a whole text object cannot carry its glyph advances into the next one.
+    for ref in {*page.get_contents(), *(x[0] for x in page.get_xobjects())}:
+        content = page.parent.xref_stream(ref)
+        if b"BT" not in content:
+            continue
+        try:
+            ends = [end for token, end in _tokens(content) if token == b"BT"]
+        except ValueError:
+            return False
+        if ends:
+            chunks = [content[a:b] for a, b in zip([0, *ends], [*ends, len(content)], strict=True)]
+            page.parent.update_stream(ref, b" 1 0 0 1 0 0 Tm ".join(chunks))
+    return True
+
+
+def _oblique(x, y):
+    # Ignore axis rounding in PDF text matrices (about one tenth of a degree).
+    return min(abs(x), abs(y)) > 0.002 * hypot(x, y)
+
+
+type Label = tuple[str, int, int]
+
+
+def labels(blocks, left=0) -> Counter[Label]:
+    return Counter(
+        (text, round(line["bbox"][0] - left), round(line["bbox"][1]))
+        for block in blocks
+        for line in block.get("lines", ())
+        if _oblique(*line["dir"])
+        if (text := "".join(span["text"] for span in line["spans"]).strip())
+    )
+
+
+class _LabelFilter(mupdf.PdfSanitizeFilterOptions2):
+    """Filter original operators in their form transforms. Never re-encode a font."""
+
+    def __init__(self):
+        super().__init__()
+        self.use_virtual_text_filter()
+        self.use_virtual_culler()
+
+    def text_filter(self, ctx, ucs, length, trm, ctm, bbox, mode, fill, stroke):
+        matrix = mupdf.ll_fz_concat(trm, ctm)
+        return int(mode in (3, 7) or not _oblique(matrix.a, matrix.b))
+
+    def culler(self, ctx, bbox, kind):
+        return int(kind not in (mupdf.FZ_CULL_GLYPH, mupdf.FZ_CULL_CLIP_PATH_DROP))
+
+
+def _matches_ink(source, target, dx, layer):
+    """Check only painted glyphs. A clipped, hidden or already drawn run is not a blank."""
+    scale = min(2.0, 1800 / max(source.rect.width, source.rect.height))
+
+    def raster(page, offset=0, alpha=False):
+        return page.get_pixmap(
+            matrix=pdf.Matrix(scale, 0, 0, scale, -offset * scale, 0),
+            clip=source.rect + (offset, 0, offset, 0),
+            colorspace=pdf.csGRAY,
+            alpha=alpha,
+            annots=False,
+        )
+
+    ref, dest, ink = raster(source), raster(target, dx), raster(layer, alpha=True)
+    if dest.irect != ref.irect or ink.irect != ref.irect:
+        return False
+    original, current, paint = ref.samples_mv, dest.samples_mv, ink.samples_mv
+    # A complete chart can hide one displaced tick. Require a reduction
+    # in pixel error for every run, not just the combined page.
+    for kind, bounds in layer.get_bboxlog():
+        if kind not in {"fill-text", "stroke-text"}:
+            return False
+        box = (pdf.Rect(bounds) * pdf.Matrix(scale, scale)).irect & ink.irect
+        before = after = 0
+        for y in range(box.y0, box.y1):
+            row = y * ink.width
+            for i in range(row + box.x0, row + box.x1):
+                opacity = paint[2 * i + 1]
+                if opacity:
+                    # MuPDF's gray channel is already premultiplied by alpha.
+                    pixel = paint[2 * i] + current[i] * (255 - opacity) // 255
+                    before += abs(original[i] - current[i])
+                    after += abs(original[i] - pixel)
+        if after * 2 >= before:
+            return False
+    return True
+
+
+def restore_labels(source, target, dx, expected):
+    region = source.rect + (dx, 0, dx, 0)
+    if labels(target.get_text("dict", flags=pdf.TEXTFLAGS_TEXT, clip=region)["blocks"]):
+        return 0
+    with pdf.open() as layer:
+        layer.insert_pdf(
+            source.parent,
+            from_page=source.number,
+            to_page=source.number,
+            links=False,
+            annots=False,
+            widgets=False,
+        )
+        page = layer[0]
+        if not _reset_text_origins(page):
+            return 0
+        native = mupdf.pdf_page_from_fz_page(page.this)
+        # PyMuPDF's own filter factory retains the callbacks for nested forms.
+        options = pdf._make_PdfFilterOptions(instance_forms=1, sanitize=1, sopts=_LabelFilter())
+        mupdf.pdf_filter_page_contents(native.doc(), native, options)
+        if labels(page.get_text("dict", flags=pdf.TEXTFLAGS_TEXT)["blocks"]) != expected:
+            return 0
+        if not _matches_ink(source, target, dx, page):
+            return 0
+        target.show_pdf_page(region, layer, 0, keep_proportion=False)
+    return expected.total()
+
+
+def _paint_sites(page):
+    """Resolve paint operators in display order without parsing text as PDF code."""
+    forms = {(owner, name.encode()): xr for xr, name, owner, _ in page.get_xobjects()}
+    visited = set()
+    paints = []
+
+    def read(xr, owner):
+        if xr in visited:
+            return False
+        visited.add(xr)
+        data = page.parent.xref_stream(xr)
+        name = b""
+        for token, end in _tokens(data):
+            if token.startswith(b"/"):
+                name = token[1:]
+            elif token == b"Do":
+                form = forms.get((owner, name))
+                if form and not read(form, form):
+                    return False
+            elif token in (b"S", b"s", b"f", b"F", b"f*"):
+                paints.append(("s" if token in (b"S", b"s") else "f", xr, end - len(token), end))
+
+        return True
+
+    try:
+        if all(read(xr, 0) for xr in page.get_contents()):
+            return paints
+    except ValueError:
+        return []
+    return []
+
+
+def unpaint(page, paths, boxes, uses):
+    # Redacting even a small graphic can rewrite distant text matrices.
+    # End only these paths without painting them, leaving all text intact.
+    sites = _paint_sites(page)
+    drawings = [d for d in paths if d["type"] in {"s", "f"}]
+    if len(drawings) != len(sites):
+        return False
+    streams = {}
+    changes = 0
+    for drawing, (kind, xr, start, end) in zip(drawings, sites, strict=True):
+        if drawing["type"] != kind:
+            return False
+        if drawing["rect"] not in boxes:
+            continue
+        if uses[xr] != 1:
+            return False
+        if xr not in streams:
+            streams[xr] = bytearray(page.parent.xref_stream(xr))
+        streams[xr][start:end] = b"n".ljust(end - start)
+        changes += 1
+    if changes != len(boxes):
+        return False
+    for xr, data in streams.items():
+        page.parent.update_stream(xr, bytes(data))
+    return True

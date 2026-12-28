@@ -31,6 +31,7 @@ from scisvc.classification.surface import (
 from scisvc.inspection.pages import SourcePages
 from scisvc.text_shape import URL_PATTERN
 from scisvc.translation.formula_boxes import variable_accents
+from scisvc.translation.graphics import labels
 from scisvc.translation.source import punctuation_text
 
 
@@ -76,8 +77,8 @@ def _document_labels(layouts) -> set[str]:
 type Line = tuple[int, str, float]
 
 
-def _text_lines(number: int, layer: pymupdf.TextPage):
-    for block in layer.extractDICT()["blocks"]:
+def _text_lines(number: int, blocks):
+    for block in blocks:
         if block.get("type") != 0:
             continue
         for line in block["lines"]:
@@ -183,7 +184,7 @@ def selected_reference_prefix(document, first: int, last: int) -> int:
     lines = []
     for number in range(1, last + 1):
         layer = document[number - 1].get_textpage(flags=pymupdf.TEXTFLAGS_TEXT)
-        lines.extend(line for _, line in _text_lines(number, layer))
+        lines.extend(line for _, line in _text_lines(number, layer.extractDICT()["blocks"]))
     return bibliography_prefix(lines, first, last)
 
 
@@ -218,7 +219,10 @@ class DocumentContext:
             if marks := Counter(pair for pair, _ in variable_accents(page)):
                 pages.accents[number] = marks
             layouts.append((float(page.cropbox.height), blocks))
-            for block_number, line in _text_lines(number, layer):
+            text_blocks = layer.extractDICT()["blocks"]
+            if angled := labels(text_blocks):
+                pages.oblique[number] = angled
+            for block_number, line in _text_lines(number, text_blocks):
                 lines.append(line)
                 block_ids.append((number, block_number))
 

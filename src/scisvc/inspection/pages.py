@@ -18,6 +18,7 @@ from scisvc.inspection.rendered import (
 )
 from scisvc.inspection.words import _token_coverage
 from scisvc.translation.formula_boxes import variable_accents
+from scisvc.translation.graphics import Label, labels
 
 type TextBlock = tuple[str, float, float, float, float]
 
@@ -57,6 +58,7 @@ class PageText:
 @dataclass(slots=True)
 class SourcePages(PageText):
     references: list[set[int]] = field(default_factory=list)
+    oblique: dict[int, Counter[Label]] = field(default_factory=dict)
     accents: dict[int, Counter[tuple[str, str]]] = field(default_factory=dict)
 
 
@@ -119,6 +121,12 @@ class OutputPages(PageText):
                         rendered = Counter(pair for pair, _ in variable_accents(page, left=left))
                         if expected - rendered:
                             pages.unverified_accents.append(index + 1)
+                    if not parse_only and (angles := source.oblique.get(index + 1)):
+                        blocks = page.get_text("dict", flags=pymupdf.TEXTFLAGS_TEXT, clip=clip)[
+                            "blocks"
+                        ]
+                        if angles - labels(blocks, clip.x0 if clip else 0):
+                            pages.unsearchable.append(index + 1)
                     # A bilingual source may itself contain Han characters. Test the
                     # translated region, not a match in the original half alone.
                     translated = pages.texts[index]

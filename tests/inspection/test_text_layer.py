@@ -584,3 +584,65 @@ def test_reflow_recovers_reflected_type3_only_with_consistent_source_evidence(tm
         unchanged = target.read_bytes()
         assert repair_reflow(source, {kind: target}) == 0
         assert unchanged == target.read_bytes()
+
+
+def test_oblique_labels_follow_nested_form_coordinates_without_copying_the_page(tmp_path):
+    import pymupdf as pdf
+
+    from scisvc.translation.document import DocumentContext
+    from scisvc.translation.rules import repair_reflow
+
+    source = tmp_path / "source.pdf"
+    dest = tmp_path / "mono.pdf"
+    with pdf.open() as chart, pdf.open() as paper, pdf.open() as output:
+        plot = chart.new_page(width=180, height=160)
+        # One text object removed before a diagonal run. Its glyph advances
+        # must not change the position of the next text matrix.
+        plot.insert_text((20, 30), "BT (body) ET")
+        origin = pdf.Point(65, 122)
+        plot.insert_text(origin, "axis-label", morph=(origin, pdf.Matrix(41)), color=(0, 0, 1))
+        plot.draw_line((0, 90), (180, 90))
+        page = paper.new_page(width=420, height=220)
+        for dx in (0, 211):
+            page.show_pdf_page(pdf.Rect(dx + 12, 22, dx + 192, 182), chart, 0)
+        paper.save(source)
+        expected = DocumentContext.read(paper).source.oblique
+        output.new_page(width=420, height=220).insert_text((10, 15), "Existing output")
+        output.save(dest)
+        positions = [r.tl for r in page.search_for("axis-label")]
+    assert repair_reflow(source, {"monolingual": dest}, expected) == 2
+    assert repair_reflow(source, {"monolingual": dest}, expected) == 0
+    with pdf.open(dest) as rendered:
+        page = rendered[0]
+        assert page.get_text().splitlines() == ["Existing output", "axis-label", "axis-label"]
+        assert len(positions) == 2
+        for point, rect in zip(positions, page.search_for("axis-label"), strict=True):
+            assert abs(point - rect.tl) < 0.02
+        assert not page.get_drawings()
+
+
+def test_hidden_oblique_text_is_never_revealed_by_reflow(tmp_path):
+    import pymupdf as pdf
+
+    from scisvc.translation.document import DocumentContext
+    from scisvc.translation.rules import repair_reflow
+
+    source, target = tmp_path / "source.pdf", tmp_path / "target.pdf"
+    with pdf.open() as doc:
+        page = doc.new_page()
+        point = pdf.Point(180, 220)
+        page.insert_text(point, "concealed", morph=(point, pdf.Matrix(-40)))
+        page.draw_rect(page.rect, color=None, fill=(1, 1, 1))
+        other = pdf.Point(72, 100)
+        page.insert_text(
+            other, "Long visible text on the same chart", morph=(other, pdf.Matrix(20))
+        )
+        expected = DocumentContext.read(doc).source.oblique
+        assert expected
+        doc.save(source)
+    with pdf.open() as doc:
+        doc.new_page().insert_text((30, 30), "Translated body")
+        doc.save(target)
+    original = target.read_bytes()
+    assert repair_reflow(source, {"monolingual": target}, expected) == 0
+    assert target.read_bytes() == original

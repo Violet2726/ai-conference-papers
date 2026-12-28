@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pymupdf as pdf
 
+from scisvc.translation.graphics import Label, restore_labels, unpaint
+
 
 def _spans(page):
     for block in page.get_text("dict", flags=pdf.TEXTFLAGS_TEXT)["blocks"]:
@@ -272,75 +274,6 @@ def _proof(page, masks):
     return pix.digest, page.get_text("text", flags=pdf.TEXTFLAGS_TEXT), page.get_links()
 
 
-def _paint_sites(page):
-    """Resolve paint operators in display order without parsing text as PDF code."""
-    mupdf = pdf.mupdf
-    forms = {(owner, name.encode()): xr for xr, name, owner, _ in page.get_xobjects()}
-    visited = set()
-    paints = []
-
-    def read(xr, owner):
-        if xr in visited:
-            return False
-        visited.add(xr)
-        data = page.parent.xref_stream(xr)
-        source = mupdf.fz_open_buffer(mupdf.fz_new_buffer_from_copied_data(data))
-        lexer = mupdf.PdfLexbuf(mupdf.PDF_LEXBUF_SMALL)
-        name = b""
-        while True:
-            start = mupdf.fz_tell(source)
-            kind = mupdf.pdf_lex(source, lexer)
-            if kind == mupdf.PDF_TOK_EOF:
-                return True
-            if kind == mupdf.PDF_TOK_ERROR:
-                return False
-            if kind not in (mupdf.PDF_TOK_NAME, mupdf.PDF_TOK_KEYWORD):
-                continue
-            end = mupdf.fz_tell(source)
-            token = data[start:end].strip()
-            if kind == mupdf.PDF_TOK_NAME:
-                name = token[1:]
-            elif token == b"BI":
-                return False
-            elif token == b"Do":
-                form = forms.get((owner, name))
-                if form and not read(form, form):
-                    return False
-            elif token in (b"S", b"s", b"f", b"F", b"f*"):
-                paints.append(("s" if token in (b"S", b"s") else "f", xr, end - len(token), end))
-
-    if all(read(xr, 0) for xr in page.get_contents()):
-        return paints
-    return []
-
-
-def _unpaint(page, paths, boxes, uses):
-    # Redacting even a small graphic can rewrite distant text matrices.
-    # End only these paths without painting them, leaving all text intact.
-    sites = _paint_sites(page)
-    drawings = [d for d in paths if d["type"] in {"s", "f"}]
-    if len(drawings) != len(sites):
-        return False
-    streams = {}
-    changes = 0
-    for drawing, (kind, xr, start, end) in zip(drawings, sites, strict=True):
-        if drawing["type"] != kind:
-            return False
-        if drawing["rect"] not in boxes:
-            continue
-        if uses[xr] != 1:
-            return False
-        if xr not in streams:
-            streams[xr] = bytearray(page.parent.xref_stream(xr))
-        streams[xr][start:end] = b"n".ljust(end - start)
-        changes += 1
-    if changes != len(boxes):
-        return False
-    for xr, data in streams.items():
-        page.parent.update_stream(xr, bytes(data))
-    return True
-
-
 def _aligned_pages(page, source, dx):
     return (
         not page.rotation
@@ -437,7 +370,7 @@ def _orient_fonts(doc, source, offset):
     return len(restore)
 
 
-def _adjust(document, original, offset):
+def _adjust(document, original, offset, oblique):
     uses = None
     changes = 0
     for page in document:
@@ -445,6 +378,8 @@ def _adjust(document, original, offset):
         dx = offset * source.rect.width
         if not _aligned_pages(page, source, dx):
             continue
+        if expected := oblique.get(page.number + 1):
+            changes += restore_labels(source, page, dx, expected)
         paths = page.get_drawings()
         detached = _detached(source, page, dx, paths)
         detached.extend(_underlines(source, page, dx, paths))
@@ -470,7 +405,7 @@ def _adjust(document, original, offset):
                 for pg in document
                 for xr in [*pg.get_contents(), *(r[0] for r in pg.get_xobjects())]
             )
-        if not _unpaint(page, paths, detached + [mv[0] for mv in moves], uses):
+        if not unpaint(page, paths, detached + [mv[0] for mv in moves], uses):
             continue
         for r, y, width in moves:
             page.draw_line((r.x0, y), (r.x1, y), width=width)
@@ -482,7 +417,9 @@ def _adjust(document, original, offset):
     return changes + _orient_fonts(document, original, offset)
 
 
-def repair_reflow(source_path: Path, artifacts: dict[str, Path]) -> int:
+def repair_reflow(
+    source_path: Path, artifacts: dict[str, Path], oblique: dict[int, Counter[Label]] | None = None
+) -> int:
     """Keep text and links intact and edit only source-confirmed glyphs and paths."""
     total = 0
     with pdf.open(source_path) as original:
@@ -490,7 +427,7 @@ def repair_reflow(source_path: Path, artifacts: dict[str, Path]) -> int:
             with pdf.open(path) as doc:
                 if doc.page_count != original.page_count:
                     continue
-                count = _adjust(doc, original, int(kind == "bilingual"))
+                count = _adjust(doc, original, int(kind == "bilingual"), oblique or {})
                 if not count:
                     continue
                 temporary = path.with_name(f".{path.name}.rules.partial.pdf")

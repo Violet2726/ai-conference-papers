@@ -69,6 +69,10 @@ def make_document(variant):
 def three_pages():
     with pymupdf.open() as doc, pymupdf.open(stream=paper_pdf(), filetype="pdf") as paper:
         doc.new_page().insert_text((60, 75), "Excluded opening page. OutOfRangeAlpha.")
+        chart = paper[0]
+        for x, angle in ((96, 33), (203, -26)):
+            anchor = pymupdf.Point(x, 320)
+            chart.insert_text(anchor, "A-36", morph=(anchor, pymupdf.Matrix(angle)))
         doc.insert_pdf(paper)
         doc.new_page().insert_text((60, 75), "Excluded final page. OutOfRangeOmega.")
         doc.set_toc([[1, "Outside", 1], [2, "Selected page", 2], [1, "Excluded", 3]])
@@ -159,6 +163,18 @@ def test_preview_sends_only_selected_page_and_preserves_numbering(live):
             assert out.page_count == 1
             assert "OutOfRange" not in out[0].get_text()
             assert "贝叶斯" in out[0].get_text()
+            dx = 612 if kind == "bilingual" else 0
+            labels = [
+                line
+                for block in out[0].get_text("dict", flags=0)["blocks"]
+                for line in block["lines"]
+                if line["bbox"][0] >= dx and "".join(s["text"] for s in line["spans"]) == "A-36"
+            ]
+            assert len(labels) == 2
+            assert labels[0]["dir"][1] < 0 < labels[1]["dir"][1]
+            for x, line in zip((96, 203), labels, strict=True):
+                assert line["spans"][0]["origin"] == pytest.approx((dx + x, 320), abs=0.01)
+
             assert out.get_toc() == [[1, "Selected page", 1]]
             assert out[0].get_pixmap().width > 500
     assert not list(settings.intake_root.iterdir())
