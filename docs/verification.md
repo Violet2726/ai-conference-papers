@@ -35,7 +35,7 @@ export SCISVC_TEST_BWRAP=/usr/bin/bwrap
 
 ## Full workspace check
 
-[The system workflow](../.github/workflows/system.yml) runs on service changes and can be called by the frontend branch. It logs both revisions and the SDK pin, uses the production build, runs Bubblewrap and BabelDOC, and drives upload, receipt recovery, reading and verified downloads in Chromium. The model is a local fixed responder. No hosted key, private paper or deployment is involved.
+[The system workflow](../.github/workflows/system.yml) runs on service changes and can be called by the frontend branch. It logs both revisions and the SDK pin, uses the production build, runs Bubblewrap and BabelDOC, and drives upload, receipt recovery, reading and verified downloads in Chromium. The Ubuntu runner loads the distribution's Bubblewrap AppArmor profile and tests network isolation before installing the engine. The model is a local fixed responder. No hosted key, private paper or deployment is involved.
 
 To repeat the browser step, build the frontend with its pinned catalog, install Playwright Chromium and run the final workflow step from that checkout. Set `ACP_TEST_SERVICE` to this checkout with the PDF environment above. The public layout assets are checked against the locked engine's digest inventory before rendering.
 
