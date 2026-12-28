@@ -135,10 +135,10 @@ const fields = computed(
     ] as const,
 )
 // A PDF can involve dozens of batches, even for a short preview. Use
-// the operator's limits. The API allows at most four calls for a summary.
+// the operator's limits. A summary can repair the title and abstract once each.
 function limitsFor(type: Order['kind']) {
   return {
-    requests: type === 'summary' ? Math.min(4, caps.requests) : caps.requests,
+    requests: type === 'summary' ? Math.min(3, caps.requests) : caps.requests,
     input_tokens: caps.input_tokens,
     output_tokens: caps.output_tokens,
     seconds: caps.seconds,

@@ -205,11 +205,7 @@ export function checkPaper(v: unknown): asserts v is Paper {
       )
       break
     case 'program':
-      ensure(
-        p.venue === 'ACM MM' &&
-          credit.locator === 'https://' + p.year + '.acmmm.org/site/technical-programme.html',
-        'program',
-      )
+      ensure(p.doi && credit.locator === p.evidence.publication, 'program')
       break
     default:
       fail('INTEGRITY_FAILED', 'abstract provider')
