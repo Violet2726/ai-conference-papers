@@ -120,20 +120,9 @@ def han_sequence(text: str) -> str:
     return "".join(re.findall(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]", normalized))
 
 
-def _han_bigram_coverage(expected: str, actual: str) -> float:
-    if not expected:
-        return 1.0
-    if len(expected) == 1:
-        return 1.0 if expected in actual else 0.0
-    expected_ngrams = Counter(expected[index : index + 2] for index in range(len(expected) - 1))
-    actual_ngrams = Counter(actual[index : index + 2] for index in range(len(actual) - 1))
-    matched = sum(min(count, actual_ngrams[gram]) for gram, count in expected_ngrams.items())
-    return matched / sum(expected_ngrams.values())
-
-
 def _duplicate_page_translation(
     source: str,
-    page_groups: list[tuple[int, list[dict]]],
+    page_group: tuple[int, list[dict]],
     final_translation_pages: dict[str, list[str]],
     layout_label: str,
     document_vocabulary: DocumentVocabulary | None = None,
@@ -142,49 +131,49 @@ def _duplicate_page_translation(
     if not source_key or not final_translation_pages:
         return None
 
-    for page_number, paragraphs in page_groups:
-        for start in range(len(paragraphs)):
-            source_parts = []
-            output_parts = []
-            for candidate in paragraphs[start : start + 16]:
-                candidate_source = candidate.get("pdf_unicode")
-                candidate_output = candidate.get("output")
-                if (
-                    not isinstance(candidate_source, str)
-                    or not isinstance(candidate_output, str)
-                    or not candidate_output.strip()
-                ):
-                    break
+    page_number, paragraphs = page_group
+    for start in range(len(paragraphs)):
+        source_parts = []
+        output_parts = []
+        for candidate in paragraphs[start : start + 16]:
+            candidate_source = candidate.get("pdf_unicode")
+            candidate_output = candidate.get("output")
+            if (
+                not isinstance(candidate_source, str)
+                or not isinstance(candidate_output, str)
+                or not candidate_output.strip()
+            ):
+                break
+            try:
+                restored_output = _restore_babeldoc_placeholders(
+                    candidate_output, candidate.get("placeholders")
+                )
+            except ServiceError:
+                break
+            source_parts.append(candidate_source)
+            output_parts.append(restored_output)
+            combined_source_key = _translation_source_key(" ".join(source_parts))
+            if combined_source_key == source_key:
+                combined_output = "".join(output_parts)
                 try:
-                    restored_output = _restore_babeldoc_placeholders(
-                        candidate_output, candidate.get("placeholders")
+                    validate_paragraph(
+                        _restored_validation_source(source, document_vocabulary),
+                        combined_output,
+                        layout_label=layout_label,
+                        required=True,
                     )
                 except ServiceError:
                     break
-                source_parts.append(candidate_source)
-                output_parts.append(restored_output)
-                combined_source_key = _translation_source_key(" ".join(source_parts))
-                if combined_source_key == source_key:
-                    combined_output = "".join(output_parts)
-                    try:
-                        validate_paragraph(
-                            _restored_validation_source(source, document_vocabulary),
-                            combined_output,
-                            layout_label=layout_label,
-                            required=True,
-                        )
-                    except ServiceError:
-                        break
-                    translated_han = han_sequence(combined_output)
-                    if translated_han and all(
-                        page_number <= len(pages)
-                        and translated_han in han_sequence(pages[page_number - 1])
-                        for pages in final_translation_pages.values()
-                    ):
-                        return combined_output
-                    break
-                if len(combined_source_key) > len(source_key) or not source_key.startswith(
-                    combined_source_key
+                translated_han = han_sequence(combined_output)
+                if translated_han and all(
+                    page_number <= len(pages)
+                    and translated_han in han_sequence(pages[page_number - 1])
+                    for pages in final_translation_pages.values()
                 ):
-                    break
+                    return combined_output
+                break
+            if len(combined_source_key) > len(source_key) or not source_key.startswith(
+                combined_source_key
+            ):
+                break
     return None

@@ -48,22 +48,15 @@ class RowCounts:
     total_fallback_count: int = 0
     fallback_reason_counts: Counter[str] = field(default_factory=Counter)
     warning_count: int = 0
-    translatable_pages: list[int] = field(default_factory=list)
     any_row_needs_translation: bool = False
     coverage: DocumentCoverage = field(default_factory=DocumentCoverage)
     claim_direction_pages: set[int] = field(default_factory=set)
-    translated_han_by_page: list[str] = field(default_factory=list)
     preserved_document_label_count: int = 0
     retained_source_rows: dict[str, int] = field(default_factory=dict)
     numeric_checks_deferred_to_final_pdf: int = 0
     fragment_integrity_deferred_to_unit: int = 0
     completeness_deferred_to_unit: int = 0
     cross_page_duplicate_outputs_reused: int = 0
-    absolute_page: int = 0
-
-    @property
-    def required_rows(self) -> int:
-        return self.coverage.required.total()
 
     def record_trackers(
         self, trackers: list[dict], preserved_source: bool, page: int | None

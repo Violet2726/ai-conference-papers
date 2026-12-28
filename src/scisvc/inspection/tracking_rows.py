@@ -21,7 +21,6 @@ from scisvc.errors import ServiceError
 from scisvc.inspection.completeness import review_reason
 from scisvc.inspection.fidelity import (
     _duplicate_page_translation,
-    han_sequence,
 )
 from scisvc.inspection.quantities import final_pdf_preserves_numbers
 from scisvc.inspection.rows import (
@@ -43,7 +42,7 @@ def inspect_row(
     section: str,
     paragraph_index: int,
     paragraph: dict,
-    page_translated_han: list[str],
+    page: int | None,
 ) -> Verdict | None:
     if not isinstance(paragraph, dict):
         return {}, ["translation_tracking_invalid"], "TRANSLATION_TRACKING_INVALID"
@@ -107,10 +106,18 @@ def inspect_row(
             for item in formula_placeholders
         ):
             minimum_han_source = terminal_formula_prose_source(structured_source)
-    if section == "cross_page" and not checked_output.strip() and ctx.final_translation_pages:
+    duplicate = False
+    if page is None:
+        page, duplicate = counts.coverage.locate(source)
+    if (
+        page is not None
+        and duplicate
+        and not checked_output.strip()
+        and ctx.final_translation_pages
+    ):
         page_translation = _duplicate_page_translation(
             source,
-            ctx.page_translation_groups,
+            ctx.page_translation_groups[page - 1],
             ctx.final_translation_pages,
             label,
             ctx.document_vocabulary,
@@ -121,6 +128,8 @@ def inspect_row(
             validation_output = checked_output
             minimum_han_source = terminal_formula_prose_source(source)
             counts.cross_page_duplicate_outputs_reused += 1
+    if duplicate:
+        page = None
     # Merged units renumber formula slots. Compare the prose on each side
     # without slots, preserving both the extracted and vocabulary-restored
     # form of a retained row. Marker integrity is checked at unit scope.
@@ -130,8 +139,8 @@ def inspect_row(
     )
     # Literal templates require the original style and slot boundaries.
     literal_values = literal_source_values(restored_validation_source)
-    if section == "page" and literal_values and ctx.literal_texts is not None:
-        ctx.literal_texts.setdefault(counts.absolute_page, []).extend(literal_values)
+    if page is not None and literal_values and ctx.literal_texts is not None:
+        ctx.literal_texts.setdefault(page, []).extend(literal_values)
     validation_source = without_engine_apparatus(restored_validation_source)
     validation_output = without_engine_apparatus(validation_output)
     # Retained rows may match the extraction or the structured engine input.
@@ -169,12 +178,8 @@ def inspect_row(
     # the same page-scoped proof routing used, with
     # the tracking record supplying the page -- and
     # counts them under their own evidence so the
-    # retained volume stays auditable. Cross-page
-    # and cross-column groups carry no single page
-    # and fall back to document scope.
-    figure_page = (
-        ctx.figure_source_page_offset + counts.absolute_page - 1 if section == "page" else None
-    )
+    # retained volume stays auditable.
+    figure_page = ctx.figure_source_page_offset + page - 1 if page is not None else None
     in_figure = figure_retention_applies(source, label, ctx.figure_provenance, figure_page) or (
         isinstance(structured_source, str)
         and structured_source != source
@@ -189,9 +194,7 @@ def inspect_row(
         evidence = "figure_region"
     elif in_bibliography and evidence is None:
         evidence = "reference_region"
-    elif (
-        section == "page" and ctx.regions.count and not in_bibliography and evidence == "reference"
-    ):
+    elif page is not None and ctx.regions.count and not in_bibliography and evidence == "reference":
         # Reference-shaped retention outside the
         # bibliography region is where a misread
         # prose row would hide; count it so the
@@ -202,7 +205,7 @@ def inspect_row(
         preserved_document_label or in_bibliography or in_figure or classification.allows_unchanged
     )
     if (
-        section == "page"
+        page is not None
         and unchanged
         and english_retention_allowed
         and ctx.retained_texts is not None
@@ -210,11 +213,11 @@ def inspect_row(
         variants = [source]
         if isinstance(structured_source, str) and structured_source != source:
             variants.append(structured_source)
-        ctx.retained_texts.setdefault(counts.absolute_page, []).append(tuple(variants))
+        ctx.retained_texts.setdefault(page, []).append(tuple(variants))
     preserved_source = english_retention_allowed and unchanged
     if preserved_document_label:
         counts.preserved_document_label_count += 1
-    if section == "page" and unchanged and evidence and english_retention_allowed:
+    if page is not None and unchanged and evidence and english_retention_allowed:
         counts.retained_source_rows[evidence] = counts.retained_source_rows.get(evidence, 0) + 1
     # The gate does not reuse the routing classifier as its
     # sole arbiter: a row the model left unchanged needs
@@ -236,11 +239,10 @@ def inspect_row(
     integrity_check = needs_translation or (bool(checked_output.strip()) and not unchanged)
     if needs_translation:
         counts.any_row_needs_translation = True
-        if section == "page":
-            counts.coverage.record(counts.absolute_page, source, checked_output)
+        if page is not None:
+            counts.coverage.record(page, source, checked_output)
             if needs_claim_review(validation_source, validation_output):
-                counts.claim_direction_pages.add(counts.absolute_page)
-            page_translated_han.append(han_sequence(checked_output))
+                counts.claim_direction_pages.add(page)
     if integrity_check:
         try:
             validate_paragraph(
@@ -314,7 +316,7 @@ def inspect_row(
                     "translation_errors": counts.warning_count,
                     "translation_error_categories": sorted(counts.error_categories),
                     "failed_section": section,
-                    "failed_page": counts.absolute_page if section == "page" else None,
+                    "failed_page": page,
                     "failed_paragraph_index": paragraph_index,
                     "failed_paragraph_group_id": paragraph.get("multi_paragraph_id"),
                     "failed_layout_label": label or "unknown",
@@ -332,16 +334,12 @@ def inspect_row(
                 if reason is None:
                     return issue, ["translation_coverage_failed"], "TRANSLATION_COVERAGE_FAILED"
                 counts.coverage.flag(
-                    counts.absolute_page if section == "page" else None,
+                    page,
                     source,
-                    checked_output,
-                    ctx.source_pages,
                     issue,
                     reason,
                     needs_translation,
                 )
 
-    counts.record_trackers(
-        trackers, preserved_source, counts.absolute_page if section == "page" else None
-    )
+    counts.record_trackers(trackers, preserved_source, page)
     return None

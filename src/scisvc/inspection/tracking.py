@@ -13,10 +13,6 @@ from scisvc.classification.provenance import (
 from scisvc.classification.surface import (
     DocumentVocabulary,
 )
-from scisvc.inspection.fidelity import (
-    _han_bigram_coverage,
-    han_sequence,
-)
 from scisvc.inspection.rows import (
     _literal_style_tag_count,
 )
@@ -42,16 +38,7 @@ def inspect_translation_tracking(
     figure_source_page_offset: int = 0,
     document_vocabulary: DocumentVocabulary | None = None,
 ) -> tuple[dict[str, object], list[str], str | None]:
-    # ``retained_texts``, when given, collects the source text of
-    # retained page rows by one-based output page. Cross-page groups
-    # duplicate page rows and cannot grant exemptions. The final-PDF
-    # unchanged-English check exempts exactly those rows: tracking
-    # inspection is the single authority on retention, so the final
-    # check must not depend on which rows the translator happened to
-    # register while routing (a bibliography chunk preserved in one
-    # pass was missing from that registry in a full-paper run, and
-    # its kept-English title failed the final check). The texts are
-    # returned in memory only, never persisted in metrics.
+    # Only page-bound evidence may exempt a retained row in the rendered PDF.
     document_labels = document_labels or set()
     keyword_rows = keyword_rows or set()
 
@@ -121,6 +108,9 @@ def inspect_translation_tracking(
         expected_pages,
     )
     counts = RowCounts()
+    if source_pages is not None and len(source_pages) == tracked_pages:
+        counts.coverage.index(source_pages, page_translation_groups)
+    page_number = 0
     for translation_index, translation in enumerate(translations):
         for section in ("cross_page", "cross_column", "page"):
             groups = translation.get(section, [])
@@ -130,10 +120,7 @@ def inspect_translation_tracking(
                 if not isinstance(group, dict) or not isinstance(group.get("paragraph"), list):
                     return {}, ["translation_tracking_invalid"], "TRANSLATION_TRACKING_INVALID"
                 if section == "page":
-                    counts.absolute_page += 1
-
-                required_before = counts.required_rows
-                page_translated_han = []
+                    page_number += 1
                 for paragraph_index, paragraph in enumerate(group["paragraph"]):
                     verdict = inspect_row(
                         ctx,
@@ -142,14 +129,10 @@ def inspect_translation_tracking(
                         section,
                         paragraph_index,
                         paragraph,
-                        page_translated_han,
+                        page_number if section == "page" else None,
                     )
                     if verdict is not None:
                         return verdict
-                if section == "page":
-                    counts.translated_han_by_page.append("".join(page_translated_han))
-                    if counts.required_rows > required_before:
-                        counts.translatable_pages.append(counts.absolute_page)
     return reconcile_pages(ctx, counts)
 
 
@@ -216,21 +199,10 @@ def reconcile_pages(ctx: InspectionContext, counts: RowCounts) -> Verdict:
                     ["style_tag_leak"],
                     "OUTPUT_INVALID",
                 )
-            page_coverage = []
-            missing = set()
-            for page_number in counts.translatable_pages:
-                expected_han = counts.translated_han_by_page[page_number - 1]
-                actual_han = han_sequence(pages[page_number - 1])
-                coverage = _han_bigram_coverage(expected_han, actual_han)
-                page_coverage.append(
-                    {"page": page_number, "han_bigram_coverage": round(coverage, 4)}
-                )
-                if expected_han and coverage < 0.8:
-                    missing.add(page_number)
-            evidence.output_pages.update(missing)
+            page_coverage, missing, confirmed_majority = evidence.measure(pages)
             final_pdf_translation_coverage[kind] = page_coverage
             if evidence.first_issue or missing:
-                if not evidence.confirmed_majority(page_coverage):
+                if not confirmed_majority:
                     if evidence.first_issue:
                         return (
                             evidence.first_issue,
@@ -266,10 +238,10 @@ def reconcile_pages(ctx: InspectionContext, counts: RowCounts) -> Verdict:
             "preserved_source_fallbacks": counts.preserved_source_fallbacks,
             "preserved_document_label_paragraphs": counts.preserved_document_label_count,
             "retained_source_rows": dict(sorted(counts.retained_source_rows.items())),
-            "required_rows": counts.required_rows,
+            "required_rows": evidence.required,
             "verified_rows": evidence.verified,
             "uncertain_pages": sorted(
-                evidence.locations["possible_untranslated"] | evidence.output_pages
+                evidence.locations["possible_untranslated"] | {page for page, _ in evidence.absent}
             ),
             "unlocated_warning": "possible_untranslated" in evidence.unlocated,
             "unlocated_reasons": sorted(evidence.unlocated),
@@ -295,9 +267,10 @@ def reconcile_pages(ctx: InspectionContext, counts: RowCounts) -> Verdict:
             "cross_page_duplicate_outputs_reused": counts.cross_page_duplicate_outputs_reused,
             "tracked_pages": ctx.tracked_pages,
             "expected_pages": ctx.expected_pages,
-            "translatable_pages": counts.translatable_pages,
+            "translatable_pages": sorted(evidence.rows),
             "translated_han_characters_by_page": [
-                len(text) for text in counts.translated_han_by_page
+                sum(len(text) for _, text in evidence.rows.get(page, ()))
+                for page in range(1, ctx.tracked_pages + 1)
             ],
             "final_pdf_translation_coverage": final_pdf_translation_coverage,
         },

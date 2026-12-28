@@ -162,7 +162,9 @@ def test_a_cross_column_issue_without_a_location_is_not_assigned_a_page():
     from scisvc.inspection.completeness import DocumentCoverage
 
     coverage = DocumentCoverage()
-    coverage.flag(None, "Ambiguous", "", ["Ambiguous", "Ambiguous"], {}, "claim_direction", True)
+    coverage.index(["Ambiguous", "Ambiguous"], [(1, []), (2, [])])
+    assert coverage.locate("Ambiguous") == (None, False)
+    coverage.flag(None, "Ambiguous", {}, "claim_direction", True)
     assert coverage.unlocated == {"claim_direction"}
     assert not coverage.locations["claim_direction"]
     stats = dict(
@@ -184,3 +186,84 @@ def test_a_missing_output_page_is_not_a_reviewable_text_gap(tmp_path, short):
     outputs[short] = [ZH]
     _, _, error = inspect(tmp_path, [(SOURCE, ZH), (SMALL, SHORT)], outputs)
     assert error == "OUTPUT_COVERAGE_FAILED"
+
+
+@pytest.mark.parametrize("section", ["cross_column", "cross_page"])
+def test_exclusive_cross_fragments_belong_to_their_physical_pages(tmp_path, section):
+    # The tracker logs these rows in exactly one group. Its index is unrelated
+    # to the original page number, and the column order may differ on extraction.
+    record = {
+        "page": [{"paragraph": []}, {"paragraph": []}],
+        section: [
+            {
+                "paragraph": [
+                    {"pdf_unicode": SOURCE, "output": ZH},
+                    {"pdf_unicode": SMALL, "output": None},
+                ]
+            }
+        ],
+    }
+
+    def inspect_render(texts):
+        (tmp_path / "translate_tracking.json").write_text(json.dumps(record))
+        return inspect_translation_tracking(
+            tmp_path,
+            required=True,
+            expected_pages=2,
+            source_pages=[SMALL, SOURCE],
+            final_translation_pages={"monolingual": texts, "bilingual": [SHORT, ZH]},
+        )
+
+    stats, _, err = inspect_render([SMALL, ZH])
+    assert err is None
+    assert (stats["required_rows"], stats["verified_rows"]) == (2, 1)
+    assert stats["uncertain_pages"] == [1]
+    record[section][0]["paragraph"][1]["output"] = SHORT
+    good, _, err = inspect_render([SHORT, ZH])
+    assert err is None
+    assert (good["required_rows"], good["verified_rows"]) == (2, 2)
+    assert not good["uncertain_pages"]
+    assert inspect_render([SHORT, SOURCE])[2] == "OUTPUT_TRANSLATION_MISSING"
+
+
+def test_repeated_cross_tracking_does_not_inflate_the_translated_majority(tmp_path):
+    good = {"pdf_unicode": SOURCE, "output": ZH}
+    missing = {"pdf_unicode": SOURCE + " " + SMALL, "output": ""}
+    # The same tracked fragment cannot be credited through another grouping.
+    text = "The conference evaluates these separate baseline results."
+    loss = {"pdf_unicode": text, "output": ""}
+
+    def verify(row):
+        data = {"page": [{"paragraph": [good, row]}], "cross_page": [{"paragraph": [good]}]}
+        (tmp_path / "translate_tracking.json").write_text(json.dumps(data))
+        return inspect_translation_tracking(
+            tmp_path,
+            required=True,
+            expected_pages=1,
+            source_pages=[SOURCE + " " + row["pdf_unicode"]],
+            final_translation_pages={"monolingual": [ZH]},
+        )
+
+    stats, _, error = verify(loss)
+    assert not error
+    assert (stats["required_rows"], stats["verified_rows"]) == (2, 1)
+    assert verify(missing)[2] == "TRANSLATION_COVERAGE_FAILED"
+
+
+def test_missing_short_translation_is_not_hidden_by_a_long_neighbour(tmp_path):
+    data = {
+        "page": [{"paragraph": [{"pdf_unicode": SOURCE, "output": ZH}]}],
+        "cross_column": [{"paragraph": [{"pdf_unicode": SMALL, "output": SHORT}]}],
+    }
+    (tmp_path / "translate_tracking.json").write_text(json.dumps(data))
+    stats, _, err = inspect_translation_tracking(
+        tmp_path,
+        required=True,
+        expected_pages=1,
+        source_pages=[SOURCE + " " + SMALL],
+        final_translation_pages={"monolingual": [ZH], "bilingual": [ZH + SHORT]},
+    )
+    assert err is None
+    assert stats["uncertain_pages"] == [1]
+    assert stats["required_rows"] == 2 and stats["verified_rows"] == 1
+    assert stats["final_pdf_translation_coverage"]["monolingual"][0]["han_bigram_coverage"] > 0.9

@@ -64,9 +64,8 @@ def index_regions(
     # evidence independent of any row's text shape, so a reference
     # fragment no pattern recognizes is still accounted for, and
     # the retained rows handed to the final-PDF check cover the
-    # whole region instead of only pattern-matched rows. Cross-page
-    # and cross-column groups duplicate consecutive page rows and
-    # inherit the region of the rows they duplicate (below).
+    # whole region instead of only pattern-matched rows. A cross group
+    # inherits a region only on matching text or document provenance.
     page_rows: list[tuple[str, str]] = []
     page_paragraph_ids: list[int] = []
     page_layout: dict[int, tuple[str, bool]] = {}
@@ -93,18 +92,8 @@ def index_regions(
     }
     bibliography_region_rows = sum(bibliography_by_paragraph.values())
 
-    # Cross-page and cross-column groups duplicate page content, so
-    # they inherit the bibliography region of the page rows they
-    # duplicate: a reference entry split across a page boundary is
-    # retained by routing, and judging its cross-page copy as body
-    # prose fails the whole paper at this gate. The copy is not
-    # always whole rows -- extraction also cuts it at line grain, so
-    # it can be a fragment of one entry (an author list line) or a
-    # join of consecutive rows. Inheritance therefore asks whether
-    # the copy appears verbatim in the region's consecutive-row text
-    # and nowhere in the text outside it: a genuine prose copy
-    # always matches its own page row outside the region, so it
-    # gains nothing, while a reference fragment matches only inside.
+    # Some cross groups span parts of consecutive page records. Require
+    # a match inside the bibliography and no match in the surrounding body.
     def region_text(want_inside: bool) -> str:
         runs: list[str] = []
         run: list[str] = []

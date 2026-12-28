@@ -51,8 +51,8 @@ def test_cross_page_numbers_are_checked_against_final_pdf_text(tmp_path):
     (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
     source_pages = [source.replace("N(0.5, 0.052)", "N(0.5) 0.052") + " " + body]
     final_pages = {
-        "monolingual": ["我们观测该分布 0.5, 0.052。我们研究贝叶斯模型。"],
-        "bilingual": ["我们观测该分布 0.5, 0.052。我们研究贝叶斯模型。"],
+        "monolingual": ["我们观测该分布 0.5, 0.052 并比较后验。我们研究贝叶斯模型。"],
+        "bilingual": ["我们观测该分布 0.5, 0.052 并比较后验。我们研究贝叶斯模型。"],
     }
     metrics, flags, error = inspect_translation_tracking(
         work_dir,
@@ -65,8 +65,21 @@ def test_cross_page_numbers_are_checked_against_final_pdf_text(tmp_path):
     assert flags == []
     assert metrics["tracking_numeric_checks_deferred_to_final_pdf"] == 1
 
+    # Preserving every number does not excuse a lost clause.
+    lost_clause = {"monolingual": ["我们观测该分布 0.5, 0.052。我们研究贝叶斯模型。"]}
+    assert (
+        inspect_translation_tracking(
+            work_dir,
+            required=True,
+            expected_pages=1,
+            final_translation_pages=lost_clause,
+            source_pages=source_pages,
+        )[2]
+        == "OUTPUT_TRANSLATION_MISSING"
+    )
+
     missing_value_pages = {
-        kind: ["我们观测该分布 0.5。我们研究贝叶斯模型。"] for kind in final_pages
+        kind: ["我们观测该分布 0.5 并比较后验。我们研究贝叶斯模型。"] for kind in final_pages
     }
     _metrics, _flags, error = inspect_translation_tracking(
         work_dir,

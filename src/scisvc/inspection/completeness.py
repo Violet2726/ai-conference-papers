@@ -64,34 +64,50 @@ def review_reason(code: str, details: object, required: bool) -> str | None:
 
 @dataclass(slots=True)
 class DocumentCoverage:
-    """Count physical rows once. A derived cross-column group never adds verified words."""
+    """Count each located source row once and verify it in each rendered output."""
 
-    required: Counter[int] = field(default_factory=Counter)
-    words: Counter[int] = field(default_factory=Counter)
-    translated: Counter[int] = field(default_factory=Counter)
-    uncertain: Counter[int] = field(default_factory=Counter)
-    suspect_rows: Counter[int] = field(default_factory=Counter)
+    rows: dict[int, list[tuple[int, str]]] = field(default_factory=lambda: defaultdict(list))
+    suspect: set[tuple[int, int]] = field(default_factory=set)
+    absent: set[tuple[int, int]] = field(default_factory=set)
     locations: dict[str, set[int]] = field(default_factory=lambda: defaultdict(set))
     unlocated: set[str] = field(default_factory=set)
-    output_pages: set[int] = field(default_factory=set)
     first_issue: dict | None = None
-    _keys: list[str] | None = None
+    _keys: list[str] = field(default_factory=list)
+    _tracked: list[str] = field(default_factory=list)
     _fragments: set[str] = field(default_factory=set)
     _extra_words: int = 0
 
+    def index(self, pages: list[str], groups: list[tuple[int, list[dict]]]) -> None:
+        self._keys = [_text_key(text) for text in pages]
+        self._tracked = [
+            _text_key("".join(row.get("pdf_unicode") or "" for row in rows)) for _, rows in groups
+        ]
+
+    def locate(self, source: str) -> tuple[int | None, bool]:
+        """BabelDOC may assign a physical paragraph exclusively to a cross group.
+
+        Its group number is not a page number. Require a unique complete
+        occurrence, and never give a repeated tracking record extra weight.
+        """
+        key = _text_key(source)
+        if not key:
+            return None, False
+        hits = [i for i, text in enumerate(self._keys) if key in text]
+        if len(hits) != 1 or self._keys[hits[0]].count(key) != 1:
+            return None, False
+        i = hits[0]
+        if key in self._tracked[i]:
+            return i + 1, True
+        self._tracked[i] += "\0" + key
+        return i + 1, False
+
     def record(self, page: int, source: str, output: str) -> None:
-        self.required[page] += 1
-        weight = _weight(source)
-        self.words[page] += weight
-        if han_sequence(output):
-            self.translated[page] += weight
+        self.rows[page].append((_weight(source), han_sequence(output)))
 
     def flag(
         self,
         page: int | None,
         source: str,
-        output: str,
-        pages: list[str] | None,
         issue: dict,
         reason: str,
         required: bool,
@@ -101,9 +117,7 @@ class DocumentCoverage:
         if page is not None:
             self.locations[reason].add(page)
             if required:
-                self.suspect_rows[page] += 1
-                if han_sequence(output):
-                    self.uncertain[page] += _weight(source)
+                self.suspect.add((page, len(self.rows[page]) - 1))
             else:
                 self._extra_words += _weight(source)
             return
@@ -111,27 +125,50 @@ class DocumentCoverage:
         if key not in self._fragments:
             self._fragments.add(key)
             self._extra_words += _weight(source)
-        if self._keys is None:
-            self._keys = [_text_key(p) for p in pages or []]
         located = _pages_for_fragment(source, self._keys)
         if located:
             self.locations[reason].update(located)
         else:
             self.unlocated.add(reason)
 
-    def confirmed_majority(self, measured: list[dict]) -> bool:
-        """Weight by source prose, counting only validated rows visible in this artifact."""
-        seen = {row["page"]: min(1.0, row["han_bigram_coverage"]) for row in measured}
-        visible = sum(
-            max(0, weight - self.uncertain[page]) * seen.get(page, 0.0)
-            for page, weight in self.translated.items()
-        )
-        return 2 * visible > self.words.total() + self._extra_words
+    def measure(self, pages: list[str]) -> tuple[list[dict], set[int], bool]:
+        """Reconcile each paragraph with this PDF, spending visible character pairs once."""
+        total = self._extra_words
+        confirmed = 0.0
+        missing = set()
+        measured = []
+        for page, rows in sorted(self.rows.items()):
+            actual = han_sequence(pages[page - 1])
+            available = Counter(actual[i : i + 2] for i in range(len(actual) - 1))
+            if any(len(text) == 1 for _, text in rows):
+                available.update(actual)
+            expected_count = matched_count = 0
+            # Give intact paragraphs their own evidence before checking fragments.
+            order = sorted(range(len(rows)), key=lambda i: rows[i][1] not in actual)
+            for index in order:
+                weight, text = rows[index]
+                total += weight
+                if not text:
+                    continue
+                pairs = Counter(text[i : i + 2] for i in range(max(1, len(text) - 1)))
+                shared = pairs & available
+                available.subtract(shared)
+                expected_count += pairs.total()
+                matched_count += shared.total()
+                fraction = shared.total() / pairs.total()
+                if fraction < 0.8:
+                    self.absent.add((page, index))
+                    missing.add(page)
+                elif (page, index) not in self.suspect:
+                    confirmed += weight * fraction
+            coverage = matched_count / expected_count if expected_count else 1.0
+            measured.append({"page": page, "han_bigram_coverage": round(coverage, 4)})
+        return measured, missing, 2 * confirmed > total
+
+    @property
+    def required(self) -> int:
+        return sum(map(len, self.rows.values()))
 
     @property
     def verified(self) -> int:
-        return sum(
-            total - self.suspect_rows[page]
-            for page, total in self.required.items()
-            if page not in self.output_pages
-        )
+        return self.required - len(self.suspect | self.absent)
