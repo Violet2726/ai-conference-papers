@@ -17,7 +17,7 @@ from scisvc.inspection.annotations import _formula_annotation_lines
 from scisvc.inspection.words import _english_words, _label_windows
 from scisvc.quality.phrases import _is_natural_title_case_prose
 from scisvc.text_normalization import comparison_surface
-from scisvc.text_shape import MARKER_PATTERN, strip_urls
+from scisvc.text_shape import LAYOUT_TOKEN_PATTERN, MARKER_PATTERN, strip_urls
 from scisvc.vocabulary import FUNCTION_WORDS, RESIDUAL_ENGLISH_WORDS
 
 
@@ -30,7 +30,7 @@ def residual_words(text: str) -> list[str]:
     normalized = unicodedata.normalize("NFKC", comparison_surface(text))
     normalized = re.sub(r"<code\b[^>]*>[\s\S]*?</code\s*>|`[^`\n]+`", " ", normalized)
     normalized = strip_urls(normalized)
-    normalized = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", normalized)
+    normalized = LAYOUT_TOKEN_PATTERN.sub(" ", normalized)
     normalized = MARKER_PATTERN.sub(" ", normalized)
     return [
         match.group().casefold()
@@ -226,7 +226,7 @@ def index_source(
             normalized = unicodedata.normalize("NFKC", comparison_surface(block))
             normalized = re.sub(r"<code\b[^>]*>[\s\S]*?</code\s*>|`[^`\n]+`", " ", normalized)
             normalized = strip_urls(normalized)
-            normalized = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", normalized)
+            normalized = LAYOUT_TOKEN_PATTERN.sub(" ", normalized)
             normalized = MARKER_PATTERN.sub(" ", normalized)
             normalized = re.sub(
                 r"\b[A-Z]\s*\[[^\]]*[\d=±−+*/^_∑∏∫<>][^\]]*\]",

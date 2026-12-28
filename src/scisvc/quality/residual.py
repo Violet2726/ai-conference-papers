@@ -30,7 +30,9 @@ from scisvc.text_normalization import comparison_surface
 from scisvc.text_shape import (
     CODE_PATTERN,
     FORMULA_PATTERN,
+    LAYOUT_TOKEN_PATTERN,
     MARKER_PATTERN,
+    RICH_TAG_PATTERN,
     TEMPLATE_FIELD_PATTERN,
     URL_PATTERN,
 )
@@ -270,7 +272,7 @@ def _untranslated_english_fragments(
 
     source_word_set = {
         word.casefold()
-        for variant in (flatten_rich_text(source), re.sub(r"<[^>]*>", "", source))
+        for variant in (flatten_rich_text(source), RICH_TAG_PATTERN.sub("", source))
         for word in re.findall(r"[A-Za-z]+", variant)
     }
     fragments.update(glued_words(translated, strip_glosses=True) & source_word_set)
@@ -286,10 +288,10 @@ def _repeated_cjk_term_before_enumeration(source: str, translated: str) -> str |
     """
     clean_source = flatten_rich_text(source)
     clean_source = MARKER_PATTERN.sub(" ", clean_source)
-    clean_source = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", clean_source)
+    clean_source = LAYOUT_TOKEN_PATTERN.sub(" ", clean_source)
     clean_output = flatten_rich_text(translated)
     clean_output = MARKER_PATTERN.sub(" ", clean_output)
-    clean_output = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", clean_output)
+    clean_output = LAYOUT_TOKEN_PATTERN.sub(" ", clean_output)
     pattern = re.compile(
         r"(?P<term>[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]{2,})\s*"
         r"(?P=term)(?=\s*[0-9一二三四五六七八九十]+[、，,])"
@@ -341,7 +343,7 @@ def _unexpected_english_tokens(source: str, translated: str) -> list[str]:
         text = CODE_PATTERN.sub(" ", text)
         text = URL_PATTERN.sub(" ", text)
         text = FORMULA_PATTERN.sub(" ", text)
-        text = re.sub(r"<[^>]*>", " ", text)
+        text = RICH_TAG_PATTERN.sub(" ", text)
         text = MARKER_PATTERN.sub(" ", text)
         return set(re.findall(r"[A-Za-z]{2,}", text))
 

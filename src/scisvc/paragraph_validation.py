@@ -34,7 +34,13 @@ from scisvc.quality.residual import (
     _repeated_cjk_term_before_enumeration,
     _untranslated_english_fragments,
 )
-from scisvc.text_shape import MARKER_PATTERN, is_uppercase_heading, uppercase_styled_ranges
+from scisvc.text_shape import (
+    ENGINE_PLACEHOLDER_PATTERN,
+    LAYOUT_TOKEN_PATTERN,
+    MARKER_PATTERN,
+    is_uppercase_heading,
+    uppercase_styled_ranges,
+)
 from scisvc.vocabulary import FUNCTION_WORDS, HEADING_WORDS
 
 
@@ -314,8 +320,8 @@ def validate_paragraph(
         source if minimum_han_source is None else minimum_han_source,
         layout_label=layout_label,
     )
-    if layout_label == "fallback_line" and re.search(r"\{\s*v\s*\d+\s*\}", source):
-        visible_prose = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", source)
+    if layout_label == "fallback_line" and ENGINE_PLACEHOLDER_PATTERN.search(source):
+        visible_prose = LAYOUT_TOKEN_PATTERN.sub(" ", source)
         if len(re.findall(r"[A-Za-z]", visible_prose)) <= 4:
             # A complete mathematical instruction can be one Chinese
             # character ("Let {v1}" -> "令 {v1}"). The Han threshold

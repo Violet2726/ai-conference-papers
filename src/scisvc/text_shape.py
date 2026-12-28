@@ -39,7 +39,7 @@ RICH_TAG_PATTERN = re.compile(
 
 
 PAIRED_TAG_PATTERN = re.compile(
-    r"</?(b|i|u|em|strong|span|a|sup|sub|style)\d*\b(?:[^>\"']+|\"[^\"]*\"|'[^']*')*>",
+    r"</?(b|i|u|em|strong|span|a|sup|sub|style)\d*\b(?:[^>\"']|\"[^\"]*\"|'[^']*')*>",
     re.IGNORECASE,
 )
 
@@ -47,6 +47,11 @@ PAIRED_TAG_PATTERN = re.compile(
 # Engine placeholders hide a formula -- or, routinely, a single
 # accented glyph the layout engine could not typeset as text.
 ENGINE_PLACEHOLDER_PATTERN = re.compile(r"\{[vf]\d+\}", re.IGNORECASE)
+# Only recognised layout tokens separate prose. In particular, two
+# comparisons can enclose a sentence, or even many pages of a paper.
+LAYOUT_TOKEN_PATTERN = re.compile(
+    rf"{RICH_TAG_PATTERN.pattern}|{ENGINE_PLACEHOLDER_PATTERN.pattern}", re.IGNORECASE
+)
 # Named fields and special tokens are literal parts of prompts and datasets.
 _FIELD_NAME = r"[A-Za-z_][A-Za-z0-9_-]{0,127}"
 TEMPLATE_FIELD_PATTERN = re.compile(rf"\{{(?![vf]\d+\}}){_FIELD_NAME}\}}|</?{_FIELD_NAME}>", re.I)
@@ -357,7 +362,7 @@ def uppercase_styled_ranges(visible_text: str) -> list[tuple[int, int]]:
 
 
 def is_uppercase_heading(text: str) -> bool:
-    plain = re.sub(r"<[^>]*>", " ", text)
+    plain = RICH_TAG_PATTERN.sub(" ", text)
     numbered = re.match(r"^\s*(?:[A-Z]\.)?\d+(?:\.\d+)*[.)]?\s+", plain)
     if numbered:
         plain = plain[numbered.end() :].strip()

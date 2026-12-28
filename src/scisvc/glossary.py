@@ -1,4 +1,4 @@
-"""Validate proposed terms against their source, review translations and merge results."""
+"""Select source evidence, validate proposed terminology and merge document parts."""
 
 import re
 
@@ -7,7 +7,7 @@ from scisvc.classification.people import is_affiliation_line, is_author_line
 from scisvc.classification.rows import normalize_text
 from scisvc.protection import protect
 from scisvc.quality.fields import _is_refusal, has_unwanted_translation_prefix
-from scisvc.text_shape import MARKER_PATTERN
+from scisvc.text_shape import MARKER_PATTERN, RICH_TAG_PATTERN
 
 
 def _term_extraction_source(user_prompt: str) -> str:
@@ -128,7 +128,7 @@ def _supported_glossary_terms(
         # The expansion, when the paper spells it out, enters as
         # its own term. Composite forms ("ZS CLIP -> 零样本CLIP")
         # are compositional renderings, not expansions, and stay
-        # for the model review to judge.
+        # for the model to interpret in context.
         if re.fullmatch(r"[A-Z]{2,}", src) and _HAN.search(tgt) and src not in tgt:
             continue
         if (
@@ -201,33 +201,18 @@ def _merge_glossary_terms(
     return merged
 
 
-def _reviewable_glossary_terms(
-    terms: list[dict[str, str]],
-) -> list[dict[str, str]]:
-    """Entries whose tgt is a translation judgement worth checking.
-
-    Identity entries (proper names kept as written) carry no
-    rendering decision; everything with Han in the tgt does.
-    """
-    return [term for term in terms if _HAN.search(term["tgt"]) and term["tgt"] != term["src"]]
-
-
-def _term_excerpts(source: str, terms: list[str], *, review: bool) -> str:
-    """Merge overlapping evidence windows in paper order before sending them."""
+def _term_excerpts(source: str, terms: list[str]) -> str:
+    """Show the opening and both early and late uses in a single selection pass."""
     plain = re.sub(r"\s+", " ", _plain_row_text(source))
-    # Selection sees the opening even when no expression recurs.
-    # Review sees both uses when the last section disambiguates a term.
-    spans = [] if review else [(0, 1400)]
+    spans = [(0, 1400)]
     for term in terms:
         occurrences = re.finditer(rf"(?<!\w){re.escape(term)}(?!\w)", plain, re.IGNORECASE)
         if first := next(occurrences, None):
-            spans.append((max(0, first.start() - 140), first.end() + 140))
-            if review:
-                last = first
-                for occurrence in occurrences:
-                    last = occurrence
-                if last != first:
-                    spans.append((max(0, last.start() - 140), last.end() + 140))
+            last = first
+            for occurrence in occurrences:
+                last = occurrence
+            for use in (first, last):
+                spans.append((max(0, use.start() - 100), use.end() + 100))
     merged: list[tuple[int, int]] = []
     for start, end in sorted(spans):
         if merged and start <= merged[-1][1]:
@@ -237,54 +222,5 @@ def _term_excerpts(source: str, terms: list[str], *, review: bool) -> str:
     return " … ".join(plain[start:end] for start, end in merged)
 
 
-def _apply_glossary_review(
-    additions: list[dict[str, str]],
-    verdicts: list[dict],
-    source: str,
-) -> tuple[list[dict[str, str]], int, int]:
-    """Apply model-review verdicts to one build's additions.
-
-    A verdict may correct a rendering or drop the term; it may
-    never add a term or touch an entry that was not under review.
-    A corrected rendering must pass the same supported-term filter
-    as an original candidate, or the term is dropped instead --
-    an unforced term risks inconsistency, a wrong forced rendering
-    is wrong at every mention. Conflicting verdicts for one term
-    drop it. Returns (terms, corrected, dropped).
-    """
-    reviewable = {normalize_text(term["src"]) for term in _reviewable_glossary_terms(additions)}
-    decisions: dict[str, dict | None] = {}
-    for verdict in verdicts:
-        key = normalize_text(verdict["src"])
-        if key not in reviewable:
-            continue
-        if key in decisions and decisions[key] != verdict:
-            decisions[key] = None
-        else:
-            decisions.setdefault(key, verdict)
-    terms: list[dict[str, str]] = []
-    corrected = 0
-    dropped = 0
-    for term in additions:
-        key = normalize_text(term["src"])
-        if key not in decisions:
-            terms.append(term)
-            continue
-        verdict = decisions[key]
-        if verdict is None or verdict["verdict"] == "drop":
-            dropped += 1
-            continue
-        replacement = _supported_glossary_terms(
-            [{"src": term["src"], "tgt": verdict["tgt"]}], source, limit=1
-        )
-        if not replacement:
-            dropped += 1
-            continue
-        if normalize_text(replacement[0]["tgt"]) != normalize_text(term["tgt"]):
-            corrected += 1
-        terms.append(replacement[0])
-    return terms, corrected, dropped
-
-
 def _plain_row_text(text: str) -> str:
-    return MARKER_PATTERN.sub(" ", re.sub(r"<[^>]*>", " ", text))
+    return MARKER_PATTERN.sub(" ", RICH_TAG_PATTERN.sub(" ", text))

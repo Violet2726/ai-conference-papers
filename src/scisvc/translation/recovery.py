@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 from scisvc.errors import ServiceError
 from scisvc.json_input import model_json
 from scisvc.protection import restore
-from scisvc.text_shape import MARKER_PATTERN
+from scisvc.text_shape import MARKER_PATTERN, RICH_TAG_PATTERN
 from scisvc.translation.markers import (
     _drop_literal_marker_duplicates,
     _duplicated_literals,
@@ -158,7 +158,7 @@ def repair_translation(
     untranslated_keyword_terms = details.get("untranslated_keyword_terms") or []
     source_words = re.findall(
         r"[A-Za-z]+",
-        re.sub(r"<[^>]*>", " ", MARKER_PATTERN.sub(" ", source_request)),
+        RICH_TAG_PATTERN.sub(" ", MARKER_PATTERN.sub(" ", source_request)),
     )
     split_residual_source = (
         len(source_words) == 2 and "".join(source_words).casefold() in untranslated_fragments

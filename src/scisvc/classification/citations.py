@@ -10,7 +10,8 @@ from scisvc.classification.signatures import (
     _is_author_list_year_reference,
     _is_author_title_venue_reference,
 )
-from scisvc.classification.surface import _ENGINE_PLACEHOLDER, TITLE_LABELS, plain_text
+from scisvc.classification.surface import TITLE_LABELS, plain_text
+from scisvc.text_shape import ENGINE_PLACEHOLDER_PATTERN, RICH_TAG_PATTERN
 
 
 def _is_author_title_year_reference(plain: str) -> bool:
@@ -242,8 +243,8 @@ def _is_reference_title_fragment(text: str, layout_label: str = "") -> bool:
         # source contains no placeholders, or exactly one trailing value;
         # interior formula placeholders make this weak reference cue
         # ambiguous and the row must remain accountable as prose.
-        source_without_style = re.sub(r"<[^>]*>", " ", text)
-        placeholders = list(_ENGINE_PLACEHOLDER.finditer(source_without_style))
+        source_without_style = RICH_TAG_PATTERN.sub(" ", text)
+        placeholders = list(ENGINE_PLACEHOLDER_PATTERN.finditer(source_without_style))
         if not placeholders:
             return True
         if len(placeholders) == 1 and re.search(

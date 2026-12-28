@@ -2,8 +2,8 @@
 
 import unicodedata
 
-from scisvc.classification.surface import _ENGINE_PLACEHOLDER, plain_text
-from scisvc.text_shape import MARKER_PATTERN
+from scisvc.classification.surface import plain_text
+from scisvc.text_shape import ENGINE_PLACEHOLDER_PATTERN, MARKER_PATTERN
 
 
 def _seam_span_matches(key: str, text: str, max_gap: int) -> dict[int, tuple[int, int]]:
@@ -174,7 +174,9 @@ class BibliographyProvenance:
         if bibliography_row_key(source) in self:
             return True
         segments = MARKER_PATTERN.split(source)
-        segments = [piece for segment in segments for piece in _ENGINE_PLACEHOLDER.split(segment)]
+        segments = [
+            piece for segment in segments for piece in ENGINE_PLACEHOLDER_PATTERN.split(segment)
+        ]
         long_keys = [
             key
             for key in (bibliography_row_key(segment) for segment in segments)

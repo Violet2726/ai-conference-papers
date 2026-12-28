@@ -8,6 +8,7 @@ from scisvc.classification.surface import (
     rejoin_line_break_hyphens,
 )
 from scisvc.literals import literal_source_values
+from scisvc.text_shape import RICH_TAG_PATTERN
 
 
 def punctuation_text(text: str) -> str:
@@ -42,7 +43,7 @@ def _placeholder_absorbed_comma(source: str, placeholder: str, document_text: st
     """
     if not document_text:
         return False
-    plain = re.sub(r"<[^>]*>", "", source)
+    plain = RICH_TAG_PATTERN.sub("", source)
     match = re.search(re.escape(placeholder), plain)
     if not match:
         return False
@@ -112,7 +113,7 @@ def _restore_misdecoded_defined_as(source: str, translated: str, document_text: 
     """
     if "≜" not in document_text or "{v" not in translated:
         return translated
-    plain = re.sub(r"<[^>]*>", "", source)
+    plain = RICH_TAG_PATTERN.sub("", source)
     document = document_text.replace(",", "")
     for pair in re.finditer(r"(\{v\d+\}),(\{v\d+\})", plain):
         before = re.split(r"\{v\d+\}", plain[: pair.start()])[-1]
@@ -197,7 +198,7 @@ def _restore_source_surface(source: str, translated: str, document_text: str = "
     if heading and len(plain) <= 120 and ". " not in plain[heading.end() - 1 :]:
         token, dot = heading.group(1), heading.group(2)
         translated = re.sub(
-            r"^((?:<[^>]*>)*)" + re.escape(token) + r"[。．、.]?\s*",
+            rf"^((?i:{RICH_TAG_PATTERN.pattern})*)" + re.escape(token) + r"[。．、.]?\s*",
             lambda m: m.group(1) + token + (". " if dot else " "),
             translated,
             count=1,
@@ -217,7 +218,9 @@ def _restore_source_surface(source: str, translated: str, document_text: str = "
         # rewriting it would change retained rows (author lines
         # echoed unchanged) from the source text they must keep.
         break_in_source = re.search(
-            re.escape(first) + r"(?:(?:\s*<[^>]*>)+\s*|\s*\n\s*|\s{2,})" + re.escape(second),
+            re.escape(first)
+            + rf"(?:(?:\s*(?i:{RICH_TAG_PATTERN.pattern}))+\s*|\s*\n\s*|\s{{2,}})"
+            + re.escape(second),
             source,
         )
 
@@ -233,7 +236,9 @@ def _restore_source_surface(source: str, translated: str, document_text: str = "
             return first + chr(0xA0) + tags + second
 
         translated = re.sub(
-            re.escape(first) + r"((?:\s*<[^>]*>)*)(\s*)" + re.escape(second),
+            re.escape(first)
+            + rf"((?:\s*(?i:{RICH_TAG_PATTERN.pattern}))*)(\s*)"
+            + re.escape(second),
             repair,
             translated,
         )

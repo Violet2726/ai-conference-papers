@@ -3,32 +3,10 @@
 import re
 from collections import Counter, defaultdict
 
-from scisvc.text_shape import MARKER_PATTERN
+from scisvc.glossary import _HAN, _plain_row_text, _term_occurs
 
-# Deterministic candidate mining. Free model selection has no
-# coverage guarantee: the DDPM run rendered "tractable" three ways
-# because a three-occurrence technical adjective, competing against
-# a 60-term cap under a prompt that excluded "generic words", most
-# likely never entered the table, and batches then chose
-# independently. Frequency and distribution are computable, so
-# they are computed: recurring expressions are mined from the part
-# text and handed to the model as a measured list to work through,
-# while the model keeps the semantic judgement (which expressions
-# need one rendering, and what it is). Mining only guarantees the
-# expression is put in front of the model with its recurrence
-# evidence instead of being buried in tens of thousands of
-# characters of paper text.
-#
-# Ranking is occurrence count first -- recurrence is what makes
-# inconsistency visible -- with a bounded shape bonus so a
-# low-count technical expression (acronym, hyphenated compound,
-# technical suffix, long word, multiword phrase) outranks an
-# equally frequent ordinary word for the bounded candidate list.
-# The bonus is capped below two occurrences so shape never
-# outweighs clearly stronger recurrence. Replay on real tracking
-# corpora (DDPM/CLIP/Adam/ResNet) put "tractable" and
-# "codelength" (3 occurrences each) inside the list, where raw
-# frequency ranked them ~290th of 315.
+# Rank by frequency and spread with a small bonus for technical forms.
+# The model decides which recurring expressions need one rendering.
 GLOSSARY_CANDIDATE_LIMIT = 320
 
 
@@ -106,6 +84,35 @@ def _candidate_key_word(word: str) -> str:
     return lowered
 
 
+def row_terms(source: str, terms: list[dict[str, str]]) -> dict[str, str]:
+    """Match observed regular noun forms for guidance, never for admission or replacement."""
+    forms: dict[str, set[str]] = defaultdict(set)
+    for word in _CANDIDATE_WORD.findall(source):
+        if not word.isupper():
+            forms[_candidate_key_word(word)].add(word.lower())
+    known = {term["src"].casefold() for term in terms}
+    hints = {}
+    for term in terms:
+        src, tgt = term["src"], term["tgt"]
+        if src == tgt or not _HAN.search(tgt):
+            continue
+        if _term_occurs(source, src):
+            hints[src] = tgt
+            continue
+        # Vary just the last word. Require a singular and its attested
+        # plural, not two words that happen to share a stem.
+        prefix, space, head = src.rpartition(" ")
+        if head.isupper():
+            continue
+        root = _candidate_key_word(head)
+        for word in sorted(forms.get(root, ())):
+            variant = prefix + space + word
+            if root in {word, head.lower()} and variant.casefold() not in known:
+                if _term_occurs(source, variant):
+                    hints[variant] = tgt
+    return hints
+
+
 def _mine_term_candidates(
     source: str, *, limit: int = GLOSSARY_CANDIDATE_LIMIT
 ) -> list[tuple[str, int]]:
@@ -119,7 +126,7 @@ def _mine_term_candidates(
     is dropped in favour of the phrase ("variational bound" over
     its parts when they almost always travel together).
     """
-    plain = MARKER_PATTERN.sub(" ", re.sub(r"<[^>]*>", " ", source))
+    plain = _plain_row_text(source)
     paragraphs = [paragraph for paragraph in re.split(r"\n\s*\n", plain) if paragraph.strip()]
     counts: Counter[str] = Counter()
     spread: dict[str, set[int]] = defaultdict(set)

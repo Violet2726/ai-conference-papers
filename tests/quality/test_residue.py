@@ -407,3 +407,27 @@ def test_subscripted_function_is_not_a_preposition():
     assert _untranslated_english_fragments(
         "The camera is at this position.", "摄像机位于 at 此处。"
     ) == ["at"]
+
+
+def test_inequalities_do_not_hide_prose_from_classification_or_final_inspection():
+    from scisvc.classification.surface import plain_text
+
+    source = (
+        "We prove that when a < b, the modified approach fails to converge "
+        "if the threshold is reset and c > d."
+    )
+    partial = (
+        "我们证明，当 a < b，the modified approach fails to converge "
+        "if the threshold is reset 且 c > d。"
+    )
+    assert plain_text(source) == source
+    assert classify_row("x < y. We compare two independent experiments. z > 0.").should_translate
+    assert (
+        plain_text("x < y. <style id='4'>We compare</style> a > b.") == "x < y. We compare a > b."
+    )
+    with pytest.raises(ServiceError, match="untranslated"):
+        validate_paragraph(source, partial, required=True)
+    assert _unchanged_english_run([source], [partial])[0] > 0
+    complete = "我们证明，当 a < b 时，若重设阈值且 c > d，则修正后的方法无法收敛。"
+    validate_paragraph(source, complete, required=True)
+    assert not _unchanged_english_run([source], [complete])[0]

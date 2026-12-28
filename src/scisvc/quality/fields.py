@@ -15,7 +15,7 @@ from scisvc.quality.language import (
 from scisvc.quality.numbers import _validate_preserved_numbers
 from scisvc.quality.residual import _unexpected_english_tokens
 from scisvc.quality.rich_text import _validate_rich_tags
-from scisvc.text_shape import CODE_PATTERN, MARKER_PATTERN
+from scisvc.text_shape import CODE_PATTERN, LAYOUT_TOKEN_PATTERN, MARKER_PATTERN
 
 ACADEMIC_CHINESE_GUIDANCE = (
     "采用准确、自然的中文学术表达，统一题名和正文中的术语。可拆分长句，保持修饰关系和列举次序。"
@@ -103,7 +103,7 @@ def _source_prose_sentence_count(source: str) -> int:
     """
     plain, _ = protect(source)
     plain = MARKER_PATTERN.sub(" ", plain)
-    plain = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", plain)
+    plain = LAYOUT_TOKEN_PATTERN.sub(" ", plain)
     plain = CODE_PATTERN.sub(" ", plain)
     pieces = [piece.strip() for piece in _PROSE_SENTENCE_BOUNDARY.split(plain.strip())]
     merged: list[str] = []

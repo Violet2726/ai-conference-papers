@@ -5,7 +5,13 @@ import unicodedata
 
 from scisvc.classification.signatures import _author_segment_ok
 from scisvc.protection import protect
-from scisvc.text_shape import CODE_PATTERN, MARKER_PATTERN, strip_urls
+from scisvc.text_shape import (
+    CODE_PATTERN,
+    LAYOUT_TOKEN_PATTERN,
+    MARKER_PATTERN,
+    RICH_TAG_PATTERN,
+    strip_urls,
+)
 from scisvc.vocabulary import FUNCTION_WORDS, HEADING_WORDS, NAME_PARTICLES
 
 _ORGANIZATION_WORDS = frozenset(
@@ -128,7 +134,7 @@ def is_author_line(text: str, *, allow_single: bool = False) -> bool:
         re.IGNORECASE,
     ):
         return True
-    plain = re.sub(r"<[^>]*>", " ", text)
+    plain = RICH_TAG_PATTERN.sub(" ", text)
     plain = MARKER_PATTERN.sub(" ", plain)
     # BabelDOC placeholders ({v1} for a superscript affiliation marker,
     # {f1} for a formula) are not name words; a {vN} placeholder counts
@@ -247,7 +253,7 @@ def is_contact_block(plain: str, labels: set[str]) -> bool:
 
 
 def is_affiliation_line(text: str) -> bool:
-    plain = MARKER_PATTERN.sub(" ", re.sub(r"<[^>]*>", " ", text))
+    plain = MARKER_PATTERN.sub(" ", RICH_TAG_PATTERN.sub(" ", text))
     # Author blocks combine name, affiliation, and email in one row, with
     # BabelDOC placeholders for superscript markers. Emails and
     # placeholders are not prose and must not disqualify the row.
@@ -271,7 +277,7 @@ def has_readable_prose(text: str) -> bool:
     protected, _ = protect(text)
     plain = MARKER_PATTERN.sub(" ", protected)
     plain = CODE_PATTERN.sub(" ", plain)
-    plain = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", plain)
+    plain = LAYOUT_TOKEN_PATTERN.sub(" ", plain)
     return bool(re.search(r"[A-Za-z]{2,}|[\u3400-\u9fff]{2,}", plain))
 
 
@@ -429,7 +435,7 @@ def _is_parenthetical_unit_label(text: str) -> bool:
     lowercase content word ("mean accuracy (AUC)"). Organization
     words never qualify, whatever the parenthetical holds.
     """
-    plain = re.sub(r"<[^>]*>", " ", text)
+    plain = RICH_TAG_PATTERN.sub(" ", text)
     plain = MARKER_PATTERN.sub(" ", plain)
     plain = re.sub(r"\s+", " ", plain).strip()
     match = re.fullmatch(

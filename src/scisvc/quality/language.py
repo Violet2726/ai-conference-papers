@@ -10,7 +10,9 @@ from scisvc.quality.phrases import _is_natural_title_case_prose
 from scisvc.text_normalization import comparison_surface
 from scisvc.text_shape import (
     CODE_PATTERN,
+    LAYOUT_TOKEN_PATTERN,
     MARKER_PATTERN,
+    RICH_TAG_PATTERN,
     is_uppercase_heading,
     uppercase_styled_ranges,
 )
@@ -31,7 +33,7 @@ def source_was_echoed(source: str, translated: str) -> bool:
     protected, _ = protect(source)
     plain_source = MARKER_PATTERN.sub(" ", protected)
     plain_source = re.sub(r"<code\b[^>]*>[\s\S]*?</code\s*>", " ", plain_source, flags=re.I)
-    plain_source = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", plain_source)
+    plain_source = LAYOUT_TOKEN_PATTERN.sub(" ", plain_source)
     # Acronyms are already hidden behind markers, so uppercase words
     # still visible here are capital-typeset prose and count toward
     # an echo just like lowercase prose.
@@ -45,7 +47,7 @@ def source_was_echoed(source: str, translated: str) -> bool:
     if len(source_words) < 3:
         return False
     plain_translated = re.sub(r"<code\b[^>]*>[\s\S]*?</code\s*>", " ", translated, flags=re.I)
-    plain_translated = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", plain_translated)
+    plain_translated = LAYOUT_TOKEN_PATTERN.sub(" ", plain_translated)
     output_words = re.findall(r"[A-Za-z]{3,}", plain_translated.casefold())
     overlap = sum((Counter(source_words) & Counter(output_words)).values())
     return overlap / len(source_words) >= 0.7
@@ -53,7 +55,7 @@ def source_was_echoed(source: str, translated: str) -> bool:
 
 def _repeated_segments(text: str) -> tuple[int, set[str]]:
     clean = MARKER_PATTERN.sub(" ", text)
-    clean = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", clean)
+    clean = LAYOUT_TOKEN_PATTERN.sub(" ", clean)
     segments = [
         re.sub(r"[^\w\u3400-\u9fff]+", "", part).casefold()
         for part in re.split(r"[。！？!?;；\n]+", clean)
@@ -93,7 +95,7 @@ def _is_identifier_word(word: str) -> bool:
 def required_han_count(source: str, *, field: str = "paragraph", layout_label: str = "") -> int:
     plain, _ = protect(source)
     plain = MARKER_PATTERN.sub(" ", plain)
-    plain = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", plain)
+    plain = LAYOUT_TOKEN_PATTERN.sub(" ", plain)
     plain = CODE_PATTERN.sub(" ", plain)
     heading = re.sub(r"^[\s\d.()]+|[\s\d.()]+$", "", plain).casefold()
     if heading in COMMON_HEADINGS:
@@ -146,7 +148,7 @@ def required_han_count(source: str, *, field: str = "paragraph", layout_label: s
             for marker, value in source_markers.items()
             if re.search(r"\{[vf]\d+\}", value, re.IGNORECASE)
         ]
-        fragments = re.sub(r"<[^>]*>", " ", protected_source)
+        fragments = RICH_TAG_PATTERN.sub(" ", protected_source)
         if placeholder_markers:
             alternation = "|".join(placeholder_markers)
             fragments = re.sub(
@@ -171,7 +173,7 @@ def required_han_count(source: str, *, field: str = "paragraph", layout_label: s
     else:
         letters = sum(char.isascii() and char.isalpha() for char in plain)
     if letters == 0 and uppercase_prose:
-        visible_source = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", source)
+        visible_source = LAYOUT_TOKEN_PATTERN.sub(" ", source)
         letters = sum(char.isascii() and char.isalpha() for char in visible_source)
     if letters == 0 and _is_natural_title_case_prose(plain):
         letters = sum(char.isascii() and char.isalpha() for char in plain)
@@ -214,7 +216,7 @@ def retained_name_credit(source: str, translated: str, minimum_han: int) -> int:
     translated = comparison_surface(translated)
     plain, _ = protect(source)
     plain = MARKER_PATTERN.sub(" ", plain)
-    plain = re.sub(r"<[^>]*>", " ", plain)
+    plain = RICH_TAG_PATTERN.sub(" ", plain)
     source_words = Counter(
         word.casefold()
         for word in re.findall(r"[A-Za-z][A-Za-z-]*", plain)

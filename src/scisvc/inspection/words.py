@@ -6,7 +6,7 @@ from collections import Counter
 
 from scisvc.classification.decision import classify_row
 from scisvc.text_normalization import comparison_surface, without_engine_apparatus
-from scisvc.text_shape import MARKER_PATTERN
+from scisvc.text_shape import MARKER_PATTERN, RICH_TAG_PATTERN
 from scisvc.vocabulary import FUNCTION_WORDS
 
 
@@ -41,7 +41,7 @@ def _english_words(block: str, *, retained: bool = False) -> list[str]:
     # rejoin, and no citation/acronym protection hides words on one
     # side only.
     normalized = unicodedata.normalize("NFKC", comparison_surface(block))
-    normalized = re.sub(r"<[^>]*>", " ", normalized)
+    normalized = RICH_TAG_PATTERN.sub(" ", normalized)
     normalized = MARKER_PATTERN.sub(" ", normalized)
     normalized = without_engine_apparatus(normalized)
     normalized = re.sub(r"(?<=[A-Za-z])[-\u00ad]\s+(?=[A-Za-z])", "", normalized)
@@ -61,7 +61,7 @@ def _label_windows(block: str, minimum_words: int) -> set[tuple[str, ...]]:
     title-case or acronym words is a label sequence, not prose.
     """
     normalized = unicodedata.normalize("NFKC", comparison_surface(block))
-    normalized = re.sub(r"<[^>]*>", " ", normalized)
+    normalized = RICH_TAG_PATTERN.sub(" ", normalized)
     raw = re.findall(r"[A-Za-z]{3,}", normalized)
     windows = set()
     for index in range(max(0, len(raw) - minimum_words + 1)):

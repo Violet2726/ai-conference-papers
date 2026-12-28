@@ -7,7 +7,9 @@ from scisvc.quality.rich_text import flatten_rich_text
 from scisvc.text_shape import (
     CODE_PATTERN,
     FORMULA_PATTERN,
+    LAYOUT_TOKEN_PATTERN,
     MARKER_PATTERN,
+    RICH_TAG_PATTERN,
     URL_PATTERN,
     glued_prose_spans,
 )
@@ -19,7 +21,7 @@ def titlecase_text(text: str) -> str:
     text = CODE_PATTERN.sub(" ", text)
     text = URL_PATTERN.sub(" ", text)
     text = FORMULA_PATTERN.sub(" ", text)
-    text = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", text)
+    text = LAYOUT_TOKEN_PATTERN.sub(" ", text)
     return MARKER_PATTERN.sub(" ", text)
 
 
@@ -27,21 +29,18 @@ def prose_words(text: str) -> list[str]:
     text = flatten_rich_text(text)
     protected, _ = protect(text)
     protected = re.sub(r"<code\b[^>]*>[\s\S]*?</code\s*>", " ", protected, flags=re.IGNORECASE)
-    protected = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", protected)
-    # The marker seed is random; its letters must not enter the
-    # word set, or residue detection varies between runs. An
-    # empty sentinel keeps marker adjacency semantics stable
-    # without creating a word both sides can match on.
+    protected = LAYOUT_TOKEN_PATTERN.sub(" ", protected)
+    # Keep a word boundary across each protected value without matching
+    # the marker itself as source prose.
     words = []
     for segment in MARKER_PATTERN.split(protected):
         words.extend(word.casefold() for word in re.findall(r"[A-Za-z]+", segment))
         words.append("")
     words.pop()
-    ordinary = flatten_rich_text(text)
-    ordinary = CODE_PATTERN.sub(" ", ordinary)
+    ordinary = CODE_PATTERN.sub(" ", text)
     ordinary = URL_PATTERN.sub(" ", ordinary)
     ordinary = FORMULA_PATTERN.sub(" ", ordinary)
-    ordinary = re.sub(r"<[^>]*>", " ", ordinary)
+    ordinary = RICH_TAG_PATTERN.sub(" ", ordinary)
     words.extend(
         word
         for word in RESIDUAL_ENGLISH_WORDS
@@ -113,7 +112,7 @@ def visible_words(text: str) -> list[str]:
     text = CODE_PATTERN.sub(" ", text)
     text = URL_PATTERN.sub(" ", text)
     text = FORMULA_PATTERN.sub(" ", text)
-    text = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", text)
+    text = LAYOUT_TOKEN_PATTERN.sub(" ", text)
     text = MARKER_PATTERN.sub(" ", text)
     return [word.casefold() for word in re.findall(r"[A-Za-z]+", text)]
 
@@ -128,13 +127,13 @@ def visible_words(text: str) -> list[str]:
 # the flattened text and the tag-joined text are scanned, since
 # a style boundary can hide the weld from either reading alone.
 def glued_words(text: str, *, strip_glosses: bool = False) -> set[str]:
-    variants = {flatten_rich_text(text), re.sub(r"<[^>]*>", "", text)}
+    variants = {flatten_rich_text(text), RICH_TAG_PATTERN.sub("", text)}
     words: set[str] = set()
     for variant in variants:
         variant = CODE_PATTERN.sub(" ", variant)
         variant = URL_PATTERN.sub(" ", variant)
         variant = FORMULA_PATTERN.sub(" ", variant)
-        variant = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", variant)
+        variant = LAYOUT_TOKEN_PATTERN.sub(" ", variant)
         variant = MARKER_PATTERN.sub(" ", variant)
         if strip_glosses:
             # A parenthetical English gloss directly after Han

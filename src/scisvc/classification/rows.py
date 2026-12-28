@@ -7,6 +7,7 @@ import unicodedata
 from scisvc.classification.people import is_author_line, is_contact_block
 from scisvc.classification.surface import plain_text
 from scisvc.protection import protect
+from scisvc.text_shape import ENGINE_PLACEHOLDER_PATTERN, LAYOUT_TOKEN_PATTERN, RICH_TAG_PATTERN
 from scisvc.vocabulary import COMMON_HEADINGS, FUNCTION_WORDS
 
 # --- Engine row protocol -------------------------------------------------
@@ -16,15 +17,6 @@ from scisvc.vocabulary import COMMON_HEADINGS, FUNCTION_WORDS
 # than in the engine adapter (inspection must not import the adapter).
 
 INPUT_ROWS_DELIMITER = "## Here is the input:"
-
-
-_FORMULA_PLACEHOLDER = re.compile(r"\{\s*v\s*\d+\s*\}", re.IGNORECASE)
-
-
-_ENGINE_LAYOUT_PLACEHOLDER = re.compile(
-    r"\{\s*v\s*\d+\s*\}|<style\s+id\s*=\s*['\"]\s*\d+\s*['\"]\s*>|</style\s*>",
-    re.IGNORECASE,
-)
 
 
 def normalize_text(value: str) -> str:
@@ -71,15 +63,15 @@ def layout_label(row: dict) -> str:
 
 def terminal_formula_prose_source(source: str) -> str | None:
     """Return prose before BabelDOC's terminal formula block, if it has one."""
-    markers = list(_FORMULA_PLACEHOLDER.finditer(source))
+    markers = list(ENGINE_PLACEHOLDER_PATTERN.finditer(source))
     if not markers:
         return None
     suffix = source[markers[-1].end() :]
-    suffix = re.sub(r"<[^>]*>", " ", _FORMULA_PLACEHOLDER.sub(" ", suffix))
+    suffix = RICH_TAG_PATTERN.sub(" ", suffix)
     if re.search(r"[A-Za-z]{2,}", suffix):
         return None
     prefix = source[: markers[0].start()]
-    prefix = re.sub(r"<[^>]*>", " ", _FORMULA_PLACEHOLDER.sub(" ", prefix))
+    prefix = RICH_TAG_PATTERN.sub(" ", prefix)
     return prefix if re.search(r"[A-Za-z]{2,}", prefix) else None
 
 
@@ -109,9 +101,7 @@ def title_fragment_context(rows: list[dict]) -> tuple[list[dict], set[int]]:
             continue
         prefix = prefix_row["input"]
         continuation = title_row["input"]
-        if _ENGINE_LAYOUT_PLACEHOLDER.search(prefix) or _ENGINE_LAYOUT_PLACEHOLDER.search(
-            continuation
-        ):
+        if LAYOUT_TOKEN_PATTERN.search(prefix) or LAYOUT_TOKEN_PATTERN.search(continuation):
             continue
         label = layout_label(prefix_row)
         if label == "fallback_line":

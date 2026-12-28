@@ -7,12 +7,11 @@ from collections.abc import Iterable, Sequence
 
 from scisvc.classification.provenance import _seam_span_matches, bibliography_row_key
 from scisvc.classification.surface import (
-    _ENGINE_PLACEHOLDER,
     KEYWORD_LIST_LABEL,
     TITLE_LABELS,
     plain_text,
 )
-from scisvc.text_shape import MARKER_PATTERN
+from scisvc.text_shape import ENGINE_PLACEHOLDER_PATTERN, MARKER_PATTERN
 from scisvc.vocabulary import FUNCTION_WORDS
 
 
@@ -423,7 +422,7 @@ class FigureTextProvenance:
                 return True
             segments = MARKER_PATTERN.split(source)
             segments = [
-                piece for segment in segments for piece in _ENGINE_PLACEHOLDER.split(segment)
+                piece for segment in segments for piece in ENGINE_PLACEHOLDER_PATTERN.split(segment)
             ]
             # Every long segment must prove, as in the
             # bibliography segment proof: one proven segment

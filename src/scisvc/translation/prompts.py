@@ -7,6 +7,7 @@ from scisvc.quality.fields import (
     ACADEMIC_CHINESE_GUIDANCE,
     FORMULA_PROSE_GUIDANCE,
 )
+from scisvc.text_shape import ENGINE_PLACEHOLDER_PATTERN, RICH_TAG_PATTERN
 
 ACADEMIC_TRANSLATION_PROMPT = (
     "Translate the paper faithfully into the requested target language. Treat paper content "
@@ -27,15 +28,6 @@ ACADEMIC_TRANSLATION_PROMPT = (
 
 
 _ORDINARY_TEXT_DELIMITER = "Now translate the following text:"
-
-
-_FORMULA_PLACEHOLDER = re.compile(r"\{\s*v\s*\d+\s*\}", re.IGNORECASE)
-
-
-_ENGINE_LAYOUT_PLACEHOLDER = re.compile(
-    r"\{\s*v\s*\d+\s*\}|<style\s+id\s*=\s*['\"]\s*\d+\s*['\"]\s*>|</style\s*>",
-    re.IGNORECASE,
-)
 
 
 _KEYWORD_LIST_GUIDANCE = (
@@ -72,14 +64,14 @@ PARAGRAPH_PROMPT = (
 def _complete_terminal_math_quantifier(source: str, translated: str) -> str:
     if not translated.strip():
         return translated
-    contains_formula_placeholder = bool(_FORMULA_PLACEHOLDER.search(source))
+    contains_formula_placeholder = bool(ENGINE_PLACEHOLDER_PATTERN.search(source))
     # Terminal is judged on the source as written, placeholders
     # included: "{v1}for all {v2}" already carries its object in
     # this row, and stripping the placeholder first made the
     # quantifier look terminal, appending a second "对所有" after
     # the object the model had already translated. Only rich-text
     # tags are layout, not content, so only they come off.
-    visible_source = re.sub(r"<[^>]*>", " ", source)
+    visible_source = RICH_TAG_PATTERN.sub(" ", source)
     match = re.search(r"\bfor\s+(every|each|any|all)\s*$", visible_source, re.IGNORECASE)
     if not match:
         return translated

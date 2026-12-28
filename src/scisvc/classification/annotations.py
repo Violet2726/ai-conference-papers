@@ -4,8 +4,15 @@ import re
 
 from scisvc.classification.math import _is_math_only_fragment
 from scisvc.classification.people import has_readable_prose
-from scisvc.classification.surface import _ENGINE_PLACEHOLDER, plain_text
-from scisvc.text_shape import CODE_PATTERN, MARKER_PATTERN, strip_urls
+from scisvc.classification.surface import plain_text
+from scisvc.text_shape import (
+    CODE_PATTERN,
+    ENGINE_PLACEHOLDER_PATTERN,
+    LAYOUT_TOKEN_PATTERN,
+    MARKER_PATTERN,
+    RICH_TAG_PATTERN,
+    strip_urls,
+)
 from scisvc.vocabulary import FUNCTION_WORDS, RESIDUAL_ENGLISH_WORDS
 
 _PROCEEDINGS_MASTHEAD = re.compile(
@@ -83,7 +90,7 @@ def inline_annotation_parts(
         cut = text.rindex("//") + 2
     elif (
         step_formulas
-        and (slot := _ENGINE_PLACEHOLDER.match(text))
+        and (slot := ENGINE_PLACEHOLDER_PATTERN.match(text))
         and step_formulas.get(slot[0], "").rstrip().endswith(("←", ":=", "≔"))
     ):
         # The first symbol contains the entire left side and operator.
@@ -111,7 +118,7 @@ def inline_annotation_parts(
     if not (
         _is_math_only_fragment(prefix)
         or is_code_fragment(prefix)
-        or (_ENGINE_PLACEHOLDER.search(prefix) and not has_readable_prose(prefix))
+        or (ENGINE_PLACEHOLDER_PATTERN.search(prefix) and not has_readable_prose(prefix))
     ):
         return None
     annotation_plain = plain_text(annotation)
@@ -183,7 +190,7 @@ def _is_figure_annotation(text: str) -> bool:
     burned a batch plus per-row fallback on an echo (DDPM fig. 2).
     """
     plain = text.replace("</latexit>", "/latexit").replace("<latexit", "latexit")
-    plain = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", "", plain)
+    plain = LAYOUT_TOKEN_PATTERN.sub("", plain)
     plain = MARKER_PATTERN.sub("", plain).strip()
     if re.fullmatch(
         r'latexit\s+sha1_base(?:64)?\s*=?\s*"[^"\s]+">?.*/latexit',
@@ -315,7 +322,7 @@ def _is_pseudocode_block(text: str) -> bool:
     prose discussing an algorithm does not accumulate: across 3,572
     captured real rows only the three true algorithm bodies matched.
     """
-    plain = re.sub(r"<[^>]*>", " ", MARKER_PATTERN.sub(" ", text))
+    plain = RICH_TAG_PATTERN.sub(" ", MARKER_PATTERN.sub(" ", text))
     lines = [line.strip() for line in plain.splitlines() if line.strip()]
     numbered_lines = sum(bool(re.match(r"\d{1,2}\s*:", line)) for line in lines)
     repeated_terminators = sum(

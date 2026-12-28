@@ -5,7 +5,14 @@ import re
 from scisvc.literals import literal_source_values
 from scisvc.quality.rich_text import flatten_rich_text
 from scisvc.text_normalization import comparison_surface
-from scisvc.text_shape import CODE_PATTERN, FORMULA_PATTERN, MARKER_PATTERN, URL_PATTERN
+from scisvc.text_shape import (
+    CODE_PATTERN,
+    FORMULA_PATTERN,
+    LAYOUT_TOKEN_PATTERN,
+    MARKER_PATTERN,
+    RICH_TAG_PATTERN,
+    URL_PATTERN,
+)
 from scisvc.vocabulary import FUNCTION_WORDS
 
 _RESIDUAL_JOINERS = frozenset({"and"})
@@ -190,12 +197,12 @@ def _without_literal_source_values(
         if value in translated:
             translated = translated.replace(value, " ", 1)
             continue
-        visible = re.sub(r"<[^>]*>", "", value)
+        visible = RICH_TAG_PATTERN.sub("", value)
         tokens = re.findall(r"\{[vf]\d+\}|[A-Za-z]+|\d+(?:\.\d+)?|[^\sA-Za-z0-9]", visible)
         if not tokens:
             continue
         pattern = re.compile(
-            r"(?:\s|<[^>]*>)*".join(
+            rf"(?:\s|(?i:{RICH_TAG_PATTERN.pattern}))*".join(
                 # Slot apparatus in any serialization: an engine
                 # placeholder, the brace glyph it hides, or neither
                 # where the gate stripped it.
@@ -326,7 +333,7 @@ def _is_natural_title_case_prose(
     visible = CODE_PATTERN.sub(" ", visible)
     visible = URL_PATTERN.sub(" ", visible)
     visible = FORMULA_PATTERN.sub(" ", visible)
-    visible = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", visible)
+    visible = LAYOUT_TOKEN_PATTERN.sub(" ", visible)
     visible = MARKER_PATTERN.sub(" ", visible)
     words = re.findall(r"[A-Za-z]+", visible)
     if len(words) < 6 or not all(word.istitle() or word.isupper() for word in words):

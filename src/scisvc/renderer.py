@@ -19,7 +19,6 @@ from scisvc.sandbox import Sandbox, failure, terminate
 PURPOSES = frozenset(
     {
         "glossary",
-        "glossary_review",
         "paragraph_batch",
         "title_fragment",
         "paragraph_fallback",

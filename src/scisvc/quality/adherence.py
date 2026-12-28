@@ -1,4 +1,4 @@
-"""Measure agreement between reviewed terms and validated translations."""
+"""Measure agreement between source-backed terms and validated translations."""
 
 from scisvc.glossary import _HAN, _plain_row_text, _term_occurs
 
@@ -25,19 +25,8 @@ def _glossary_adherence(
 ) -> dict[str, object] | None:
     """Measure how often validated rows use the glossary rendering.
 
-    Until now the glossary was injected on faith: metrics recorded
-    only how many terms were built, never whether translations
-    followed them, so a glossary the model ignored was
-    indistinguishable from one it honoured. This counts, per term,
-    the translated source rows containing the term and how many of
-    their translations contain the glossary rendering. It is a
-    measurement, not a gate: a faithful row may pronominalise a
-    repeated mention or use a synonym, so adherence is a lower
-    bound. Terms whose rendering is used in a minority of their
-    recurring rows are named in ``low_adherence_terms`` (worst
-    first, bounded) so the quality review can point at the actual
-    terminology instead of a bare ratio; the full table is recorded
-    separately in task metrics (``glossary_entries``).
+    A sentence may substitute a pronoun or synonym. This lexical lower
+    bound indicates where to review terminology, without certifying meaning.
     """
     if not glossary:
         return None

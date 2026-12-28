@@ -5,6 +5,7 @@ import pytest
 from scisvc.classification.provenance import BibliographyProvenance, bibliography_row_key
 from scisvc.errors import ServiceError
 from scisvc.paragraph_validation import validate_paragraph
+from scisvc.translation.term_candidates import _mine_term_candidates
 from tests.translation.support import _term_chunk_prompt, _translator_with_completion
 
 
@@ -13,8 +14,6 @@ def test_term_chunks_cost_no_model_request_and_build_one_glossary(monkeypatch):
 
     def completion(messages, **kwargs):
         calls.append((messages, kwargs))
-        if kwargs.get("request_kind") == "glossary_review":
-            return "[]"
         return json.dumps(
             [
                 {"src": "Bayesian neural networks", "tgt": "贝叶斯神经网络"},
@@ -36,20 +35,14 @@ def test_term_chunks_cost_no_model_request_and_build_one_glossary(monkeypatch):
             _term_chunk_prompt(text), {"request_json_mode": True}
         )
         assert response == "[]"
-    # Per-chunk extraction made one model request per chunk; the
-    # consolidated glossary is built once, on first translation,
-    # plus one bounded tgt-review request for the build.
+    # Chunks are data. A single request sees the combined evidence on first use.
     assert calls == []
     context = translator.terminology.context("Bayesian neural networks and AdamW are evaluated.")
-    assert len(calls) == 2
+    assert len(calls) == 1
     assert "paper terminology glossary" in calls[0][0][0]["content"]
     assert translator.terminology.status == "complete"
     # Only evidenced, non-conflicting terms survive, and only terms
     # occurring in the request source are injected.
-    assert translator.terminology.count == 2
-    # The exact entries are exposed for task metrics, so the
-    # table a run used can be audited afterwards instead of
-    # inferred from adherence counts.
     assert translator.terminology.entries == [
         {"src": "Bayesian neural networks", "tgt": "贝叶斯神经网络"},
         # A category noun glued to a proper name canonicalises
@@ -61,7 +54,7 @@ def test_term_chunks_cost_no_model_request_and_build_one_glossary(monkeypatch):
     assert "图像分类" not in context["glossary"].values()
     # A second request reuses the built glossary.
     assert translator.terminology.context("AdamW again.") == {}
-    assert len(calls) == 2
+    assert len(calls) == 1
 
 
 def test_bibliography_chunks_never_enter_glossary_prompt(monkeypatch):
@@ -74,8 +67,6 @@ def test_bibliography_chunks_never_enter_glossary_prompt(monkeypatch):
 
     def completion(messages, **kwargs):
         calls.append(messages)
-        if kwargs.get("request_kind") == "glossary_review":
-            return "[]"
         return json.dumps(
             [{"src": "Bayesian neural networks", "tgt": "贝叶斯神经网络"}],
             ensure_ascii=False,
@@ -104,16 +95,16 @@ def test_bibliography_chunks_never_enter_glossary_prompt(monkeypatch):
         )
         assert response == "[]"
     translator.terminology.context("Bayesian neural networks are evaluated.")
-    assert len(calls) == 2  # build + tgt review
+    assert len(calls) == 1
     prompt = calls[0][1]["content"]
     assert "Bayesian neural networks estimate uncertainty." in prompt
     assert "Bahdanau" not in prompt
     assert translator.terminology.status == "complete"
 
 
-def test_glossary_failure_is_reported_not_fatal(monkeypatch):
+def test_malformed_glossary_does_not_inject_unsupported_guidance(monkeypatch):
     def completion(_messages, **_kwargs):
-        raise RuntimeError("provider unavailable")
+        return '{"src": "invented"}'
 
     translator = _translator_with_completion(monkeypatch, completion)
     translator.do_llm_translate(
@@ -122,7 +113,6 @@ def test_glossary_failure_is_reported_not_fatal(monkeypatch):
     )
     assert translator.terminology.context("Bayesian neural networks.") == {}
     assert translator.terminology.status == "incomplete"
-    assert translator.terminology.count == 0
     assert translator.terminology.entries == []
 
 
@@ -144,8 +134,6 @@ def test_later_part_terms_merge_into_glossary(monkeypatch):
     prompts = []
 
     def completion(messages, **kwargs):
-        if kwargs.get("request_kind") == "glossary_review":
-            return "[]"
         prompts.append(messages[1]["content"])
         return json.dumps(responses[len(prompts) - 1], ensure_ascii=False)
 
@@ -154,14 +142,12 @@ def test_later_part_terms_merge_into_glossary(monkeypatch):
     context = translator.terminology.context("The diffusion model samples.")
     assert context["glossary"]["diffusion model"] == "扩散模型"
     assert len(prompts) == 1
-    assert translator.terminology.builds == 1
 
     # A later part starts: its chunks queue for a merge build on
     # the next translation request.
     translator.terminology.collect("The variational bound tightens the diffusion model objective.")
     context = translator.terminology.context("The variational bound and the diffusion model.")
     assert len(prompts) == 2
-    assert translator.terminology.builds == 2
     assert translator.terminology.status == "complete"
     assert translator.terminology.entries == [
         {"src": "diffusion model", "tgt": "扩散模型"},
@@ -186,8 +172,6 @@ def test_glossary_build_retries_until_term_chunks_arrive(monkeypatch):
 
     def completion(messages, **kwargs):
         calls.append(messages)
-        if kwargs.get("request_kind") == "glossary_review":
-            return "[]"
         return json.dumps(
             [{"src": "Bayesian neural networks", "tgt": "贝叶斯神经网络"}],
             ensure_ascii=False,
@@ -254,6 +238,162 @@ def test_only_the_matching_row_gets_a_phrase_with_a_protected_abbreviation(monke
     assert data["content"].count("[[V1]]") == 1
     assert "采用 PCA 推断" in data["content"]
     source = "Initial inference with PCA." + " More details." * 2000 + "Final inference with PCA."
-    excerpts = _term_excerpts(source, ["PCA", "inference with PCA"], review=True)
+    excerpts = _term_excerpts(source, ["PCA", "inference with PCA"])
     assert excerpts.count("Initial") == excerpts.count("Final") == 1
-    assert len(excerpts) < 500
+    assert len(excerpts) < 1600
+
+
+def test_term_candidates_are_mined_deterministically():
+    # Free model selection gave "tractable" three renderings in the
+    # DDPM run: a low-count technical adjective never reached the
+    # table. Mining guarantees recurring expressions are put in
+    # front of the model with their counts; shape (technical
+    # suffix, acronym, hyphenation) ranks them above equally
+    # frequent ordinary words, and function words never appear.
+    text = "\n\n".join(
+        [
+            "The posterior is tractable for this family. Samples are drawn.",
+            "For high dimensional data the posterior is not tractable. More samples follow.",
+            "It is tractable to estimate directly. The samples agree, "
+            "and the zero-shot FID improves.",
+            "Zero-shot transfer raises FID again; zero-shot FID is reported.",
+            "The variational bound is tight.",
+            "The variational bound holds in practice.",
+            "A variational bound appears in the objective.",
+        ]
+    )
+    candidates = _mine_term_candidates(text)
+    surfaces = [surface for surface, _count in candidates]
+    assert ("tractable", 3) in candidates
+    assert "zero-shot" in surfaces
+    assert "FID" in surfaces
+    # Plural folding counts sample/samples once.
+    assert ("samples", 3) in candidates or ("Samples", 3) in candidates
+    # The phrase subsumes its parts at equal count.
+    assert "variational bound" in surfaces
+    assert "variational" not in surfaces
+    # Function words and hapax expressions carry no signal.
+    assert "the" not in [surface.lower() for surface in surfaces]
+    assert "posterior" not in surfaces  # only two occurrences
+
+
+def test_glossary_prompt_carries_mined_candidates(monkeypatch):
+    prompts = []
+
+    def completion(messages, **kwargs):
+        prompts.append(messages[1]["content"])
+        return json.dumps([{"src": "tractable", "tgt": "可计算"}], ensure_ascii=False)
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    for paragraph in (
+        "The posterior is tractable for this family.",
+        "The marginal is not tractable in high dimensions.",
+        "It remains tractable to estimate directly.",
+    ):
+        translator.terminology.collect(paragraph)
+    context = translator.terminology.context("A tractable posterior.")
+    assert len(prompts) == 1
+    assert "Measured recurring expressions" in prompts[0]
+    assert "tractable \u00d73" in prompts[0]
+    assert "Exclude generic words" not in prompts[0]
+    assert context["glossary"]["tractable"] == "可计算"
+
+
+def test_later_part_glossary_failure_keeps_existing_entries(monkeypatch):
+    calls = []
+
+    def completion(messages, **kwargs):
+        calls.append(messages)
+        if len(calls) == 1:
+            return json.dumps([{"src": "diffusion model", "tgt": "扩散模型"}], ensure_ascii=False)
+        return "not JSON"
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    translator.terminology.collect("The diffusion model generates samples.")
+    translator.terminology.context("The diffusion model samples.")
+    translator.terminology.collect("The variational bound tightens.")
+    context = translator.terminology.context("The diffusion model again.")
+    # The failed merge neither fails the task nor discards the
+    # entries already guiding translation; it is reported.
+    assert context["glossary"]["diffusion model"] == "扩散模型"
+    assert translator.terminology.status == "incomplete"
+    assert translator.terminology.entries == [{"src": "diffusion model", "tgt": "扩散模型"}]
+    # The failed part's chunks are drained: following requests do
+    # not retry the build and burn a request each.
+    translator.terminology.context("The diffusion model once more.")
+    assert len(calls) == 2
+
+
+def test_glossary_merge_respects_total_cap(monkeypatch):
+    prompts = []
+
+    def completion(messages, **kwargs):
+        prompts.append(messages[1]["content"])
+        return json.dumps(
+            [
+                {"src": "variational bound", "tgt": "变分界"},
+                {"src": "score matching", "tgt": "分数匹配"},
+            ],
+            ensure_ascii=False,
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    translator.terminology._terms = [
+        {"src": f"existing term {index}", "tgt": "已有术语"} for index in range(119)
+    ]
+    translator.terminology.collect(
+        "The variational bound and score matching appear in the appendix."
+    )
+    translator.terminology.build()
+    # The build is sized to the remaining room and the merged
+    # table stops at the cap however much the model returns.
+    assert "at most 1 terms" in prompts[0]
+    assert len(translator.terminology.entries) == 120
+    # At the cap, later chunks cost no further request.
+    translator.terminology.collect("Score matching is revisited here.")
+    translator.terminology.build()
+    assert len(prompts) == 1
+
+
+@pytest.mark.parametrize("code", ["TASK_CANCELLED", "PROVIDER_TIMEOUT", "MODEL_BUDGET_EXCEEDED"])
+def test_optional_glossary_does_not_swallow_dispatch_failures(monkeypatch, code):
+    def interrupted(*args, **kwargs):
+        raise ServiceError(code, "Job stopped", 502)
+
+    translator = _translator_with_completion(monkeypatch, interrupted)
+    translator.terminology.collect("The probability model is trained once.")
+    with pytest.raises(ServiceError) as exc:
+        translator.terminology.context("The probability model.")
+    assert exc.value.code == code
+
+
+def test_comparisons_in_separate_paragraphs_do_not_erase_intervening_terms():
+    from scisvc.glossary import _term_excerpts
+
+    source = (
+        "For x < y.\n\nThe momentum correction is required.\n\n"
+        "We apply momentum correction twice.\n\n"
+        "No momentum correction is needed here.\n\nFor z > 0."
+    )
+    assert ("momentum correction", 3) in _mine_term_candidates(source)
+    assert _term_excerpts(source, ["momentum correction"]).count("momentum correction") == 3
+
+
+def test_glossary_matches_a_regular_inflection_only_in_its_phrase():
+    from scisvc.translation.term_candidates import row_terms
+
+    terms = [
+        {"src": "linear solvers", "tgt": "线性求解器"},
+        {"src": "policy", "tgt": "策略"},
+        {"src": "classes", "tgt": "类别"},
+        {"src": "PCA", "tgt": "PCA"},
+    ]
+    assert row_terms("A linear solver for these policies and one class.", terms) == {
+        "linear solver": "线性求解器",
+        "policies": "策略",
+        "class": "类别",
+    }
+    assert not row_terms("A nonlinear solver for a different classification.", terms)
+    # A rendering selected for a specific form takes precedence.
+    terms.append({"src": "policies", "tgt": "政策"})
+    assert row_terms("Two policies.", terms) == {"policies": "政策"}

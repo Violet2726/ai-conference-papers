@@ -16,13 +16,13 @@ from scisvc.classification.surface import (
     TITLE_LABELS,
     rejoin_line_break_hyphens,
 )
-from scisvc.text_shape import MARKER_PATTERN, strip_urls
+from scisvc.text_shape import MARKER_PATTERN, RICH_TAG_PATTERN, strip_urls
 from scisvc.vocabulary import FUNCTION_WORDS, HEADING_WORDS, NAME_PARTICLES
 
 
 def byline_evidence(text: str, layout_label: str) -> str | None:
     """Require explicit evidence for author-like text appearing in a title region."""
-    plain = re.sub(r"<[^>]*>", " ", text)
+    plain = RICH_TAG_PATTERN.sub(" ", text)
     plain = MARKER_PATTERN.sub(" ", plain)
     affiliation_markers = len(re.findall(r"\{v\d+\}", plain)) + sum(
         char in "∗*†‡§¶" for char in plain

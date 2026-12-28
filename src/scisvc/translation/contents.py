@@ -9,13 +9,12 @@ from scisvc.classification.rows import (
 from scisvc.classification.surface import (
     plain_text,
 )
-from scisvc.text_shape import DOTTED_LEADERS_PATTERN, PAIRED_TAG_PATTERN
-from scisvc.translation.prompts import _ENGINE_LAYOUT_PLACEHOLDER
+from scisvc.text_shape import DOTTED_LEADERS_PATTERN, LAYOUT_TOKEN_PATTERN, PAIRED_TAG_PATTERN
 
 
 def _em_width(text: str) -> float:
     """Rough rendered width in em, for layout fill estimation only."""
-    visible = _ENGINE_LAYOUT_PLACEHOLDER.sub("", text)
+    visible = LAYOUT_TOKEN_PATTERN.sub("", text)
     width = 0.0
     for char in visible:
         if char.isspace():
@@ -198,7 +197,7 @@ def _translated_fixed_label(text: str, label: str = "") -> str | None:
         "acknowledgements": "致谢",
         "acknowledgments": "致谢",
     }
-    if label == "list_item" and not _ENGINE_LAYOUT_PLACEHOLDER.search(text):
+    if label == "list_item" and not LAYOUT_TOKEN_PATTERN.search(text):
         # Standalone flow-control labels occupy a single line of pseudocode.
         # Code outside a typeset instruction row keeps its original syntax.
         translations.update(

@@ -8,15 +8,18 @@ from scisvc.classification.technical_terms import (
     restore_spacing,
     word_offsets,
 )
-from scisvc.text_shape import MARKER_PATTERN, URL_PATTERN
+from scisvc.text_shape import (
+    ENGINE_PLACEHOLDER_PATTERN,
+    LAYOUT_TOKEN_PATTERN,
+    MARKER_PATTERN,
+    RICH_TAG_PATTERN,
+    URL_PATTERN,
+)
 
 TITLE_LABELS = {"title"}
 
 
 KEYWORD_LIST_LABEL = "keyword_list"
-
-
-_ENGINE_PLACEHOLDER = re.compile(r"\{[vf]\d+\}", re.IGNORECASE)
 
 
 def _hyphen_attested(vocabulary, left: str, right: str) -> bool:
@@ -103,17 +106,17 @@ def rejoin_line_break_hyphens(text: str, vocabulary=None) -> str:
         return f"{left}{hyphen}{first_tags}{second_tags}{right}"
 
     return re.sub(
-        rf"({_BREAK_LEFT})[-\u00ad]((?:<[^>]*>)*)\s+"
-        r"((?:<[^>]*>)*)([^\W_]+)",
+        rf"({_BREAK_LEFT})[-\u00ad]((?i:{RICH_TAG_PATTERN.pattern})*)\s+"
+        rf"((?i:{RICH_TAG_PATTERN.pattern})*)([^\W_]+)",
         rejoin,
         text,
     )
 
 
-_SEAM_LEFT = re.compile(rf"({_BREAK_LEFT})[-\u00ad]((?:<[^>]*>)*)$")
+_SEAM_LEFT = re.compile(rf"({_BREAK_LEFT})[-\u00ad]((?i:{RICH_TAG_PATTERN.pattern})*)$")
 
 
-_SEAM_RIGHT = re.compile(r"((?:<[^>]*>)*)([^\W_]+)")
+_SEAM_RIGHT = re.compile(rf"((?i:{RICH_TAG_PATTERN.pattern})*)([^\W_]+)")
 
 
 _TAG_NAME = re.compile(r"<(/?)([A-Za-z][\w:-]*)\b[^>]*>")
@@ -188,11 +191,11 @@ _GLUED_SUFFIXES = (
 
 # Never repair word breaks inside addresses, markup or placeholders.
 _ROW_APPARATUS = re.compile(
-    rf"{_ENGINE_PLACEHOLDER.pattern}|{MARKER_PATTERN.pattern}|(?i:{URL_PATTERN.pattern})"
+    rf"{ENGINE_PLACEHOLDER_PATTERN.pattern}|{MARKER_PATTERN.pattern}|(?i:{URL_PATTERN.pattern})"
 )
 _EXPRESSION_GAP = re.compile(
     r"(?P<left>(?:[A-Za-z]{1,24} ){2,3})"
-    rf"{_ENGINE_PLACEHOLDER.pattern},{_ENGINE_PLACEHOLDER.pattern}"
+    rf"{ENGINE_PLACEHOLDER_PATTERN.pattern},{ENGINE_PLACEHOLDER_PATTERN.pattern}"
     r"(?P<right>(?: [A-Za-z]{1,24}){2,3})"
 )
 
@@ -399,6 +402,5 @@ def plain_text(text: str) -> str:
         text,
     )
     plain = MARKER_PATTERN.sub(" ", plain)
-    plain = re.sub(r"<[^>]*>", " ", plain)
-    plain = _ENGINE_PLACEHOLDER.sub(" ", plain)
+    plain = LAYOUT_TOKEN_PATTERN.sub(" ", plain)
     return rejoin_line_break_hyphens(re.sub(r"\s+", " ", plain).strip())
