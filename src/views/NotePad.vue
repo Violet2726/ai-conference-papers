@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, ref, nextTick, onBeforeUnmount, onMounted, watch } from 'vue'
+import { computed, ref, nextTick, onBeforeUnmount, onMounted } from 'vue'
 import { Download, Check } from '@lucide/vue'
 import type { Card, Paper } from '../data/types.ts'
 import { acceptExisting, draftOf, editDraft, flush } from '../library/notes.ts'
 import { notebook } from '../library/notebook.ts'
+import { storageMode } from '../library/database.ts'
 import { items, durable } from '../library/library.ts'
 import { t, download, notify } from '../ui/preferences.ts'
 const props = defineProps<{
@@ -13,27 +14,27 @@ const props = defineProps<{
   inline?: boolean
 }>()
 const id = props.card.id
-const draft = ref(draftOf(id))
+const draft = computed(() => draftOf(id))
 const saved = computed(() => items.get(id))
 const editor = ref<HTMLTextAreaElement>()
 const ask = ref(false)
 const state = computed(
   () =>
     ({
-      clean: durable.value
-        ? draft.value.text
-          ? t('已保存在本机', 'Saved on device')
-          : t('仅在本机保存', 'On this device')
-        : t('仅保存在当前页', 'This tab only'),
+      clean:
+        storageMode.value === 'closed'
+          ? t('存储已断开', 'Storage disconnected')
+          : durable.value
+            ? draft.value.text
+              ? t('已保存在本机', 'Saved on device')
+              : t('仅在本机保存', 'On this device')
+            : t('仅保存在当前页', 'This tab only'),
       draft: t('尚未保存', 'Unsaved'),
       busy: t('正在保存…', 'Saving…'),
       conflict: t('另一标签页已修改', 'Changed in another tab'),
       error: t('保存失败', 'Not saved'),
     })[draft.value.state],
 )
-watch(saved, () => {
-  if (draft.value.state === 'clean') draft.value = draftOf(id)
-})
 function save() {
   void flush(props.card, props.snapshot)
 }
@@ -84,12 +85,16 @@ function downloadNote() {
     )
 }
 function useSaved() {
-  draft.value = acceptExisting(id)
+  acceptExisting(id)
   editor.value?.focus()
 }
-function keep() {
-  draft.value.version = saved.value?.version || 0
-  draft.value.original = saved.value?.note || ''
+function retry() {
+  // Only an explicit choice between the two visible versions authorizes
+  // a replacement. A failed write must retry against its original revision.
+  if (draft.value.state === 'conflict') {
+    draft.value.version = saved.value?.version || 0
+    draft.value.original = saved.value?.note || ''
+  }
   draft.value.state = 'draft'
   save()
   editor.value?.focus()
@@ -150,11 +155,13 @@ function deleteNote() {
         <button class="button" @click="useSaved">
           {{ t('采用本机版本', 'Use saved version') }}
         </button>
-        <button class="button" @click="keep">{{ t('用此草稿替换', 'Replace with draft') }}</button>
+        <button class="button" :disabled="storageMode === 'closed'" @click="retry">
+          {{ t('用此草稿替换', 'Replace with draft') }}
+        </button>
       </div>
     </div>
     <div class="row" v-if="!inline || draft.state === 'error' || draft.state === 'conflict'">
-      <button v-if="draft.state === 'error'" class="button" @click="keep">
+      <button v-if="draft.state === 'error' && storageMode !== 'closed'" class="button" @click="retry">
         {{ t('重新保存', 'Retry') }}
       </button>
       <button

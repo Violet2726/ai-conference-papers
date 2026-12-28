@@ -10,7 +10,7 @@ export function translationKey(paperId: string, hash: string, target: string, mo
 
 export const byteLimit = 48 * 1024 * 1024
 const recordLimit = 10000
-type Records = { papers: Entry[]; queries: SavedQuery[]; translations: Translation[] }
+export type Records = { papers: Entry[]; queries: SavedQuery[]; translations: Translation[] }
 // Split before reaching either input limit. Every piece is independently
 // verifiable and restorable. Leave room for the envelope and its checksum.
 export async function backupFiles(data: Records): Promise<Blob[]> {

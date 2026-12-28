@@ -2308,3 +2308,77 @@ test('aborted library writes never claim a bookmark or discard the draft on retr
   await expect(note).toHaveValue('Keep this draft')
   await expect(btn(tools, '已收藏')).toBeVisible()
 })
+
+test('retrying an interrupted note cannot authorize replacing a later edit', async ({
+  page,
+  context,
+}) => {
+  await lookup(page)
+  const rows = page.locator('.paper-row')
+  for (const n of [0, 1]) await btn(rows.nth(n), '比较').click()
+  await title(page).first().click()
+  const note = page.locator('#paper-notes')
+  await note.waitFor()
+  const other = await context.newPage()
+  await other.goto(page.url())
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put = function (value, key) {
+      const req = put.call(this, value, key)
+      if (this.name === 'papers' && value.note) {
+        IDBObjectStore.prototype.put = put
+        this.transaction.abort()
+      }
+      return req
+    }
+  })
+  await note.fill('Interrupted draft')
+  await note.blur()
+  await expect(page.locator('.notes-area small')).toHaveText('保存失败')
+  const otherNote = other.locator('#paper-notes')
+  await otherNote.fill('Reviewed conclusion')
+  await otherNote.blur()
+  await expect(other.locator('.notes-area small')).toHaveText('已保存在本机')
+  await btn(other.locator('.reader-tools'), '收藏').click()
+  // Observe a later edit in the first tab before it retries the draft.
+  await expect(btn(page.locator('.reader-tools'), '已收藏')).toBeVisible()
+  await btn(page, '重新保存').click()
+  await expect(page.locator('.conflict')).toContainText('Reviewed conclusion')
+  await expect(note).toHaveValue('Interrupted draft')
+  await expect(otherNote).toHaveValue('Reviewed conclusion')
+  await page.locator('.comparison-link').click()
+  await btn(modal(page), '显示本机笔记').click()
+  await expect(modal(page).getByRole('textbox').first()).toHaveValue('Interrupted draft')
+  await btn(modal(page), '采用本机版本').click()
+  await page.keyboard.press('Escape')
+  await expect(note).toHaveValue('Reviewed conclusion')
+  await expect(page.locator('.conflict, .storage-notice')).toHaveCount(0)
+})
+
+test('a closed connection offers only actions that can still preserve work', async ({ page }) => {
+  await lookup(page)
+  await title(page).first().click()
+  const note = page.locator('#paper-notes')
+  await note.waitFor()
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        const req = indexedDB.open('conference-papers', 2)
+        req.onupgradeneeded = () => req.transaction!.abort()
+        req.onsuccess = () => reject(new Error('unexpected upgrade'))
+        req.onerror = () => resolve()
+      }),
+  )
+  const notice = page.locator('.storage-notice')
+  await expect(btn(notice, '刷新页面')).toBeVisible()
+  await expect(notice).not.toContainText('草稿')
+  await note.fill('Not committed')
+  await note.blur()
+  await expect(page.locator('.notes-area small')).toHaveText('保存失败')
+  await expect(btn(page, '重新保存')).toHaveCount(0)
+  await expect(btn(notice, '刷新页面')).toHaveCount(0)
+  const drafts = JSON.parse(await downloadText(page, btn(notice, '下载草稿')))
+  expect(drafts).toEqual([
+    { id: new URLSearchParams(page.url().split('?')[1]).get('paper'), note: 'Not committed' },
+  ])
+})

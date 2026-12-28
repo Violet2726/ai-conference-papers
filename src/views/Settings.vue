@@ -14,7 +14,6 @@ import {
   recordVisits,
   download,
   fileSize,
-  jsonFile,
   issue,
 } from '../ui/preferences.ts'
 import {
@@ -28,7 +27,7 @@ import {
   storageError,
 } from '../library/library.ts'
 import { byteLimit, validateBackup } from '../library/backup.ts'
-import { pending, pendingDrafts } from '../library/notes.ts'
+import { pending, downloadDrafts } from '../library/notes.ts'
 import { wipe, storageMode } from '../library/database.ts'
 import type { Batch } from '../library/database.ts'
 import { sheet, selected } from '../workspace.ts'
@@ -326,8 +325,8 @@ function manageTranslations() {
           <p v-if="storageMode === 'closed'" class="notice">
             {{
               t(
-                '连接已关闭，无法读取完整备份。请下载草稿后刷新。',
-                'Storage disconnected. Download drafts and reload to access a full backup.',
+                '本机存储已断开，无法备份或恢复资料。',
+                'Storage disconnected. Backup and restore are unavailable.',
               )
             }}
           </p>
@@ -348,7 +347,12 @@ function manageTranslations() {
             }}
           </p>
           <label class="choice">
-            <input type="checkbox" v-model="include" :disabled="working" @change="parts = []" />
+            <input
+              type="checkbox"
+              v-model="include"
+              :disabled="working || storageMode === 'closed'"
+              @change="parts = []"
+            />
             {{ t('私人备份中包含本机译文', 'Include saved translations in backup') }}
           </label>
           <p class="hint">
@@ -359,7 +363,7 @@ function manageTranslations() {
               )
             }}
           </p>
-          <p v-if="pending" class="notice">
+          <p v-if="pending && storageMode !== 'closed'" class="notice">
             {{
               t(
                 '存在未提交的草稿，私人备份只包含已保存版本。',
@@ -385,11 +389,7 @@ function manageTranslations() {
               :disabled="working"
               @pick="prepare"
             />
-            <button
-              v-if="pending"
-              class="button"
-              @click="download(jsonFile(pendingDrafts()), 'note-drafts.json')"
-            >
+            <button v-if="pending" class="button" @click="downloadDrafts">
               {{ t('单独下载草稿', 'Download drafts') }}
             </button>
           </div>
@@ -434,7 +434,11 @@ function manageTranslations() {
               }}
             </p>
             <div class="row">
-              <button class="button primary" :disabled="working || !rows.length" @click="restore">
+              <button
+                class="button primary"
+                :disabled="working || !durable || !rows.length"
+                @click="restore"
+              >
                 {{ t('确认恢复', 'Restore now') }}
               </button>
               <button class="text" :disabled="working" @click="cancelRestore">
@@ -456,12 +460,17 @@ function manageTranslations() {
             {{ t('已清除所选记录。', 'Selected data cleared.') }}
           </p>
           <div class="data-cleanup row" v-if="!cleanup || cleanup === 'done'">
-            <button class="text" :disabled="working" data-clear="history" @click="ask('history')">
+            <button
+              class="text"
+              :disabled="working || storageMode === 'closed'"
+              data-clear="history"
+              @click="ask('history')"
+            >
               {{ t('清除历史记录', 'Clear history') }}
             </button>
             <button
               class="text"
-              :disabled="working"
+              :disabled="working || storageMode === 'closed'"
               data-clear="translations"
               @click="ask('translations')"
             >
@@ -486,7 +495,11 @@ function manageTranslations() {
               <button class="button" :disabled="working" @click="cancelRemoval">
                 {{ t('取消', 'Cancel') }}
               </button>
-              <button class="text danger" :disabled="working" @click="remove">
+              <button
+                class="text danger"
+                :disabled="working || storageMode === 'closed'"
+                @click="remove"
+              >
                 {{ t('确认清除', 'Confirm removal') }}
               </button>
             </div>

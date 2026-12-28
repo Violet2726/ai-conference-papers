@@ -5,7 +5,7 @@ import { queryFrom } from '../data/query.ts'
 import { backupFiles } from './backup.ts'
 import { digest } from '../data/snapshot.ts'
 import { notify, t, recordVisits } from '../ui/preferences.ts'
-import { change, storageMode, editHistory, get, getAll, subscribe, restore } from './database.ts'
+import { change, storageMode, editHistory, get, readLibrary, subscribe, restore } from './database.ts'
 import type { Batch } from './database.ts'
 
 export type Position = {
@@ -89,9 +89,9 @@ export function toggleCompare(id: string) {
   else setCompare([...list, id])
 }
 async function refresh() {
-  const [rows, queries] = await Promise.all([getAll<Entry>('papers'), getAll<SavedQuery>('queries')])
+  const { papers, queries } = await readLibrary()
   items.clear()
-  for (const r of rows) items.set(r.card.id, r)
+  for (const r of papers) items.set(r.card.id, r)
   requests.clear()
   for (const s of queries) requests.set(s.id, s)
 }
@@ -183,10 +183,16 @@ export async function markRead(card: Card, snapshot: string) {
 }
 export async function saveNote(card: Card, snapshot: string, text: string, version: number) {
   if (text.length > 64000) fail('TOO_LARGE')
-  return edit(card, snapshot, (row) => {
-    if (row.version !== version && row.note !== text) fail('CONFLICT')
+  const committed = await edit(card, snapshot, (row) => {
+    if (row.version !== version && row.note !== text) {
+      // The transaction sees the committed version even without BroadcastChannel.
+      items.set(card.id, row)
+      fail('CONFLICT')
+    }
     return { ...row, note: text, version: row.version + 1, modified: Date.now() }
   })
+  if (committed) items.set(card.id, committed)
+  return committed
 }
 export async function rememberQuery(q: Query, snapshot: string, pin?: boolean) {
   if (pin === undefined && recordVisits.value === 'disabled') return
@@ -226,12 +232,7 @@ export async function clearHistory() {
   await refresh()
 }
 export async function makeBackup(withTranslations = false) {
-  const [papers, queries, translations] = await Promise.all([
-    getAll<Entry>('papers'),
-    getAll<SavedQuery>('queries'),
-    withTranslations ? getAll<Translation>('translations') : [],
-  ])
-  return backupFiles({ papers, queries, translations })
+  return backupFiles(await readLibrary(withTranslations))
 }
 export async function restoreBackup(rows: Batch[]) {
   const conflicts = await restore(rows)

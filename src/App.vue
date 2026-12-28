@@ -20,6 +20,7 @@ import {
 } from './workspace.ts'
 import { state as offlineState, failure as offlineFailure } from './offline/catalog.ts'
 import { notify, announcement, issue, small, t } from './ui/preferences.ts'
+import { pending, unsaved, downloadDrafts } from './library/notes.ts'
 import { storageMode } from './library/database.ts'
 import { comparing, saved } from './library/library.ts'
 import HeaderActions from './ui/HeaderActions.vue'
@@ -69,6 +70,9 @@ function keyboard(e: KeyboardEvent) {
     )
       closeReader()
   }
+}
+function reload() {
+  location.reload()
 }
 function skip() {
   document.querySelector<HTMLElement>(reading.value ? '#reader-title' : '#view-title')?.focus()
@@ -121,23 +125,39 @@ onBeforeUnmount(() => window.removeEventListener('keydown', keyboard))
       </div>
     </header>
     <div
-      v-if="storageMode === 'temporary' || storageMode === 'closed'"
+      v-if="storageMode === 'temporary' || storageMode === 'closed' || unsaved"
       class="storage-notice"
-      :class="{ notice: storageMode === 'closed' }"
+      :class="{ notice: storageMode === 'closed' || unsaved }"
       role="status"
     >
-      <span v-if="storageMode === 'temporary'">
-        {{ t('临时模式 · 资料仅保留在此标签页', 'Temporary session · Data stays in this tab only') }}
-      </span>
-      <span v-else>
-        {{
-          t(
-            '本机存储连接已关闭，请先下载草稿再刷新。',
-            'Local storage disconnected. Download drafts before reloading.',
-          )
-        }}
-      </span>
-      <button class="link" @click="sheet = 'backup'">{{ t('备份资料', 'Back up') }}</button>
+      <template v-if="storageMode === 'temporary'">
+        <span>
+          {{ t('临时模式 · 资料仅保留在此标签页', 'Temporary session · Data stays in this tab only') }}
+        </span>
+        <button class="link" @click="sheet = 'backup'">{{ t('备份资料', 'Back up') }}</button>
+      </template>
+      <template v-else-if="pending">
+        <span>
+          {{
+            storageMode === 'closed'
+              ? t(
+                  '本机存储已断开，请先下载草稿再刷新。',
+                  'Storage disconnected. Download drafts before reloading.',
+                )
+              : t(
+                  '有笔记未能保存，草稿仍在此标签页。',
+                  'Some notes could not be saved. Drafts remain in this tab.',
+                )
+          }}
+        </span>
+        <button class="link" @click="downloadDrafts">{{ t('下载草稿', 'Download drafts') }}</button>
+      </template>
+      <template v-else>
+        <span>
+          {{ t('本机存储已断开，刷新页面可重新连接。', 'Storage disconnected. Reload to reconnect.') }}
+        </span>
+        <button class="link" @click="reload">{{ t('刷新页面', 'Reload') }}</button>
+      </template>
     </div>
     <p v-if="info?.synthetic" class="sample-notice">
       {{ t('演示目录 · 合成样本', 'Demo catalog · Synthetic examples') }}

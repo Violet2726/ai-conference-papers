@@ -1,4 +1,5 @@
 import { shallowRef } from 'vue'
+import type { Records } from './backup.ts'
 import { fail } from '../data/types.ts'
 export const collections = ['papers', 'queries', 'translations', 'operations'] as const
 type Collection = (typeof collections)[number]
@@ -89,14 +90,43 @@ export async function sizeOf(table: Collection) {
   const db = await connect()
   return db ? read(db, table, (store) => store.count()) : volatile.get(table)!.size
 }
+function localRows<T>(table: Collection): T[] {
+  return Array.from(volatile.get(table)!.values(), (v) => clone(v) as T)
+}
+// A history cleanup or import in another tab must fall entirely before
+// or after a refresh or export. Operation receipts never enter the backup.
+export async function readLibrary(withTranslations = false): Promise<Records> {
+  const db = await connect()
+  if (!db)
+    return {
+      papers: localRows('papers'),
+      queries: localRows('queries'),
+      translations: withTranslations ? localRows('translations') : [],
+    }
+  return new Promise((resolve, reject) => {
+    const tables = ['papers', 'queries']
+    if (withTranslations) tables.push('translations')
+    const tx = db.transaction(tables, 'readonly')
+    const papers = tx.objectStore('papers').getAll()
+    const queries = tx.objectStore('queries').getAll()
+    const translations = withTranslations ? tx.objectStore('translations').getAll() : undefined
+    tx.onabort = () => reject(tx.error ?? new Error('storage aborted'))
+    tx.oncomplete = () =>
+      resolve({
+        papers: papers.result,
+        queries: queries.result,
+        translations: translations?.result ?? [],
+      })
+  })
+}
 export async function getAll<T>(table: Collection): Promise<T[]> {
   const db = await connect()
-  if (!db) return Array.from(volatile.get(table)!.values(), (v) => clone(v) as T)
+  if (!db) return localRows<T>(table)
   return read(db, table, (store) => store.getAll())
 }
 export async function byPaper<T extends { paperId: string }>(id: string): Promise<T[]> {
   const db = await connect()
-  if (!db) return (await getAll<T>('translations')).filter((item) => item.paperId === id)
+  if (!db) return localRows<T>('translations').filter((item) => item.paperId === id)
   return read(db, 'translations', (store) => store.index('paper').getAll(id))
 }
 export async function get<T>(table: Collection, key: string): Promise<T | undefined> {
