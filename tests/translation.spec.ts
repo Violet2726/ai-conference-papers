@@ -123,8 +123,12 @@ test('real local session, explicit consent, disconnected acknowledgement and pri
     const consent = d(page).getByLabel(/我有权处理/)
     await consent.check()
     await d(page).locator('summary').filter({ hasText: '调用上限' }).click()
-    await d(page).getByLabel('请求次数').fill('3')
+    const requests = d(page).getByLabel('请求次数', { exact: true })
+    const reducedLimit = Number(await requests.inputValue()) - 1
+    expect(reducedLimit).toBeGreaterThan(0)
+    await requests.fill(String(reducedLimit))
     await expect(consent).not.toBeChecked()
+    await expect(send).toBeDisabled()
     await consent.check()
     let forwarded = 0
     // Deliver one real request, then lose its reply. Reconciliation must be GET-only.
@@ -133,6 +137,7 @@ test('real local session, explicit consent, disconnected acknowledgement and pri
       forwarded++
       const received = await route.fetch()
       expect(received.status()).toBe(202)
+      expect((await received.json()).limits.requests).toBe(reducedLimit)
       await route.abort('failed')
     })
     // Lose the first receipt read as well. The pending operation must
