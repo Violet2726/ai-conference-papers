@@ -619,3 +619,19 @@ def test_unnumbered_loop_with_no_input_label_separates_comments_from_assignments
         assert any(result.names[b.cls] == GRID_LAYOUT for b in result.boxes)
         assert all(any((x, y) in r for r in editable) for x, y in [(27, 51), (187, 68), (27, 90)])
         assert not any((35, 68) in r for r in editable)
+
+
+def test_a_footnote_cut_midword_keeps_both_ends_of_the_marked_line():
+    from scisvc.translation.formula_boxes import glyph_lines
+    from scisvc.translation.layout import split_footnotes
+
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        page.insert_text((30, 92), "2", fontsize=6)
+        page.insert_text((34, 95), "The samples cover all four seasons.", fontsize=9)
+        page.insert_text((300, 95), "A separate column.", fontsize=9)
+        lines = list(glyph_lines(page, ink=True))
+    box = SimpleNamespace(cls=0, xyxy=[62, 85, 139, 98])
+    result = SimpleNamespace(names={0: "table_footnote"}, boxes=[box])
+    split_footnotes(result, lines)
+    assert box.xyxy[0] <= 30 and 160 < box.xyxy[2] < 300

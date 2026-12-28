@@ -182,7 +182,6 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
         translator.document_labels = context.labels
         translator.keyword_rows = context.keywords
         translator.document_text = context.punctuation
-        translator.wrapped_urls = context.wrapped_urls
         translator.document_vocabulary = context.vocabulary
         translator.document_bibliography_rows = context.bibliography
         translator.bibliography_only_selection = context.references_only

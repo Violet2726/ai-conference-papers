@@ -347,6 +347,31 @@ def _word_bounds(line):
             while i < len(line) and line[i][1] is style and line[i][0]["c"].isalpha():
                 rect |= pymupdf.Rect(line[i][0]["bbox"])
                 i += 1
+        # A superscript can be well above the fraction bar. Its base
+        # establishes which row owns it. Group adjacent, smaller ink in
+        # that row before measuring the width and centre of the fraction.
+        if char["c"].isalnum():
+            top, bottom = rect.y0, rect.y1
+            start = i
+            while i < len(line):
+                script, font = line[i]
+                # Inferred spacing inside an attached script may be a TeX
+                # operator gap. A gap before the first glyph starts a new word.
+                if i > start and script.get("synthetic") and script["c"].isspace():
+                    i += 1
+                    continue
+                side = pymupdf.Rect(script["bbox"])
+                if not (
+                    font["size"] < style["size"]
+                    and abs(script["origin"][1] - char["origin"][1]) > 0.1 * style["size"]
+                    and not script["c"].isspace()
+                    and top < side.y1
+                    and side.y0 < bottom
+                    and rect.x0 <= side.x0 <= rect.x1 + font["size"] / 2
+                ):
+                    break
+                rect |= side
+                i += 1
         yield char["c"], style["size"], rect
 
 
@@ -403,12 +428,13 @@ def _stacked(lines, rules):
             yield union
 
 
-def protect_variable_groups(result, lines, rules) -> None:
+def protect_variable_groups(result, lines, rules, urls=()) -> None:
     """Keep relative glyph positions intact as prose moves around the formula."""
     if not result.boxes:
         return
     _split_math_wraps(result, lines)
     boxes = list(_stacked(lines, rules))
+    boxes.extend(urls)
     boxes.extend(rect for rect, _ in script_groups([g for line in lines for g in line]))
     for chars in lines:
         boxes.extend(rect for _, rect in accent_groups(chars))

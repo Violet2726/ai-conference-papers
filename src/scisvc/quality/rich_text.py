@@ -7,7 +7,7 @@ from html.parser import HTMLParser
 from scisvc.errors import ServiceError
 from scisvc.protection import precedes_quantity
 from scisvc.text_normalization import ends_with_quantity, without_engine_apparatus
-from scisvc.text_shape import PAIRED_TAG_PATTERN, RICH_TAG_PATTERN
+from scisvc.text_shape import ENGINE_PLACEHOLDER_PATTERN, PAIRED_TAG_PATTERN, RICH_TAG_PATTERN
 
 
 def visible_prose(text: str) -> str:
@@ -106,9 +106,22 @@ def space_rich_boundaries(text: str) -> str:
 
 def _rich_tags_balanced(text: str) -> bool:
     stack: list[str] = []
+    start = 0
     for match in PAIRED_TAG_PATTERN.finditer(text):
         token = match.group(0)
         name = match.group(1).casefold()
+        # The PDF renderer parses style and formula runs as siblings.
+        # A slot inside a style is swallowed even if its count is correct.
+        if (
+            stack
+            and stack[-1] == "style"
+            and (
+                not token.startswith("</")
+                or ENGINE_PLACEHOLDER_PATTERN.search(text, start, match.start())
+            )
+        ):
+            return False
+        start = match.end()
         if token.startswith("</"):
             if not stack or stack.pop() != name:
                 return False

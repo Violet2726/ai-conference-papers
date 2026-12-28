@@ -312,20 +312,30 @@ def _protected_spans(text: str, formulas: dict[str, str] | None) -> list[tuple[i
         values = sorted(spans)
         starts = dict(values)
         ends = {b: a for a, b in reversed(values)}
-        opened = None
+        opening = None
         for tag in RICH_TAG_PATTERN.finditer(text):
             spans.append(tag.span())
             if tag[0].startswith("</"):
-                if opened is not None:
+                if opening is not None:
+                    opened = opening.end()
                     value = text[opened : tag.start()]
                     left = tag.start() - len(value.lstrip())
                     right = opened + len(value.rstrip())
-                    # A separately typeset cross-reference can be a letter.
-                    # Keep the label translatable, and move the ID with its link.
-                    if starts.get(left) == right or (
-                        re.fullmatch("[A-Z]", value.strip())
-                        and _REFERENCE_LABEL.search(
-                            visible_text[: bisect_left(visible_offsets, left)].rstrip()
+                    # Bind a styled separator only between protected values.
+                    # Final sentence punctuation must stay movable, as must
+                    # a linked section letter independent of its label.
+                    if (
+                        starts.get(left) == right
+                        or (
+                            opening.start() in ends
+                            and tag.end() in starts
+                            and _is_notation_glue(value)
+                        )
+                        or (
+                            re.fullmatch("[A-Z]", value.strip())
+                            and _REFERENCE_LABEL.search(
+                                visible_text[: bisect_left(visible_offsets, left)].rstrip()
+                            )
                         )
                     ):
                         spans.append((opened, tag.start()))
@@ -337,9 +347,9 @@ def _protected_spans(text: str, formulas: dict[str, str] | None) -> list[tuple[i
                         # Independent values at opposite ends of styled prose
                         # may trade places. Keep the brackets in reading order.
                         boundaries.update((opened, tag.start()))
-                opened = None
+                opening = None
             else:
-                opened = tag.end()
+                opening = tag
 
     # Keep an enclosing formula, quotation or URL intact even when its
     # contents look like a slot. Coalesce overlaps and touching style runs

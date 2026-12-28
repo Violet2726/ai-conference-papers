@@ -212,7 +212,5 @@ def translate_batch(session: BoundedOpenAITranslator, prefix: str, source_rows: 
             if row_id in plan.exact_preserved_rows
             else model_translations[row_id]
         )
-        output_rows.append(
-            {"id": row_id, "output": session.layout_text(source_row["input"], translated)}
-        )
+        output_rows.append({"id": row_id, "output": translated})
     return json.dumps(output_rows, ensure_ascii=False, separators=(",", ":"))

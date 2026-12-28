@@ -490,3 +490,31 @@ def test_reflow_binds_a_displaced_accent_in_reading_order_without_touching_other
         before = output.read_bytes()
         assert repair_reflow(source, paths, context) == 0
         assert output.read_bytes() == before
+
+
+def test_fraction_width_uses_attached_scripts_but_not_a_neighbouring_word():
+    from scisvc.translation.formula_boxes import _stacked
+
+    def glyph(text, x, y, size, gap=False):
+        char = {
+            "c": text,
+            "bbox": (x, y - size, x + size / 2, y),
+            "origin": (x, y),
+            "synthetic": gap,
+        }
+        return char, {"size": size}
+
+    # The operator gap belongs to the index, unlike the gap before the base.
+    numerator = [
+        glyph("u", 5, 54, 10),
+        glyph(" ", 10, 54, 8, True),
+        glyph("P", 12, 50, 8),
+        glyph("j", 16, 46, 5),
+        glyph(" ", 18.5, 46, 5, True),
+        glyph("+", 19.5, 46, 5),
+        glyph("1", 22, 46, 5),
+    ]
+    bottom = [glyph("Q", 16.25, 59, 8)]
+    rule = [(12, 24.5, 50)]
+    assert list(_stacked([numerator, bottom], rule)) == [pymupdf.Rect(12, 41, 24.5, 59)]
+    assert not list(_stacked([numerator], rule))

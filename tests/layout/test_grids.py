@@ -59,6 +59,9 @@ def test_compact_numeric_units_belong_to_the_grid():
         for x, item in zip((0, 40, 80, 120), ("Model", "80K", "9.1+0.3", "1.21x"), strict=True)
     ]
     assert numeric_grid(BOUNDS, words)
+    # A single cell may pair elapsed time with an iteration count.
+    paired = [(*w[:4], "13(42)") if w[4] != "Model" else w for w in words]
+    assert numeric_grid(BOUNDS, paired)
 
 
 def test_algorithm_table_keeps_the_code_column_separate_from_comments():
@@ -132,3 +135,21 @@ def test_text_cells_follow_printed_gutters_and_block_boundaries():
     assert table(rows) == [[5, 4, 61, 22], [114, 4, 170, 22], [5, 37, 61, 45], [114, 37, 170, 45]]
     assert not table(rows[:12])
     assert not table(rows + [(45, 50, 118, 57, "spanning", 3, 0, 0)])
+
+
+def test_a_value_column_requires_a_table_and_must_not_swallow_descriptions():
+    def layout(values, name="table"):
+        result = SimpleNamespace(
+            names={0: name}, boxes=[SimpleNamespace(cls=0, xyxy=BOUNDS.copy())]
+        )
+        words = []
+        for i, (label, value) in enumerate(zip(("Method", "A", "B", "C"), values, strict=True)):
+            y = 2 + 12 * i
+            words.extend([(4, y, 40, y + 8, label, i, 0, 0), (86, y, 124, y + 8, value, i, 1, 0)])
+        align_tables(result, words, [])
+        return result.names[result.boxes[0].cls]
+
+    values = ("Steps", "100", "75", "120")
+    assert layout(values) == "form_or_table_hybrid"
+    assert layout(values, "plain text") == "plain text"
+    assert layout(("Notes", "100", "Use the same training split.", "120")) == "table"

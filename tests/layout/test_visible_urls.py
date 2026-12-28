@@ -202,28 +202,23 @@ def test_never_publish_partial_translated_address(tmp_path, tail, options):
         )
 
 
-def test_only_restore_breaks_proven_too_wide_for_the_original_column(tmp_path, monkeypatch):
-    from scisvc.translation.document import DocumentContext
-    from tests.translation.support import _translator_with_completion
+def test_only_reserve_runs_that_exceed_the_original_column(tmp_path):
+    from scisvc.translation.layout import _wrapped_urls
+
+    def segments(page):
+        boxes = list(_wrapped_urls(page, page.get_text("blocks")))
+        return [page.get_text(clip=box + (-1, -1, 1, 1)).strip() for box in boxes]
 
     src, _, _ = wrapped_pair(tmp_path, "monolingual", [URI])
     with pymupdf.open(src) as doc:
-        context = DocumentContext.read(doc)
-    split = "https://example.org/ studies/29/1"
-    assert context.wrapped_urls == {URI: split}
+        assert segments(doc[0]) == ["https://example.org/", "studies/29/1"]
     with pymupdf.open() as doc:
         page = doc.new_page(width=WIDTH, height=500)
         page.insert_text(
             (40, 80),
             "Download our reproducibility materials from https://example.org/\nstudies/29/1.",
         )
-        assert not DocumentContext.read(doc).wrapped_urls
-    t = _translator_with_completion(monkeypatch, lambda *_: pytest.fail())
-    t.wrapped_urls = context.wrapped_urls
-    raw = "Our code is at " + URI
-    assert t.layout_text(raw, raw) == raw
-    assert t.layout_text(raw, "代码见" + URI + "。") == "代码见" + split + "。"
-    assert t.layout_text(raw, URI + "/more") == URI + "/more"
+        assert not segments(page)
 
 
 def test_unsupported_links_report_their_page_inside_the_selected_range():

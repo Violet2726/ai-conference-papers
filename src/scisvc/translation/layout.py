@@ -65,6 +65,32 @@ def keep_byline(result, blocks):
             box.cls = layout_class(result, GRID_LAYOUT)
 
 
+def _wrapped_urls(page, blocks):
+    """Keep each printed URL segment intact when the address exceeds the column.
+
+    A space inserted in unchanged styled text disappears when the PDF
+    engine reuses its original glyphs. Reserve the actual line runs.
+    """
+    for x, _, right, _, text, *_ in blocks:
+        if "://" not in text:
+            continue
+        for match in URL_PATTERN.finditer(text):
+            observed = match[0]
+            if "\n" not in observed or not observed.lower().startswith(("http://", "https://")):
+                continue
+            # Searching the original spelling includes line breaks. Repeated
+            # addresses and ambiguous font runs do not prove one long label.
+            parts = observed.splitlines()
+            runs = page.search_for(observed, flags=pymupdf.TEXTFLAGS_TEXT)
+            if (
+                len(runs) == len(parts)
+                and sum(run.width for run in runs) > right - x
+                and all(min(r.width, r.height) > 2 for r in runs)
+            ):
+                for r in runs:
+                    yield pymupdf.Rect(r.x0 + 1, r.y0 + 1, r.x1 - 1, r.y1 - 1)
+
+
 def split_footnotes(result, lines):
     """Give each raised label and each stand-alone URL its own text band."""
     markers = []
@@ -78,21 +104,25 @@ def split_footnotes(result, lines):
             body = next((f for ch, f in line if f is not lead and ch["c"].strip()), None)
             number = raised_number(lead, body, leading=True)
             if number and len(number) <= 3:
-                markers.append((y, x, lead["bbox"][1], int(number)))
+                markers.append((y, x, lead["bbox"][1], int(number), line[-1][0]["bbox"][2]))
         elif c["c"] in "hH" and URL_PATTERN.fullmatch("".join(ch["c"] for ch, _ in line).strip()):
             addresses.append((x, lead["bbox"][1]))
-    if len(markers) < 2 and not addresses:
+    if not markers:
         return
     regions = []
     for box in result.boxes:
         if result.names[int(box.cls)] in {"abandon", "table_footnote"}:
             x, y, r, z = box.xyxy
-            marks = sorted(m for m in markers if x <= m[1] < r and y <= m[0] < z)
+            # A footnote detector can sit entirely inside the line, cutting
+            # words at both ends. A raised label owns its printed line.
+            marks = sorted(m for m in markers if x <= (m[1] + m[4]) / 2 < r and y <= m[0] < z)
             if marks and all(
                 b == a + 1 and abs(u - v) <= 2 and cut > previous + 1
-                for (previous, u, _, a), (_, v, cut, b) in pairwise(marks)
+                for (previous, u, _, a, _), (_, v, cut, b, _) in pairwise(marks)
             ):
-                cuts = [cut for _, _, cut, _ in marks[1:]]
+                x = min(x, min(m[1] for m in marks))
+                r = max(r, max(m[4] for m in marks))
+                cuts = [m[2] for m in marks[1:]]
                 cuts.extend(cut for u, cut in addresses if x <= u < r and marks[0][0] < cut < z)
                 # Keep the detector label: adjacent bands then resolve by
                 # glyph overlap, even when ink from two lines touches.
@@ -192,20 +222,17 @@ def register_figures(
                 # alphanumeric-only, so both agree).
                 page_line_keys.append(bibliography_row_key(text))
                 bbox = line["bbox"]
-                if any(centre_inside(bbox, bounds) for bounds in figure_bounds) and not any(
-                    centre_inside(bbox, bounds) for bounds in text_bounds
-                ):
+                owners = [rect for rect in figure_bounds if centre_inside(bbox, rect)]
+                if owners and not any(centre_inside(bbox, bounds) for bounds in text_bounds):
                     interior.append((bbox, text))
                     words = [s for s in line["spans"] if any(c.isalpha() for c in s["text"])]
                     if words and all(s.get("flags", 0) & pymupdf.TEXT_FONT_BOLD for s in words):
                         headings.add(tuple(bbox))
-                    for rect in figure_bounds:
-                        if not centre_inside(bbox, rect):
-                            continue
-                        if line.get("dir", (1.0, 0.0))[0] == 0:
-                            charts.add(rect)
-                        if is_sentence_shaped_row(text):
-                            prose.add(rect)
+                    if is_sentence_shaped_row(text):
+                        prose.update(owners)
+                    else:
+                        # Nested titles own their own ink, not the whole panel.
+                        charts.add(min(owners, key=lambda b: (b[2] - b[0]) * (b[3] - b[1])))
             for label, bounds in prose_panels(interior, headings):
                 parent = next(
                     (box for rect, box in figure_bounds.items() if centre_inside(bounds, rect)),
@@ -219,9 +246,9 @@ def register_figures(
                 if not is_panel_caption_row(text)
                 and not any(centre_inside(rect, bounds) for bounds in text_bounds)
             )
-        # When axes include rotated labels, preserve the whole chart
-        # in the source language. Explicit captions and recovered panels
-        # have their own higher priority regions.
+        # Sparse figure labels are artwork, including horizontal labels
+        # with overprinted glyphs. Captions and explanatory panels have
+        # their own higher priority regions.
         for rect in charts - prose:
             figure_bounds[rect].cls = layout_class(result, GRID_LAYOUT)
         if figure_lines:
@@ -402,7 +429,9 @@ class TextBoxLayoutModel:
                 )
                 split_footnotes(result, lines)
                 assign_steps(result, source_words, rules, lines)
-                protect_variable_groups(result, lines, rules)
+                protect_variable_groups(
+                    result, lines, rules, _wrapped_urls(source_page, source_blocks)
+                )
             if self._display_breaks is not None:
-                self._display_breaks.update(display_boundaries(result, source_blocks))
+                self._display_breaks.update(display_boundaries(result, source_words))
             yield page, result

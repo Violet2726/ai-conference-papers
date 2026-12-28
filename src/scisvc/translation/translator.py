@@ -34,7 +34,6 @@ from scisvc.glossary import _term_extraction_source
 from scisvc.paragraph_validation import validate_paragraph
 from scisvc.protection import protect
 from scisvc.quality.rich_text import space_rich_boundaries
-from scisvc.text_shape import URL_PATTERN
 from scisvc.translation.batch import translate_batch
 from scisvc.translation.contents import _translated_fixed_label
 from scisvc.translation.continuations import (
@@ -78,7 +77,6 @@ class BoundedOpenAITranslator(OpenAITranslator):
         self.keyword_rows: set[str] = set()
         self.display_breaks: set[str] = set()
         self.document_text = ""
-        self.wrapped_urls: dict[str, str] = {}
         self.document_vocabulary = DocumentVocabulary()
         self.bibliography_only_selection = False
         self.document_bibliography_rows = BibliographyProvenance(frozenset(), "", ())
@@ -234,16 +232,10 @@ class BoundedOpenAITranslator(OpenAITranslator):
     def _is_figure_row(self, source: str, label: str, pages: frozenset[int] | None = None) -> bool:
         return figure_retention_applies(source, label, getattr(self, "figure_rows", None), pages)
 
-    def layout_text(self, source: str, translated: str) -> str:
-        """Restore printed URL breaks only at the handoff to the PDF typesetter."""
-        if source == translated or not self.wrapped_urls or "://" not in translated:
-            return translated
-        return URL_PATTERN.sub(lambda m: self.wrapped_urls.get(m[0], m[0]), translated)
-
     def do_translate(self, text, rate_limit_params=None):
         if text is None:
             return None
-        return self.layout_text(text, self._single_row(text))
+        return self._single_row(text)
 
     def _single_row(self, text: str, *, titles: str = "") -> str:
         """Apply the same ownership, reuse and validation policy to both callback forms."""
@@ -354,5 +346,4 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 422,
             )
         source = source.strip()
-        translated = self._single_row(source, titles=paper_context(prefix))
-        return self.layout_text(source, translated)
+        return self._single_row(source, titles=paper_context(prefix))

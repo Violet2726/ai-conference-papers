@@ -32,11 +32,11 @@ def prose_lines(words):
                 previous = line[-1]
                 height = max(w[3] - w[1], previous[3] - previous[1])
                 if w[0] < previous[0] or w[0] - previous[2] > height:
-                    if len(line) >= 5:
+                    if len(line) >= 3:
                         yield line
                     line = []
             line.append(w)
-        if len(line) >= 5:
+        if len(line) >= 3:
             yield line
 
 

@@ -319,3 +319,22 @@ def test_values_can_trade_places_inside_styled_prose():
     assert restore(masked, markers) == source
     candidate = "报告[[V1]]相较[[V3]]提升[[V2]][[V4]]。"
     assert restore(candidate, markers) == "报告<style id='1'>相较CNN提升32%</style>。"
+
+
+def test_reordering_a_series_cannot_hide_a_formula_inside_a_style_run():
+    import pytest
+
+    from scisvc.errors import ServiceError
+    from scisvc.quality.rich_text import _validate_rich_tags
+
+    series = "{v3}<style id='4'>,</style>{v6}<style id='7'>, </style>1"
+    source = "Apply {v1} for " + series
+    masked, tokens = protect(source)
+    assert masked == "Apply [[V1]] for [[V2]]"
+    reordered = restore("对 [[V2]] 应用 [[V1]]", tokens)
+    assert reordered == "对 " + series + " 应用 {v1}"
+    _validate_rich_tags(source, reordered)
+    # Balanced tags and identical placeholder counts are insufficient. The
+    # renderer consumes a style as one text run and drops any nested slot.
+    with pytest.raises(ServiceError, match="rich-text"):
+        _validate_rich_tags(source, series.replace(", </style>", "，应用 {v1}</style>"))

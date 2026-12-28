@@ -296,15 +296,24 @@ def test_display_cuts_both_the_batch_and_fallback_context_at_the_column(monkeypa
     neighbour = "The method depends on the following"
     after = "where the index denotes the true label of the sample."
     boxes = SimpleNamespace(
-        names={1: "isolate_formula"},
-        boxes=[SimpleNamespace(cls=1, xyxy=[42, 132, 189, 155])],
+        names={1: "isolate_formula", 2: "plain text"},
+        boxes=[
+            SimpleNamespace(cls=1, xyxy=[42, 132, 189, 155]),
+            SimpleNamespace(cls=2, xyxy=[20, 100, 220, 122]),
+            SimpleNamespace(cls=2, xyxy=[260, 108, 480, 130]),
+        ],
     )
-    blocks = [
-        (20, 100, 220, 122, "The normalized error EAVG is calculated as"),
+    # The fraction breaks the line into numerator and denominator
+    # blocks. Neither block alone has the ending supplied to the engine.
+    words = [
+        (20, 107, 108, 118, "The normalized error"),
+        (110, 100, 130, 111, "E"),
+        (110, 111, 130, 122, "AVG"),
+        (132, 107, 220, 118, "is calculated as"),
         (260, 108, 480, 130, neighbour),
     ]
     session = _translator_with_completion(monkeypatch, lambda *_: "")
-    session.display_breaks.update(display_boundaries(boxes, blocks))
+    session.display_breaks.update(display_boundaries(boxes, words))
     for text, joined in [(before, False), (neighbour, True)]:
         rows = [
             {"id": 1, "input": text, "layout_label": "plain text"},

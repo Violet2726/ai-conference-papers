@@ -8,6 +8,8 @@ from copy import copy
 from itertools import groupby
 from statistics import median
 
+from scisvc.classification.decision import classify_row
+from scisvc.protection import MEASUREMENT
 from scisvc.translation.geometry import layout_class
 
 # In the engine a figure still accepts fallback lines. A form/table region
@@ -28,7 +30,7 @@ def numeric_grid(bounds, words) -> bool:
         x, y = (x0 + x1) / 2, (y0 + y1) / 2
         if not (left < x < right and top < y < bottom):
             continue
-        if _VALUE.fullmatch(text):
+        if _VALUE.fullmatch(text) or MEASUREMENT.fullmatch(text):
             numbers.append((y, x0, x1, y1 - y0))
         elif any(c.isalpha() for c in text):
             labels += 1
@@ -153,13 +155,13 @@ def _unassigned_captions(result, blocks) -> None:
             result.boxes.append(caption)
 
 
-def _text_cells(bounds, words):
+def _align_cells(result, table, words) -> None:
     """Split PDF text blocks on the gutters of a prose table.
 
     A block can be one wrapped cell, a row of independent labels or several
     rows in reading order. A gutter has to stay clear of every printed line.
     """
-    left, top, right, bottom = bounds
+    left, top, right, bottom = table.xyxy
     body = [
         w
         for w in words
@@ -182,8 +184,10 @@ def _text_cells(bounds, words):
         return
     cells = []
     starts: dict[int, list[float]] = {}
+    by_column: dict[int, list[str]] = {}
     for (_, column), run in groupby(body, key=lambda w: (w[5], bisect_left(cuts, w[0]))):
         cell = list(run)
+        by_column.setdefault(column, []).append(" ".join(w[4] for w in cell))
         if len(cell) < 2 or not any(w[4].isalpha() for w in cell):
             continue
         x = min(w[0] for w in cell)
@@ -195,10 +199,30 @@ def _text_cells(bounds, words):
     # Numeric results, centred headings and equations leave similar
     # whitespace. Look for recurring left margins in neighbouring columns.
     aligned = {col for col, xs in starts.items() if len(xs) > 1 and max(xs) - min(xs) < gap}
-    if len(aligned) > 1:
+    # Narrow result tables need not have three numeric columns. In a
+    # detected table, an uninterrupted gutter and repeated data-only
+    # cells under every value header establish the same structure.
+    if (
+        not aligned
+        and len(by_column.get(0, ())) >= 3
+        and all(
+            len(values) >= 4
+            and all(
+                classify_row(value, "table_cell").evidence in {"no_prose", "code"}
+                for value in values[1:]
+            )
+            for column, values in by_column.items()
+            if column
+        )
+    ):
+        table.cls = layout_class(result, GRID_LAYOUT)
+    elif len(aligned) > 1:
         for column, bounds in cells:
             if column in aligned:
-                yield bounds
+                cell = copy(table)
+                cell.cls = layout_class(result, "table_cell")
+                cell.xyxy = bounds
+                result.boxes.append(cell)
 
 
 def align_tables(result, words, blocks) -> None:
@@ -226,9 +250,5 @@ def align_tables(result, words, blocks) -> None:
             box.xyxy = [left, top, edge, bottom]
             box.cls = graphic
         else:
-            for bounds in _text_cells(box.xyxy, words):
-                cell = copy(box)
-                cell.cls = layout_class(result, "table_cell")
-                cell.xyxy = bounds
-                result.boxes.append(cell)
+            _align_cells(result, box, words)
     _unassigned_captions(result, blocks)

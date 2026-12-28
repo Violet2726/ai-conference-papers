@@ -104,11 +104,13 @@ def test_layout_registers_figure_interior_lines_only():
 
     class Result:
         names = {0: "figure", 1: "figure_caption", 2: "plain text"}
-        boxes = [
-            Box([100.0, 100.0, 460.0, 270.0], 0),
-            Box([100.0, 285.0, 490.0, 307.0], 1),
-            Box([380.0, 240.0, 490.0, 300.0], 2),
-        ]
+
+        def __init__(self):
+            self.boxes = [
+                Box([100.0, 100.0, 460.0, 270.0], 0),
+                Box([100.0, 285.0, 490.0, 307.0], 1),
+                Box([380.0, 240.0, 490.0, 300.0], 2),
+            ]
 
     class Model:
         stride = 32
@@ -154,7 +156,11 @@ def test_layout_registers_figure_interior_lines_only():
 
     provenance = FigureTextProvenance()
     model = TextBoxLayoutModel(Model(), figure_rows=provenance)
-    list(model.handle_document([], [DocumentPage()] * 6, None, False))
+    ((_, page_result),) = model.handle_document([], [DocumentPage()] * 6, None, False)
+    assert page_result.names[page_result.boxes[0].cls] == GRID_LAYOUT
+    assert any(
+        page_result.names[b.cls] == "figure_caption" and b.xyxy[1] < 120 for b in page_result.boxes
+    )
 
     assert provenance.retained_lines_by_page() == {5: ["Adam+dropout", "training cost"]}
 

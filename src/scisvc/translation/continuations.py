@@ -131,27 +131,37 @@ def _prose_end(text: str) -> str:
     return "".join(word for word in words if not word.isupper()).casefold()[-24:]
 
 
-def display_boundaries(result, blocks) -> set[str]:
-    """Identify text leading directly into displayed equations in its own column."""
+def display_boundaries(result, words) -> set[str]:
+    """A display separates its preceding paragraph from the explanation below.
+
+    A fraction can split a single printed line across several extraction
+    blocks. Follow the adjacent layout regions in the same column and read
+    all the words in the preceding region, independent of block boundaries.
+    """
+    regions = [
+        (result.names[int(b.cls)], b.xyxy)
+        for b in result.boxes
+        if result.names[int(b.cls)] not in {"formula", "number", "formula_caption"}
+    ]
     endings = set()
-    for box in result.boxes:
-        if result.names.get(int(box.cls)) != "isolate_formula":
+    for kind, (x, y, right, _) in regions:
+        if kind != "isolate_formula":
             continue
-        x, y, right, _ = box.xyxy
         above = max(
-            (b for b in blocks if b[0] < right and b[2] > x and b[3] <= y + 1 and b[4].strip()),
-            key=lambda b: b[3],
+            (r for r in regions if r[1][0] < right and r[1][2] > x and r[1][3] <= y + 1),
+            key=lambda r: r[1][3],
             default=None,
         )
-        if above is None:
+        if not above or above[0] not in {"plain text", "abandon", "list_item"}:
             continue
-        # Allow the normal space around a display. A distant paragraph
-        # in the same column is not evidence of a broken sentence.
-        leading = (above[3] - above[1]) / len(above[4].strip().splitlines())
-        if y - above[3] <= 2 * leading:
-            end = _prose_end(above[4])
-            if len(end) >= 10:
-                endings.add(end)
+        a, b, c, d = above[1]
+        end = _prose_end(
+            " ".join(
+                w[4] for w in words if a <= (w[0] + w[2]) / 2 <= c and b <= (w[1] + w[3]) / 2 <= d
+            )
+        )
+        if len(end) >= 10:
+            endings.add(end)
     return endings
 
 
