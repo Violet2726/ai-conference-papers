@@ -114,7 +114,8 @@ async def test_title_abstract_prompt_states_marker_contract_and_repairs_value_du
     assert abstract == "该方法将误差降低了 17.5%。"
     assert [kind for kind, _ in calls] == ["title_abstract", "title_abstract_repair"]
     assert "protected-content markers" in calls[0][1][0]["content"]
-    assert "do not leave English prose untranslated" in calls[0][1][0]["content"]
+    assert "Few-Step Diffusion Sampling" not in calls[0][1][0]["content"]
+    assert set(json.loads(calls[0][1][1]["content"])) == {"title", "abstract"}
     assert ACADEMIC_CHINESE_GUIDANCE in calls[0][1][0]["content"]
     assert TITLE_COMPLETENESS_GUIDANCE in calls[0][1][0]["content"]
     assert ACADEMIC_CHINESE_GUIDANCE in calls[1][1][0]["content"]

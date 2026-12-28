@@ -5,6 +5,7 @@ import pytest
 
 from scisvc.classification.rows import paragraph_input
 from scisvc.errors import ServiceError
+from scisvc.translation.prompts import ACADEMIC_TRANSLATION_PROMPT
 from tests.translation.support import _translator_with_completion
 
 
@@ -56,7 +57,7 @@ def test_empty_batch_paragraph_is_repaired_from_the_complete_source(monkeypatch)
     result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
     assert len(repairs) == 1
     assert "from en to zh-CN" in repairs[0]
-    assert "never return an empty translation for readable prose" in repairs[0]
+    assert ACADEMIC_TRANSLATION_PROMPT in repairs[0] and source not in repairs[0]
     assert "never return an empty string" in repairs[0]
     assert result == [
         {"id": 0, "output": "我们发现有力证据表明，该方法在顺序更新中并不能确立因果关系。"}

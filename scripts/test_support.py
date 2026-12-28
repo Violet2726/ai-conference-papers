@@ -289,8 +289,11 @@ class LocalOpenAIModel:
         messages = request["messages"]
         system = next((m["content"] for m in messages if m["role"] == "system"), "")
         user = next((m["content"] for m in messages if m["role"] == "user"), "")
-        if "Translate titles and abstracts faithfully" in system:
+        try:
             source = json.loads(user)
+        except json.JSONDecodeError:
+            source = None
+        if isinstance(source, dict) and source.keys() == {"title", "abstract"}:
             return json.dumps(
                 {
                     "title": self._reference_translation(source["title"]),
