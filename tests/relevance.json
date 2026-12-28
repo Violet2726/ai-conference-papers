@@ -398,5 +398,243 @@
       "aaai-2023-26603": 0,
       "neurips-2026-rwHd9hxvoh": 1
     }
+  },
+  {
+    "query": {
+      "q": "counterfactual explanations for graph neural networks"
+    },
+    "intent": "counterfactual GNN explanations",
+    "criterion": "GNN predictions explained by counterfactual graph changes, not generic explanations or causal inference",
+    "grades": {
+      "aaai-2023-26740": 1,
+      "aaai-2024-30149": 3,
+      "aaai-2026-39108": 3,
+      "aaai-2026-39621": 3,
+      "iclr-2024-0j9ZDzMPqr": 2,
+      "iclr-2025-lmKJ1b6PaL": 0,
+      "iclr-2026-J1NITEU3Ng": 3,
+      "iclr-2026-NqtYz3A8tQ": 3,
+      "icml-2023-23524": 1,
+      "icml-2025-FE9QN8d536": 3,
+      "icml-2025-qR4HCCAIf3": 3,
+      "kdd-2024-3637528.3672045": 3,
+      "neurips-2023-GJtP1ZEzua": 3,
+      "www-2024-3589334.3645419": 3
+    }
+  },
+  {
+    "query": {
+      "q": "continual test time adaptation"
+    },
+    "intent": "continual test-time adaptation",
+    "criterion": "Model adaptation at inference over a stream of changing distributions, not one-shot domain adaptation or supervised lifelong training",
+    "grades": {
+      "acl-2026-long.187": 3,
+      "acmmm-2025-3746027.3754907": 3,
+      "acmmm-2025-3746027.3755545": 3,
+      "cvpr-2024-Liu_Continual-MAE_Adaptive_Distribution_Masked_Autoencoders_for_Continual_Test-Time_Adaptation_CVPR_2024_paper": 3,
+      "cvpr-2025-Ni_Maintaining_Consistent_Inter-Class_Topology_in_Continual_Test-Time_Adaptation_CVPR_2025_paper": 3,
+      "cvpr-2026-Wang_Towards_Stable_Federated_Continual_Test-Time_Adaptation_in_Wild_World_CVPR_2026_paper": 3,
+      "iccv-2023-Cao_Multi-Modal_Continual_Test-Time_Adaptation_for_3D_Semantic_Segmentation_ICCV_2023_paper": 3,
+      "iccv-2025-Park_Hybrid-TTA_Continual_Test-time_Adaptation_via_Dynamic_Domain_Shift_Detection_ICCV_2025_paper": 3,
+      "icml-2025-lHaGLJ65J9": 3,
+      "neurips-2025-F74FXkicGK": 3,
+      "neurips-2025-LqgRi1avf5": 3
+    }
+  },
+  {
+    "query": {
+      "q": "long document summarization factual consistency"
+    },
+    "intent": "long document summarization",
+    "criterion": "Factuality detection or improvement for summaries of long documents, not long-form factual QA",
+    "grades": {
+      "aaai-2023-26589": 1,
+      "aaai-2023-26686": 1,
+      "aaai-2025-34810": 1,
+      "acl-2023-long.306": 1,
+      "acl-2023-long.377": 1,
+      "acl-2023-long.634": 1,
+      "acl-2023-long.844": 1,
+      "acl-2023-short.78": 1,
+      "acl-2026-long.1472": 3,
+      "acl-2026-long.653": 1,
+      "iclr-2026-Myti1QwL2t": 0,
+      "iclr-2026-WAQhCifBSb": 3,
+      "neurips-2025-w1Y7RZC3QT": 1,
+      "sigir-2024-3626772.3657948": 3,
+      "sigir-2025-3726302.3729884": 1
+    }
+  },
+  {
+    "query": {
+      "q": "privacy preserving federated graph learning"
+    },
+    "intent": "federated graph learning",
+    "criterion": "Privacy mechanism or leakage evaluation for decentralized training on graph-structured data",
+    "grades": {
+      "aaai-2024-29468": 1,
+      "aaai-2025-33417": 3,
+      "aaai-2026-39210": 3,
+      "aaai-2026-39311": 3,
+      "cvpr-2026-Zhao_FedSST_Rethinking_Fair_Federated_Graph_Learning_under_Structural_Shift_CVPR_2026_paper": 1,
+      "iccv-2025-Yun_FedMeNF_Privacy-Preserving_Federated_Meta-Learning_for_Neural_Fields_ICCV_2025_paper": 1,
+      "iclr-2024-NLPzL6HWNl": 1,
+      "iclr-2025-5Jc7r5aqHJ": 1,
+      "icml-2023-24717": 3,
+      "icml-2025-pFQ3MnyIT6": 1,
+      "icml-2026-4unkIqlZN5": 1,
+      "kdd-2024-3637528.3671660": 3,
+      "kdd-2025-3711896.3737218": 1,
+      "neurips-2025-FvXI7DNQfz": 1,
+      "neurips-2026-GHWnfQjNIO": 1,
+      "neurips-2026-UjxaVYw25d": 1
+    }
+  },
+  {
+    "query": {
+      "q": "object removal video inpainting"
+    },
+    "intent": "video object removal",
+    "criterion": "Removing objects in videos and filling the missing regions consistently across frames",
+    "grades": {
+      "aaai-2025-32255": 2,
+      "aaai-2026-37515": 1,
+      "aaai-2026-38151": 1,
+      "acmmm-2024-3664647.3681090": 1,
+      "cvpr-2024-Wu_Towards_Language-Driven_Video_Inpainting_via_Multimodal_Large_Language_Models_CVPR_2024_paper": 3,
+      "cvpr-2025-Liu_Erase_Diffusion_Empowering_Object_Removal_Through_Calibrating_Diffusion_Pathways_CVPR_2025_paper": 1,
+      "cvpr-2026-Fu_EffectErase_Joint_Video_Object_Removal_and_Insertion_for_High-Quality_Effect_CVPR_2026_paper": 3,
+      "cvpr-2026-Kushwaha_Object-WIPER_Training-Free_Object_and_Associated_Effect_Removal_in_Videos_CVPR_2026_paper": 3,
+      "cvpr-2026-Zhao_GOR-IS_3D_Gaussian_Object_Removal_In_the_Intrinsic_Space_CVPR_2026_paper": 1,
+      "iccv-2023-Zheng_CIRI_Curricular_Inactivation_for_Residue-aware_One-shot_Video_Inpainting_ICCV_2023_paper": 2,
+      "iccv-2025-Yu_OmniPaint_Mastering_Object-Oriented_Editing_via_Disentangled_Insertion-Removal_Inpainting_ICCV_2025_paper": 1,
+      "iclr-2026-OkNxZGenYr": 1,
+      "iclr-2026-T6T0JUgGFQ": 2,
+      "icml-2026-Hc1G5UDPxc": 1,
+      "neurips-2024-XIScpCMUse": 1,
+      "neurips-2025-hlpRj222RG": 1,
+      "neurips-2025-iZy3ZgoHrD": 2,
+      "neurips-2025-xTWWKMxY1x": 3
+    }
+  },
+  {
+    "query": {
+      "q": "low resource cross lingual named entity recognition"
+    },
+    "intent": "cross-lingual NER",
+    "criterion": "Transfer of NER across languages into a limited-resource target language",
+    "grades": {
+      "aaai-2023-26507": 3,
+      "aaai-2023-26571": 1,
+      "aaai-2024-29762": 3,
+      "aaai-2024-29843": 3,
+      "aaai-2026-40405": 2,
+      "acl-2023-long.222": 3,
+      "acl-2023-long.330": 3,
+      "acl-2023-long.8": 1,
+      "acl-2025-long.215": 3,
+      "acl-2025-long.382": 3,
+      "iclr-2024-DayPQKXaQk": 3,
+      "sigir-2023-3539618.3591757": 3
+    }
+  },
+  {
+    "query": {
+      "q": "3d Gaussian splatting dynamic scenes"
+    },
+    "intent": "dynamic scene reconstruction",
+    "criterion": "Splatting for reconstruction or rendering of time-varying scenes, not only static or generative",
+    "grades": {
+      "aaai-2026-38004": 3,
+      "acmmm-2024-3664647.3681463": 3,
+      "acmmm-2026-3767308.3835011": 3,
+      "acmmm-2026-3767308.3835079": 3,
+      "cvpr-2024-Huang_SC-GS_Sparse-Controlled_Gaussian_Splatting_for_Editable_Dynamic_Scenes_CVPR_2024_paper": 3,
+      "cvpr-2024-Lu_3D_Geometry-Aware_Deformable_Gaussian_Splatting_for_Dynamic_View_Synthesis_CVPR_2024_paper": 3,
+      "cvpr-2025-Lu_BARD-GS_Blur-Aware_Reconstruction_of_Dynamic_Scenes_via_Gaussian_Splatting_CVPR_2025_paper": 3,
+      "cvpr-2025-Tang_DroneSplat_3D_Gaussian_Splatting_for_Robust_3D_Reconstruction_from_In-the-Wild_CVPR_2025_paper": 1,
+      "cvpr-2026-Jiao_MAPo_Motion-Aware_Partitioning_of_Deformable_3D_Gaussian_Splatting_for_High-Fidelity_CVPR_2026_paper": 3,
+      "cvpr-2026-Tu_SpeeDe3DGS_Speedy_Deformable_3D_Gaussian_Splatting_with_Temporal_Pruning_and_CVPR_2026_paper": 3,
+      "cvpr-2026-Zhang_VAD-GS_Visibility-Aware_Densification_for_3D_Gaussian_Splatting_in_Dynamic_Urban_CVPR_2026_paper": 3,
+      "iccv-2025-Gao_7DGS_Unified_Spatial-Temporal-Angular_Gaussian_Splatting_ICCV_2025_paper": 3,
+      "iclr-2026-XlRbpFj3lJ": 3,
+      "icml-2024-34430": 3,
+      "neurips-2024-6FTlHaxCpR": 3,
+      "neurips-2024-De4VWE4rbz": 3,
+      "neurips-2024-g8pyTkxyIV": 3,
+      "neurips-2025-ycPVp0577R": 1
+    }
+  },
+  {
+    "query": {
+      "q": "selective prediction language model abstention"
+    },
+    "intent": "language model abstention",
+    "criterion": "Uncertainty-based abstention or refusing to answer in language tasks, not content moderation",
+    "grades": {
+      "acl-2023-long.55": 2,
+      "acl-2025-long.1199": 2,
+      "cvpr-2023-Dancette_Improving_Selective_Visual_Question_Answering_by_Learning_From_Your_Peers_CVPR_2023_paper": 2,
+      "iclr-2026-2OcklgJiU0": 1,
+      "iclr-2026-kJmLmOvwLC": 3,
+      "icml-2025-MwBxNUl9AV": 0,
+      "icml-2025-fUCPq5RvmH": 3,
+      "icml-2026-R4fBnrKf3h": 3,
+      "icml-2026-d5rd1zlHTf": 3,
+      "neurips-2025-BoYGLpNXZd": 1,
+      "neurips-2026-434OhnsWUQ": 3,
+      "neurips-2026-7WpdfgWglP": 3,
+      "neurips-2026-M3UtnMEDaL": 2,
+      "neurips-2026-P9HhmWN3zw": 2,
+      "neurips-2026-wAjaheyp6R": 3
+    }
+  },
+  {
+    "query": {
+      "q": "process reward models mathematical reasoning"
+    },
+    "intent": "process supervision for math",
+    "criterion": "Step-level reward or verification for math reasoning, not final-answer-only judgments",
+    "grades": {
+      "aaai-2025-34663": 3,
+      "aaai-2026-40289": 2,
+      "aaai-2026-40351": 3,
+      "aaai-2026-40797": 3,
+      "acl-2025-long.216": 3,
+      "acl-2026-long.1292": 3,
+      "acl-2026-long.844": 3,
+      "icml-2025-l19DmXbwPK": 2,
+      "icml-2026-43Hwj59jZg": 3,
+      "icml-2026-ZL2XH58JTi": 1,
+      "kdd-2026-3770855.3818999": 1,
+      "neurips-2025-96I8PGPALv": 3
+    }
+  },
+  {
+    "query": {
+      "q": "fairness in recommendation systems"
+    },
+    "intent": "recommender fairness",
+    "criterion": "Measures or interventions for fairness of recommendations, not general bias or explainability",
+    "grades": {
+      "aaai-2024-28689": 3,
+      "aaai-2024-28950": 3,
+      "aaai-2025-33245": 3,
+      "acmmm-2023-3581783.3613831": 3,
+      "icml-2025-edN2rEemj6": 3,
+      "neurips-2024-ZOZjMs3JTs": 3,
+      "sigir-2023-3539618.3591754": 3,
+      "sigir-2024-3626772.3657737": 3,
+      "sigir-2025-3726302.3729917": 3,
+      "sigir-2025-3726302.3729969": 3,
+      "www-2023-3543507.3583204": 3,
+      "www-2024-3589334.3645324": 2,
+      "www-2024-3589334.3645518": 3,
+      "www-2024-3589334.3645536": 3,
+      "www-2024-3589334.3648158": 3,
+      "www-2025-3696410.3714528": 3,
+      "www-2026-3774904.3793003": 3
+    }
   }
 ]

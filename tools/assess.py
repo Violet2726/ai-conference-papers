@@ -201,23 +201,28 @@ def relevance(db: Catalog, cases: list[dict]) -> dict:
             if not grades or not all(type(g) is int and 0 <= g <= 3 for g in grades.values()):
                 raise ValueError("invalid grades")
             ideal = gain(sorted(grades.values(), reverse=True))
-            if not any(g >= 2 for g in grades.values()):
+            positives = sum(g >= 2 for g in grades.values())
+            if not positives:
                 raise ValueError("no positive judgment")
             query = Query(**case["query"], explore=explore)
             page = db.search(query, fields=["id"], limit=10)
             ids = [hit.id for hit in page.items]
             missing = [pid for pid in ids if pid not in grades]
-            row = dict(query=query.json(), ids=ids, unjudged=missing)
+            row = dict(query=query.json(), ids=ids, unjudged=missing, pooled_positives=positives)
             if not missing:
                 labels = [grades[pid] for pid in ids]
-                row["precision_at_10"] = sum(g >= 2 for g in labels) / 10
+                retrieved = sum(g >= 2 for g in labels)
+                row["precision_at_10"] = retrieved / 10
+                row["pool_recall_at_10"] = retrieved / positives
                 row["ndcg_at_10"] = gain(labels) / ideal
             rows.append(row)
         complete = not any(row["unjudged"] for row in rows)
         results["explore" if explore else "strict"] = {
             "complete": complete,
-            "precision_at_10": fmean(r["precision_at_10"] for r in rows) if complete else None,
-            "ndcg_at_10": fmean(r["ndcg_at_10"] for r in rows) if complete else None,
+            **{
+                metric: fmean(row[metric] for row in rows) if complete else None
+                for metric in ("precision_at_10", "pool_recall_at_10", "ndcg_at_10")
+            },
             "cases": rows,
         }
     return results
