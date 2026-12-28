@@ -31,7 +31,6 @@ from scisvc.storage import Artifacts, _remove, _uuid, publish, store_lock
 class Active:
     reservation: int
     directory: Path
-    budget: RequestBudget
     selection: PageSelection | None
     task: asyncio.Task | None = None
 
@@ -92,9 +91,9 @@ class TaskManager:
                 await asyncio.gather(self._sweeper, return_exceptions=True)
             tasks = []
             for active in list(self.active.values()):
-                active.budget.cancelled.set()
                 if active.task:
-                    active.task.cancel()
+                    if not active.task.cancelling():
+                        active.task.cancel()
                     tasks.append(active.task)
             await asyncio.gather(*tasks, return_exceptions=True)
             self.db.recover()
@@ -195,16 +194,10 @@ class TaskManager:
                     usage_state="known",
                     usage=Usage(status="complete").model_dump(),
                 )
-                budget = RequestBudget(
-                    provider,
-                    on_update=lambda usage: self.db.usage(rid, public_usage(provider, usage)),
-                    rate_limit_database=str(self.settings.database_path),
-                    rate_limit_owner=rid,
-                )
                 self.db.enqueue(owner, key, fingerprint, info, receipt_until(self.settings))
                 if request.kind == "summary":
                     self.admission.record_summary(owner)
-                active = Active(reservation, work, budget, selection)
+                active = Active(reservation, work, selection)
                 self.active[rid] = active
                 active.task = asyncio.create_task(
                     self._execute(rid, active, request, provider, limits.seconds)
@@ -272,10 +265,16 @@ class TaskManager:
                             rid, ("running",), progress=dict(stage=stage, percent=percent)
                         )
 
+                    budget = RequestBudget(
+                        provider,
+                        on_update=lambda usage: self.db.usage(rid, public_usage(provider, usage)),
+                        rate_limit_database=str(self.settings.database_path),
+                        rate_limit_owner=rid,
+                    )
                     files, report = await generate(
                         request,
                         provider,
-                        active.budget,
+                        budget,
                         work,
                         self.sandbox,
                         active.selection,
@@ -301,7 +300,6 @@ class TaskManager:
         except Exception:
             self._failed(rid, "TRANSLATION_FAILED")
         finally:
-            active.budget.cancelled.set()
             if not published:
                 self.cleanup(target)
 
@@ -321,7 +319,6 @@ class TaskManager:
             and current
             and self.db.update(rid, ("queued", "running"), status="cancelling")
         ):
-            current.budget.cancelled.set()
             if current.task:
                 current.task.cancel()
         return self.artifacts.get(owner, rid)

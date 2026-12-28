@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import concurrent.futures
 import gzip
 import hashlib
@@ -142,17 +143,19 @@ def test_catalog_mismatch_degrades_only_fetch_by_id(tmp_path):
 @pytest.mark.parametrize(
     "mode", ["redirect", "different_host", "partial", "oversize", "not_pdf", "error"]
 )
-def test_operator_policy_applies_to_every_fetch_and_all_files_are_accounted_for(tmp_path, mode):
+async def test_operator_policy_applies_to_every_fetch_and_all_files_are_accounted_for(
+    tmp_path, mode
+):
     calls = []
     data = b"%PDF-1.7\nTest publication bytes"
 
-    class BrokenStream(httpx.SyncByteStream):
-        def __iter__(self):
+    class BrokenStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
             yield data
             raise httpx.ReadError("interrupted")
 
-    class FragmentedStream(httpx.SyncByteStream):
-        def __iter__(self):
+    class FragmentedStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
             yield data[:2]
             yield data[2:]
 
@@ -183,24 +186,24 @@ def test_operator_policy_applies_to_every_fetch_and_all_files_are_accounted_for(
     reader = PaperCatalog(settings, httpx.MockTransport(receive))
     path = tmp_path / "source.pdf"
     if mode == "redirect":
-        digest, size = reader.download({"pdf_url": PUBLISHED}, path)
+        digest, size = await reader.download({"pdf_url": PUBLISHED}, path)
         assert digest == hashlib.sha256(data).hexdigest() and size == len(data)
         assert len(calls) == 2
         assert path.read_bytes() == data
     else:
         with pytest.raises(ServiceError):
-            reader.download({"pdf_url": PUBLISHED}, path)
+            await reader.download({"pdf_url": PUBLISHED}, path)
         assert calls == [PUBLISHED]
         assert not path.exists()
 
 
-def test_existing_destination_is_not_part_of_an_unsuccessful_transfer(tmp_path):
+async def test_existing_destination_is_not_part_of_an_unsuccessful_transfer(tmp_path):
     settings = Settings(_env_file=None, paper_pdf_host_allowlist=HOST)
     reader = PaperCatalog(settings, httpx.MockTransport(lambda r: httpx.Response(404)))
     path = tmp_path / "source.pdf"
     path.write_bytes(b"separate file")
     with pytest.raises(ServiceError):
-        reader.download({"pdf_url": PUBLISHED}, path)
+        await reader.download({"pdf_url": PUBLISHED}, path)
     assert path.read_bytes() == b"separate file"
 
 
@@ -215,10 +218,10 @@ def test_approved_paper_by_id_does_not_block_text_and_replay_never_refetches(tmp
     entered, release = threading.Event(), threading.Event()
     data = paper_pdf()
 
-    def receive(request):
+    async def receive(request):
         calls.append(str(request.url))
         entered.set()
-        assert release.wait(8)
+        assert await asyncio.to_thread(release.wait, 8)
         return httpx.Response(200, content=data)
 
     model = LocalOpenAIModel()

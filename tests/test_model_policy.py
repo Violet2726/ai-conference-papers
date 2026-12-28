@@ -12,7 +12,7 @@ from scisvc.provider.profile import ProviderInput
 from scisvc.provider.summary import translate_summary
 
 
-def test_title_and_abstract_repairs_fit_after_marker_recovery():
+async def test_title_and_abstract_repairs_fit_after_marker_recovery():
     calls = []
     title_source = "Token-Level Methods for Robust Reasoning"
     abstract_source = (
@@ -30,9 +30,10 @@ def test_title_and_abstract_repairs_fit_after_marker_recovery():
         def __exit__(self, *_args):
             return None
 
-        def complete(self, messages, request_kind, json_mode=False):
+        async def complete(self, messages, request_kind, json_mode=False):
             calls.append((request_kind, messages))
-            ticket = self.budget.begin(messages, request_kind)
+            ticket = self.budget.estimate(messages, request_kind)
+            self.budget.begin(ticket)
             if request_kind == "title_abstract":
                 result = json.dumps(
                     {
@@ -75,8 +76,12 @@ def test_title_and_abstract_repairs_fit_after_marker_recovery():
         api_key="unit-test-key",
         model="unit-test-model",
     )
-    gateway = StubGateway(provider, RequestBudget(provider, request_limit=4), provider.base_url)
-    title, abstract, usage = translate_summary(gateway, title_source, abstract_source)
+    gateway = StubGateway(
+        provider,
+        RequestBudget(provider.model_copy(update={"max_model_requests": 4})),
+        provider.base_url,
+    )
+    title, abstract, usage = await translate_summary(gateway, title_source, abstract_source)
 
     assert title == "用于稳健推理的词元级方法"
     assert abstract == "第一项研究考察模型。第二项研究测试方法。第三项研究报告了 95% 的提升。"
@@ -112,11 +117,9 @@ def test_provider_request_budgets_record_unknown_and_partial_usage():
         max_output_tokens_per_request=128,
     )
     budget = RequestBudget(provider)
-    first = budget.begin([{"role": "user", "content": "Translate this sentence."}])
-    budget.complete(first, CompletionUsage(11, 7))
-    second = budget.begin([{"role": "user", "content": "A request that may time out."}])
-    budget.unresolved(second, error_code="PROVIDER_TIMEOUT")
-    assert sum(row.get("timeouts", 0) for row in budget.request_profile().values()) == 1
+    budget.begin((64, 128))
+    budget.complete((64, 128), CompletionUsage(11, 7))
+    budget.begin((64, 128))
     usage = budget.usage()
     assert usage.status == "partial"
     assert usage.model_requests == 2
@@ -124,11 +127,11 @@ def test_provider_request_budgets_record_unknown_and_partial_usage():
     assert usage.prompt_tokens == 11
     assert usage.completion_tokens == 7
     with pytest.raises(ServiceError) as error:
-        budget.begin([{"role": "user", "content": "This must not be sent."}])
+        budget.begin((64, 128))
     assert error.value.code == "MODEL_BUDGET_EXCEEDED"
 
 
-def test_declared_reasoning_effort_is_task_adaptive_for_any_model_name():
+async def test_declared_reasoning_effort_is_task_adaptive_for_any_model_name():
     model = LocalOpenAIModel()
     provider = ProviderInput(
         base_url=model.base_url,
@@ -149,15 +152,15 @@ def test_declared_reasoning_effort_is_task_adaptive_for_any_model_name():
             "paragraph_repair",
             "paragraph_sentence_repair",
         ):
-            gateway.complete(
+            await gateway.complete(
                 [{"role": "user", "content": "Translate the academic content."}],
                 request_kind=request_kind,
             )
-        gateway.complete(
+        await gateway.complete(
             [{"role": "user", "content": "Restore the supplied markers."}],
             request_kind="marker_repair",
         )
-        gateway.complete(
+        await gateway.complete(
             [{"role": "user", "content": "Check the connection."}],
             request_kind="provider_check",
         )
@@ -173,7 +176,7 @@ def test_declared_reasoning_effort_is_task_adaptive_for_any_model_name():
             "none",
         ]
     finally:
-        gateway.close()
+        await gateway.aclose()
         model.close()
 
 
@@ -194,7 +197,7 @@ def test_provider_parallel_limit_accepts_sixteen_and_rejects_seventeen():
         )
 
 
-def test_model_gateway_refuses_an_individually_oversized_tpm_reservation():
+async def test_model_gateway_refuses_an_individually_oversized_tpm_reservation():
     model = LocalOpenAIModel()
     provider = ProviderInput(
         base_url=model.base_url,
@@ -207,10 +210,10 @@ def test_model_gateway_refuses_an_individually_oversized_tpm_reservation():
     gateway = ModelGateway(provider)
     try:
         with pytest.raises(ServiceError) as error:
-            gateway.complete([{"role": "user", "content": "A request."}], request_kind="test")
+            await gateway.complete([{"role": "user", "content": "A request."}], request_kind="test")
         assert error.value.code == "MODEL_BUDGET_EXCEEDED"
         assert not model.requests
         assert gateway.budget.usage().model_requests == 0
     finally:
-        gateway.close()
+        await gateway.aclose()
         model.close()

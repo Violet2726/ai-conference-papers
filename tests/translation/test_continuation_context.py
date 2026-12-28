@@ -54,12 +54,9 @@ def test_fallback_translation_uses_preceding_context_for_split_prose(monkeypatch
 
     translator = _translator_with_completion(monkeypatch, completion)
     translator.terminology._terms = []
-    try:
-        with pytest.raises(ServiceError):
-            translator.do_llm_translate(request, {"request_json_mode": True})
-        translated = translator.do_translate(fragment)
-    finally:
-        translator.gateway.close()
+    with pytest.raises(ServiceError):
+        translator.do_llm_translate(request, {"request_json_mode": True})
+    translated = translator.do_translate(fragment)
 
     assert translated == expected
     assert len(prompts) >= 2
@@ -93,34 +90,29 @@ def test_continuation_pair_translates_as_one_semantic_unit(monkeypatch):
 
     translator = _translator_with_completion(monkeypatch, completion)
     translator.terminology._terms = []
-    try:
-        result = json.loads(
-            translator.do_llm_translate(
-                _batch_prompt(
-                    [
-                        {"id": 0, "input": first, "layout_label": "plain text"},
-                        {"id": 1, "input": second, "layout_label": "plain text"},
-                    ]
-                ),
-                {"request_json_mode": True},
-            )
+    result = json.loads(
+        translator.do_llm_translate(
+            _batch_prompt(
+                [
+                    {"id": 0, "input": first, "layout_label": "plain text"},
+                    {"id": 1, "input": second, "layout_label": "plain text"},
+                ]
+            ),
+            {"request_json_mode": True},
         )
-        memory = translator.translations
-        assert memory.lookup(first, "plain text") is None
-        assert memory.lookup(second, "plain text") is None
-        repeated = [
-            {"id": 7, "input": first, "layout_label": "plain text"},
-            {"id": 8, "input": second, "layout_label": "plain text"},
-        ]
-        cached = json.loads(
-            translator.do_llm_translate(_batch_prompt(repeated), {"request_json_mode": True})
-        )
-        assert (
-            memory.continuation([repeated[0], dict(repeated[1], input="another section")]) is None
-        )
-        assert memory.continuation([repeated[0], dict(repeated[1], layout_label="abandon")]) is None
-    finally:
-        translator.gateway.close()
+    )
+    memory = translator.translations
+    assert memory.lookup(first, "plain text") is None
+    assert memory.lookup(second, "plain text") is None
+    repeated = [
+        {"id": 7, "input": first, "layout_label": "plain text"},
+        {"id": 8, "input": second, "layout_label": "plain text"},
+    ]
+    cached = json.loads(
+        translator.do_llm_translate(_batch_prompt(repeated), {"request_json_mode": True})
+    )
+    assert memory.continuation([repeated[0], dict(repeated[1], input="another section")]) is None
+    assert memory.continuation([repeated[0], dict(repeated[1], layout_label="abandon")]) is None
 
     assert len(requests) == 1
     system, user = requests[0][0]["content"], requests[0][-1]["content"]
@@ -196,20 +188,17 @@ def test_continuation_seam_word_reaches_the_model_whole(monkeypatch):
         translator.document_vocabulary = DocumentVocabulary.from_document_text(
             "pre-training is an efficient task, often with compromises"
         )
-        try:
-            result = json.loads(
-                translator.do_llm_translate(
-                    _batch_prompt(
-                        [
-                            {"id": 0, "input": first, "layout_label": "plain text"},
-                            {"id": 1, "input": second, "layout_label": "plain text"},
-                        ]
-                    ),
-                    {"request_json_mode": True},
-                )
+        result = json.loads(
+            translator.do_llm_translate(
+                _batch_prompt(
+                    [
+                        {"id": 0, "input": first, "layout_label": "plain text"},
+                        {"id": 1, "input": second, "layout_label": "plain text"},
+                    ]
+                ),
+                {"request_json_mode": True},
             )
-        finally:
-            translator.gateway.close()
+        )
         assert len(requests) == 1
         user = requests[0][-1]["content"]
         assert expected_phrase in user
@@ -249,20 +238,17 @@ def test_ordinary_neighbours_do_not_merge(monkeypatch):
 
         translator = _translator_with_completion(monkeypatch, completion)
         translator.terminology._terms = []
-        try:
-            result = json.loads(
-                translator.do_llm_translate(
-                    _batch_prompt(
-                        [
-                            {"id": 0, "input": first, "layout_label": "plain text"},
-                            {"id": 1, "input": second, "layout_label": "plain text"},
-                        ]
-                    ),
-                    {"request_json_mode": True},
-                )
+        result = json.loads(
+            translator.do_llm_translate(
+                _batch_prompt(
+                    [
+                        {"id": 0, "input": first, "layout_label": "plain text"},
+                        {"id": 1, "input": second, "layout_label": "plain text"},
+                    ]
+                ),
+                {"request_json_mode": True},
             )
-        finally:
-            translator.gateway.close()
+        )
         assert len(requests) == 1
         assert "one continuous paragraph" not in requests[0][0]["content"]
         assert [row["output"] for row in result] == [
@@ -289,20 +275,17 @@ def test_preserved_or_cached_neighbour_does_not_merge(monkeypatch):
             translator.document_labels = {normalize_text(second)}
         else:
             translator.translations.remember(second, "plain text", "训练以防止每次运行过拟合")
-        try:
-            result = json.loads(
-                translator.do_llm_translate(
-                    _batch_prompt(
-                        [
-                            {"id": 0, "input": first, "layout_label": "plain text"},
-                            {"id": 1, "input": second, "layout_label": "plain text"},
-                        ]
-                    ),
-                    {"request_json_mode": True},
-                )
+        result = json.loads(
+            translator.do_llm_translate(
+                _batch_prompt(
+                    [
+                        {"id": 0, "input": first, "layout_label": "plain text"},
+                        {"id": 1, "input": second, "layout_label": "plain text"},
+                    ]
+                ),
+                {"request_json_mode": True},
             )
-        finally:
-            translator.gateway.close()
+        )
         assert len(requests) == 1
         assert "one continuous paragraph" not in requests[0][0]["content"]
         assert result[0]["output"] == "在训练期间对特征施加噪声"
@@ -329,14 +312,11 @@ def test_display_cuts_both_the_batch_and_fallback_context_at_the_column(monkeypa
         (260, 108, 480, 130, neighbour),
     ]
     session = _translator_with_completion(monkeypatch, lambda *_: "")
-    try:
-        session.display_breaks.update(display_boundaries(boxes, blocks))
-        for text, joined in [(before, False), (neighbour, True)]:
-            rows = [
-                {"id": 1, "input": text, "layout_label": "plain text"},
-                {"id": 2, "input": after, "layout_label": "plain text"},
-            ]
-            assert bool(group_continuations(session, rows, rows, {}, set())) is joined
-            assert bool(session._preceding_fragment_context(rows, 1)) is joined
-    finally:
-        session.gateway.close()
+    session.display_breaks.update(display_boundaries(boxes, blocks))
+    for text, joined in [(before, False), (neighbour, True)]:
+        rows = [
+            {"id": 1, "input": text, "layout_label": "plain text"},
+            {"id": 2, "input": after, "layout_label": "plain text"},
+        ]
+        assert bool(group_continuations(session, rows, rows, {}, set())) is joined
+        assert bool(session._preceding_fragment_context(rows, 1)) is joined

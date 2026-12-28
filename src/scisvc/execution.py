@@ -1,6 +1,5 @@
 """Generate the staged files and their quality report. Publication belongs to the task owner."""
 
-import asyncio
 from collections.abc import Callable
 from pathlib import Path
 
@@ -21,11 +20,11 @@ from scisvc.renderer import PageSelection, render
 from scisvc.sandbox import Sandbox, failure
 
 
-def _summary(
+async def _summary(
     provider: ProviderInput, budget: RequestBudget, source: TextSource
 ) -> tuple[bytes, dict]:
-    with ModelGateway(provider, budget) as gateway:
-        title, abstract, _ = translate_summary(gateway, source.title, source.abstract)
+    async with ModelGateway(provider, budget) as gateway:
+        title, abstract, _ = await translate_summary(gateway, source.title, source.abstract)
     values = {"title": title, "abstract": abstract}
     flagged = [
         name for name, item in values.items() if needs_claim_review(getattr(source, name), item)
@@ -50,7 +49,7 @@ async def generate(
     notify: Callable[[str, float], None],
 ) -> tuple[dict[str, Path], dict]:
     if isinstance(request, SummaryRequest):
-        data, report = await asyncio.to_thread(_summary, provider, budget, request.source)
+        data, report = await _summary(provider, budget, request.source)
         path = work / "text.json"
         path.write_bytes(data)
         return {"text": path}, report
@@ -68,5 +67,5 @@ async def generate(
             last = value
             notify(stage, value)
 
-    with ModelGateway(provider, budget) as gateway:
+    async with ModelGateway(provider, budget) as gateway:
         return await render(sandbox, work, request.outputs, gateway, progress, selection)

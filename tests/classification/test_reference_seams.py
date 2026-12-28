@@ -190,7 +190,6 @@ def test_reference_line_slices_retained_on_direct_fragment_proof(monkeypatch):
         assert sent_rows == ["Model"]
     finally:
         document.close()
-        translator.gateway.close()
 
 
 def test_a_sliced_page_keeps_the_reference_tail_and_translates_the_appendix():

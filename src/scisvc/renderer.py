@@ -51,8 +51,8 @@ async def _complete(gateway: ModelGateway, event: dict, number: int) -> dict:
         )
     ):
         raise failure("MODEL_CHANNEL_INVALID")
-    content, usage = await asyncio.to_thread(
-        gateway.complete, messages, request_kind=purpose, json_mode=event["json_mode"]
+    content, usage = await gateway.complete(
+        messages, request_kind=purpose, json_mode=event["json_mode"]
     )
     return dict(
         number=number, content=content, input=usage.prompt_tokens, output=usage.completion_tokens

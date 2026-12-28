@@ -18,10 +18,7 @@ def test_math_fragment_completes_a_split_terminal_universal_quantifier(monkeypat
 
     translator = _translator_with_completion(monkeypatch, completion)
     translator._batch_rows[source] = RowContext("fallback_line")
-    try:
-        translated = translator.do_translate(source)
-    finally:
-        translator.gateway.close()
+    translated = translator.do_translate(source)
 
     assert translated == "{v1} 对于每个"
 
@@ -43,10 +40,7 @@ def test_batched_formula_placeholders_keep_short_fallback_prose_translatable(mon
         return json.dumps([{"id": 7, "output": translated}], ensure_ascii=False)
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        result = translator.do_llm_translate(prompt, {"request_json_mode": True})
-    finally:
-        translator.gateway.close()
+    result = translator.do_llm_translate(prompt, {"request_json_mode": True})
 
     assert json.loads(result) == [
         {"id": 7, "output": "{v1}<style id='2'>, </style>{v4}. 如果 {v5}({v6}), n"}
@@ -84,10 +78,7 @@ def test_non_formula_fragment_does_not_infer_a_terminal_quantifier(monkeypatch):
 
     translator = _translator_with_completion(monkeypatch, completion)
     translator._batch_rows[source] = RowContext("fallback_line")
-    try:
-        translated = translator.do_translate(source)
-    finally:
-        translator.gateway.close()
+    translated = translator.do_translate(source)
 
     assert translated == "我们有证据"
 
@@ -115,10 +106,7 @@ def test_formula_markers_in_theorem_prose_trigger_repair_after_echo(monkeypatch)
         return json.dumps([{"id": row["id"], "output": row["input"]}], ensure_ascii=False)
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        translated = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
-    finally:
-        translator.gateway.close()
+    translated = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
 
     assert len(calls) == 1
     assert "因此" in translated[0]["output"]

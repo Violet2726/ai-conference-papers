@@ -96,7 +96,7 @@ Create one client per user or local application. Record its ID separately from i
 
 Rotation issues a new token and preserves the same history. Revocation with `scisvc revoke-client --client-id "$CLIENT_ID"` deletes the client, their receipts and their managed uploads and artifacts. It is destructive. Keep tokens out of shared terminals, reports and shell history.
 
-The server records the receipt before it starts dispatch. On restart it marks unfinished jobs failed, conservatively retains unanswered request usage, removes abandoned intake folders and reconciles persisted results. A missing result never automatically triggers another model call. Client recovery is described in the [HTTP contract](frontend-integration.md).
+The server records the receipt before it starts dispatch. Cancelling a job closes the local HTTP exchange and releases its concurrency slot before terminal status. If no usage arrived, the request stays unreported and its reserved tokens still count against the rate window. Remote processing may continue independently. On restart it marks unfinished jobs failed, conservatively retains unanswered request usage, removes abandoned intake folders and reconciles persisted results. A missing result never automatically triggers another model call. Client recovery is described in the [HTTP contract](frontend-integration.md).
 
 ### Limits and maintenance
 

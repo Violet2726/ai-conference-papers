@@ -48,21 +48,18 @@ def test_glossary_prompt_carries_mined_candidates(monkeypatch):
         return json.dumps([{"src": "tractable", "tgt": "可计算"}], ensure_ascii=False)
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        for paragraph in (
-            "The posterior is tractable for this family.",
-            "The marginal is not tractable in high dimensions.",
-            "It remains tractable to estimate directly.",
-        ):
-            translator.terminology.collect(paragraph)
-        instruction = translator.terminology.instruction("A tractable posterior.")
-        assert len(prompts) == 1
-        assert "Measured recurring expressions" in prompts[0]
-        assert "tractable \u00d73" in prompts[0]
-        assert "Exclude generic words" not in prompts[0]
-        assert "tractable \u2192 可计算" in instruction
-    finally:
-        translator.gateway.close()
+    for paragraph in (
+        "The posterior is tractable for this family.",
+        "The marginal is not tractable in high dimensions.",
+        "It remains tractable to estimate directly.",
+    ):
+        translator.terminology.collect(paragraph)
+    instruction = translator.terminology.instruction("A tractable posterior.")
+    assert len(prompts) == 1
+    assert "Measured recurring expressions" in prompts[0]
+    assert "tractable \u00d73" in prompts[0]
+    assert "Exclude generic words" not in prompts[0]
+    assert "tractable \u2192 可计算" in instruction
 
 
 def test_glossary_review_corrects_and_drops_renderings(monkeypatch):
@@ -105,32 +102,29 @@ def test_glossary_review_corrects_and_drops_renderings(monkeypatch):
         )
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        translator.terminology.collect(
-            "The variational bound is a lower bound on the log likelihood. "
-            "The remaining terms vanish for the diffusion model on ImageNet."
-        )
-        instruction = translator.terminology.instruction(
-            "The variational bound and the diffusion model."
-        )
-        assert translator.terminology.entries == [
-            {"src": "variational bound", "tgt": "变分下界"},
-            {"src": "diffusion model", "tgt": "扩散模型"},
-            {"src": "ImageNet", "tgt": "ImageNet"},
-        ]
-        assert "变分上界" not in instruction
-        assert translator.terminology.status == "complete"
-        # Identity entries carry no rendering judgement and are not
-        # sent for review; contexts from the paper are.
-        assert translator.terminology.review == {
-            "reviewed": 3,
-            "corrected": 1,
-            "dropped": 1,
-        }
-        assert "lower bound on the log likelihood" in review_prompts[0]
-        assert '"src": "ImageNet"' not in review_prompts[0]
-    finally:
-        translator.gateway.close()
+    translator.terminology.collect(
+        "The variational bound is a lower bound on the log likelihood. "
+        "The remaining terms vanish for the diffusion model on ImageNet."
+    )
+    instruction = translator.terminology.instruction(
+        "The variational bound and the diffusion model."
+    )
+    assert translator.terminology.entries == [
+        {"src": "variational bound", "tgt": "变分下界"},
+        {"src": "diffusion model", "tgt": "扩散模型"},
+        {"src": "ImageNet", "tgt": "ImageNet"},
+    ]
+    assert "变分上界" not in instruction
+    assert translator.terminology.status == "complete"
+    # Identity entries carry no rendering judgement and are not
+    # sent for review; contexts from the paper are.
+    assert translator.terminology.review == {
+        "reviewed": 3,
+        "corrected": 1,
+        "dropped": 1,
+    }
+    assert "lower bound on the log likelihood" in review_prompts[0]
+    assert '"src": "ImageNet"' not in review_prompts[0]
 
 
 def test_glossary_review_failure_keeps_terms_and_reports_incomplete(monkeypatch):
@@ -143,18 +137,15 @@ def test_glossary_review_failure_keeps_terms_and_reports_incomplete(monkeypatch)
         return json.dumps([{"src": "diffusion model", "tgt": "扩散模型"}], ensure_ascii=False)
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        translator.terminology.collect("The diffusion model generates samples.")
-        instruction = translator.terminology.instruction("The diffusion model samples.")
-        assert "diffusion model \u2192 扩散模型" in instruction
-        assert translator.terminology.status == "incomplete"
-        assert translator.terminology.review == {
-            "reviewed": 0,
-            "corrected": 0,
-            "dropped": 0,
-        }
-    finally:
-        translator.gateway.close()
+    translator.terminology.collect("The diffusion model generates samples.")
+    instruction = translator.terminology.instruction("The diffusion model samples.")
+    assert "diffusion model \u2192 扩散模型" in instruction
+    assert translator.terminology.status == "incomplete"
+    assert translator.terminology.review == {
+        "reviewed": 0,
+        "corrected": 0,
+        "dropped": 0,
+    }
 
 
 def test_later_part_glossary_failure_keeps_existing_entries(monkeypatch):
@@ -169,22 +160,19 @@ def test_later_part_glossary_failure_keeps_existing_entries(monkeypatch):
         raise RuntimeError("provider unavailable")
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        translator.terminology.collect("The diffusion model generates samples.")
-        translator.terminology.instruction("The diffusion model samples.")
-        translator.terminology.collect("The variational bound tightens.")
-        instruction = translator.terminology.instruction("The diffusion model again.")
-        # The failed merge neither fails the task nor discards the
-        # entries already guiding translation; it is reported.
-        assert "diffusion model \u2192 扩散模型" in instruction
-        assert translator.terminology.status == "incomplete"
-        assert translator.terminology.entries == [{"src": "diffusion model", "tgt": "扩散模型"}]
-        # The failed part's chunks are drained: following requests do
-        # not retry the build and burn a request each.
-        translator.terminology.instruction("The diffusion model once more.")
-        assert len(calls) == 3  # build + review, then the failed build
-    finally:
-        translator.gateway.close()
+    translator.terminology.collect("The diffusion model generates samples.")
+    translator.terminology.instruction("The diffusion model samples.")
+    translator.terminology.collect("The variational bound tightens.")
+    instruction = translator.terminology.instruction("The diffusion model again.")
+    # The failed merge neither fails the task nor discards the
+    # entries already guiding translation; it is reported.
+    assert "diffusion model \u2192 扩散模型" in instruction
+    assert translator.terminology.status == "incomplete"
+    assert translator.terminology.entries == [{"src": "diffusion model", "tgt": "扩散模型"}]
+    # The failed part's chunks are drained: following requests do
+    # not retry the build and burn a request each.
+    translator.terminology.instruction("The diffusion model once more.")
+    assert len(calls) == 3  # build + review, then the failed build
 
 
 def test_glossary_merge_respects_total_cap(monkeypatch):
@@ -203,21 +191,18 @@ def test_glossary_merge_respects_total_cap(monkeypatch):
         )
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        translator.terminology._terms = [
-            {"src": f"existing term {index}", "tgt": "已有术语"} for index in range(119)
-        ]
-        translator.terminology.collect(
-            "The variational bound and score matching appear in the appendix."
-        )
-        translator.terminology.build()
-        # The build is sized to the remaining room and the merged
-        # table stops at the cap however much the model returns.
-        assert "at most 1 terms" in prompts[0]
-        assert translator.terminology.count == 120
-        # At the cap, later chunks cost no further request.
-        translator.terminology.collect("Score matching is revisited here.")
-        translator.terminology.build()
-        assert len(prompts) == 1
-    finally:
-        translator.gateway.close()
+    translator.terminology._terms = [
+        {"src": f"existing term {index}", "tgt": "已有术语"} for index in range(119)
+    ]
+    translator.terminology.collect(
+        "The variational bound and score matching appear in the appendix."
+    )
+    translator.terminology.build()
+    # The build is sized to the remaining room and the merged
+    # table stops at the cap however much the model returns.
+    assert "at most 1 terms" in prompts[0]
+    assert translator.terminology.count == 120
+    # At the cap, later chunks cost no further request.
+    translator.terminology.collect("Score matching is revisited here.")
+    translator.terminology.build()
+    assert len(prompts) == 1

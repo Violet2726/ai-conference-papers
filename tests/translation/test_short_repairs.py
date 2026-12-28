@@ -24,20 +24,17 @@ def test_repair_names_added_and_missing_values(monkeypatch):
         return json.dumps({"translation": "我们测量该方法的准确率。"}, ensure_ascii=False)
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        repair_translation(
-            translator,
-            "We measure the accuracy of the method.",
-            "1. 我们测量该方法的准确率 arXiv:1810.04805。",
-            {},
-            validation_details={
-                "unexpected_numeric_tokens": {"1": 1},
-                "unexpected_identifiers": {"arXiv:1810.04805": 1},
-                "missing_numeric_tokens": {"95": 1},
-            },
-        )
-    finally:
-        translator.gateway.close()
+    repair_translation(
+        translator,
+        "We measure the accuracy of the method.",
+        "1. 我们测量该方法的准确率 arXiv:1810.04805。",
+        {},
+        validation_details={
+            "unexpected_numeric_tokens": {"1": 1},
+            "unexpected_identifiers": {"arXiv:1810.04805": 1},
+            "missing_numeric_tokens": {"95": 1},
+        },
+    )
     assert "adds values that are not in the source: 1, arXiv:1810.04805" in systems[0]
     assert "drops 1 value(s)" in systems[0]
     assert "95" not in systems[0]
@@ -65,12 +62,9 @@ def test_language_mismatch_repair_names_the_echo(monkeypatch):
         )
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        repaired = repair_translation(
-            translator, source, source, {}, validation_details={"language_mismatch": True}
-        )
-    finally:
-        translator.gateway.close()
+    repaired = repair_translation(
+        translator, source, source, {}, validation_details={"language_mismatch": True}
+    )
     assert "批大小" in repaired
     assert "left the source untranslated" in systems[0]
     assert "glued together by extraction" in systems[0]
@@ -98,10 +92,7 @@ def test_short_untranslated_fragment_enters_bounded_repair_flow(monkeypatch):
         )
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        translated = translator.do_translate("The chance is .10 versus .20.")
-    finally:
-        translator.gateway.close()
+    translated = translator.do_translate("The chance is .10 versus .20.")
 
     assert request_kinds == ["paragraph_fallback", "paragraph_repair"]
     assert translated == "该概率为 .10 与 .20。"
@@ -129,10 +120,7 @@ def test_untranslated_camelcase_fragment_enters_generic_repair_flow(monkeypatch)
 
     translator = _translator_with_completion(monkeypatch, completion)
     translator.terminology._terms = []
-    try:
-        translated = translator.do_translate("3.3 Supervised Rank Cutoff")
-    finally:
-        translator.gateway.close()
+    translated = translator.do_translate("3.3 Supervised Rank Cutoff")
 
     assert request_kinds == ["paragraph_fallback", "paragraph_repair"]
     assert translated == "3.3 监督式排序截断"
@@ -151,10 +139,7 @@ def test_short_heading_echo_gets_bounded_second_repair_without_candidate(monkeyp
 
     translator = _translator_with_completion(monkeypatch, completion)
     translator.terminology._terms = []
-    try:
-        translated = translator.do_translate("Scope of the converse.")
-    finally:
-        translator.gateway.close()
+    translated = translator.do_translate("Scope of the converse.")
 
     assert translated == "逆命题的适用范围。"
     assert len(requests) == 3
@@ -175,11 +160,8 @@ def test_short_heading_triple_echo_still_fails_closed(monkeypatch):
 
     translator = _translator_with_completion(monkeypatch, completion)
     translator.terminology._terms = []
-    try:
-        with pytest.raises(ServiceError) as error:
-            translator.do_translate("Scope of the converse.")
-    finally:
-        translator.gateway.close()
+    with pytest.raises(ServiceError) as error:
+        translator.do_translate("Scope of the converse.")
 
     assert error.value.code == "MODEL_OUTPUT_INCOMPLETE"
     assert calls == 3
@@ -203,10 +185,7 @@ def test_short_line_empty_returns_get_bounded_second_repair(monkeypatch):
 
     translator = _translator_with_completion(monkeypatch, completion)
     translator.terminology._terms = []
-    try:
-        translated = translator.do_translate("Each pair of indices represents the preference pair.")
-    finally:
-        translator.gateway.close()
+    translated = translator.do_translate("Each pair of indices represents the preference pair.")
 
     assert translated == "每一对索引代表一个偏好对。"
     assert requests == [False, False, True, True]
@@ -229,11 +208,8 @@ def test_long_paragraph_language_mismatch_skips_short_line_repair(monkeypatch):
 
     translator = _translator_with_completion(monkeypatch, completion)
     translator.terminology._terms = []
-    try:
-        with pytest.raises(ServiceError) as error:
-            translator.do_translate(source)
-    finally:
-        translator.gateway.close()
+    with pytest.raises(ServiceError) as error:
+        translator.do_translate(source)
 
     assert error.value.code == "MODEL_LANGUAGE_MISMATCH"
     assert calls == 2
@@ -247,10 +223,7 @@ def test_split_residual_fragment_reaches_translation_fallback(monkeypatch):
         return "在。"
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        translated = translator.do_translate("a t")
-    finally:
-        translator.gateway.close()
+    translated = translator.do_translate("a t")
 
     assert translated == "在。"
     assert calls == [False]
@@ -272,10 +245,7 @@ def test_empty_paragraph_fallback_retries_the_same_row_once(monkeypatch):
 
     translator = _translator_with_completion(monkeypatch, completion)
     translator._batch_rows[source] = RowContext("fallback_line")
-    try:
-        translated = translator.do_translate(source)
-    finally:
-        translator.gateway.close()
+    translated = translator.do_translate(source)
 
     assert calls == 2
     assert translated == "F.2. GDRO 与 χ2 散度"
@@ -293,10 +263,7 @@ def test_partial_translation_of_split_word_gets_whole_row_repair(monkeypatch):
         return json.dumps({"translation": "在"}, ensure_ascii=False)
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        translated = translator.do_translate("a t")
-    finally:
-        translator.gateway.close()
+    translated = translator.do_translate("a t")
 
     assert translated == "在"
     assert calls == [False, True]

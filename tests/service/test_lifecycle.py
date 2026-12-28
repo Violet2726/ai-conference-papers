@@ -86,6 +86,13 @@ def test_cancel_waiting_and_running_requests_without_replay(local):
         assert final["usage"]["model_requests"] == int(n == 0)
         if n == 0:
             assert final["usage_state"] == "unknown"
+            with client.app.state.db.connect() as db:
+                lease = db.execute(
+                    "SELECT finished_at,actual_tokens FROM model_rate_reservations "
+                    "WHERE owner_id=?",
+                    (ids[n],),
+                ).fetchone()
+                assert lease["finished_at"] is not None and lease["actual_tokens"] is None
         assert client.post(path, headers=headers(user)).json()["status"] == "cancelled"
         replay = submit(client, user, summary(limits=LIMITS | {"requests": n + 1}), keys[n])
         assert replay == ids[n]

@@ -74,10 +74,7 @@ def test_batch_attaches_recovered_sentence_to_the_given_heading_only(monkeypatch
     translator = _translator_with_completion(monkeypatch, completion)
     translator.heading_contexts = context()
     translator.terminology._terms = []
-    try:
-        result = translator.do_llm_translate(_batch_prompt(ROWS), {"request_json_mode": True})
-    finally:
-        translator.gateway.close()
+    result = translator.do_llm_translate(_batch_prompt(ROWS), {"request_json_mode": True})
     assert json.loads(result) == [dict(id=14, output="超出平均情况")]
     assert len(observed) == 1
     system, user = observed[0]

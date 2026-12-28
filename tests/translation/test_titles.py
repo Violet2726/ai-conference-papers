@@ -51,10 +51,7 @@ def test_fixed_labels_are_translated_without_model_retry(
         raise AssertionError("A standard heading should not need a model request.")
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
-    finally:
-        translator.gateway.close()
+    result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
 
     # The paired style tags are layout apparatus and come back
     # verbatim around the fixed translation; dropping them failed
@@ -102,11 +99,8 @@ def test_document_labels_are_preserved_and_excluded_from_translation_coverage(
 
     translator = _translator_with_completion(monkeypatch, completion)
     translator.document_labels = document_labels
-    try:
-        result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
-        assert translator.do_translate(header) == header
-    finally:
-        translator.gateway.close()
+    result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
+    assert translator.do_translate(header) == header
 
     assert completion_calls == 1
     assert [row["input"] for row in observed_rows] == ["We study Bayesian models."]
@@ -192,16 +186,13 @@ def test_split_title_is_translated_as_a_unit_and_distributed_by_fragment(monkeyp
         return json.dumps([{"id": 2, "output": "我们将模型与基线进行比较。"}], ensure_ascii=False)
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
-        fallback_prompt = (
-            "Role block.\n\n## Structure Rules\nKeep text.\n"
-            "## Context / Hints\nFirst title in the full text: sian Neural Networks.\n"
-            "Now translate the following text:\n\nDo Baye"
-        )
-        fallback = translator.do_llm_translate(fallback_prompt)
-    finally:
-        translator.gateway.close()
+    result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
+    fallback_prompt = (
+        "Role block.\n\n## Structure Rules\nKeep text.\n"
+        "## Context / Hints\nFirst title in the full text: sian Neural Networks.\n"
+        "Now translate the following text:\n\nDo Baye"
+    )
+    fallback = translator.do_llm_translate(fallback_prompt)
     assert calls == ["title", "paragraphs"]
     assert fallback == "贝叶斯"
     assert [row["output"] for row in result] == [
@@ -245,17 +236,14 @@ def test_heading_shares_the_paragraph_batch_request(monkeypatch):
         )
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
-        repeat = json.loads(
-            translator.do_llm_translate(
-                "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n"
-                + json.dumps([rows[0]]),
-                {"request_json_mode": True},
-            )
+    result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
+    repeat = json.loads(
+        translator.do_llm_translate(
+            "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n"
+            + json.dumps([rows[0]]),
+            {"request_json_mode": True},
         )
-    finally:
-        translator.gateway.close()
+    )
     assert len(calls) == 1
     assert [row["output"] for row in result] == ["5 消融研究", "我们对模型的每个组件进行消融实验。"]
     assert repeat == [{"id": 0, "output": "5 消融研究"}]
@@ -280,10 +268,7 @@ def test_echoed_heading_is_repaired_not_accepted(monkeypatch):
         return json.dumps([{"id": 0, "output": payload[0]["input"]}], ensure_ascii=False)
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
-    finally:
-        translator.gateway.close()
+    result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
     assert calls == [False, True]
     assert result == [{"id": 0, "output": "5 消融研究"}]
 
@@ -305,10 +290,7 @@ def test_layout_labels_do_not_suppress_readable_prose_translation(monkeypatch, l
         )
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
-    finally:
-        translator.gateway.close()
+    result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
     assert observed["row"]["input"] == source
     assert result == [{"id": 0, "output": "我们评估该情境下的预测不确定性。"}]
 
@@ -327,10 +309,7 @@ def test_title_ending_with_a_preposition_translates_the_complete_method(monkeypa
         return json.dumps({"title": full, "abstract": ""})
 
     translator = _translator_with_completion(monkeypatch, complete)
-    try:
-        result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
-    finally:
-        translator.gateway.close()
+    result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
     assert [x["id"] for x in result] == [0, 1]
     assert all(x["output"] for x in result)
     assert "".join(x["output"] for x in result) == full

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import socket
 from urllib.parse import urlsplit
@@ -123,7 +124,7 @@ def _address(host: str, port: int, *, local: bool, synthetic_dns: bool = False) 
     return str(next((a for a in addresses if a.version == 4), addresses[0]))
 
 
-class PinnedTransport(httpx.HTTPTransport):
+class PinnedTransport(httpx.AsyncHTTPTransport):
     """Resolve once, use that IP for the connection and the requested name for TLS/Host."""
 
     def __init__(
@@ -149,7 +150,7 @@ class PinnedTransport(httpx.HTTPTransport):
         self.api_base = api_base
         self.hosts = hosts or []
 
-    def handle_request(self, request: httpx.Request) -> httpx.Response:
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         remote = str(request.url)
         if self.api_base is not None:
             if (
@@ -161,7 +162,8 @@ class PinnedTransport(httpx.HTTPTransport):
         else:
             validate_download_url(remote, self.hosts)
         name = request.url.host
-        address = _address(
+        address = await asyncio.to_thread(
+            _address,
             name,
             request.url.port or (443 if request.url.scheme == "https" else 80),
             local=self.api_base is not None,
@@ -183,4 +185,4 @@ class PinnedTransport(httpx.HTTPTransport):
             stream=request.stream,
             extensions={**request.extensions, "sni_hostname": name},
         )
-        return super().handle_request(pinned)
+        return await super().handle_async_request(pinned)

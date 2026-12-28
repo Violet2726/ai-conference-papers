@@ -31,11 +31,8 @@ def test_duplicate_and_repeated_rows_cost_one_model_row(monkeypatch):
         )
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        translated = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
-        again = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
-    finally:
-        translator.gateway.close()
+    translated = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
+    again = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
     assert [row["output"] for row in translated] == [
         "我们研究贝叶斯模型。",
         "我们研究贝叶斯模型。",
@@ -66,26 +63,23 @@ def test_running_header_costs_one_translation_across_layout_labels(monkeypatch):
 
     translator = _translator_with_completion(monkeypatch, completion)
     translator.terminology._terms = []
-    try:
-        batch = json.loads(
-            translator.do_llm_translate(
-                _batch_prompt(
-                    [
-                        {"id": 0, "input": header, "layout_label": "abandon"},
-                        {"id": 1, "input": header, "layout_label": "table_caption"},
-                    ]
-                ),
-                {"request_json_mode": True},
-            )
+    batch = json.loads(
+        translator.do_llm_translate(
+            _batch_prompt(
+                [
+                    {"id": 0, "input": header, "layout_label": "abandon"},
+                    {"id": 1, "input": header, "layout_label": "table_caption"},
+                ]
+            ),
+            {"request_json_mode": True},
         )
-        later = json.loads(
-            translator.do_llm_translate(
-                _batch_prompt([{"id": 0, "input": header, "layout_label": "table_caption"}]),
-                {"request_json_mode": True},
-            )
+    )
+    later = json.loads(
+        translator.do_llm_translate(
+            _batch_prompt([{"id": 0, "input": header, "layout_label": "table_caption"}]),
+            {"request_json_mode": True},
         )
-    finally:
-        translator.gateway.close()
+    )
     assert [row["output"] for row in batch] == [translated_header, translated_header]
     assert later[0]["output"] == translated_header
     assert sent == [[0]]
@@ -112,21 +106,18 @@ def test_retained_optional_row_does_not_satisfy_required_label(monkeypatch):
 
     translator = _translator_with_completion(monkeypatch, completion)
     translator.terminology._terms = []
-    try:
-        first = json.loads(
-            translator.do_llm_translate(
-                _batch_prompt([{"id": 0, "input": header, "layout_label": "abandon"}]),
-                {"request_json_mode": True},
-            )
+    first = json.loads(
+        translator.do_llm_translate(
+            _batch_prompt([{"id": 0, "input": header, "layout_label": "abandon"}]),
+            {"request_json_mode": True},
         )
-        second = json.loads(
-            translator.do_llm_translate(
-                _batch_prompt([{"id": 0, "input": header, "layout_label": "table_caption"}]),
-                {"request_json_mode": True},
-            )
+    )
+    second = json.loads(
+        translator.do_llm_translate(
+            _batch_prompt([{"id": 0, "input": header, "layout_label": "table_caption"}]),
+            {"request_json_mode": True},
         )
-    finally:
-        translator.gateway.close()
+    )
     assert first[0]["output"] == header
     assert second[0]["output"] == translated_header
     assert sent == [["abandon"], ["table_caption"]]
@@ -162,13 +153,10 @@ def test_one_failing_row_does_not_discard_the_batch(monkeypatch):
         return "该方法显著提高了准确率。"
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        with pytest.raises(ServiceError):
-            translator.do_llm_translate(prompt, {"request_json_mode": True})
-        calls_after_batch = len(calls)
-        assert translator.do_translate(good) == "我们研究贝叶斯模型。"
-        assert len(calls) == calls_after_batch
-        assert translator.do_translate(bad) == "该方法显著提高了准确率。"
-        assert len(calls) == calls_after_batch + 1
-    finally:
-        translator.gateway.close()
+    with pytest.raises(ServiceError):
+        translator.do_llm_translate(prompt, {"request_json_mode": True})
+    calls_after_batch = len(calls)
+    assert translator.do_translate(good) == "我们研究贝叶斯模型。"
+    assert len(calls) == calls_after_batch
+    assert translator.do_translate(bad) == "该方法显著提高了准确率。"
+    assert len(calls) == calls_after_batch + 1

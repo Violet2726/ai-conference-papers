@@ -162,6 +162,13 @@ def run():
                 recovered = wait_receipt(client, interrupted, {"failed"})
                 assert recovered["error"]["code"] == "WORKER_RESTARTED"
                 assert recovered["usage_state"] == "unknown"
+                with db.connect() as conn:
+                    slot = conn.execute(
+                        "SELECT finished_at, actual_tokens FROM model_rate_reservations "
+                        "WHERE owner_id=?",
+                        (recovered["id"],),
+                    ).fetchone()
+                    assert slot and slot["finished_at"] and slot["actual_tokens"] is None
                 assert recovered["usage"]["model_requests"] == 1
                 assert recovered["usage"]["estimated_cost_usd"] is None
                 assert all(k not in recovered["source"] for k in ("title", "abstract"))

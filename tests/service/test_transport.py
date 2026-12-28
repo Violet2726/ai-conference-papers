@@ -56,28 +56,31 @@ def endpoint(*, drop_on=None):
             worker.join(2)
 
 
-def complete(gateway):
-    return gateway.complete(
-        [{"role": "user", "content": "Synthetic example"}], request_kind="paragraph_batch"
+async def complete(gateway):
+    return (
+        await gateway.complete(
+            [{"role": "user", "content": "Synthetic example"}], request_kind="paragraph_batch"
+        )
     )[0]
 
 
-def test_only_one_connection_per_active_gateway():
+async def test_only_one_connection_per_active_gateway():
     with endpoint() as (provider, requests):
         for _ in range(2):
-            with ModelGateway(provider) as gateway:
+            async with ModelGateway(provider) as gateway:
                 for _ in range(4):
-                    assert complete(gateway) == "ok"
+                    assert await complete(gateway) == "ok"
         assert len(requests) == 8
         assert len(set(requests[:4])) == len(set(requests[4:])) == 1
         assert requests[0][0] != requests[4][0]
         assert all(path == "/v1/chat/completions" for _, path in requests)
 
 
-def test_connection_interrupted_after_acceptance_does_not_replay():
-    with endpoint(drop_on=2) as (provider, requests), ModelGateway(provider) as gateway:
-        assert complete(gateway) == "ok"
-        with pytest.raises(ServiceError) as error:
-            complete(gateway)
-        assert error.value.code == "PROVIDER_UNREACHABLE"
-        assert len(requests) == 2
+async def test_connection_interrupted_after_acceptance_does_not_replay():
+    with endpoint(drop_on=2) as (provider, requests):
+        async with ModelGateway(provider) as gateway:
+            assert await complete(gateway) == "ok"
+            with pytest.raises(ServiceError) as error:
+                await complete(gateway)
+            assert error.value.code == "PROVIDER_UNREACHABLE"
+            assert len(requests) == 2

@@ -93,7 +93,7 @@ class LeasedFile(FileResponse):
 
 
 def create_app(
-    settings: Settings | None = None, *, paper_transport: httpx.BaseTransport | None = None
+    settings: Settings | None = None, *, paper_transport: httpx.AsyncBaseTransport | None = None
 ) -> FastAPI:
     settings = settings or Settings()
     db = Database(settings.database_path)

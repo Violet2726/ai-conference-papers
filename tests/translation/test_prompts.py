@@ -1,12 +1,12 @@
 import json
+from unittest.mock import Mock
 
 import pytest
 from scripts.test_support import LocalOpenAIModel
 
+from scisvc.channel import Completions, Counters
 from scisvc.errors import ServiceError
-from scisvc.provider.budget import CompletionUsage, RequestBudget
-from scisvc.provider.gateway import ModelGateway
-from scisvc.provider.profile import ProviderInput
+from scisvc.provider.budget import CompletionUsage
 from scisvc.translation.translator import BoundedOpenAITranslator
 from tests.translation.support import _translator_with_completion
 
@@ -79,49 +79,25 @@ def test_keyword_list_is_translated_instead_of_retained_as_author_names(monkeypa
             "Ranking Models, Query Performance Prediction"
         )
     }
-    try:
-        translated = translator.do_translate(source)
-    finally:
-        translator.gateway.close()
+    translated = translator.do_translate(source)
 
     assert calls == [False, True]
     assert translated == "大型语言模型、上下文学习、排序模型、查询性能预测"
 
 
 def test_babeldoc_counters_add_each_request_once():
-    model = LocalOpenAIModel()
-    provider = ProviderInput(
-        base_url=model.base_url,
-        api_key="local-test-key",
-        model="local-test-model",
-        max_requests_per_minute=6000,
-        max_output_tokens_per_request=128,
-        max_completion_tokens=512,
-    )
-    budget = RequestBudget(provider)
-    translator = BoundedOpenAITranslator(
-        provider.model, "en", "zh-CN", ModelGateway(provider, budget)
-    )
-    try:
-        translator._completion([{"role": "user", "content": "First paragraph."}])
-        translator._completion([{"role": "user", "content": "Second paragraph."}])
-        usage = budget.usage()
-
-        assert translator.prompt_token_count.value == usage.prompt_tokens
-        assert translator.completion_token_count.value == usage.completion_tokens
-        assert translator.token_count.value == usage.total_tokens
-    finally:
-        translator.gateway.close()
-        model.close()
+    channel = Mock(spec=Completions)
+    channel.complete.side_effect = [("first", Counters(17, 4)), ("second", Counters(5, 9))]
+    translator = BoundedOpenAITranslator("test", "en", "zh-CN", channel)
+    translator._completion([{"role": "user", "content": "First paragraph."}])
+    translator._completion([{"role": "user", "content": "Second paragraph."}])
+    assert translator.prompt_token_count.value == 22
+    assert translator.completion_token_count.value == 13
+    assert translator.token_count.value == 35
 
 
 def test_babeldoc_never_resends_an_ambiguous_provider_failure(monkeypatch):
-    provider = ProviderInput(
-        base_url="http://127.0.0.1:11434/v1",
-        api_key="unit-test-key",
-        model="unit-test-model",
-    )
-    translator = BoundedOpenAITranslator(provider.model, "en", "zh-CN", ModelGateway(provider))
+    translator = BoundedOpenAITranslator("test", "en", "zh-CN", Mock(spec=Completions))
     calls = 0
 
     def complete(_messages, *, request_kind, json_mode=False):
@@ -139,24 +115,16 @@ def test_babeldoc_never_resends_an_ambiguous_provider_failure(monkeypatch):
         return "translated", CompletionUsage(5, 3)
 
     monkeypatch.setattr(translator.gateway, "complete", complete)
-    try:
-        with pytest.raises(ServiceError, match="error response"):
-            translator._completion([{"role": "user", "content": "Translate this paragraph."}])
-        with pytest.raises(ServiceError):
-            translator._completion([{"role": "user", "content": "Translate this paragraph."}])
-    finally:
-        translator.gateway.close()
+    with pytest.raises(ServiceError, match="error response"):
+        translator._completion([{"role": "user", "content": "Translate this paragraph."}])
+    with pytest.raises(ServiceError):
+        translator._completion([{"role": "user", "content": "Translate this paragraph."}])
     assert calls == 1
     assert translator.token_count.value == 0
 
 
 def test_babeldoc_does_not_retry_provider_rate_limit(monkeypatch):
-    provider = ProviderInput(
-        base_url="http://127.0.0.1:11434/v1",
-        api_key="unit-test-key",
-        model="unit-test-model",
-    )
-    translator = BoundedOpenAITranslator(provider.model, "en", "zh-CN", ModelGateway(provider))
+    translator = BoundedOpenAITranslator("test", "en", "zh-CN", Mock(spec=Completions))
     calls = 0
 
     def complete(_messages, *, request_kind, json_mode=False):
@@ -165,11 +133,8 @@ def test_babeldoc_does_not_retry_provider_rate_limit(monkeypatch):
         raise ServiceError("PROVIDER_RATE_LIMITED", "The provider rate limited this request.", 429)
 
     monkeypatch.setattr(translator.gateway, "complete", complete)
-    try:
-        with pytest.raises(ServiceError) as error:
-            translator._completion([{"role": "user", "content": "Translate this paragraph."}])
-    finally:
-        translator.gateway.close()
+    with pytest.raises(ServiceError) as error:
+        translator._completion([{"role": "user", "content": "Translate this paragraph."}])
 
     assert error.value.code == "PROVIDER_RATE_LIMITED"
     assert calls == 1
@@ -180,8 +145,5 @@ def test_optional_rows_survive_empty_model_output_without_failing_document(monke
         return ""
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        assert translator.do_translate("Google Brain") == "Google Brain"
-        assert translator.do_translate("CIFAR-100 VI") == "CIFAR-100 VI"
-    finally:
-        translator.gateway.close()
+    assert translator.do_translate("Google Brain") == "Google Brain"
+    assert translator.do_translate("CIFAR-100 VI") == "CIFAR-100 VI"

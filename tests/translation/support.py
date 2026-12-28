@@ -1,21 +1,12 @@
 import json
+from unittest.mock import Mock
 
-from scisvc.provider.gateway import ModelGateway
-from scisvc.provider.profile import ProviderInput
+from scisvc.channel import Completions
 from scisvc.translation.translator import BoundedOpenAITranslator
 
 
 def _translator_with_completion(monkeypatch, completion):
-    provider = ProviderInput(
-        base_url="http://127.0.0.1:11434/v1",
-        api_key="unit-test-key",
-        model="unit-test-model",
-        max_model_requests=20,
-        max_prompt_tokens=50000,
-        max_completion_tokens=10000,
-        max_output_tokens_per_request=2048,
-    )
-    translator = BoundedOpenAITranslator(provider.model, "en", "zh-CN", ModelGateway(provider))
+    translator = BoundedOpenAITranslator("test", "en", "zh-CN", Mock(spec=Completions))
 
     def with_request_kind(messages, *, json_mode=False, request_kind="paragraph_batch"):
         # Mocks that declare **kwargs see the request kind (glossary

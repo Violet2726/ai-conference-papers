@@ -24,7 +24,7 @@ def invalid() -> ServiceError:
 
 
 class PaperCatalog:
-    def __init__(self, settings: Settings, transport: httpx.BaseTransport | None = None):
+    def __init__(self, settings: Settings, transport: httpx.AsyncBaseTransport | None = None):
         self.settings = settings
         self._transport = transport
         self._entries: dict[str, dict] = {}
@@ -170,14 +170,14 @@ class PaperCatalog:
         validate_download_url(paper["pdf_url"], self.settings.paper_pdf_hosts)
         return paper
 
-    def download(self, paper: dict, destination: Path) -> tuple[str, int]:
+    async def download(self, paper: dict, destination: Path) -> tuple[str, int]:
         url = paper["pdf_url"]
         hosts = self.settings.paper_pdf_hosts
         transport = self._transport or PinnedTransport(hosts=hosts)
         cap = self.settings.max_pdf_bytes
         created = complete = False
         try:
-            with httpx.Client(
+            async with httpx.AsyncClient(
                 transport=transport,
                 timeout=httpx.Timeout(20, connect=5),
                 follow_redirects=False,
@@ -186,7 +186,7 @@ class PaperCatalog:
                 for _ in range(4):
                     validate_download_url(url, hosts)
                     client.cookies.clear()
-                    with client.stream(
+                    async with client.stream(
                         "GET", url, headers={"Accept": "application/pdf"}
                     ) as response:
                         if response.status_code in (
@@ -215,7 +215,7 @@ class PaperCatalog:
                         sha = hashlib.sha256()
                         with destination.open("xb") as out:
                             created = True
-                            for chunk in response.iter_bytes(65536):
+                            async for chunk in response.aiter_bytes(65536):
                                 if size == 0 and not chunk.startswith(b"%PDF-"):
                                     raise ServiceError(
                                         "INVALID_PDF", "Publisher did not return a PDF.", 422

@@ -42,10 +42,7 @@ def test_glued_identifier_validates_against_restored_source(monkeypatch):
         "trained on the ImageNet-1k and ImageNet-21k datasets for "
         "the benchmark evaluation of the model"
     )
-    try:
-        translated = translator.do_translate(source)
-    finally:
-        translator.gateway.close()
+    translated = translator.do_translate(source)
 
     assert len(requests) == 1
     assert "ImageNet-1k" in translated
@@ -79,10 +76,7 @@ def test_batched_pseudocode_comment_is_sent_without_code_expression(monkeypatch)
 
     translator = _translator_with_completion(monkeypatch, completion)
     translator.terminology._terms = []
-    try:
-        response = translator.do_llm_translate(prompt, {"request_json_mode": True})
-    finally:
-        translator.gateway.close()
+    response = translator.do_llm_translate(prompt, {"request_json_mode": True})
 
     assert len(requests) == 1
     assert json.loads(response) == [{"id": 0, "output": "max_confidence ← confidence // 持续跟踪"}]
@@ -106,10 +100,7 @@ def test_batched_parenthetical_annotation_is_sent_without_expression(monkeypatch
 
     translator = _translator_with_completion(monkeypatch, completion)
     translator.terminology._terms = []
-    try:
-        response = translator.do_llm_translate(prompt, {"request_json_mode": True})
-    finally:
-        translator.gateway.close()
+    response = translator.do_llm_translate(prompt, {"request_json_mode": True})
 
     assert len(requests) == 1
     assert json.loads(response) == [{"id": 0, "output": "m0 ←0 (初始化矩向量)"}]
@@ -139,10 +130,7 @@ def test_batched_translation_reorders_protected_values_without_repair(monkeypatc
         )
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        translated = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
-    finally:
-        translator.gateway.close()
+    translated = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
 
     assert translated == [{"id": 0, "output": "方法 B 的准确率为 30%，方法 A 为 95%。"}]
     assert calls == [False]
@@ -176,21 +164,17 @@ def test_marker_contract_reaches_batch_and_repair_prompts(monkeypatch):
         )
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        source = "The method reached 95% accuracy in 2015."
-        prompt = (
-            "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n"
-            + json.dumps([{"id": 0, "input": source, "layout_label": "plain text"}])
-        )
-        translated = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
-        assert translated[0]["output"] == "该方法在 2015 年达到 95%。"
-        protected, markers = protect(source)
-        marker_list = list(markers)
-        candidate = f"该方法在 {marker_list[1]} 年（2015 年）达到 {marker_list[0]}。"
-        repaired = repair_translation(translator, protected, candidate, markers)
-        assert "[[V" in repaired
-    finally:
-        translator.gateway.close()
+    source = "The method reached 95% accuracy in 2015."
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        [{"id": 0, "input": source, "layout_label": "plain text"}]
+    )
+    translated = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
+    assert translated[0]["output"] == "该方法在 2015 年达到 95%。"
+    protected, markers = protect(source)
+    marker_list = list(markers)
+    candidate = f"该方法在 {marker_list[1]} 年（2015 年）达到 {marker_list[0]}。"
+    repaired = repair_translation(translator, protected, candidate, markers)
+    assert "[[V" in repaired
 
     assert len(systems) == 2
     for system in systems:
@@ -222,12 +206,9 @@ def test_marker_repair_restores_missing_marker_without_rewriting_translation(mon
         return json.dumps({"output": repaired}, ensure_ascii=False)
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        translated, candidate_after_repair = restore_model_text(
-            translator, candidate, source_request, markers
-        )
-    finally:
-        translator.gateway.close()
+    translated, candidate_after_repair = restore_model_text(
+        translator, candidate, source_request, markers
+    )
 
     assert len(calls) == 1 and calls[0][1] is True
     assert translated == "数值分别为 30%和95%。"
@@ -244,11 +225,8 @@ def test_marker_repair_cannot_rewrite_translated_prose(monkeypatch):
         return json.dumps({"output": f"数值范围是 {first} 到 {second}。"}, ensure_ascii=False)
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        with pytest.raises(ServiceError) as error:
-            restore_model_text(translator, candidate, source_request, markers)
-    finally:
-        translator.gateway.close()
+    with pytest.raises(ServiceError) as error:
+        restore_model_text(translator, candidate, source_request, markers)
 
     assert error.value.code == "MODEL_OUTPUT_INVALID"
 
@@ -263,10 +241,7 @@ def test_marker_repair_accepts_original_protected_text_from_the_model(monkeypatc
         return json.dumps({"output": f"（a）{marker} 改进了这种贝叶斯方法。"}, ensure_ascii=False)
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        translated, _candidate = restore_model_text(translator, candidate, source_request, markers)
-    finally:
-        translator.gateway.close()
+    translated, _candidate = restore_model_text(translator, candidate, source_request, markers)
 
     assert translated == "（a）IMDB 改进了这种贝叶斯方法。"
 
@@ -298,10 +273,7 @@ def test_single_paragraph_fallback_uses_the_same_bounded_repair(monkeypatch):
         )
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        translated = translator.do_translate("The values are 95% and 30%.")
-    finally:
-        translator.gateway.close()
+    translated = translator.do_translate("The values are 95% and 30%.")
 
     assert request_kinds == ["paragraph_fallback", "marker_repair", "paragraph_repair"]
     assert translated == "数值分别为 95% 和 30%。"
@@ -320,10 +292,7 @@ def test_empty_paragraph_repair_retries_once_before_failing_closed(monkeypatch):
         return json.dumps({"translation": translation}, ensure_ascii=False)
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        translated = translator.do_translate(source)
-    finally:
-        translator.gateway.close()
+    translated = translator.do_translate(source)
 
     assert repair_calls == 2
     assert translated == "证据仍不确定，且无法确立因果关系。"
@@ -345,14 +314,11 @@ def test_missing_marker_repair_preserves_existing_concept_positions(monkeypatch,
         return json.dumps({"output": proposed}, ensure_ascii=False)
 
     session = _translator_with_completion(monkeypatch, complete)
-    try:
-        if move:
-            with pytest.raises(ServiceError, match="moved an existing marker"):
-                restore_model_text(session, candidate, source, markers)
-        else:
-            assert (
-                restore_model_text(session, candidate, source, markers)[0]
-                == "模型{v1}为每个样本{v3}预测标签{v2}。"
-            )
-    finally:
-        session.gateway.close()
+    if move:
+        with pytest.raises(ServiceError, match="moved an existing marker"):
+            restore_model_text(session, candidate, source, markers)
+    else:
+        assert (
+            restore_model_text(session, candidate, source, markers)[0]
+            == "模型{v1}为每个样本{v3}预测标签{v2}。"
+        )

@@ -48,10 +48,7 @@ def test_bibliographic_rows_reach_the_model_and_may_stay_unchanged(monkeypatch):
         )
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
-    finally:
-        translator.gateway.close()
+    result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
     assert [row["id"] for row in observed["rows"]] == [0, 1, 2, 3]
     # The retained contact row returns with its placeholders spaced
     # from the prose they were welded to: the placeholder stood at
@@ -93,10 +90,7 @@ def test_misread_prose_without_retention_evidence_is_not_silently_retained(monke
         )
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        result = translator.do_translate(toc)
-    finally:
-        translator.gateway.close()
+    result = translator.do_translate(toc)
     assert calls == [False, True]
     assert "语言建模" in result
 
@@ -108,10 +102,7 @@ def test_venue_row_translation_that_drops_the_year_falls_back_to_source(monkeypa
         return "作为会议论文发表"
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        assert translator.do_translate(venue) == venue
-    finally:
-        translator.gateway.close()
+    assert translator.do_translate(venue) == venue
 
 
 def test_batch_bibliography_rows_are_retained_not_sent(monkeypatch):
@@ -144,14 +135,11 @@ def test_batch_bibliography_rows_are_retained_not_sent(monkeypatch):
         )
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        translated = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
-        # A bibliography-only page selection retains reference rows
-        # on the fallback path too, with no model request.
-        translator.bibliography_only_selection = True
-        assert translator.do_translate(fragment) == fragment
-    finally:
-        translator.gateway.close()
+    translated = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
+    # A bibliography-only page selection retains reference rows
+    # on the fallback path too, with no model request.
+    translator.bibliography_only_selection = True
+    assert translator.do_translate(fragment) == fragment
     assert sent == [[0, 4]]
     assert [row["output"] for row in translated] == [
         "我们提出一种方法。",
@@ -182,12 +170,9 @@ def test_batch_row_layout_label_survives_into_fallback(monkeypatch):
         return "引言"
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        with pytest.raises(ServiceError):
-            translator.do_llm_translate(prompt, {"request_json_mode": True})
-        assert translator.do_translate("Introduction") == "引言"
-    finally:
-        translator.gateway.close()
+    with pytest.raises(ServiceError):
+        translator.do_llm_translate(prompt, {"request_json_mode": True})
+    assert translator.do_translate("Introduction") == "引言"
     assert len(calls) == 2
 
 
@@ -226,24 +211,18 @@ def test_figure_rows_retain_while_caption_and_prose_translate(monkeypatch):
 
     translator = _translator_with_completion(monkeypatch, completion)
     translator.figure_rows = provenance
-    try:
-        prompt = (
-            "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n"
-            + json.dumps(
-                [
-                    {"id": 0, "input": legend, "layout_label": "fallback_line"},
-                    {"id": 1, "input": caption, "layout_label": "figure_caption"},
-                    {"id": 2, "input": body, "layout_label": "plain text"},
-                    {"id": 3, "input": annotation, "layout_label": "fallback_line"},
-                ]
-            )
-        )
-        translated = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
-        # The single-row fallback path retains the same row without
-        # a model call, so a batch retry cannot re-send it alone.
-        assert translator.do_translate(legend) == legend
-    finally:
-        translator.gateway.close()
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        [
+            {"id": 0, "input": legend, "layout_label": "fallback_line"},
+            {"id": 1, "input": caption, "layout_label": "figure_caption"},
+            {"id": 2, "input": body, "layout_label": "plain text"},
+            {"id": 3, "input": annotation, "layout_label": "fallback_line"},
+        ]
+    )
+    translated = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
+    # The single-row fallback path retains the same row without
+    # a model call, so a batch retry cannot re-send it alone.
+    assert translator.do_translate(legend) == legend
 
     assert translated[0] == {"id": 0, "output": legend}
     assert all("译文内容段落" in row["output"] for row in translated[1:])
@@ -290,25 +269,19 @@ def test_figure_label_repeated_in_body_retains_on_its_page(monkeypatch):
 
     translator = _translator_with_completion(monkeypatch, completion)
     translator.figure_rows = provenance
-    try:
-        prompt = (
-            "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n"
-            + json.dumps(
-                [
-                    {"id": 0, "input": "CIFAR10", "layout_label": "fallback_line"},
-                    {
-                        "id": 1,
-                        "input": "HatefulMemes",
-                        "layout_label": "fallback_line",
-                    },
-                    {"id": 2, "input": caption, "layout_label": "figure_caption"},
-                ]
-            )
-        )
-        translated = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
-        assert translator.do_translate("HatefulMemes") == "HatefulMemes"
-    finally:
-        translator.gateway.close()
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        [
+            {"id": 0, "input": "CIFAR10", "layout_label": "fallback_line"},
+            {
+                "id": 1,
+                "input": "HatefulMemes",
+                "layout_label": "fallback_line",
+            },
+            {"id": 2, "input": caption, "layout_label": "figure_caption"},
+        ]
+    )
+    translated = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
+    assert translator.do_translate("HatefulMemes") == "HatefulMemes"
 
     assert translated[0] == {"id": 0, "output": "CIFAR10"}
     assert translated[1] == {"id": 1, "output": "HatefulMemes"}

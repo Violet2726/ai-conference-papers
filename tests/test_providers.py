@@ -1,6 +1,6 @@
+import asyncio
 import json
 import time
-from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
 import pytest
@@ -14,7 +14,7 @@ from scisvc.provider.summary import _json_object, _summary_text, translate_summa
 from scisvc.quality.residual import _unexpected_english_tokens
 
 
-def test_token_level_title_qualifier_uses_one_targeted_repair():
+async def test_token_level_title_qualifier_uses_one_targeted_repair():
     source_title = "Token-Level Self-Evolution Training for Sequence-to-Sequence Learning"
     calls = []
 
@@ -25,7 +25,7 @@ def test_token_level_title_qualifier_uses_one_targeted_repair():
     class StubGateway:
         budget = StubBudget()
 
-        def complete(self, messages, request_kind, json_mode=False):
+        async def complete(self, messages, request_kind, json_mode=False):
             calls.append((request_kind, messages))
             if request_kind == "title_abstract":
                 return json.dumps(
@@ -41,7 +41,7 @@ def test_token_level_title_qualifier_uses_one_targeted_repair():
             assert payload["details"] == {"missing_title_qualifiers": ["Token-Level"]}
             return "用于序列到序列学习的词元级自我演化训练", None
 
-    title, _abstract, _usage = translate_summary(
+    title, _abstract, _usage = await translate_summary(
         StubGateway(), source_title, "This method improves sequence-to-sequence learning."
     )
 
@@ -60,20 +60,16 @@ def test_output_cap_right_sizes_short_requests_and_respects_ceiling():
     budget = RequestBudget(provider)
     short = [{"role": "user", "content": "Translate this title."}]
     # A short title fragment no longer reserves the full 16,384 ceiling.
-    assert budget.output_cap(short, "title_fragment") == 1024
-    assert budget.output_cap(short, "paragraph_batch") == 4096
-    assert budget.output_cap(short, "marker_repair") == 4096
+    assert budget.estimate(short, "title_fragment")[1] == 1024
+    assert budget.estimate(short, "paragraph_batch")[1] == 4096
+    assert budget.estimate(short, "marker_repair")[1] == 4096
     long = [{"role": "user", "content": "x" * 9000}]
-    assert budget.output_cap(long, "paragraph_batch") == 9032
+    assert budget.estimate(long, "paragraph_batch")[1] == 9032
     huge = [{"role": "user", "content": "x" * 100000}]
-    assert budget.output_cap(huge, "paragraph_batch") == 16384
+    assert budget.estimate(huge, "paragraph_batch")[1] == 16384
     # A caller-configured small ceiling always wins over the floors.
-    small = RequestBudget(provider, output_limit=256)
-    assert small.output_cap(short, "paragraph_batch") == 256
-    # Reservations in the profile reflect the right-sized cap.
-    ticket = budget.begin(short, "title_fragment")
-    budget.complete(ticket, CompletionUsage(20, 10))
-    assert budget.request_profile()["title_fragment"]["reserved_completion_tokens"] == 1024
+    small = RequestBudget(provider.model_copy(update={"max_output_tokens_per_request": 256}))
+    assert small.estimate(short, "paragraph_batch")[1] == 256
 
 
 def test_provider_request_budget_retains_partial_provider_token_counts():
@@ -87,7 +83,8 @@ def test_provider_request_budget_retains_partial_provider_token_counts():
         max_output_tokens_per_request=128,
     )
     budget = RequestBudget(provider)
-    ticket = budget.begin([{"role": "user", "content": "A partial usage response."}])
+    ticket = (64, 128)
+    budget.begin(ticket)
     budget.complete(ticket, CompletionUsage(23, None, "partial", 1, 1))
 
     usage = budget.usage()
@@ -98,7 +95,7 @@ def test_provider_request_budget_retains_partial_provider_token_counts():
     assert usage.unreported_requests == 1
 
 
-def test_model_gateway_applies_one_rpm_gate_and_reports_call_categories():
+async def test_model_gateway_applies_one_rpm_gate_across_request_kinds():
     model = LocalOpenAIModel()
     provider = ProviderInput(
         base_url=model.base_url,
@@ -113,31 +110,22 @@ def test_model_gateway_applies_one_rpm_gate_and_reports_call_categories():
     try:
         # Queue both calls together. Waiting for the first HTTP response
         # would subtract its variable latency from the second gate wait.
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            started = time.monotonic()
-            calls = [
-                pool.submit(
-                    gateway.complete,
-                    [{"role": "user", "content": text}],
-                    request_kind=kind,
-                )
+        started = time.monotonic()
+        await asyncio.gather(
+            *(
+                gateway.complete([{"role": "user", "content": text}], request_kind=kind)
                 for kind, text in [("glossary", "One."), ("paragraph_batch", "Two.")]
-            ]
-            for call in calls:
-                call.result(timeout=10)
-        elapsed = time.monotonic() - started
-        profile = budget.request_profile()
-        assert elapsed >= 0.9
-        assert profile["glossary"]["requests"] == 1
-        assert profile["paragraph_batch"]["requests"] == 1
-        assert max(row["rate_wait_seconds"] for row in profile.values()) >= 0.8
+            )
+        )
+        assert time.monotonic() - started >= 0.9
+        assert budget.usage().model_requests == 2
         assert len(model.requests) == 2
     finally:
-        gateway.close()
+        await gateway.aclose()
         model.close()
 
 
-def test_model_gateway_returns_per_request_usage_and_budget_keeps_task_total():
+async def test_model_gateway_returns_per_request_usage_and_budget_keeps_task_total():
     model = LocalOpenAIModel()
     provider = ProviderInput(
         base_url=model.base_url,
@@ -152,11 +140,11 @@ def test_model_gateway_returns_per_request_usage_and_budget_keeps_task_total():
     budget = RequestBudget(provider)
     gateway = ModelGateway(provider, budget)
     try:
-        _, first = gateway.complete(
+        _, first = await gateway.complete(
             [{"role": "user", "content": "Translate the first sentence."}],
             request_kind="paragraph_batch",
         )
-        _, second = gateway.complete(
+        _, second = await gateway.complete(
             [{"role": "user", "content": "Translate the second sentence."}],
             request_kind="paragraph_repair",
         )
@@ -171,11 +159,11 @@ def test_model_gateway_returns_per_request_usage_and_budget_keeps_task_total():
         assert total.status == "complete"
         assert all("reasoning_effort" not in request for request in model.requests)
     finally:
-        gateway.close()
+        await gateway.aclose()
         model.close()
 
 
-def test_model_request_gate_shares_rpm_across_gateway_instances(tmp_path):
+async def test_model_request_gate_shares_rpm_across_gateway_instances(tmp_path):
     model = LocalOpenAIModel(delay_seconds=0.05)
     provider = ProviderInput(
         base_url=model.base_url,
@@ -191,32 +179,28 @@ def test_model_request_gate_shares_rpm_across_gateway_instances(tmp_path):
     second = ModelGateway(provider, RequestBudget(provider, rate_limit_database=rate_database))
     try:
         started = time.monotonic()
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            calls = (
-                pool.submit(
-                    first.complete,
-                    [{"role": "user", "content": "Request from task one."}],
-                    request_kind="paragraph_batch",
-                ),
-                pool.submit(
-                    second.complete,
-                    [{"role": "user", "content": "Request from task two."}],
-                    request_kind="title_abstract",
-                ),
-            )
-            [call.result() for call in calls]
+        await asyncio.gather(
+            first.complete(
+                [{"role": "user", "content": "Request from task one."}],
+                request_kind="paragraph_batch",
+            ),
+            second.complete(
+                [{"role": "user", "content": "Request from task two."}],
+                request_kind="title_abstract",
+            ),
+        )
         elapsed = time.monotonic() - started
 
         assert elapsed >= 0.9
         assert model.peak_active_requests == 1
         assert len(model.requests) == 2
     finally:
-        first.close()
-        second.close()
+        await first.aclose()
+        await second.aclose()
         model.close()
 
 
-def test_model_request_gate_separates_distinct_provider_api_keys(tmp_path, monkeypatch):
+async def test_model_request_gate_separates_distinct_provider_api_keys(tmp_path, monkeypatch):
     model = LocalOpenAIModel()
     both_active = Barrier(2, timeout=5)
     answer = model.answer
@@ -245,28 +229,24 @@ def test_model_request_gate_separates_distinct_provider_api_keys(tmp_path, monke
         second_provider, RequestBudget(second_provider, rate_limit_database=rate_database)
     )
     try:
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            calls = (
-                pool.submit(
-                    first.complete,
-                    [{"role": "user", "content": "One account."}],
-                    request_kind="paragraph_batch",
-                ),
-                pool.submit(
-                    second.complete,
-                    [{"role": "user", "content": "Another account."}],
-                    request_kind="paragraph_batch",
-                ),
-            )
-            [call.result() for call in calls]
+        await asyncio.gather(
+            first.complete(
+                [{"role": "user", "content": "One account."}],
+                request_kind="paragraph_batch",
+            ),
+            second.complete(
+                [{"role": "user", "content": "Another account."}],
+                request_kind="paragraph_batch",
+            ),
+        )
         assert model.peak_active_requests == 2
     finally:
-        first.close()
-        second.close()
+        await first.aclose()
+        await second.aclose()
         model.close()
 
 
-def test_model_request_gate_shares_actual_tpm_reservations_across_gateways(tmp_path):
+async def test_model_request_gate_shares_actual_tpm_reservations_across_gateways(tmp_path):
     provider = ProviderInput(
         base_url="https://api.example.test/v1",
         api_key="same-lab-account-key",
@@ -280,21 +260,18 @@ def test_model_request_gate_shares_actual_tpm_reservations_across_gateways(tmp_p
     first = ModelGateway(provider, RequestBudget(provider, rate_limit_database=rate_database))
     second = ModelGateway(provider, RequestBudget(provider, rate_limit_database=rate_database))
     try:
-        reservation, _wait = first._gate.acquire(200, first.budget.cancelled)
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            waiting = pool.submit(second._gate.acquire, 200, second.budget.cancelled)
-            time.sleep(0.3)
-            assert not waiting.done()
-            first._gate.finish(reservation, 100)
-            next_reservation, wait_seconds = waiting.result(timeout=2)
-            assert wait_seconds >= 0.25
-            second._gate.cancel(next_reservation)
+        reservation = await first._gate.acquire(200)
+        waiting = asyncio.create_task(second._gate.acquire(200))
+        await asyncio.sleep(0.3)
+        assert not waiting.done()
+        first._gate.finish(reservation, 100)
+        second._gate.cancel(await asyncio.wait_for(waiting, timeout=2))
     finally:
-        first.close()
-        second.close()
+        await first.aclose()
+        await second.aclose()
 
 
-def test_model_gateway_enforces_shared_parallel_request_limit():
+async def test_model_gateway_enforces_shared_parallel_request_limit():
     model = LocalOpenAIModel(delay_seconds=0.15)
     provider = ProviderInput(
         base_url=model.base_url,
@@ -308,20 +285,19 @@ def test_model_gateway_enforces_shared_parallel_request_limit():
     budget = RequestBudget(provider)
     gateway = ModelGateway(provider, budget)
     try:
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            list(
-                pool.map(
-                    lambda index: gateway.complete(
-                        [{"role": "user", "content": f"Request {index}."}],
-                        request_kind="paragraph_batch",
-                    ),
-                    range(4),
+        await asyncio.gather(
+            *(
+                gateway.complete(
+                    [{"role": "user", "content": f"Request {index}."}],
+                    request_kind="paragraph_batch",
                 )
+                for index in range(4)
             )
+        )
         assert model.peak_active_requests == 2
-        assert budget.request_profile()["paragraph_batch"]["requests"] == 4
+        assert budget.usage().model_requests == 4
     finally:
-        gateway.close()
+        await gateway.aclose()
         model.close()
 
 
@@ -338,7 +314,7 @@ def test_title_abstract_parser_rejects_json_embedded_in_extra_text():
         ("表\ufffd述", {"replacement_character": True}),
     ],
 )
-def test_only_the_damaged_abstract_is_retranslated(phrase, reason):
+async def test_only_the_damaged_abstract_is_retranslated(phrase, reason):
     calls = []
 
     class StubBudget:
@@ -348,7 +324,7 @@ def test_only_the_damaged_abstract_is_retranslated(phrase, reason):
     class StubGateway:
         budget = StubBudget()
 
-        def complete(self, messages, request_kind, json_mode=False):
+        async def complete(self, messages, request_kind, json_mode=False):
             calls.append(request_kind)
             if request_kind == "title_abstract":
                 return json.dumps(
@@ -363,7 +339,7 @@ def test_only_the_damaged_abstract_is_retranslated(phrase, reason):
             assert request["details"] == reason
             return "物理学中对引力定律的表述影响了后续科学思想。", None
 
-    title, abstract, _usage = translate_summary(
+    title, abstract, _usage = await translate_summary(
         StubGateway(),
         "Evaluation of New Language Models",
         "The formulation of gravitational laws in physics shaped later scientific thought.",

@@ -45,11 +45,11 @@ def test_rejects_missing_extra_and_duplicate_values(output, field):
     assert exc.value.details[field] == 1
 
 
-def test_one_summary_reserves_distinct_title_and_abstract_slots():
+async def test_one_summary_reserves_distinct_title_and_abstract_slots():
     calls = []
 
     class MixedFields:
-        def complete(self, messages, request_kind, json_mode=False):
+        async def complete(self, messages, request_kind, json_mode=False):
             payload = json.loads(messages[1]["content"])
             calls.append(request_kind)
             if request_kind == "title_abstract":
@@ -63,7 +63,9 @@ def test_one_summary_reserves_distinct_title_and_abstract_slots():
             ), None
 
     with pytest.raises(ServiceError) as exc:
-        translate_summary(MixedFields(), "Results from 30 trials", "We collected 53 measurements.")
+        await translate_summary(
+            MixedFields(), "Results from 30 trials", "We collected 53 measurements."
+        )
     assert exc.value.code == "PROTECTED_CONTENT_MISMATCH"
     assert calls == ["title_abstract", "marker_repair"]
 
@@ -75,10 +77,7 @@ def test_nonsequential_row_ids_and_duplicate_source_do_not_share_slots(monkeypat
         dict(id=2, input="The final evaluation includes 42 independent trials."),
         dict(id=9, input="We compare 12 samples across the control groups."),
     ]
-    try:
-        plan = plan_batch(session, rows)
-    finally:
-        session.gateway.close()
+    plan = plan_batch(session, rows)
     assert plan.marker_maps == {7: {"[[V1]]": "12"}, 2: {"[[V2]]": "42"}}
     assert plan.duplicate_of == {9: 7}
     with pytest.raises(ServiceError):

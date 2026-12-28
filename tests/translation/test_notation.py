@@ -123,10 +123,7 @@ def test_clause_comma_does_not_weld_prose_values_into_one_marker():
 def test_protection_keeps_url_introducing_prose_outside_styled_url_marker(monkeypatch):
     translator = _translator_with_completion(monkeypatch, lambda *_args, **_kwargs: "")
     source = "Our project homepage is available at<style id='11'>https://example.com</style>."
-    try:
-        protected, markers = translator._protect_engine_input(source)
-    finally:
-        translator.gateway.close()
+    protected, markers = translator._protect_engine_input(source)
 
     url_marker = next(marker for marker, value in markers.items() if "https://" in value)
 
@@ -144,10 +141,7 @@ def test_orphaned_short_prose_word_is_repaired_instead_of_retained(monkeypatch):
         return "at"
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        translated = translator.do_translate("at")
-    finally:
-        translator.gateway.close()
+    translated = translator.do_translate("at")
 
     assert translated == "在。"
     assert len(calls) == 2
@@ -167,10 +161,7 @@ def test_formula_placeholder_keeps_definition_prose_translatable(monkeypatch):
         return json.dumps([{"id": 0, "output": f"预测准确率为{markers[0]}。"}], ensure_ascii=False)
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
-    finally:
-        translator.gateway.close()
+    result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
 
     assert len(observed["markers"]) == 1
     assert result == [{"id": 0, "output": "预测准确率为{v1}。"}]
@@ -223,12 +214,9 @@ def test_url_with_path_glyphs_remains_literal_on_individual_retry(monkeypatch):
         [row]
     )
     translator = _translator_with_completion(monkeypatch, unexpected)
-    try:
-        answer = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
-        assert answer == [{"id": 0, "output": source}]
-        assert translator.do_translate(source) == source
-    finally:
-        translator.gateway.close()
+    answer = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
+    assert answer == [{"id": 0, "output": source}]
+    assert translator.do_translate(source) == source
 
     prose = "We use " + source + " for training."
     protected, values = protect(prose, formulas=symbols)
@@ -296,20 +284,14 @@ def test_assignment_target_stays_fixed_while_operands_move_with_the_prose(monkey
         return translation
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
-        assert result == [{"id": 0, "output": target}]
-    finally:
-        translator.gateway.close()
+    result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
+    assert result == [{"id": 0, "output": target}]
 
     # A batch may end before any row is delivered. The layout engine
     # then requests the same text individually, without glyph readings.
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        plan_batch(translator, [row, dict(row, id=1)])
-        assert translator.do_translate(source) == target
-    finally:
-        translator.gateway.close()
+    plan_batch(translator, [row, dict(row, id=1)])
+    assert translator.do_translate(source) == target
 
 
 def test_marker_roles_include_payloads_at_format_boundaries():

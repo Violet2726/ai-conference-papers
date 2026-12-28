@@ -66,7 +66,7 @@ def _json_object(text: str) -> dict:
     return value
 
 
-def translate_summary(
+async def translate_summary(
     gateway: ModelGateway, title: str, abstract: str
 ) -> tuple[str, str, CompletionUsage]:
     title, abstract = _summary_text(title), _summary_text(abstract)
@@ -98,7 +98,7 @@ def translate_summary(
         },
         {"role": "user", "content": payload},
     ]
-    response, _request_usage = gateway.complete(messages, request_kind="title_abstract")
+    response, _request_usage = await gateway.complete(messages, request_kind="title_abstract")
     if len(response) > max(80000, (len(title) + len(abstract)) * 8):
         raise ServiceError(
             "MODEL_OUTPUT_TOO_LARGE",
@@ -132,7 +132,7 @@ def translate_summary(
                 ),
             },
         ]
-        repaired, _repair_usage = gateway.complete(
+        repaired, _repair_usage = await gateway.complete(
             repair_messages, request_kind="marker_repair", json_mode=True
         )
         parsed = _json_object(repaired)
@@ -182,7 +182,7 @@ def translate_summary(
                     ),
                 },
             ]
-            repaired, _repair_usage = gateway.complete(
+            repaired, _repair_usage = await gateway.complete(
                 repair_messages, request_kind="title_abstract_repair"
             )
             repaired = restore(repaired.strip(), markers)

@@ -26,10 +26,7 @@ def test_incomplete_paragraph_uses_one_targeted_repair(monkeypatch, broken):
         return json.dumps([{"id": rows[0]["id"], "output": broken or source}])
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
-    finally:
-        translator.gateway.close()
+    result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
     assert modes == [False, True]
     assert result == [{"id": 0, "output": "我们研究不确定性，结果不能证明因果效应。"}]
 
@@ -56,10 +53,7 @@ def test_empty_batch_paragraph_is_repaired_from_the_complete_source(monkeypatch)
         )
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
-    finally:
-        translator.gateway.close()
+    result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
     assert len(repairs) == 1
     assert "from en to zh-CN" in repairs[0]
     assert "never return an empty translation for readable prose" in repairs[0]
@@ -99,10 +93,7 @@ def test_failed_paragraph_repair_falls_back_to_sentence_decomposition(monkeypatc
         )
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
-    finally:
-        translator.gateway.close()
+    result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
     assert len(sentence_calls) == 2
     assert result == [
         {
@@ -152,10 +143,7 @@ def test_caption_decomposition_keeps_style_pair_in_one_piece(monkeypatch):
         )
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
-    finally:
-        translator.gateway.close()
+    result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
     assert len(piece_calls) == 2
     assert result[0]["output"].startswith("<style id='1'>表 4。 </style>种族、性别、")
     assert "以及年龄分类的准确率百分比" in result[0]["output"]
@@ -203,10 +191,7 @@ def test_failed_sentence_piece_retries_once_with_check_feedback(monkeypatch):
         )
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
-    finally:
-        translator.gateway.close()
+    result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
     assert len(piece_prompts) == 3
     assert "added values that are not in the source: 3" in piece_prompts[2]
     assert result == [
@@ -264,10 +249,7 @@ def test_dense_list_paragraph_decomposes_by_clause_not_sentence(monkeypatch):
         return json.dumps({"translation": translated}, ensure_ascii=False)
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
-    finally:
-        translator.gateway.close()
+    result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
     assert len(piece_calls) >= 2
     assert all(len(call["expected_markers"]) <= 8 for call in piece_calls)
     assert all(call["paragraph_context"] for call in piece_calls)
@@ -299,10 +281,7 @@ def test_glued_marker_spacing_is_restored_from_source_layout(monkeypatch):
         )
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
-    finally:
-        translator.gateway.close()
+    result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
     assert result == [{"id": 0, "output": "训练期间应用 L2 of 0.01 的权重衰减。"}]
     assert translator.repair_diagnostics == []
 
@@ -332,10 +311,7 @@ def test_paragraph_repair_missing_marker_uses_marker_repair(monkeypatch):
         )
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
-    finally:
-        translator.gateway.close()
+    result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
     assert result == [{"id": 0, "output": "准确率达到 86.7%，误差降至 4.6 个百分点。"}]
     assert translator.repair_diagnostics == []
 
@@ -356,10 +332,7 @@ def test_single_sentence_repair_failure_still_fails_closed(monkeypatch):
         return json.dumps({"translation": ""}, ensure_ascii=False)
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        with pytest.raises(ServiceError) as raised:
-            translator.do_llm_translate(prompt, {"request_json_mode": True})
-    finally:
-        translator.gateway.close()
+    with pytest.raises(ServiceError) as raised:
+        translator.do_llm_translate(prompt, {"request_json_mode": True})
     assert raised.value.code == "MODEL_OUTPUT_INCOMPLETE"
     assert sentence_calls == []

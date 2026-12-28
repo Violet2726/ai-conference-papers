@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import threading
 from pathlib import Path
 from uuid import uuid4
 
@@ -185,3 +186,36 @@ def test_reference_text_survives_the_engine(live, paper):
     with pymupdf.open(stream=res.content, filetype="pdf") as output:
         text = "".join(output[0].get_text().split())
         assert "".join(paper["title_zh"].split())[:10] in text
+
+
+def test_cancel_during_pdf_model_call_settles_before_terminal_status(live, monkeypatch):
+    client, user, _, model, settings = live
+    dispatched, release = threading.Event(), threading.Event()
+    answer = model.answer
+
+    def delay(request):
+        dispatched.set()
+        assert release.wait(30)
+        return answer(request)
+
+    monkeypatch.setattr(model, "answer", delay)
+    uid = upload(client, user, paper_pdf()).json()["upload_id"]
+    rid = client.post("/v1/translations", headers=headers(user), json=pdf(uid)).json()["id"]
+    try:
+        assert dispatched.wait(90)
+        path = "/v1/translations/" + rid
+        client.post(path + "/cancel", headers=headers(user)).raise_for_status()
+        task = wait(client, user, rid)
+        assert task["status"] == "cancelled"
+        assert task["usage"]["unreported_requests"] == 1 and task["usage_state"] == "unknown"
+        assert not task["available_outputs"] and task["quality"] is None
+        with client.app.state.db.connect() as conn:
+            slot = conn.execute(
+                "SELECT finished_at, actual_tokens FROM model_rate_reservations WHERE owner_id=?",
+                (rid,),
+            ).fetchone()
+            assert slot and slot["finished_at"] and slot["actual_tokens"] is None
+        assert not list(settings.intake_root.iterdir())
+        assert len(model.requests) == 1
+    finally:
+        release.set()

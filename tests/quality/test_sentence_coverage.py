@@ -74,7 +74,7 @@ def test_sentence_completeness_rejects_dropped_sentences_and_accepts_merging():
     )
 
 
-def test_title_abstract_prompt_states_marker_contract_and_repairs_value_duplication():
+async def test_title_abstract_prompt_states_marker_contract_and_repairs_value_duplication():
     # Real failure (2026-12-14 layer-4 chain): the title/abstract prompt
     # never explained protected markers, the model wrote a value beside
     # its marker, restoration doubled it, and the paid translation was
@@ -89,7 +89,7 @@ def test_title_abstract_prompt_states_marker_contract_and_repairs_value_duplicat
     class StubGateway:
         budget = StubBudget()
 
-        def complete(self, messages, request_kind, json_mode=False):
+        async def complete(self, messages, request_kind, json_mode=False):
             calls.append((request_kind, messages))
             if request_kind == "title_abstract":
                 payload = json.loads(messages[1]["content"])
@@ -105,7 +105,7 @@ def test_title_abstract_prompt_states_marker_contract_and_repairs_value_duplicat
             markers = re.findall(r"\[\[V[1-9][0-9]*\]\]", payload["source"])
             return "该方法将误差降低了 " + markers[0] + "。", None
 
-    title, abstract, _usage = translate_summary(
+    title, abstract, _usage = await translate_summary(
         StubGateway(),
         "Few-Step Diffusion Sampling",
         "The method reduces the error by 17.5% on the benchmark.",

@@ -78,7 +78,6 @@ def test_document_reference_lines_route_only_exact_unique_provenance(monkeypatch
         )
     finally:
         document.close()
-        translator.gateway.close()
 
     assert first_reference_result == [{"id": 0, "output": reference_one}]
     assert second_reference_result == [{"id": 0, "output": reference_two}]
@@ -87,11 +86,8 @@ def test_document_reference_lines_route_only_exact_unique_provenance(monkeypatch
 
     # A separate translator/job starts with no prior document evidence.
     next_job = _translator_with_completion(monkeypatch, completion)
-    try:
-        assert not next_job.document_bibliography_rows
-        assert not is_reference_row(next_job, reference_one, "plain text")
-    finally:
-        next_job.gateway.close()
+    assert not next_job.document_bibliography_rows
+    assert not is_reference_row(next_job, reference_one, "plain text")
 
 
 def test_duplicate_body_and_bibliography_rows_fail_open_to_translation(monkeypatch):
@@ -140,7 +136,6 @@ def test_duplicate_body_and_bibliography_rows_fail_open_to_translation(monkeypat
         )
     finally:
         document.close()
-        translator.gateway.close()
 
     assert sent_rows == list(ambiguous_rows)
     assert result == [
@@ -261,7 +256,6 @@ def test_reference_line_fragments_retained_by_provenance_and_batch(monkeypatch):
         body_result = batch(body_labels)
     finally:
         document.close()
-        translator.gateway.close()
 
     assert sent_rows == ["Query", "Model", *body_labels]
     assert all(
@@ -371,7 +365,6 @@ def test_pure_fragment_batch_from_venue_name_is_retained(monkeypatch):
         assert table[1]["output"] == "条件"
     finally:
         document.close()
-        translator.gateway.close()
 
     assert "vances" not in sent_rows
     assert "Conditional" in sent_rows

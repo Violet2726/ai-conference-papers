@@ -179,20 +179,17 @@ def test_continuation_pair_with_placeholders_keeps_ownership(monkeypatch):
 
     translator = _translator_with_completion(monkeypatch, completion)
     translator.terminology._terms = []
-    try:
-        result = json.loads(
-            translator.do_llm_translate(
-                _batch_prompt(
-                    [
-                        {"id": 0, "input": first, "layout_label": "plain text"},
-                        {"id": 1, "input": second, "layout_label": "plain text"},
-                    ]
-                ),
-                {"request_json_mode": True},
-            )
+    result = json.loads(
+        translator.do_llm_translate(
+            _batch_prompt(
+                [
+                    {"id": 0, "input": first, "layout_label": "plain text"},
+                    {"id": 1, "input": second, "layout_label": "plain text"},
+                ]
+            ),
+            {"request_json_mode": True},
         )
-    finally:
-        translator.gateway.close()
+    )
 
     assert len(requests) == 1
     for source, row in zip([first, second], result, strict=True):
@@ -233,20 +230,17 @@ def test_footnote_slices_merge_across_decimal_seam(monkeypatch):
 
     translator = _translator_with_completion(monkeypatch, completion)
     translator.terminology._terms = []
-    try:
-        result = json.loads(
-            translator.do_llm_translate(
-                _batch_prompt(
-                    [
-                        {"id": index, "input": source, "layout_label": label}
-                        for index, (source, label) in enumerate(slices)
-                    ]
-                ),
-                {"request_json_mode": True},
-            )
+    result = json.loads(
+        translator.do_llm_translate(
+            _batch_prompt(
+                [
+                    {"id": index, "input": source, "layout_label": label}
+                    for index, (source, label) in enumerate(slices)
+                ]
+            ),
+            {"request_json_mode": True},
         )
-    finally:
-        translator.gateway.close()
+    )
 
     assert len(requests) == 1
     user = requests[0][-1]["content"]
@@ -286,20 +280,17 @@ def test_continuation_split_strips_foreign_style_tags(monkeypatch):
 
     translator = _translator_with_completion(monkeypatch, completion)
     translator.terminology._terms = []
-    try:
-        result = json.loads(
-            translator.do_llm_translate(
-                _batch_prompt(
-                    [
-                        {"id": 0, "input": first, "layout_label": "plain text"},
-                        {"id": 1, "input": second, "layout_label": "plain text"},
-                    ]
-                ),
-                {"request_json_mode": True},
-            )
+    result = json.loads(
+        translator.do_llm_translate(
+            _batch_prompt(
+                [
+                    {"id": 0, "input": first, "layout_label": "plain text"},
+                    {"id": 1, "input": second, "layout_label": "plain text"},
+                ]
+            ),
+            {"request_json_mode": True},
         )
-    finally:
-        translator.gateway.close()
+    )
 
     assert len(requests) == 1
     parts = [row["output"] for row in result]

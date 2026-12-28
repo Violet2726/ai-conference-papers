@@ -40,10 +40,7 @@ def test_structured_json_is_parsed_before_quoted_latex_and_rich_text_restore(mon
         )
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        response = translator.do_llm_translate(prompt, {"request_json_mode": True})
-    finally:
-        translator.gateway.close()
+    response = translator.do_llm_translate(prompt, {"request_json_mode": True})
     parsed = json.loads(response)
     assert len(calls) == 1
     assert calls[0][0] is False
@@ -93,10 +90,7 @@ def test_structured_placeholders_moved_between_rows_are_repaired_in_place(monkey
         )
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
-    finally:
-        translator.gateway.close()
+    result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
     assert result == [
         {"id": 0, "output": "第一段 $x$ 这里"},
         {"id": 1, "output": "第二段 3 ms"},
@@ -119,9 +113,6 @@ def test_batch_validation_failure_is_counted_for_repair_attribution(monkeypatch)
         )
 
     translator = _translator_with_completion(monkeypatch, completion)
-    try:
-        result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
-    finally:
-        translator.gateway.close()
+    result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
     assert result == [{"id": 0, "output": "我们发现有力证据表明该方法提高了准确率。"}]
     assert translator.batch_validation_failures == {"MODEL_LANGUAGE_MISMATCH": 1}

@@ -132,7 +132,7 @@ class Intake:
             if catalog is None:
                 raise ServiceError("CATALOG_INTEGRITY_FAILED", "Reinstall the locator data.", 503)
             paper = await asyncio.to_thread(catalog.resolve, source)
-            checksum, _ = await asyncio.to_thread(catalog.download, paper, file)
+            checksum, _ = await catalog.download(paper, file)
         else:
             rid = str(source.upload_id)
             uploaded = self.db.upload(owner, rid)

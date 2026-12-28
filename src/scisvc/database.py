@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import sqlite3
+import time
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -342,7 +343,13 @@ class Database:
                 raise missing()
 
     def recover(self):
-        with self.connect() as c:
+        # The store lock excludes live workers. Release their local slots but
+        # keep dispatched requests and worst-case tokens in the rate window.
+        with self.connect(write=True) as c:
+            c.execute(
+                "UPDATE model_rate_reservations SET finished_at=? WHERE finished_at IS NULL",
+                (time.time(),),
+            )
             ids = [
                 r[0]
                 for r in c.execute(

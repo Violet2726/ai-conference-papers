@@ -68,27 +68,27 @@ def test_loopback_is_a_literal_operator_choice():
     assert _address("::1", 8080, local=True) == "::1"
 
 
-def test_publisher_and_default_profiles_reject_tunnel_addresses(monkeypatch):
+async def test_publisher_and_default_profiles_reject_tunnel_addresses(monkeypatch):
     _reply(monkeypatch, FAKE4, FAKE6)
     with pytest.raises(ServiceError):
         _address("model.example", 443, local=True)
-    with PinnedTransport(hosts=["model.example"], synthetic_dns=True) as transport:
+    async with PinnedTransport(hosts=["model.example"], synthetic_dns=True) as transport:
         with pytest.raises(ServiceError) as error:
-            transport.handle_request(httpx.Request("GET", HTTPS + "/paper.pdf"))
+            await transport.handle_async_request(httpx.Request("GET", HTTPS + "/paper.pdf"))
         assert error.value.code == "EGRESS_DENIED"
 
 
-def test_registered_model_pins_one_address_and_keeps_the_tls_name(monkeypatch):
+async def test_registered_model_pins_one_address_and_keeps_the_tls_name(monkeypatch):
     _reply(monkeypatch, FAKE6, FAKE4)
 
-    def capture(self, request):
+    async def capture(self, request):
         assert request.url.host == FAKE4
         assert request.headers["host"] == "model.example"
         assert request.extensions["sni_hostname"] == "model.example"
         assert request.headers["accept-encoding"] == "identity"
         return httpx.Response(200, json={})
 
-    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", capture)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", capture)
     registered = _registry(base_url=HTTPS, synthetic_dns=True)
     assert "synthetic_dns" not in registered.public()
     settings = Settings(_env_file=None, providers=[registered])
@@ -103,7 +103,7 @@ def test_registered_model_pins_one_address_and_keeps_the_tls_name(monkeypatch):
         limits=dict(requests=1, input_tokens=4000, output_tokens=256, seconds=15),
     )
     profile, _ = authorized(settings, request, None)
-    with make_client(profile) as client:
-        assert client.post("chat/completions", json={}).status_code == 200
+    async with make_client(profile) as client:
+        assert (await client.post("chat/completions", json={})).status_code == 200
         with pytest.raises(ServiceError):
-            client.post("https://other.example/v1/chat/completions", json={})
+            await client.post("https://other.example/v1/chat/completions", json={})

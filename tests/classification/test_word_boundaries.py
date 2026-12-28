@@ -249,10 +249,7 @@ def test_batch_title_hints_restore_glued_spaces(monkeypatch):
             ]
         )
     )
-    try:
-        translator.do_llm_translate(prompt, {"request_json_mode": True})
-    finally:
-        translator.gateway.close()
+    translator.do_llm_translate(prompt, {"request_json_mode": True})
     assert "6.3 English Constituency Parsing" in seen[0]
     assert "ConstituencyParsing" not in seen[0]
 
