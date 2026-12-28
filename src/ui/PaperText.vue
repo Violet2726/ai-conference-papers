@@ -14,7 +14,7 @@ const host = ref<HTMLElement>()
 // KaTeX replaces text nodes. On any change to the marked text, give Vue a clean subtree.
 const renderKey = computed(() => JSON.stringify([props.text, props.math, props.hits, props.links]))
 const chunks = computed(() => {
-  if (props.math && (props.text.includes('\\') || (props.links && /https:\/\//i.test(props.text))))
+  if (props.math && (/[\\*]/.test(props.text) || (props.links && /https:\/\//i.test(props.text))))
     return richText(props.text, props.hits, props.links)
   const parts = fragments(props.text, props.hits)
   // Resolve catalog offsets before displaying taxonomy separators.

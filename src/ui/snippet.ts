@@ -204,9 +204,11 @@ function texLink(text: string, start: number) {
 }
 
 function* textRuns(text: string, formulas: Formula[]): Generator<TextRun> {
-  if (!text.includes('\\') || text.length > 100000) return
+  if (text.length > 100000 || !/[\\*]/.test(text)) return
+  // Keep source offsets for emphasis just as for TeX. Scientific
+  // suffixes (A*), multiplication, code, URLs and math stay literal.
   const commands =
-    /(?<!\\)(?:\{\\(?:em|bf|it|tt|sf|rm|sc)[ \t]+|\\(?:[a-zA-Z]+[ \t]*\{|(?:times|textasciitilde)(?![a-zA-Z])|[%&#_]))/g
+    /(?<!\\)(?:\{\\(?:em|bf|it|tt|sf|rm|sc)[ \t]+|\\(?:[a-zA-Z]+[ \t]*\{|(?:times|textasciitilde)(?![a-zA-Z])|[%&#_])|(?<![\p{L}\p{N}_*])(\*{1,2})([\p{L}\p{N}][^*\n`$\\{}]*?)(?<!\s)\1(?![\p{L}\p{N}_*]))/gu
   const literal = /(?:https?:\/\/[^\s{}]+|`[^`\n]+`)/gi
   let reserved = literal.exec(text)
   let m: RegExpExecArray | null
@@ -215,6 +217,17 @@ function* textRuns(text: string, formulas: Formula[]): Generator<TextRun> {
     while (reserved && literal.lastIndex <= start) reserved = literal.exec(text)
     if (reserved && reserved.index <= start) continue
     const math = formulas.find((f) => f.index <= start && start < f.end)
+    if (m[1]) {
+      if (math || m[2]!.includes('://')) continue
+      const width = m[1].length
+      const end = commands.lastIndex
+      yield {
+        index: start,
+        end,
+        pieces: [{ index: start + width, end: end - width, style: width === 2 ? 'textbf' : 'emph' }],
+      }
+      continue
+    }
     if (!m[0].startsWith('{') && !m[0].endsWith('{')) {
       if (math) continue
       const end = commands.lastIndex

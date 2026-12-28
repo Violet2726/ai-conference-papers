@@ -591,13 +591,25 @@
   line-height: 1.65;
   cursor: text;
 }
+/* A separator sits in the gap before a field and disappears when
+   that field wraps. Keep enough room for a keyboard focus ring. */
 .byline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.25em;
+  overflow: clip;
+  overflow-clip-margin: 4px;
   font-size: var(--label);
   font-weight: 420;
 }
-.byline > span:not(:last-child):after {
+.byline > span {
+  position: relative;
+  min-width: 0;
+}
+.byline > span + span::before {
   content: '·';
-  padding: 0 0.55em;
+  position: absolute;
+  inset-inline-start: -0.76em;
   color: var(--dim);
 }
 .byline .has-note button {
@@ -1009,8 +1021,11 @@ button.row-note:hover {
   .draft .choice {
     min-height: 44px;
   }
-  .byline > span:not(:last-child):after {
-    padding-inline: 0.37em;
+  .byline {
+    column-gap: 1em;
+  }
+  .byline > span + span::before {
+    inset-inline-start: -0.64em;
   }
 }
 @media (max-width: 25rem) {
@@ -1042,7 +1057,7 @@ button.row-note:hover {
     color: var(--dim);
     font-variant-numeric: tabular-nums;
   }
-  .paper-row:not(.individual) .byline .venue::after {
+  .paper-row:not(.individual) .byline .venue::before {
     display: none;
   }
   [data-density='compact'] .paper-row:not(.individual) .byline .venue {

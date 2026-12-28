@@ -613,6 +613,14 @@ function read(id: string) {
                 <template v-else>—</template>
               </td>
             </tr>
+            <tr v-for="f in bodyFields" :key="f.id">
+              <th scope="row">
+                <div>{{ f.name }}</div>
+              </th>
+              <td v-for="p in papers" :key="p.id">
+                {{ f.value(p) || '—' }}
+              </td>
+            </tr>
             <tr v-if="overview">
               <th scope="row">{{ t('原文', 'Source') }}</th>
               <td v-for="p in papers" :key="p.id">
@@ -644,14 +652,6 @@ function read(id: string) {
               </th>
               <td v-for="p in papers" :key="p.id">
                 <CompareAbstract :paper="p" :translated="translated" :entry="translations.get(p.id)" />
-              </td>
-            </tr>
-            <tr v-for="f in bodyFields" :key="f.id">
-              <th scope="row">
-                <div>{{ f.name }}</div>
-              </th>
-              <td v-for="p in papers" :key="p.id">
-                {{ f.value(p) || '—' }}
               </td>
             </tr>
           </tbody>

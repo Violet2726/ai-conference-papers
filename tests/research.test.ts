@@ -534,3 +534,27 @@ test('prose symbols and link commands preserve source data without hiding destin
   const [first] = richText(raw, [{ ...hits[0]!, start: 1, end: 4, text: 'url', term: 'url' }], true)
   assert.ok(first && 'text' in first)
 })
+
+test('styled paper phrases keep their original scalar matches and technical stars', () => {
+  const raw = '🧭 *attention* and **learned policies** compete with A*.'
+  const chunks = richText(raw, [
+    { field: 'abstract', term: 'attention', text: 'attention', start: 3, end: 12, expanded: false },
+  ])
+  const groups = chunks.filter((c) => 'parts' in c)
+  assert.deepEqual(
+    groups.map((g) => g.source),
+    ['*attention*', '**learned policies**'],
+  )
+  assert.equal(groups[0]!.parts[0]!.mark, true)
+  assert.equal(groups[0]!.parts[0]!.style, 'emph')
+  assert.equal(groups[1]!.parts[0]!.style, 'textbf')
+  for (const value of [
+    'A* and D*',
+    'x*y*z',
+    '$x *y* z$',
+    '`*name*`',
+    String.raw`\*literal\*`,
+    'https://example.org/*ref*',
+  ])
+    assert.deepEqual(richText(value), fragments(value))
+})
