@@ -182,7 +182,9 @@ def additional(rows: list[dict], root: Path) -> None:
                 row["abstract"] = None
             elif not row["doi"]:
                 raise ValueError(f"{pid}: unanchored observation")
-            _attach(row, item["provider"], item["locator"], item["abstract"], source["observed_on"])
+            elif item["provider"] == "arxiv" and item["authors"] != row["authors"]:
+                raise ValueError(f"{pid}: mismatched preprint byline")
+            _attach(row, item["provider"], item["locator"], item["abstract"], item["observed_on"])
 
 
 def arxiv_records(path: Path) -> Iterator[dict]:

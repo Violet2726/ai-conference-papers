@@ -270,15 +270,11 @@ def test_identifiers_and_inactive(tmp_path):
             assert db.resolve(text).id == r["id"]
             assert db.search(Query(text)).warnings == ["INACTIVE"]
         assert db.search(Query(r["id"], author="unknown")).total == 0
-        with pytest.raises(NotFound):
-            db.resolve("-abcdefghij")
-        for text in (
-            "https://openreview.net/forum?id=AbCdEfGhIj&x=2",
-            "https://example.invalid/a",
-            "http://example.org/x",
-        ):
-            with pytest.raises(InvalidQuery):
+        for text in ("-abcdefghij", "https://example.invalid/a", "http://example.org/x"):
+            with pytest.raises(NotFound):
                 db.resolve(text)
+        with pytest.raises(InvalidQuery):
+            db.resolve("https://openreview.net/forum?id=AbCdEfGhIj&x=2")
         assert db.search(Query("language")).total == 0
         for fmt in ("csl-json", "bibtex", "ris", "jsonl"):
             path = tmp_path / fmt
@@ -321,6 +317,25 @@ def test_citations(db, tmp_path):
     assert len(json.loads((tmp_path / "csl-json").read_bytes())) == 3
     assert len((tmp_path / "ris").read_text().split("ER  -")) == 4
     assert [row["id"] for row in map(json.loads, (tmp_path / "jsonl").open())] == [A, B, C]
+
+
+def test_metadata_edits_need_evidence_and_leave_the_source_intact(monkeypatch):
+    from tools.records import DECISIONS, check_edition
+
+    raw = json.loads((BASE / "sources/example.json").read_bytes())[0]
+    edition = fixture()[1][0]
+    edit = dict(title="New title", authors=["N. Author"], pdf_url="https://example.org/p.pdf")
+    monkeypatch.setitem(DECISIONS, raw["id"], edit)
+    with pytest.raises(ValueError, match="unsubstantiated"):
+        admit(raw, edition["key"], edition)
+    edit.update(notice=edit["pdf_url"], effective_on="2026-12-28")
+    row = admit(raw, edition["key"], edition, synthetic=True)
+    for field in ("title", "authors", "pdf_url"):
+        assert raw[field] != row[field] == edit[field]
+    assert row["evidence"]["notice"] == row["pdf_url"]
+    row["authors"].pop()
+    with pytest.raises(ValueError, match="unresolved authors"):
+        check_edition(edition["key"], [row], synthetic=True)
 
 
 def test_retracted_text_never_enters_the_index(tmp_path, monkeypatch):
@@ -541,6 +556,9 @@ def test_reader_path_identity_and_scalar_offsets(db):
         with pytest.raises(InvalidQuery) as error:
             db.search(Query("https://papers.example.invalid/" + path))
         assert error.value.details["reason"] == "invalid_link"
+    for host in ("-abc.org", "a..b.edu", "example.edu.", "127.0.0.1", "openreview.net", "doi.org"):
+        with pytest.raises(InvalidQuery):
+            db.resolve(f"https://{host}/a")
     assert db.resolve("https://papers.example.invalid/%61").id == A
     assert Query("\ufeffone\u0085OR two").q == "one OR two"
     text = "ﬀ 가 ﬁne e\u0301 β 𐐷"

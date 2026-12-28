@@ -164,7 +164,7 @@ def tasks(db: Catalog) -> dict:
         ("foo*bar", "INVALID_QUERY"),
         ("xx*", "INVALID_QUERY"),
         ("q" * 513, "INVALID_QUERY"),
-        ("https://invalid.example/file", "INVALID_QUERY"),
+        ("https://repository.example/file", "NOT_FOUND"),
         ("OR word", "INVALID_QUERY"),
         ("-survey", "INVALID_QUERY"),
         ("file:///no-access", "INVALID_QUERY"),

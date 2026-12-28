@@ -2357,7 +2357,13 @@
   },
   {
     "query": {
-      "q": "https://invalid.example/abc"
+      "q": "https://repository.example/abc"
+    },
+    "error": "NOT_FOUND"
+  },
+  {
+    "query": {
+      "q": "https://bad..example/abc"
     },
     "error": "INVALID_QUERY"
   },

@@ -40,17 +40,19 @@
 
 ## 摘要与证据
 
-本次收录 97,033 条摘要。WWW 2026 有 116 篇尚缺可核实的摘要。NeurIPS 2026 一条记录在词中截断，仅保留书目和来源。按论文 ID 可从 `evidence.abstract` 核实所用文本的来源、链接和观察日期。
+本次收录 97,036 条摘要。WWW 2026 有 113 篇尚缺可核实的摘要。NeurIPS 2026 一条记录在词中截断，仅保留书目和来源。按论文 ID 可从 `evidence.abstract` 核实所用文本的来源、链接和观察日期。
 
 | 来源 | 条数 | 核对方式 |
 |---|---:|---|
 | [ACL 与 PMLR 卷册](../sources/volumes.json) | 20,327 | 论文链接与题名核对，逐处校正卷册中的转义错误 |
 | [项目存档](https://github.com/Violet2726/ai-conference-papers/tree/f5fbfbe3daa08740befdc80bea181b82a9ece580/data) | 41,178 | 清单和逐届文件散列，论文 ID、题名、作者与稳定标识 |
 | [OpenReview](https://openreview.net/) | 35,170 | 同一论坛编号、录用状态、题名和署名 |
-| 出版稿首页 | 28 | PDF 和校阅文本分别校验。修复截断、错贴摘要和丢失的脚注链接 |
+| 出版稿首页 | 30 | PDF 和校阅文本分别校验。修复截断、错贴摘要和丢失的脚注链接 |
 | [ACM MM 会议日程](https://2026.acmmm.org/site/technical-programme.html) | 31 | 会议、题名与作者，绑定到具体出版记录 |
 | [Semantic Scholar](https://www.semanticscholar.org/) 与 [OpenAlex](https://openalex.org/) | 135 | 本届 DOI 与题名一致，保留单条来源 |
-| [arXiv 元数据](https://arxiv.org/) | 164 | 保留版本号，要求题名唯一、署名次序相符且无冲突 DOI |
+| [arXiv 元数据](https://arxiv.org/) | 165 | 保留版本号，要求题名唯一、署名次序相符且无冲突 DOI |
+
+[WWW 2026 主卷目录](https://publications.hse.ru/pubs/share/direct/1152301113.pdf)的 950 篇论文逐项以 DOI 核对，另有 4 场主题演讲。按出版稿首页核对了[自拍碳足迹研究](https://www.iztok-jr-fister.eu/static/publications/357.pdf)和 [CityVerse](https://ndownloader.figshare.com/files/61572697) 的摘要与署名。[From Token to Item](https://arxiv.org/abs/2603.19693v1) 的 v1 与卷册题名和五位作者顺序一致，摘要明确标注为该版预印本。
 
 来源清单见 [abstracts.json](../sources/abstracts.json)。原题名的技术符号参与匹配。规范化空白、可辨识的编码和排版标签，数学表达以原文为准。同一篇有会议摘要和预印本时，单独记录预印本链接，检索不混用两份文本。不同版本的科学结论可能不同。
 

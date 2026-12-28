@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.12.28.1
+
+- Resolve article and PDF URLs against the offline index without a second list of publishers. A valid but absent link returns NOT_FOUND. Malformed identifiers remain invalid.
+- Restored seven titles from published evidence across WWW and KDD. Two verified articles now link to the published PDF and carry the printed byline and abstract. A third missing abstract is attributed to the matching preprint version.
+
 ## 2026.12.28
 
 - Corrected 20 bylines against published first pages, including 12 missing author positions. Rechecked preprint matches without changing the set of papers or abstracts.

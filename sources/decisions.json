@@ -1148,6 +1148,18 @@
     "exclude_preprint": true,
     "notice": "https://arxiv.org/abs/2406.12501"
   },
+  "kdd-2026-3770854.3780232": {
+    "basis": "The ACM conference recording identifies the same paper and all five authors, with a hyphen in Multi-Modal.",
+    "effective_on": "2026-12-28",
+    "notice": "https://www.youtube.com/watch?v=Tx3RFdw3-ec",
+    "title": "UniLLM: A Unified Large Language Model for Multi-Modal Urban Dynamics Prediction"
+  },
+  "kdd-2026-3770854.3785686": {
+    "basis": "The author preprint links this KDD DOI and spells the compound with a hyphen.",
+    "effective_on": "2026-12-28",
+    "notice": "https://arxiv.org/abs/2606.18257v1",
+    "title": "From Memorization to Creation: Evaluating the Cognitive Depth of LLM-Generated Educational Questions"
+  },
   "neurips-2023-2ePf1sBgLU": {
     "authors": [
       "Alan Q. Wang",
@@ -1870,5 +1882,67 @@
     "corroboration": "https://dblp.org/rec/conf/www/XuDLZ0025",
     "effective_on": "2026-12-26",
     "notice": "https://api.crossref.org/works/10.1145/3696410.3714498"
+  },
+  "www-2026-3774904.3792500": {
+    "basis": "The proceedings mark the exponent in the method name as a superscript.",
+    "corroboration": "https://researchportal.hkust.edu.hk/en/publications/lora-esup2sup-effective-and-efficient-low-rank-adaptation/",
+    "effective_on": "2026-12-28",
+    "notice": "https://publications.hse.ru/pubs/share/direct/1152301113.pdf#page=88",
+    "sha256": "44163eda0f16fa34929b98fb13343013d471498c1ca05f212b69b7d686299fce",
+    "title": "LoRA-E²: Effective and Efficient Low-rank Adaptation"
+  },
+  "www-2026-3774904.3792527": {
+    "archived_title": "Fate: Fa s s s sE sdge Inference of Mixture-of-Experts Models via Cross-Layer Gate",
+    "basis": "The proceedings and the author publication list give Fast Edge in the same DOI title.",
+    "corroboration": "https://lvyufeng.github.io/publication/2026-04-13-Fate",
+    "effective_on": "2026-12-28",
+    "notice": "https://publications.hse.ru/pubs/share/direct/1152301113.pdf#page=67",
+    "sha256": "44163eda0f16fa34929b98fb13343013d471498c1ca05f212b69b7d686299fce",
+    "title": "Fate: Fast Edge Inference of Mixture-of-Experts Models via Cross-Layer Gate"
+  },
+  "www-2026-3774904.3792711": {
+    "basis": "The proceedings show a hyphen where the bibliographic feed has a question mark.",
+    "effective_on": "2026-12-28",
+    "notice": "https://publications.hse.ru/pubs/share/direct/1152301113.pdf#page=22",
+    "sha256": "44163eda0f16fa34929b98fb13343013d471498c1ca05f212b69b7d686299fce",
+    "title": "RARD: Rationale-First Blockwise Autoregressive Diffusion in Rationale-Dominated Graph Generation"
+  },
+  "www-2026-3774904.3792862": {
+    "basis": "The proceedings show a hyphen where the bibliographic feed has a question mark.",
+    "effective_on": "2026-12-28",
+    "notice": "https://publications.hse.ru/pubs/share/direct/1152301113.pdf#page=100",
+    "sha256": "44163eda0f16fa34929b98fb13343013d471498c1ca05f212b69b7d686299fce",
+    "title": "Generative Retrieval for E-commerce: Jointly Learning Embedding and Codebook with Same Product Cluster"
+  },
+  "www-2026-3774904.3792878": {
+    "abstract_sha256": "c32846fc93f4bbcbef2d0bb88ce49aeee4238c75e12de35243c3bc0f530ecdc2",
+    "authors": [
+      "Tilen Hliš",
+      "Urška Butolen",
+      "Iztok Fister",
+      "Iztok Fister Jr."
+    ],
+    "basis": "The camera-ready first page and the proceedings agree on DOI, title and byline. The abstract was checked through the last sentence before CCS Concepts.",
+    "corroboration": "https://publications.hse.ru/pubs/share/direct/1152301113.pdf#page=102",
+    "effective_on": "2026-12-28",
+    "notice": "https://www.iztok-jr-fister.eu/static/publications/357.pdf",
+    "pdf_url": "https://www.iztok-jr-fister.eu/static/publications/357.pdf",
+    "sha256": "bd10d81b279c7bb6b321d18a9b15894bd45a4036f770aca9c0f6ef0f9228441b",
+    "title": "A Life-Cycle Assessment of the Hidden Environmental Cost of Selfies"
+  },
+  "www-2026-3774904.3792880": {
+    "abstract_sha256": "87d4f9be9cdb627a7e3882c0b62af1cd87219ca7966067ef78a700339391517b",
+    "authors": [
+      "Yaqiao Zhu",
+      "Hongkai Wen",
+      "Mark Birkin",
+      "Man Luo"
+    ],
+    "basis": "The camera-ready first page and the proceedings agree on DOI, title and byline. The abstract was checked through the last sentence before CCS Concepts.",
+    "corroboration": "https://publications.hse.ru/pubs/share/direct/1152301113.pdf#page=102",
+    "effective_on": "2026-12-28",
+    "notice": "https://ndownloader.figshare.com/files/61572697",
+    "pdf_url": "https://ndownloader.figshare.com/files/61572697",
+    "sha256": "a62d4be8bf94df65aeff26c21cc4da83bb195b4f1bfa42a7c27d1fe907315db0"
   }
 }

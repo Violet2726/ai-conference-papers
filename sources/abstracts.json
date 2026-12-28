@@ -10,13 +10,13 @@
     "url": "https://www.kaggle.com/datasets/Cornell-University/arxiv"
   },
   "observations": {
-    "observed_on": "2026-12-26",
-    "path": "observations.jsonl",
-    "sha256": "19c2e01396d26d4702c5a3c3d26a54358b9fcdc895b31cb5b3df5c2b237d9d53",
+    "path": "observations-20261228.jsonl",
+    "sha256": "cfa2f9dc9e9627679e752c9ad76fd8e5b0d1fa7c44deb3fb37d9fc8d708acfe7",
     "sources": [
       "https://2026.acmmm.org/site/program-data.json",
       "https://api.openalex.org/works",
-      "https://api.semanticscholar.org/graph/v1/paper/batch"
+      "https://api.semanticscholar.org/graph/v1/paper/batch",
+      "https://arxiv.org/abs/2603.19693v1"
     ]
   },
   "openreview": {

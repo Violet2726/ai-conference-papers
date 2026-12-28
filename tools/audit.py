@@ -14,7 +14,7 @@ from confpapers.snapshot import Store
 
 from .abstracts import supplement
 from .dataset import EDITIONS
-from .records import DECISIONS, UNRESOLVED, check_edition, edition_digest, read_inputs
+from .records import CORRECTABLE, DECISIONS, UNRESOLVED, check_edition, edition_digest, read_inputs
 from .volumes import PINS
 
 
@@ -54,7 +54,7 @@ def audit(source: Path, release: Path, snapshot: str) -> dict:
         same = before.keys() & after.keys()
         changed = {
             k: sum(before[pid][k] != after[pid][k] for pid in same)
-            for k in ("title", "authors", "doi", "url", "track", "openreview_id")
+            for k in (*CORRECTABLE, "doi", "url", "track", "openreview_id")
         }
         reasons = Counter(
             r["evidence"]["missing"]["abstract"] for r in after.values() if not r["abstract"]
@@ -63,8 +63,10 @@ def audit(source: Path, release: Path, snapshot: str) -> dict:
         unsafe = bool(
             before.keys() != after.keys()
             or any(
-                before[pid]["authors"] != after[pid]["authors"]
-                and after[pid]["authors"] != DECISIONS.get(pid, {}).get("authors")
+                before[pid][field] != after[pid][field]
+                and after[pid][field] != DECISIONS.get(pid, {}).get(field, before[pid][field])
+                for field in CORRECTABLE
+                if field != "title" or key not in PINS
                 for pid in same
             )
             or changed["doi"]
@@ -75,8 +77,6 @@ def audit(source: Path, release: Path, snapshot: str) -> dict:
             )
             or changed["openreview_id"]
             or changed["track"]
-            or changed["title"]
-            and key not in PINS
         )
         report.append(
             dict(

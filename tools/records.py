@@ -19,6 +19,7 @@ SOURCES = REPO_DIR / "sources"
 DECISIONS = json.loads((SOURCES / "decisions.json").read_bytes())
 UNRESOLVED = json.loads((SOURCES / "unresolved-dois.json").read_bytes())
 INACTIVE = {"withdrawn", "retracted"}
+CORRECTABLE = ("title", "authors", "pdf_url")
 
 
 def abstract_source(provider: str, locator: str, observed_on: str) -> dict:
@@ -43,14 +44,14 @@ def admit(row: dict, edition: str, meta: dict, *, synthetic: bool = False) -> di
         raise ValueError("unsupported publication status")
     if status in INACTIVE and not decision.get("notice"):
         raise ValueError("inactive record requires an authoritative notice")
-    record = dict(row)
-    if "authors" in decision:
-        authors = decision["authors"]
-        if not decision.get("notice") or not decision.get("effective_on") or not authors:
-            raise ValueError(f"{row['id']}: unsubstantiated byline correction")
-        record["authors"] = authors.copy()
+    edits = {k: decision[k] for k in CORRECTABLE if k in decision}
+    record = {**row, **edits}
+    if edits:
+        if not decision.get("notice") or not decision.get("effective_on") or not all(edits.values()):
+            raise ValueError(f"{row['id']}: unsubstantiated metadata correction")
         if check_record(record, slug, int(edition.split("/")[1])):
-            raise ValueError(f"{row['id']}: invalid corrected byline")
+            raise ValueError(f"{row['id']}: invalid corrected metadata")
+        record["authors"] = record["authors"].copy()
     if any("?" in name for name in record["authors"]):
         raise ValueError(f"{row['id']}: verify the author spelling against the publication")
     if status in INACTIVE:
@@ -157,8 +158,9 @@ def check_edition(key: str, rows: list[dict], *, synthetic: bool) -> None:
             or digest(row["abstract"].encode()) != decision["abstract_sha256"]
         ):
             raise ValueError(f"{row['id']}: inconsistent page evidence")
-        if "authors" in decision and row["authors"] != decision["authors"]:
-            raise ValueError(f"{row['id']}: unresolved author correction")
+        for field in CORRECTABLE:
+            if field in decision and row[field] != decision[field]:
+                raise ValueError(f"{row['id']}: unresolved {field} correction")
         check_abstract(row, synthetic=synthetic)
     if not synthetic and edition_digest(rows) != EDITIONS[key]["release_sha256"]:
         raise ValueError(f"{key}: public records differ from the reviewed edition")

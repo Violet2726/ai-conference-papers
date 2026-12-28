@@ -46,22 +46,9 @@ ARXIV = re.compile(r"[0-9]{2}(?:0[1-9]|1[0-2])\.[0-9]{4,5}(?:v[1-9][0-9]*)?")
 OPENREVIEW = re.compile(r"[-_A-Za-z0-9]{8,14}")
 DOI = re.compile(r"10\.[0-9]{4,9}/[^\s<>\x00-\x1f\x7f-\x9f\ufeff]+")
 LINK = re.compile(r"(?ai:https?://([a-z0-9.-]+))(/[^?#]*)(?:\?([^#]+))?")
-HOSTS = frozenset(
-    (
-        "papers.example.invalid",
-        "openaccess.thecvf.com",
-        "cvpr.thecvf.com",
-        "aclanthology.org",
-        "proceedings.neurips.cc",
-        "proceedings.iclr.cc",
-        "proceedings.mlr.press",
-        "ojs.aaai.org",
-        "dl.acm.org",
-        "dblp.org",
-        "arxiv.org",
-        "raw.githubusercontent.com",
-    )
-)
+# An offline URL is just an exact index key. The snapshot determines
+# which publishers and repositories have records, without any DNS or HTTP.
+HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]")
 
 
 def _trim(value: str) -> str:
@@ -414,9 +401,11 @@ def identifier(text: str) -> tuple[str, bool] | None:
             raise InvalidQuery("invalid_link")
         if host == "openreview.net" and path in ("/forum", "/pdf") and OPENREVIEW.fullmatch(code):
             return ("or:" + code, False)
-        if query:
+        if query or host == "openreview.net":
             raise InvalidQuery("invalid_link")
-        if host in ("doi.org", "dx.doi.org") and DOI.fullmatch(path[1:]):
+        if host in ("doi.org", "dx.doi.org"):
+            if not DOI.fullmatch(path[1:]):
+                raise InvalidQuery("invalid_link")
             return ("doi:" + path[1:].lower(), False)
         if host == "arxiv.org":
             if match := re.fullmatch(r"/(abs|pdf)/([^/]+)/?", path):
@@ -426,7 +415,7 @@ def identifier(text: str) -> tuple[str, bool] | None:
             raise InvalidQuery("invalid_link")
         if host == "dblp.org" and path.startswith("/rec/"):
             path = path.removesuffix(".html")
-        if host in HOSTS and path.strip("/"):
+        if len(host) <= 253 and HOST.fullmatch(host) and path.strip("/"):
             return ("url:" + host + path.rstrip("/"), False)
         raise InvalidQuery("invalid_link")
     if OPENREVIEW.fullmatch(text):
