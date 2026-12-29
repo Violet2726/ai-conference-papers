@@ -229,7 +229,7 @@ def variable_accents(page, *, left=0.0):
         yield from accent_groups(line, left)
 
 
-def _split_math_wraps(result, lines):
+def _split_math_wraps(result, lines, scripts=()):
     """End a layout run where math crosses the right edge of the column.
 
     A formula continuing at the left margin would otherwise be assigned
@@ -238,6 +238,10 @@ def _split_math_wraps(result, lines):
     from babeldoc.format.pdf.document_il.utils.formular_helper import is_formulas_font
 
     explicit = [b.xyxy for b in result.boxes if result.names[int(b.cls)] == "formula"]
+    # A bold Roman base with a subscript is mathematical even when its
+    # font is also used for ordinary text. Use the same geometry as the
+    # inline layout pass before a wrapped relation can span both lines.
+    explicit.extend(scripts)
 
     def in_formula(char, style):
         x, y = char["origin"]
@@ -432,10 +436,11 @@ def protect_variable_groups(result, lines, rules, urls=()) -> None:
     """Keep relative glyph positions intact as prose moves around the formula."""
     if not result.boxes:
         return
-    _split_math_wraps(result, lines)
+    scripts = [rect for rect, _ in script_groups([g for line in lines for g in line])]
+    _split_math_wraps(result, lines, scripts)
     boxes = list(_stacked(lines, rules))
     boxes.extend(urls)
-    boxes.extend(rect for rect, _ in script_groups([g for line in lines for g in line]))
+    boxes.extend(scripts)
     for chars in lines:
         boxes.extend(rect for _, rect in accent_groups(chars))
         boxes.extend(_annotated_identifiers(chars))

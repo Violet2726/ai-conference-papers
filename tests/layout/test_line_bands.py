@@ -635,3 +635,29 @@ def test_a_footnote_cut_midword_keeps_both_ends_of_the_marked_line():
     result = SimpleNamespace(names={0: "table_footnote"}, boxes=[box])
     split_footnotes(result, lines)
     assert box.xyxy[0] <= 30 and 160 < box.xyxy[2] < 300
+
+
+def test_wrapped_operator_recognizes_a_roman_letter_with_a_subscript():
+    from scisvc.translation.formula_boxes import glyph_lines, protect_variable_groups
+
+    # The second operand uses a text font. Treating it as ordinary prose
+    # gives the entire relation a single formula slot across the column.
+    for scripted in (True, False):
+        result = SimpleNamespace(
+            names={0: "plain text"}, boxes=[SimpleNamespace(cls=0, xyxy=[10, 15, 230, 55])]
+        )
+        with pymupdf.open() as doc:
+            p = doc.new_page()
+            p.insert_text((213, 30), "x =", fontsize=10)
+            p.insert_text((12, 45), "e", fontname="tibo", fontsize=10)
+            if scripted:
+                p.insert_text((16.6, 47.5), "k", fontname="tiit", fontsize=7)
+            else:
+                p.insert_text((16.6, 45), "vidence", fontname="tibo", fontsize=10)
+            protect_variable_groups(result, list(glyph_lines(p, ink=True)), [])
+        prose = [b.xyxy for b in result.boxes if b.cls == 0]
+        if scripted:
+            assert len(prose) == 2
+            assert 30 < prose[0][3] == prose[1][1] < 45
+        else:
+            assert len(prose) == 1
