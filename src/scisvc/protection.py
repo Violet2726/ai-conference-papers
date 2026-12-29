@@ -37,22 +37,12 @@ from scisvc.vocabulary import FUNCTION_WORDS, REFERENCE_LABEL_WORDS, RESIDUAL_EN
 # validation rejects a translation the user already paid for. Every
 # request that carries markers must state this contract.
 MARKER_CONTRACT = (
-    "Tokens such as [[V1]] are protected-content markers: each one "
-    "stands for a value (a number, citation, formula, identifier, or a "
-    "quoted literal string such as a prompt template) that "
-    "is restored automatically after translation. Copy every marker into "
-    "the output exactly once, unchanged, at the position where its value "
-    "belongs. Never write the value a marker represents and never add "
-    "digits or other characters inside a marker. Keep a space between a "
-    "marker and an adjacent word or marker when they are separate in "
-    "the source. Never attach a marker to the wrong entity to preserve "
-    "word order. When the sentence order changes, keep each value with "
-    "its role, including variables, objects of comparisons and their units. "
-    "Move complete expressions together, keeping paired formatting tags "
-    "balanced and citations attached. Never invent, drop or duplicate "
-    "markers. This holds even when a glossary, "
-    "another row, or surrounding context shows the value a marker "
-    "represents: in this output the marker is its only representation."
+    "Tokens like [[V1]] are protected-content markers. Each restores a number, citation, "
+    "formula, identifier or quoted literal. Copy every marker exactly once, unchanged. "
+    "Never invent or edit markers. Never write the value a marker represents, even if "
+    "revealed by notation, context or a glossary. Keep separating spaces where present. "
+    "When reordering prose, move complete expressions with their referents, preserving "
+    "variable roles, comparison direction, units, attached citations and balanced formatting."
 )
 
 

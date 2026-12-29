@@ -34,6 +34,10 @@ class TaskProgress(ApiModel):
     percent: float = Field(ge=0, le=100)
     page: int | None = None
     page_count: int | None = None
+    part_first: int | None = None
+    part_last: int | None = None
+    blocks_done: int | None = None
+    blocks_total: int | None = None
 
 
 class TaskError(ApiModel):

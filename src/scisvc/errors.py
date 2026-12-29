@@ -5,6 +5,7 @@ from scisvc.models import Usage
 SAFE_ERRORS = {
     "PAPER_SOURCE_DISABLED": ("Publisher retrieval is disabled. Upload an authorized PDF.", 422),
     "PAPER_NOT_FOUND": ("The paper is not in this catalog.", 404),
+    "PAPER_FILE_MISMATCH": ("Could not verify the paper title on the first PDF page.", 422),
     "PAPER_SOURCE_UNAVAILABLE": ("No approved publisher copy is available.", 422),
     "SNAPSHOT_MISMATCH": ("The paper catalog version has changed.", 409),
     "CATALOG_INTEGRITY_FAILED": ("The publisher catalog could not be verified.", 503),

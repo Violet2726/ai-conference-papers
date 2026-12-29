@@ -177,6 +177,7 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
     translator = None
     if not parse_only:
         translator = BoundedOpenAITranslator("broker", "en", "zh-CN", WorkerChannel(emit))
+        translator.parallelism = payload.get("parallelism", 1)
         if not reference_prefix:
             translator.heading_contexts = heading_contexts(context.source)
         translator.document_labels = context.labels

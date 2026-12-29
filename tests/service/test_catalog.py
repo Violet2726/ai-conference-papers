@@ -334,3 +334,33 @@ async def test_publisher_restarts_transient_get_and_allows_pmlr_content_type(tmp
     await reader.download({"pdf_url": PUBLISHED}, path)
     assert path.read_bytes() == b"%PDF-1.7 test original"
     assert attempts == [(1, "1")]
+
+
+@pytest.mark.parametrize("status", [403, 404, 503])
+async def test_official_proceedings_hosts_preserve_the_file_and_stop_at_access_checks(
+    tmp_path, status
+):
+    urls = []
+    path = "/paper_files/paper/2025/file/" + "f" * 32 + "-Paper-Conference.pdf"
+    primary = "https://proceedings.neurips.cc" + path
+    paper = {"id": "neurips-2025-abc", "pdf_url": primary}
+    settings = Settings(
+        _env_file=None, paper_pdf_host_allowlist="proceedings.neurips.cc,papers.nips.cc"
+    )
+
+    def receive(req):
+        assert "cookie" not in req.headers and "authorization" not in req.headers
+        urls.append(str(req.url))
+        if len(urls) == 1:
+            return httpx.Response(status)
+        return httpx.Response(200, stream=httpx.ByteStream(b"%PDF-1.7\nexample"))
+
+    reader = PaperCatalog(settings, httpx.MockTransport(receive))
+    if status == 403:
+        with pytest.raises(ServiceError) as e:
+            await reader.download(paper, tmp_path / "file.pdf")
+        assert e.value.code == "PUBLISHER_ACCESS_REQUIRED"
+        assert urls == [primary]
+    else:
+        await reader.download(paper, tmp_path / "file.pdf")
+        assert urls == [primary, "https://papers.nips.cc" + path]

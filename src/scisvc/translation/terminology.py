@@ -128,7 +128,9 @@ class DocumentGlossary:
                                 "Omit entries with incompatible senses, transparent combinations, "
                                 "standalone acronyms, author names and citations. Use the exact "
                                 "source spelling and one concise Chinese equivalent per entry. "
-                                "Keep acronyms within phrases. No explanations or alternatives. "
+                                "Keep every acronym verbatim within phrases. Prefer the reusable "
+                                "technical noun phrase without a leading acronym if it keeps the "
+                                "same meaning. No explanations or alternatives. "
                                 + already
                                 + "\\n\\nPaper excerpts:\\n"
                                 + source_text

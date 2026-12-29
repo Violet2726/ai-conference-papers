@@ -332,12 +332,32 @@ def _atomic_value_spans(translated: str, markers: dict[str, str]) -> list[tuple[
     return spans
 
 
+def _folded_run(translated: str, rows: list[dict], target: int, widths: list[float]):
+    """Find a body style that was closed and reopened at a hyphenated word.
+
+    After joining the word the whole run is normally atomic. Split only the
+    exact pair folded at that boundary, restoring each side's own style ID.
+    """
+    if len(rows) != 2:
+        return None
+    a, b = (row["input"].strip() for row in rows)
+    left = re.search(r"(<style id=['\"]?\d+['\"]?>)[^<>]*[a-zA-Z][-\u00ad](</style>)$", a)
+    right = re.match(r"(<style id=['\"]?\d+['\"]?>)[^\W_]", b)
+    if not left or not right:
+        return None
+    for run in re.finditer(re.escape(left[1]) + r"([^<>]+)</style>", translated):
+        if widths[run.start(1)] < target < widths[run.end(1)]:
+            return run, left[2], right[1]
+    return None
+
+
 def _split_continuation_translation(
     translated: str,
     weights: list[int],
     atomic_spans: list[tuple[int, int]],
     placeholder_counts: list[Counter] | None = None,
     term_interiors: frozenset[int] = frozenset(),
+    rows: list[dict] | None = None,
 ) -> list[str]:
     """Distribute a merged paragraph translation back over its slices.
 
@@ -354,8 +374,8 @@ def _split_continuation_translation(
     slices' placeholders into one marker value across the seam,
     as in the theorem pair), the group fails, leaving BabelDOC's
     per-row fallback to translate each slice alone.
-    The parts concatenate to the merged translation exactly;
-    nothing is stripped or rewritten.
+    Concatenation preserves all visible content. A previously folded
+    style seam may recover its original closing and opening tags.
     """
     occurrences = [
         (match.start(), match.end(), match.group())
@@ -391,6 +411,28 @@ def _split_continuation_translation(
                 upper = min(upper, occurrences[end][0])
             taken = end
         cut = _weighted_cut(translated, target, lower, upper, atomic_spans, widths, term_interiors)
+        # The collapsed run can otherwise push a full paragraph into the
+        # second column. Keep every other atomic value and formula constraint.
+        if rows and (cut is None or abs(widths[cut] - target) > 8):
+            folded = _folded_run(translated, rows, target, widths)
+            if folded:
+                run, closing, opening = folded
+                spans = list(atomic_spans)
+                if run.span() in spans:
+                    spans.remove(run.span())
+                    split = _weighted_cut(
+                        translated,
+                        target,
+                        max(lower, run.start(1) + 1),
+                        min(upper, run.end(1) - 1),
+                        spans,
+                        widths,
+                        term_interiors,
+                    )
+                    if split and (
+                        cut is None or abs(widths[split] - target) < abs(widths[cut] - target)
+                    ):
+                        return [translated[:split] + closing, opening + translated[split:]]
         if cut is None:
             raise ServiceError(
                 "MODEL_OUTPUT_INVALID",

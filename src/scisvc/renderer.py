@@ -10,6 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from scisvc.channel import PART_PAGES
 from scisvc.database import encode, sha
 from scisvc.errors import ServiceError
 from scisvc.models import QualityReview
@@ -49,7 +50,25 @@ class SavedCompletions:
     persist: Callable[[dict[str, str]], None] | None = None
     occurrences: dict[str, int] = field(default_factory=dict)
     fresh: int = 0
+    by_kind: dict[str, int] = field(default_factory=dict)
+    phase_seconds: dict[str, float] = field(default_factory=dict)
+    phase: str = "preflight"
+    since: float = field(default_factory=time.monotonic)
+
     reserved: tuple[int, int] = (0, 0)
+
+    def stage(self, name: str):
+        now = time.monotonic()
+        self.phase_seconds[self.phase] = self.phase_seconds.get(self.phase, 0.0) + now - self.since
+        self.since = now
+        self.phase = name
+
+    def metrics(self) -> dict:
+        self.stage(self.phase)
+        return {
+            "completed": dict(self.by_kind),
+            "seconds": {k: round(v, 2) for k, v in self.phase_seconds.items()},
+        }
 
     def entry(self, digest: str) -> str:
         # Repeating the same request can be a deliberate second attempt at a
@@ -111,6 +130,7 @@ async def _complete(
         messages, request_kind=purpose, json_mode=event["json_mode"]
     )
     if memory is not None:
+        memory.by_kind[purpose] = memory.by_kind.get(purpose, 0) + 1
         memory.saved[digest] = content
         memory.fresh += 1
         memory.reserved = gateway.budget.reserved_tokens
@@ -177,17 +197,65 @@ class PageSelection:
         return self.last - self.first + 1
 
 
+def part_progress(event: dict, selection: PageSelection) -> tuple[float, dict]:
+    """Use the actual pages of each part. The last part can be just one page."""
+    index = event.get("part")
+    if index is None:
+        return min(94.0, float(event.get("percent", 0))), {}
+    if type(index) is not int or not 1 <= index <= (selection.count + PART_PAGES - 1) // PART_PAGES:
+        raise failure("MODEL_CHANNEL_INVALID")
+    offset = (index - 1) * PART_PAGES
+    pages = min(PART_PAGES, selection.count - offset)
+    done = offset + pages * min(100.0, max(0.0, float(event["percent"]))) / 100
+    detail = {
+        "part_first": selection.first + offset,
+        "part_last": selection.first + offset + pages - 1,
+        "page_count": selection.count,
+    }
+    n, total = event.get("blocks_done"), event.get("blocks_total")
+    if type(n) is int and type(total) is int and 0 <= n <= total and total > 0:
+        detail.update(blocks_done=n, blocks_total=total)
+    return 2 + 92 * done / selection.count, detail
+
+
+async def _reply(inflight: list[asyncio.Task], writer):
+    """Keep responses in input order, even when a later call finishes first."""
+    head = inflight.pop(0)
+    try:
+        answer = await head
+    except ServiceError as error:
+        # Drain the other paid call, so completed content is checkpointed.
+        # No pause marker may hide an uncertain outcome on the other channel.
+        rest = await asyncio.gather(*inflight, return_exceptions=True)
+        inflight.clear()
+        for exc in rest:
+            if isinstance(exc, BaseException) and (
+                not isinstance(exc, ServiceError)
+                or exc.code.startswith("PROVIDER_")
+                or error.code == "CHECKPOINT_READY"
+                and exc.code != "CHECKPOINT_READY"
+            ):
+                raise exc from None
+        raise
+    writer.write(encode(answer).encode() + b"\n")
+    await writer.drain()
+
+
 async def render(
     sandbox: Sandbox,
     job: Path,
     outputs: list[str],
     gateway: ModelGateway | None,
-    progress: Callable[[str, float], None],
+    progress: Callable[..., None],
     selection: PageSelection,
     memory: SavedCompletions | None = None,
 ) -> tuple[dict[str, Path], dict]:
     settings = sandbox.settings
+    # Bound paid work in flight independently of the renderer pool. Terms
+    # are built under one glossary lock before dependent batches can run.
+    parallelism = min(2, gateway.provider.max_parallel_requests) if gateway else 1
     payload = dict(
+        parallelism=parallelism,
         job_dir="/job",
         max_pdf_bytes=settings.max_pdf_bytes,
         max_pdf_pages=settings.max_pdf_pages,
@@ -201,13 +269,38 @@ async def render(
     monitor = asyncio.create_task(sandbox.monitor(proc, job))
     result = None
     last = 2.0
+    inflight: list[asyncio.Task] = []
+    reader = None
+    detail = {}
+
+    def notify(stage, percent, extra=None):
+        if memory is not None:
+            memory.stage(stage)
+        progress(stage, percent, extra or {})
+
     try:
         if not proc.stdin or not proc.stdout:
             raise failure("ENGINE_WORKER_FAILED")
         proc.stdin.write(encode(payload).encode() + b"\n")
         await proc.stdin.drain()
         number = 0
-        while raw := await proc.stdout.readline():
+        while True:
+            if reader is None:
+                reader = asyncio.create_task(proc.stdout.readline())
+            if inflight:
+                if len(inflight) < parallelism and not inflight[0].done():
+                    await asyncio.wait(
+                        [reader, inflight[0], monitor], return_when=asyncio.FIRST_COMPLETED
+                    )
+                if monitor.done():
+                    await monitor
+                if len(inflight) >= parallelism or inflight[0].done():
+                    await _reply(inflight, proc.stdin)
+                    continue
+            raw = await reader
+            reader = None
+            if not raw:
+                break
             if monitor.done():
                 await monitor
             if len(raw) > 2 * 1024 * 1024:
@@ -223,23 +316,23 @@ async def render(
                     if not gateway:
                         raise failure("MODEL_CHANNEL_INVALID")
                     number += 1
-                    progress("translate", last)
-                    answer = await _complete(gateway, event, number, memory)
-                    proc.stdin.write(encode(answer).encode() + b"\n")
-                    await proc.stdin.drain()
+                    notify("translate", last, detail)
+                    inflight.append(asyncio.create_task(_complete(gateway, event, number, memory)))
                 case "progress":
-                    percent = float(event.get("percent", 0))
+                    percent, detail = part_progress(event, selection)
                     if math.isfinite(percent):
                         stage = event.get("stage")
                         if stage not in ("parse", "translate", "render", "verify"):
                             stage = "render"
-                        last = max(last, min(94.0, 2 + percent * 0.92))
-                        progress(stage, last)
+                        last = max(last, min(94.0, percent))
+                        notify(stage, last, detail)
                 case "preflight":
-                    progress("parse", 2)
+                    notify("parse", 2)
                 case "failed":
                     raise failure(event["code"])
                 case "complete":
+                    if inflight:
+                        raise failure("MODEL_CHANNEL_INVALID")
                     result = event
                     break
                 case _:
@@ -253,10 +346,15 @@ async def render(
     except (BrokenPipeError, ConnectionError, KeyError, ValueError, TypeError):
         raise failure("MODEL_CHANNEL_INVALID") from None
     finally:
+        if reader is not None:
+            reader.cancel()
+            inflight.append(reader)
+        for task in inflight:
+            task.cancel()
         monitor.cancel()
-        await asyncio.gather(monitor, return_exceptions=True)
+        await asyncio.gather(*inflight, monitor, return_exceptions=True)
         await terminate(proc)
-    progress("verify", 96)
+    notify("verify", 96)
     files = {}
     total_bytes = 0
     expected = selection.count

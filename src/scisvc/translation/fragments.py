@@ -208,6 +208,7 @@ def translate_continuation(
         _atomic_value_spans(translated, combined_markers),
         placeholder_counts,
         _term_interiors(translated, session.terminology.entries),
+        rows=rows,
     )
     parts = [
         _strip_foreign_style_tags(part, set(_STYLE_ID.findall(row["input"])))

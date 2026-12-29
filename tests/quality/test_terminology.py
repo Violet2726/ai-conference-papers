@@ -192,3 +192,14 @@ def test_protected_units_do_not_create_impossible_rendering_targets():
     ]
     source = "The median delay was 55 ms. We use milliseconds and sample at 20 kHz."
     assert _supported_glossary_terms(candidates, source) == candidates[2:]
+
+
+def test_composite_terms_respect_protected_abbreviations():
+    source = "The HMC approximate posterior differs from the MAP estimate."
+    items = [
+        {"src": "HMC approximate posterior", "tgt": "哈密顿蒙特卡洛近似后验"},
+        {"src": "HMC approximate posterior", "tgt": "HMC 近似后验"},
+        {"src": "MAP estimate", "tgt": "最大后验估计"},
+        {"src": "approximate posterior", "tgt": "近似后验"},
+    ]
+    assert _supported_glossary_terms(items, source) == [items[1], items[3]]

@@ -162,18 +162,37 @@ class PaperCatalog:
             raise ServiceError(
                 "PAPER_SOURCE_DISABLED", "This server has no active publication sources.", 503
             )
-        slug, year, _ = source.paper_id.split("-", 2)
-        paper = self._shard(slug + "/" + year).get(source.paper_id)
-        if not paper:
-            raise ServiceError("PAPER_NOT_FOUND", "Paper not found in this snapshot.", 404)
-        if paper["status"] not in ("published", "accepted") or not paper.get("pdf_url"):
+        paper = self.publication(source.paper_id)
+        if not paper.get("pdf_url"):
             raise ServiceError("PAPER_SOURCE_UNAVAILABLE", "No approved PDF is available.", 422)
         validate_download_url(paper["pdf_url"], self.settings.paper_pdf_hosts)
+        return paper
+
+    def publication(self, paper_id: str) -> dict:
+        slug, year, _ = paper_id.split("-", 2)
+        paper = self._shard(slug + "/" + year).get(paper_id)
+        if not paper:
+            raise ServiceError("PAPER_NOT_FOUND", "Paper not found in this snapshot.", 404)
+        if paper["status"] not in ("published", "accepted"):
+            raise ServiceError("PAPER_SOURCE_UNAVAILABLE", "No approved PDF is available.", 422)
         return paper
 
     async def download(self, paper: dict, destination: Path) -> tuple[str, int]:
         url = paper["pdf_url"]
         hosts = self.settings.paper_pdf_hosts
+        # These are the two official proceedings hosts for a single NeurIPS
+        # file identifier. Never derive a substitute from a title or preprint.
+        mirror = None
+        if (
+            paper.get("id", "").startswith("neurips-")
+            and "papers.nips.cc" in hosts
+            and re.fullmatch(
+                r"https://proceedings\.neurips\.cc/(?:paper_files/paper|paper)/"
+                r"\d{4}/file/[a-f0-9]{32}-Paper(?:-[A-Za-z_]+)?\.pdf",
+                url,
+            )
+        ):
+            mirror = url.replace("proceedings.neurips.cc", "papers.nips.cc", 1)
         transport = self._transport or PinnedTransport(hosts=hosts)
         async with httpx.AsyncClient(
             transport=transport,
@@ -199,6 +218,19 @@ class PaperCatalog:
                 details = error.details or {}
                 retry_after = details.pop("retry_after", None)
                 error.details = {**details, "attempts": attempt}
+                if (
+                    mirror
+                    and error.code
+                    in {
+                        "PUBLISHER_NOT_FOUND",
+                        "PUBLISHER_TIMEOUT",
+                        "PUBLISHER_UNAVAILABLE",
+                        "PUBLISHER_INTERRUPTED",
+                    }
+                    and attempt < 3
+                ):
+                    url, mirror = mirror, None
+                    continue
                 if error.code not in {
                     "PUBLISHER_TIMEOUT",
                     "PUBLISHER_INTERRUPTED",

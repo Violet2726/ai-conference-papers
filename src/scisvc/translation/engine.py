@@ -10,6 +10,7 @@ from pathlib import Path
 import cv2
 from babeldoc.format.pdf.high_level import async_translate
 
+from scisvc.channel import PART_PAGES
 from scisvc.classification.figures import FigureTextProvenance
 from scisvc.errors import classify_engine_error
 from scisvc.inspection.pages import invalid
@@ -131,7 +132,7 @@ def _engine_config(root: Path, outputs: list[str], translator, figures, metrics:
         no_mono=("monolingual" not in outputs),
         use_rich_pbar=False,
         save_auto_extracted_glossary=False,
-        pool_max_workers=1,
+        pool_max_workers=getattr(translator, "parallelism", 1),
         term_pool_max_workers=1,
         auto_extract_glossary=translator is not None,
         add_formula_placehold_hint=True,
@@ -140,10 +141,50 @@ def _engine_config(root: Path, outputs: list[str], translator, figures, metrics:
         # Admit short prose labels; the row classifier and completeness
         # gate still preserve identifiers and reject untranslated words.
         min_text_length=3,
-        split_strategy=TrackingTranslationConfig.create_max_pages_per_part_split_strategy(20),
+        split_strategy=TrackingTranslationConfig.create_max_pages_per_part_split_strategy(
+            PART_PAGES
+        ),
         only_parse_generate_pdf=translator is None,
         custom_system_prompt=ACADEMIC_TRANSLATION_PROMPT,
     )
+
+
+# Per-part weights. BabelDOC assigns substantial weight to automatic
+# terminology extraction. Here that stage only collects local excerpts.
+_STAGES = {
+    "Parse PDF and Create Intermediate Representation": ("parse", 0.0, 0.012),
+    "DetectScannedFile": ("parse", 0.012, 0.015),
+    "Parse Page Layout": ("parse", 0.015, 0.07),
+    "Parse Table": ("parse", 0.07, 0.074),
+    "Parse Paragraphs": ("parse", 0.074, 0.085),
+    "Parse Formulas and Styles": ("parse", 0.085, 0.095),
+    "Automatic Term Extraction": ("parse", 0.095, 0.10),
+    "Translate Paragraphs": ("translate", 0.10, 0.92),
+    "Typesetting": ("render", 0.92, 0.96),
+    "Generate drawing instructions": ("render", 0.96, 0.98),
+}
+
+
+def stage_progress(event: dict) -> dict:
+    name = event.get("stage")
+    stage, lo, hi = _STAGES.get(name, ("render", 0.98, 1.0))
+    current, total = event.get("stage_current"), event.get("stage_total")
+    part = event.get("part_index")
+    result = {
+        "type": "progress",
+        "stage": stage,
+        "part": part if type(part) is int and part > 0 else 1,
+    }
+    try:
+        share = min(1.0, max(0.0, float(event.get("stage_progress", 0)) / 100))
+    except (ValueError, TypeError):
+        share = 0.0
+    if type(current) is int and type(total) is int and total > 0 and 0 <= current <= total:
+        share = current / total
+        if stage == "translate":
+            result.update(blocks_done=current, blocks_total=total)
+    result["percent"] = 100 * (lo + (hi - lo) * share)
+    return result
 
 
 async def run_engine(
@@ -166,18 +207,7 @@ async def run_engine(
         async for event in async_translate(config):
             event_type = event.get("type")
             if event_type in {"progress_start", "progress_update", "progress_end"}:
-                try:
-                    progress = float(event.get("overall_progress", event.get("stage_progress", 0)))
-                except (TypeError, ValueError):
-                    progress = 0.0
-                name = event.get("stage", "")
-                if name in ("Translate Paragraphs", "Automatic Term Extraction"):
-                    stage = "translate"
-                elif name == "DetectScannedFile" or str(name).startswith("Parse"):
-                    stage = "parse"
-                else:
-                    stage = "render"
-                emit({"type": "progress", "stage": stage, "percent": min(99.9, max(0, progress))})
+                emit(stage_progress(event))
             elif event_type == "error":
                 # The split merger can report an error after writing every part.
                 failure = classify_engine_error(str(event.get("error", "")))

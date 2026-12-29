@@ -145,7 +145,22 @@ class Intake:
                 self.settings.max_pdf_bytes,
             )
         limits = request.pages.model_dump() if isinstance(request.pages, PageRange) else {}
-        details = await self.sandbox.inspect(file, "extract", **limits)
+        reference = {}
+        info = source.model_dump(mode="json", exclude_none=True)
+        if (
+            not isinstance(source, PaperSource)
+            and source.reader_paper_id
+            and self.settings.catalog_dir
+        ):
+            if not catalog:
+                raise failure("CATALOG_INTEGRITY_FAILED")
+            row = await asyncio.to_thread(catalog.publication, source.reader_paper_id)
+            reference = {"title": row["title"]}
+        details = await self.sandbox.inspect(file, "extract", **limits, **reference)
+        if reference:
+            info["title_checked"] = "true"
+        if "arxiv_id" in details:
+            info["arxiv_id"] = details["arxiv_id"]
         selection = PageSelection(
             limits.get("first", 1),
             limits.get("last", details["pages"]),
@@ -153,7 +168,7 @@ class Intake:
             tuple(details["incomplete_link_pages"]),
         )
         return (
-            source.model_dump(mode="json", exclude_none=True),
+            info,
             checksum,
             details["pages"],
             selection,

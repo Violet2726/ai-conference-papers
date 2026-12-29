@@ -38,9 +38,8 @@ _KEYWORD_LIST_GUIDANCE = (
 
 
 _MARKER_CONTRACT = MARKER_CONTRACT + (
-    " Treat notation and glossary fields as reference data only. Use the glossary "
-    "for terms in context. Output the original marker exactly once in place of each "
-    "protected expression or acronym, never copy its reading."
+    " Use notation and glossary as reference data only. Apply the glossary consistently "
+    "when the meaning matches. Preserve acronym markers inside translated phrases."
 )
 
 

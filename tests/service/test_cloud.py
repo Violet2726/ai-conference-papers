@@ -302,3 +302,61 @@ async def test_checkpoint_boundary_never_reissues_completed_or_uncertain_calls()
         await _complete(gateway, event(3), 3, restored)
     assert unknown.value.code == "PROVIDER_TIMEOUT"
     assert gateway.calls == 3 and restored.fresh == 0 and len(restored.checkpoint()) == 2
+
+
+async def test_uncertain_parallel_request_takes_priority_over_a_clean_pause():
+    import asyncio
+
+    from scisvc.renderer import _reply
+    from scisvc.sandbox import failure
+
+    async def abort(code):
+        await asyncio.sleep(0)
+        raise failure(code)
+
+    pending = [asyncio.create_task(abort(c)) for c in ("CHECKPOINT_READY", "PROVIDER_TIMEOUT")]
+    with pytest.raises(ServiceError) as error:
+        await _reply(pending, None)
+    assert not pending
+    assert error.value.code == "PROVIDER_TIMEOUT"
+
+
+async def test_ordered_channel_waits_for_an_already_billed_neighbour():
+    import asyncio
+
+    from scisvc.renderer import _reply
+    from scisvc.sandbox import failure
+
+    saved = []
+
+    async def pause():
+        raise failure("CHECKPOINT_READY")
+
+    async def completed():
+        await asyncio.sleep(0.01)
+        saved.append(1)
+        return {"number": 2}
+
+    pending = [asyncio.create_task(pause()), asyncio.create_task(completed())]
+    with pytest.raises(ServiceError) as error:
+        await _reply(pending, None)
+    assert not pending and saved == [1]
+    assert error.value.code == "CHECKPOINT_READY"
+
+
+def test_progress_uses_actual_selected_pages_in_an_uneven_final_part():
+    from scisvc.renderer import PageSelection, part_progress
+
+    pages = PageSelection(6, 27)
+    first, detail = part_progress(
+        {"part": 1, "percent": 51, "blocks_done": 30, "blocks_total": 60}, pages
+    )
+    assert 44 < first < 46
+    assert detail == dict(
+        part_first=6, part_last=25, page_count=22, blocks_done=30, blocks_total=60
+    )
+    final, detail = part_progress({"part": 2, "percent": 15}, pages)
+    assert 86 < final < 88
+    assert detail == dict(part_first=26, part_last=27, page_count=22)
+    with pytest.raises(ServiceError):
+        part_progress({"part": 3, "percent": 0}, pages)

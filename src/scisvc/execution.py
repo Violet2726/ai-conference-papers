@@ -46,7 +46,7 @@ async def generate(
     work: Path,
     sandbox: Sandbox,
     selection: PageSelection | None,
-    notify: Callable[[str, float], None],
+    notify: Callable[..., None],
     memory: SavedCompletions | None = None,
 ) -> tuple[dict[str, Path], dict]:
     if isinstance(request, SummaryRequest):
@@ -62,12 +62,15 @@ async def generate(
     last = 1.0
     phase = "preflight"
 
-    def progress(stage: str, percent: float) -> None:
-        nonlocal last, phase
+    previous: dict = {}
+
+    def progress(stage: str, percent: float, details: dict | None = None) -> None:
+        nonlocal last, phase, previous
         value = max(last, round(percent, 1))
-        if value > last or stage != phase:
+        if value > last or stage != phase or (details and details != previous):
             last, phase = value, stage
-            notify(stage, value)
+            previous = details or {}
+            notify(stage, value, previous)
 
     async with ModelGateway(provider, budget) as gateway:
         return await render(sandbox, work, request.outputs, gateway, progress, selection, memory)

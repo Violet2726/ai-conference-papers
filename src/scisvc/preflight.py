@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
+import unicodedata
+from difflib import SequenceMatcher
 
 import pymupdf
 
@@ -56,6 +59,35 @@ def _copy_selection_links(doc, selected, offset: int) -> list[int]:
             except (TypeError, ValueError, RuntimeError):
                 missing.add(index + 1)
     return sorted(missing)
+
+
+def _title_tokens(text: str) -> list[str]:
+    text = unicodedata.normalize("NFKD", text).casefold()
+    text = re.sub(r"-\s*\n\s*", "", text)
+    return re.findall(r"[^\W_]+", "".join(c for c in text if not unicodedata.combining(c)))
+
+
+def matches_title(title: str, first_page: str) -> bool:
+    """Check first-page evidence, including line wraps and separated glyphs.
+
+    No text or arbitrary metadata leaves the isolated parser. A match identifies
+    the paper, not a particular edition. Reuse still requires its byte digest.
+    """
+    expected = _title_tokens(title)
+    actual = _title_tokens(first_page[:3600])[:230]
+    if not expected or not actual:
+        return False
+    if len(expected) < 4:
+        return any(actual[i : i + len(expected)] == expected for i in range(18))
+    if "".join(expected) in "".join(actual):
+        return True
+    # A missing ligature or a typeset symbol may not be extractable. Keep a
+    # tight window so isolated keywords from an unrelated abstract don't match.
+    return any(
+        SequenceMatcher(None, expected, actual[i : i + len(expected)], autojunk=False).ratio()
+        >= 0.86
+        for i in range(min(68, len(actual)))
+    )
 
 
 def inspect(payload: dict) -> dict:
@@ -112,6 +144,17 @@ def inspect(payload: dict) -> dict:
             return {"error": "UNSUPPORTED_SCANNED_PDF"}
         result = {"pages": doc.page_count, "text_pages": visible}
         if payload.get("mode") == "extract":
+            front = doc[0].get_text("text", flags=pymupdf.TEXTFLAGS_TEXT)
+            if payload.get("title") and not matches_title(payload["title"], front):
+                return {"error": "PAPER_FILE_MISMATCH"}
+            # A versioned arXiv margin stamp is evidence, not a guess from
+            # a filename or a reference somewhere in the bibliography.
+            stamp = re.search(
+                r"(?im)^\s*arxiv:\s*(\d{4}\.\d{4,5}v\d+)\s+\[[^\]\n]{2,40}\]\s+\d",
+                front,
+            )
+            if stamp:
+                result["arxiv_id"] = stamp[1]
             from scisvc.translation.document import selected_reference_prefix
 
             result["reference_prefix"] = selected_reference_prefix(doc, start, last)
@@ -143,7 +186,7 @@ def inspect(payload: dict) -> dict:
 
 if __name__ == "__main__":
     try:
-        result = inspect(json.loads(sys.stdin.readline(4096)))
+        result = inspect(json.loads(sys.stdin.readline(16384)))
     except Exception:
         result = {"error": "INVALID_PDF"}
     print(json.dumps(result), flush=True)

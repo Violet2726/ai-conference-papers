@@ -5,7 +5,7 @@ import re
 from scisvc.classification.annotations import _is_legal_notice, is_code_fragment
 from scisvc.classification.people import is_affiliation_line, is_author_line
 from scisvc.classification.rows import normalize_text
-from scisvc.protection import protect
+from scisvc.protection import ACRONYM, protect
 from scisvc.quality.fields import _is_refusal, has_unwanted_translation_prefix
 from scisvc.text_shape import MARKER_PATTERN, RICH_TAG_PATTERN
 
@@ -155,6 +155,15 @@ def _supported_glossary_terms(
         # marker already preserves the value exactly; such entries
         # are dropped, not injected.
         masked, source_values = protect(src)
+        # A mixed phrase must keep the same literal acronyms that the body
+        # restores from markers. An expanded acronym would give the translator
+        # an impossible target and manufacture a false consistency warning.
+        if re.search("[a-z]", MARKER_PATTERN.sub("", masked)) and any(
+            ACRONYM.fullmatch(value)
+            and not re.search(rf"(?<![A-Za-z]){re.escape(value)}(?![A-Za-z])", tgt)
+            for value in source_values.values()
+        ):
+            continue
         if MARKER_PATTERN.fullmatch(masked) and tgt != src:
             # The model cannot translate a literal unit hidden behind a
             # slot. A glossary instruction to expand it causes false alerts.

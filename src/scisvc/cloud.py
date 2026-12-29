@@ -156,6 +156,11 @@ class _CloudCatalog(PaperCatalog):
 
     mark = None
     archive = None
+    origin = None
+
+    async def _fetch(self, client, url, destination):
+        self.origin = urlsplit(url).hostname
+        return await super()._fetch(client, url, destination)
 
     @property
     def original(self) -> Path:
@@ -266,6 +271,7 @@ async def execute(data: dict, client: httpx.AsyncClient, key: str) -> dict:
     started = time.monotonic()
     original_file = None
     latest = None
+    memory = None
 
     async def archive(path: Path, checksum: str, size: int):
         nonlocal original_file
@@ -288,6 +294,8 @@ async def execute(data: dict, client: httpx.AsyncClient, key: str) -> dict:
 
     def mark(stage):
         if data["action"] == "translate":
+            if memory:
+                memory.stage(stage)
             data["_stage"] = stage
             save({"stage": stage})
 
@@ -296,6 +304,8 @@ async def execute(data: dict, client: httpx.AsyncClient, key: str) -> dict:
     order = None if inspection else REQUEST.validate_python(data["order"])
     pdf = inspection or order.kind == "pdf"
     catalog = order and isinstance(order.source, PaperSource)
+    linked = order and isinstance(order.source, UploadSource) and order.source.reader_paper_id
+    pinned = catalog or linked
     settings = Settings(
         _env_file=None,
         providers=[] if inspection else [profile(data["profile"], key)],
@@ -312,8 +322,8 @@ async def execute(data: dict, client: httpx.AsyncClient, key: str) -> dict:
         max_output_tokens=MAX_COUNTER,
         max_task_seconds=2400,
         max_active_jobs=1,
-        catalog_dir=Path("catalog") if catalog else None,
-        snapshot=Path("catalog.pin").read_text().strip() if catalog else None,
+        catalog_dir=Path("catalog") if pinned else None,
+        snapshot=Path("catalog.pin").read_text().strip() if pinned else None,
         paper_pdf_host_allowlist=",".join(data.get("publishers", [])),
     )
     db = Database(settings.database_path)
@@ -346,6 +356,11 @@ async def execute(data: dict, client: httpx.AsyncClient, key: str) -> dict:
             mark("preflight")
             item = await receive(client, manager, owner, data["input"])
             original_file = {"sha256": item["sha256"], "bytes": item["bytes"]}
+            if "original" in data["output"]:
+                # A separate repair or continuation owns its copy, so deleting
+                # either history entry cannot invalidate the other.
+                path = settings.upload_root / str(item["upload_id"]) / "input.pdf"
+                await archive(path, item["sha256"], item["bytes"])
             order.source = UploadSource(type="upload", upload_id=UUID(str(item["upload_id"])))
         elif catalog:
             mark("source")
@@ -361,7 +376,15 @@ async def execute(data: dict, client: httpx.AsyncClient, key: str) -> dict:
             row = TaskResponse.model_validate(manager.artifacts.get(owner, rid)).model_dump(
                 mode="json"
             )
-            row.update(id=data["id"], source=original)
+            identity = dict(original)
+            for field in ("title_checked", "arxiv_id"):
+                if field in row["source"]:
+                    identity[field] = row["source"][field]
+            if source_catalog.origin:
+                identity["origin"] = source_catalog.origin
+            row.update(id=data["id"], source=identity)
+            if memory:
+                row["usage"]["metrics"] = memory.metrics()
             return row
 
         while rid in manager.active:
@@ -374,6 +397,8 @@ async def execute(data: dict, client: httpx.AsyncClient, key: str) -> dict:
         files = {}
         if row["status"] == "succeeded":
             data["_stage"] = "publish"
+            if memory:
+                memory.stage("publish")
             # Files stay private and unadvertised until the complete set is durable.
             save(
                 {
@@ -412,6 +437,7 @@ async def execute(data: dict, client: httpx.AsyncClient, key: str) -> dict:
                 files = {}
         result = {"task": row, "files": files, "original": original_file}
         if memory:
+            row["usage"]["metrics"] = memory.metrics()
             result["reserved"] = list(memory.reserved)
             result["elapsed"] = int(time.monotonic() - started) + 1
         if (
@@ -426,6 +452,8 @@ async def execute(data: dict, client: httpx.AsyncClient, key: str) -> dict:
                     result["continue"] = True
         return result
     finally:
+        if source_catalog.origin:
+            data["_origin"] = source_catalog.origin
         await manager.stop()
 
 
@@ -453,6 +481,8 @@ async def dispatch(data: dict, client: httpx.AsyncClient) -> dict:
         result = {"code": "ENGINE_WORKER_FAILED"}
     if data["action"] == "translate":
         result.update(stage=data.get("_stage", "startup"), before_model=not data.get("_admitted"))
+        if data.get("_origin"):
+            result["origin"] = data["_origin"]
     return result
 
 

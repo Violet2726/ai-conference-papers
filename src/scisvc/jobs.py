@@ -268,9 +268,11 @@ class TaskManager:
                     ):
                         return
 
-                    def progress(stage: str, percent: float) -> None:
+                    def progress(stage: str, percent: float, details: dict | None = None) -> None:
                         self.db.update(
-                            rid, ("running",), progress=dict(stage=stage, percent=percent)
+                            rid,
+                            ("running",),
+                            progress=dict(stage=stage, percent=percent, **(details or {})),
                         )
 
                     budget = RequestBudget(

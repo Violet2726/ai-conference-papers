@@ -361,3 +361,29 @@ def test_rendered_citation_keeps_its_brackets_across_columns():
     assert "".join(parts) == text
     assert citation in parts[0]
     assert "{v2}" in parts[1]
+
+
+def test_folded_body_style_returns_to_both_columns_without_moving_math():
+    rows = [
+        {"input": "<style id='5'>One boundary crosses a hyphe-</style>"},
+        {"input": "<style id='1'>nated word in another column</style>{v3}"},
+    ]
+    text = (
+        "<style id='5'>这一段正文在两栏之间跨过了一个连字符。"
+        "接下来通过数学式讨论参数的选取。</style>{v3}"
+    )
+    parts = _split_continuation_translation(
+        text,
+        [1, 1],
+        _atomic_value_spans(text, {"m": "{v3}"}),
+        [Counter(), Counter({"{v3}": 1})],
+        rows=rows,
+    )
+    assert parts[0].endswith("。</style>")
+    assert parts[1].startswith("<style id='1'>")
+    assert parts[1].endswith("</style>{v3}")
+
+    def strip(s):
+        return re.sub(r"<[^<>]+>", "", s)
+
+    assert strip("".join(parts)) == strip(text)

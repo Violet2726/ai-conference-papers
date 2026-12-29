@@ -10,6 +10,8 @@ from typing import Protocol
 
 from scisvc.errors import ServiceError
 
+PART_PAGES = 20
+
 
 @dataclass(frozen=True)
 class Counters:
@@ -34,23 +36,30 @@ class WorkerChannel:
         self.emit = emit
         self.lock = threading.Lock()
         self.sequence = 0
+        self.replies = threading.Condition()
+        self.next_reply = 1
 
     def complete(self, messages, *, request_kind: str, json_mode: bool = False):
         with self.lock:
             self.sequence += 1
+            number = self.sequence
             self.emit(
                 dict(
                     type="completion",
-                    number=self.sequence,
+                    number=number,
                     messages=messages,
                     request_kind=request_kind,
                     json_mode=json_mode,
                 )
             )
+        # Separate the send lock from the ordered response stream. A second
+        # independent batch can be in flight while the first waits for I/O.
+        with self.replies:
+            self.replies.wait_for(lambda: self.next_reply == number)
             try:
                 raw = sys.stdin.readline(2 * 1024 * 1024)
                 response = json.loads(raw)
-                if response["number"] != self.sequence:
+                if response["number"] != number:
                     raise ValueError
                 if response.get("error"):
                     raise ServiceError(response["error"], "The broker refused the request.", 502)
@@ -59,3 +68,6 @@ class WorkerChannel:
                 raise ServiceError(
                     "MODEL_CHANNEL_INVALID", "The model channel closed.", 502
                 ) from None
+            finally:
+                self.next_reply += 1
+                self.replies.notify_all()
