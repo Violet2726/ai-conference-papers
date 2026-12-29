@@ -2,6 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   ArrowUpRight,
+  ArrowLeft,
+  List,
   ChevronLeft,
   ChevronRight,
   Download,
@@ -15,7 +17,8 @@ import worker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { expired } from '../account/session.ts'
 import { t, download, small } from '../ui/preferences.ts'
 import { recordPage, type DocumentView } from './reader.ts'
-import { pdfName } from './status.ts'
+import { pdfName, editionRange, modelLabel } from './status.ts'
+import { linkLayer, outline, resolveDestination, type Chapter, type Destination } from './navigation.ts'
 
 const props = defineProps<{ view: DocumentView }>()
 const emit = defineEmits<{ close: [] }>()
@@ -32,7 +35,53 @@ const sourcePage = computed(
   () => page.value + (task.pages && task.pages !== 'all' ? task.pages.first - 1 : 0),
 )
 const scales = [1, 1.4, kind === 'bilingual' ? 2 : 2.38, 2.8, 3.6, 5]
-const side = ref<'left' | 'right'>()
+const chapters = ref<Chapter[]>([])
+const navigationError = ref(false)
+type Side = 'left' | 'right' | undefined
+const side = ref<Side>()
+type Spot = { page: number; zoom: number; side: Side; x: number; y: number }
+const back = ref<Spot[]>([])
+function currentView(): Spot {
+  const area = surface.value?.getBoundingClientRect()
+  const view = viewport.value?.getBoundingClientRect()
+  return {
+    page: page.value,
+    zoom: zoom.value,
+    side: side.value,
+    x: area?.width && view ? (view.left + view.width / 2 - area.left) / area.width : 0,
+    y: area?.height && view ? (view.top + view.height / 2 - area.top) / area.height : 0,
+  }
+}
+async function followLink(dest: Destination) {
+  const doc = documentPdf
+  if (!doc || busy.value) return
+  const now = ++navigation
+  try {
+    const place = await resolveDestination(doc, dest)
+    if (closed || now !== navigation) return
+    if (!place) throw Error('unavailable')
+    back.value.push(currentView())
+    page.value = place.page
+    if (side.value && place.x !== undefined) side.value = place.x < 0.5 ? 'left' : 'right'
+    void draw(side.value ? center() : (place.x ?? 0), place.y ?? 0, true)
+  } catch {
+    if (now === navigation && !closed) navigationError.value = true
+  }
+}
+function returnToLink() {
+  const spot = back.value.pop()
+  if (!spot) return
+  page.value = spot.page
+  side.value = spot.side
+  zoom.value = spot.zoom
+  void draw(spot.x, spot.y)
+}
+function chapter(e: Event) {
+  const input = e.target as HTMLSelectElement
+  const dest = chapters.value[Number(input.value)]?.dest
+  input.value = ''
+  if (dest) void followLink(dest)
+}
 const center = () =>
   side.value === 'left'
     ? kind === 'bilingual'
@@ -45,12 +94,14 @@ const center = () =>
       : 0
 function focusSide(to: 'left' | 'right') {
   if (!pages.value) return
+  const y = side.value && kind === 'bilingual' ? currentView().y : 0
   side.value = to
   zoom.value = 2
-  void draw(center(), 0)
+  void draw(center(), y)
 }
 const zoom = ref(0)
 const parent = document.activeElement
+let navigation = 0
 let ticket = 0,
   closed = false,
   previous = 0,
@@ -63,12 +114,14 @@ function close() {
 watch(expired, (v) => {
   if (v) close()
 })
-async function draw(x = center(), y = 0) {
+async function draw(x = center(), y = 0, destination = false) {
   const view = viewport.value,
     root = surface.value,
     doc = documentPdf
   if (!doc || !root || !view) return
   const turn = ++ticket
+  navigation++
+  navigationError.value = false
   painting?.cancel()
   layer?.cancel()
   error.value = false
@@ -102,21 +155,30 @@ async function draw(x = center(), y = 0) {
     const text = document.createElement('div')
     text.className = 'pdf-selection'
     text.style.setProperty('--total-scale-factor', String(scale * sheet.userUnit))
+    const lastCanvas = root.querySelector('canvas')
     root.replaceChildren(canvas, text)
+    if (lastCanvas) lastCanvas.width = lastCanvas.height = 0
     root.style.width = area.width + 'px'
     root.style.height = area.height + 'px'
     view.scrollTo(
       Math.max(0, x * area.width - view.clientWidth / 2),
-      Math.max(0, y * area.height - view.clientHeight / 2),
+      Math.max(0, y * area.height - view.clientHeight * (destination ? 0.12 : 0.5)),
     )
     if (previous && previous !== number)
       doc
         .getPage(previous)
         .then((p) => p.cleanup())
         .catch(() => {})
-    if (previous !== number) recordPage(task, number)
+    if (previous !== number && (previous || number > 1)) recordPage(task, number)
     previous = number
     busy.value = false
+    void linkLayer(sheet, area, followLink, t('跳转到文内引用', 'Go to reference'))
+      .then((links) => {
+        if (turn === ticket && !closed) root.append(links)
+      })
+      .catch(() => {
+        /* Malformed optional annotations must not hide the page. */
+      })
     const { TextLayer } = await import('pdfjs-dist')
     if (turn !== ticket) return
     layer = new TextLayer({
@@ -134,8 +196,9 @@ async function draw(x = center(), y = 0) {
 }
 function jump(n: number) {
   if (!pages.value || !Number.isInteger(n) || n === page.value) return
+  if (n < 1 || n > pages.value) return
   if (side.value && kind === 'monolingual') side.value = 'left'
-  page.value = Math.min(pages.value, Math.max(1, n))
+  page.value = n
   void draw()
 }
 function enter(e: Event) {
@@ -147,7 +210,9 @@ function magnify(step: number, event?: MouseEvent) {
   const root = surface.value,
     view = viewport.value
   if (!root || !view || !pages.value) return
-  if (!zoom.value && step === 1 && small.value) return focusSide(kind === 'bilingual' ? 'right' : 'left')
+  if (step === zoom.value) return
+  if (!zoom.value && step === 1 && small.value && !event)
+    return focusSide(kind === 'bilingual' ? 'right' : 'left')
   side.value = undefined
   const box = root.getBoundingClientRect(),
     bounds = view.getBoundingClientRect()
@@ -156,16 +221,89 @@ function magnify(step: number, event?: MouseEvent) {
   zoom.value = step
   void draw(x, y)
 }
+// Single-finger panning belongs to the browser. Pinching previews the
+// transform, then renders once at the nearest supported scale on release.
+let pinch: { distance: number; x: number; y: number; factor: number } | undefined
+let swipe: { x: number; y: number } | undefined
+function distance(touches: TouchList) {
+  const a = touches[0]!,
+    b = touches[1]!
+  return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)
+}
+function touchStart(e: TouchEvent) {
+  const root = surface.value,
+    box = root?.getBoundingClientRect()
+  if (!root || !box?.width || busy.value || error.value) return
+  if (e.touches.length === 1 && !zoom.value) {
+    const t = e.touches[0]!
+    if (t.clientX > 24 && t.clientX < innerWidth - 24) swipe = { x: t.clientX, y: t.clientY }
+  }
+  if (e.touches.length !== 2) return
+  swipe = undefined
+  const a = e.touches[0]!,
+    b = e.touches[1]!
+  const x = (a.clientX + b.clientX) / 2 - box.x,
+    y = (a.clientY + b.clientY) / 2 - box.y
+  pinch = { distance: Math.max(1, distance(e.touches)), x: x / box.width, y: y / box.height, factor: 1 }
+  root.style.transformOrigin = x + 'px ' + y + 'px'
+}
+function touchMove(e: TouchEvent) {
+  if (!pinch || e.touches.length !== 2 || !surface.value) return
+  if (e.cancelable) e.preventDefault()
+  const scale = scales[zoom.value]!
+  pinch.factor = Math.max(
+    1 / scale,
+    Math.min(scales.at(-1)! / scale, distance(e.touches) / pinch.distance),
+  )
+  surface.value.style.transform = 'scale(' + pinch.factor + ')'
+}
+function finishTouch(e: TouchEvent) {
+  if (pinch) {
+    const { factor, x, y } = pinch
+    pinch = undefined
+    if (surface.value) {
+      surface.value.style.transform = ''
+      surface.value.style.transformOrigin = ''
+    }
+    if (e.type === 'touchcancel' || busy.value) return
+    const target = scales[zoom.value]! * factor
+    const n = scales.reduce(
+      (best, k, i) => (Math.abs(k - target) < Math.abs(scales[best]! - target) ? i : best),
+      zoom.value,
+    )
+    if (n !== zoom.value) {
+      side.value = undefined
+      zoom.value = n
+      void draw(x, y)
+    }
+  } else if (swipe) {
+    const start = swipe
+    swipe = undefined
+    const touch = e.changedTouches[0]
+    if (!touch || e.type === 'touchcancel' || zoom.value || !window.getSelection()?.isCollapsed) return
+    const dx = touch.clientX - start.x
+    if (
+      Math.abs(dx) > Math.max(64, innerWidth * 0.2) &&
+      Math.abs(dx) > 2 * Math.abs(touch.clientY - start.y)
+    )
+      jump(page.value + (dx < 0 ? 1 : -1))
+  }
+}
 function key(e: KeyboardEvent) {
   e.stopPropagation()
-  if (e.target instanceof HTMLInputElement) return
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return
+  if (e.key === 'ArrowLeft' && e.altKey && back.value.length) {
+    e.preventDefault()
+    return returnToLink()
+  }
   if (e.key === 'PageDown' || (e.key === 'ArrowRight' && !zoom.value)) jump(page.value + 1)
   else if (e.key === 'PageUp' || (e.key === 'ArrowLeft' && !zoom.value)) jump(page.value - 1)
   else return
   e.preventDefault()
 }
-onMounted(async () => {
-  dialog.value?.showModal()
+async function load() {
+  busy.value = true
+  error.value = false
   try {
     const [{ getDocument, GlobalWorkerOptions }, bytes] = await Promise.all([
       import('pdfjs-dist'),
@@ -182,12 +320,18 @@ onMounted(async () => {
     documentPdf = await taskLoad.promise
     if (closed) return
     pages.value = documentPdf.numPages
+    void outline(documentPdf)
+      .then((rows) => {
+        if (!closed) chapters.value = rows
+      })
+      .catch(() => {})
     page.value = start <= pages.value ? start : 1
     let width = viewport.value!.clientWidth
     resize = new ResizeObserver(() => {
       if (viewport.value && width !== viewport.value.clientWidth) {
+        const spot = currentView()
         width = viewport.value.clientWidth
-        void draw()
+        void draw(side.value ? center() : spot.x, spot.y)
       }
     })
     resize.observe(viewport.value!)
@@ -198,14 +342,26 @@ onMounted(async () => {
       busy.value = false
     }
   }
+}
+async function retry() {
+  if (documentPdf) return draw()
+  await taskLoad?.destroy().catch(() => {})
+  if (!closed) await load()
+}
+onMounted(() => {
+  dialog.value?.showModal()
+  void load()
 })
 onBeforeUnmount(() => {
   closed = true
   ticket++
+  navigation++
   resize?.disconnect()
   painting?.cancel()
   layer?.cancel()
   void taskLoad?.destroy().catch(() => {})
+  const canvas = surface.value?.querySelector('canvas')
+  if (canvas) canvas.width = canvas.height = 0
   URL.revokeObjectURL(url)
   dialog.value?.close()
   if (parent instanceof HTMLElement && parent.isConnected) parent.focus({ preventScroll: true })
@@ -251,14 +407,55 @@ onBeforeUnmount(() => {
           <Download />
         </button>
       </header>
-      <div class="pdf-viewport" ref="viewport" :aria-busy="busy">
+      <div class="pdf-context">
+        <button
+          v-if="back.length"
+          class="link"
+          type="button"
+          @click="returnToLink"
+          :aria-label="t('返回跳转前的位置', 'Back to previous location')"
+        >
+          <ArrowLeft />
+          {{ t('返回', 'Back') }}
+        </button>
+        <label v-if="chapters.length" class="pdf-outline">
+          <List />
+          {{ t('目录', 'Outline') }}
+          <select :aria-label="t('文档目录', 'Document outline')" @change="chapter">
+            <option value="" disabled selected>{{ t('跳至章节', 'Jump to section') }}</option>
+            <option v-for="(entry, i) in chapters" :key="i" :value="i">
+              {{ '　'.repeat(Math.min(entry.depth, 5)) + entry.title }}
+            </option>
+          </select>
+        </label>
+        <span :title="modelLabel(task)">
+          {{ editionRange(task) }}
+          <template v-if="!small">· {{ modelLabel(task) }}</template>
+          <template v-if="small && pages && sourcePage !== page">
+            · {{ t('原文第 ', 'Source p. ') }}{{ sourcePage }}{{ t(' 页', '') }}
+          </template>
+        </span>
+      </div>
+      <div
+        class="pdf-viewport"
+        ref="viewport"
+        :aria-busy="busy"
+        @touchstart.passive="touchStart"
+        @touchmove="touchMove"
+        @touchend="finishTouch"
+        @touchcancel="finishTouch"
+      >
         <div
           ref="surface"
           class="pdf-surface"
           v-show="!error"
-          @dblclick="magnify(zoom ? 0 : 2, $event)"
+          @dblclick="!($event.target as Element).closest('a,button') && magnify(zoom ? 0 : 2, $event)"
         ></div>
+        <p v-if="navigationError" class="pdf-wait" role="alert">
+          {{ t('文档中找不到这个引用目标。', 'Reference destination not found.') }}
+        </p>
         <p v-if="error" role="alert">
+          <button type="button" class="link" @click="retry">{{ t('重新加载', 'Retry') }}</button>
           {{
             t(
               '本页无法显示。可下载已校验的 PDF 继续阅读。',
@@ -338,7 +535,7 @@ onBeforeUnmount(() => {
 }
 .pdf-reader[open] {
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
 }
 .pdf-reader header,
 .pdf-reader footer {
@@ -413,7 +610,51 @@ onBeforeUnmount(() => {
 .pdf-page-number input::-webkit-inner-spin-button {
   appearance: none;
 }
+.pdf-context {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--dim);
+  font-size: 0.8rem;
+  line-height: 1.4;
+  padding: 0 max(14px, env(safe-area-inset-right)) 7px max(14px, env(safe-area-inset-left));
+  border-bottom: 1px solid var(--line);
+}
+.pdf-context span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pdf-context .link,
+.pdf-outline {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  color: var(--key);
+  min-height: 32px;
+  font-weight: 550;
+  position: relative;
+  font-size: inherit;
+}
+.pdf-outline select {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+  font-size: 1rem;
+}
+.pdf-outline:focus-within {
+  outline: 2px solid var(--key);
+  border-radius: 5px;
+}
+.pdf-context svg {
+  width: 16px;
+  height: 16px;
+}
 .pdf-viewport {
+  touch-action: pan-x pan-y;
   align-content: start;
   background: #c8cdd5;
   overflow: auto;
@@ -450,6 +691,29 @@ onBeforeUnmount(() => {
   transform-origin: 0 0;
   font-size: calc(var(--total-scale-factor) * var(--min-font-size) * var(--font-height, 0px));
   transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1)) scale(calc(1 / var(--min-font-size)));
+}
+.pdf-links {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.pdf-links :is(button, a) {
+  display: block;
+  position: absolute;
+  pointer-events: auto;
+  border: none;
+  padding: 0;
+  margin: 0;
+  min-height: 0;
+  min-width: 0;
+  cursor: pointer;
+  background: transparent;
+  border-radius: 1px;
+  box-shadow: inset 0 -1px #174cb344;
+}
+.pdf-links :is(button, a):is(:hover, :focus-visible, :active) {
+  outline: 1px solid #2667bb;
+  background: #438bf433;
 }
 .pdf-selection ::selection {
   background: #548df95e;

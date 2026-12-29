@@ -1,5 +1,5 @@
 import { test, expect, type BrowserContext, type Page } from '@playwright/test'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { database } from '../server/db.ts'
 import { sync } from '../server/library.ts'
 import { listModels, updateModel } from '../server/models.ts'
@@ -355,6 +355,174 @@ test('a completed shortcut reads the newest file retention after another device 
   await shortcut.click()
   await expect(page.getByText(/已保存到账号，删除前/)).toBeVisible()
   await expect(button(page, '长期保存')).toHaveCount(0)
+})
+
+// A two-page public fixture with a named jump, a chapter and a web link.
+function paperPdf() {
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R /Dests << /figure [4 0 R /XYZ 20 410 null] >> /Outlines 9 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 310 480] /Resources << /Font << /F1 6 0 R >> >> >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 5 0 R /Annots [7 0 R 8 0 R] >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 11 0 R >>',
+    'BT /F1 13 Tf 30 400 Td (See Figure 1) Tj 0 -30 Td (Web) Tj ET',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< /Type /Annot /Subtype /Link /Rect [29 397 118 415] /Dest /figure >>',
+    '<< /Type /Annot /Subtype /Link /Rect [29 367 71 385] /A << /S /URI /URI (https://example.org/paper) >> >>',
+    '<< /Type /Outlines /First 10 0 R /Last 10 0 R /Count 1 >>',
+    '<< /Title (Results) /Parent 9 0 R /Dest [4 0 R /Fit] >>',
+    'BT /F1 13 Tf 30 400 Td (Figure 1) Tj ET',
+  ]
+  let s = '%PDF-1.7\n'
+  let xref = 'xref\n0 ' + (objects.length + 1) + '\n0000000000 65535 f \n'
+  for (const [i, entry] of objects.entries()) {
+    xref += String(s.length).padStart(10, '0') + ' 00000 n \n'
+    const body = entry.startsWith('BT')
+      ? '<< /Length ' + entry.length + ' >>\nstream\n' + entry + '\nendstream'
+      : entry
+    s += i + 1 + ' 0 obj\n' + body + '\nendobj\n'
+  }
+  return Buffer.from(
+    s +
+      xref +
+      'trailer\n<< /Root 1 0 R /Size ' +
+      (objects.length + 1) +
+      ' >>\nstartxref\n' +
+      s.length +
+      '\n%%EOF\n',
+  )
+}
+test('a phone opens the right PDF edition, follows a citation and returns without losing its position', async ({
+  page,
+}) => {
+  const file = paperPdf()
+  const digest = createHash('sha256').update(file).digest('hex')
+  const identity = { id: randomUUID(), email: 'reader@example.org', name: '' }
+  const item = initial(
+    randomUUID(),
+    {
+      kind: 'pdf',
+      source: { type: 'paper', paper_id: 'icml-2025-x5RQnF7Vw9', snapshot: features.snapshot },
+      pages: 'all',
+      model: 'sample',
+      provider_id: 'personal',
+      outputs: ['monolingual'],
+      limits: features.limits,
+      rights_confirmed: true,
+      target_language: 'zh-CN',
+    },
+    100,
+  )
+  const full = {
+    ...item,
+    source_sha256: digest,
+    source_pages: 2,
+    available_outputs: ['monolingual'],
+    status: 'succeeded',
+    source_version: 'proceedings',
+    profile_version: 2,
+    artifact_state: 'available',
+  }
+  const update = {
+    ...full,
+    id: randomUUID(),
+    created_at: new Date(300).toISOString(),
+    pages: { first: 1, last: 1 },
+    repair_from: item.id,
+  }
+  const preprint = {
+    ...update,
+    id: randomUUID(),
+    created_at: new Date(400).toISOString(),
+    pages: { first: 2, last: 3 },
+    source_pages: 4,
+    source_version: 'preprint',
+    source_sha256: 'b'.repeat(64),
+    preprint_id: '2401.12345v2',
+    repair_from: undefined,
+    model: 'other',
+  }
+  await page.addInitScript((id) => localStorage.setItem('papers.account-id', id), identity.id)
+  const blob = 'https://sample.private.blob.vercel-storage.com/reader.pdf'
+  let corrupt = true
+  const fetched: string[] = []
+  await page.route(blob, (r) =>
+    r.fulfill({
+      contentType: 'application/pdf',
+      headers: { 'Access-Control-Allow-Origin': '*' },
+      body: file,
+    }),
+  )
+  await page.route('**/api/**', (r) => {
+    const req = r.request(),
+      url = new URL(req.url()),
+      path = url.searchParams.get('path')!
+    if (url.pathname === '/api/account') {
+      if (path !== 'library') return r.fulfill({ json: identity })
+      const b = req.postDataJSON()
+      return r.fulfill({
+        json: {
+          accepted: b.edits.map((e: { mutation: string }, i: number) => ({
+            mutation: e.mutation,
+            revision: b.cursor + i + 1,
+          })),
+          cursor: b.cursor + b.edits.length,
+          changes: [],
+          conflicts: [],
+          more: false,
+        },
+      })
+    }
+    if (path === 'session')
+      return r.fulfill({
+        json: {
+          features,
+          client_id: identity.id,
+          models: [],
+          active: [],
+          recent: [preprint, update, full],
+          uploads: [],
+        },
+      })
+    if (path.endsWith('/artifacts/monolingual')) {
+      fetched.push(path.split('/')[1]!)
+      return r.fulfill({
+        json: { url: blob, bytes: file.length, sha256: corrupt ? '0'.repeat(64) : digest },
+      })
+    }
+    return r.fulfill({ status: 404, json: { code: 'NOT_FOUND' } })
+  })
+  await page.setViewportSize({ width: 320, height: 740 })
+  await openPaper(page)
+  const versions = page.getByLabel('选择译稿版本'),
+    area = page.locator('.ready-translations'),
+    open = area.getByRole('button', { name: '译文 PDF' })
+  await expect(versions).toHaveValue(full.id)
+  await expect(versions.locator('option')).toHaveCount(3)
+  await expect(versions.locator('option').last()).toContainText('局部重译')
+  await open.click()
+  await expect(page.locator('.toast')).toBeVisible()
+  await expect(page.locator('.pdf-reader')).toHaveCount(0)
+  corrupt = false
+  await versions.selectOption(preprint.id)
+  await expect(area.locator('.edition-choice span')).toContainText('预印本 arXiv 2401.12345v2')
+  await open.click()
+  const reader = page.locator('.pdf-reader')
+  await expect(reader.locator('.pdf-context')).toContainText('2401.12345v2')
+  await expect(reader.locator('.pdf-links a')).toHaveAttribute('href', 'https://example.org/paper')
+  await expect(reader.locator('.pdf-links a')).toHaveAttribute('rel', /noreferrer/)
+  await reader.locator('.pdf-links button').click()
+  await expect(reader.locator('canvas[aria-label]')).toHaveAttribute('aria-label', '译文 PDF · 2')
+  await expect(reader.locator('.pdf-context')).toContainText('原文第 3 页')
+  await button(page, '返回跳转前的位置').click()
+  await expect(reader.locator('canvas[aria-label]')).toHaveAttribute('aria-label', '译文 PDF · 1')
+  await page.getByLabel('文档目录').selectOption({ label: 'Results' })
+  await expect(page.getByLabel('PDF 页码')).toHaveValue('2')
+  await button(page, '关闭译稿').click()
+  await versions.selectOption(full.id)
+  await open.click()
+  await expect(page.getByLabel('PDF 页码')).toHaveValue('1')
+  expect(fetched).toEqual([full.id, preprint.id, full.id])
+  expect(await reader.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBeTruthy()
 })
 
 test('retention shows the pending choice and restores the last confirmed setting on failure', async ({

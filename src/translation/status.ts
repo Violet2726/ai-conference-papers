@@ -1,3 +1,4 @@
+import { editionOf, fullText } from './matching.ts'
 import { serviceCommit } from './endpoint.ts'
 import { t } from '../ui/preferences.ts'
 import type { Task, Reason, Upload, Output } from './contract.ts'
@@ -122,7 +123,7 @@ export function wholeDocument(pages?: number | null) {
 }
 export function rangeOf(task: Task) {
   if (task.kind === 'summary') return t('题名与摘要', 'Title and abstract')
-  if (task.pages === 'all' || !task.pages) return wholeDocument(task.source_pages)
+  if (task.pages === 'all' || !task.pages || fullText(task)) return wholeDocument(task.source_pages)
   const { first, last } = task.pages
   const map = task.quality?.page_mapping
   if (first > 1 && map?.length) {
@@ -150,35 +151,52 @@ function pageList(pages?: number[]) {
   return ranges.join(t('、', ', '))
 }
 export function evidenceLabel(x: Reason) {
+  if (x.code === 'upstream_fallback_used') return t('处理记录', 'Processing note')
   if (x.code === 'alignment_unverified') return t('未能自动确认', 'Unverified')
   if (
     [
       'pdf_links_not_fully_preserved',
       'no_translatable_content',
-      'upstream_fallback_used',
       'pdf_text_not_fully_searchable',
     ].includes(x.code)
   )
     return t('已检测', 'Detected')
   return t('可能的问题', 'Possible issue')
 }
+export function editionLabel(item: Task) {
+  const edition = editionOf(item)
+  switch (edition) {
+    case 'preprint': {
+      const version = item.preprint_id ?? item.source.arxiv_id
+      return [t('预印本', 'Preprint'), version && 'arXiv ' + version].filter(Boolean).join(' ')
+    }
+    case 'review':
+      return t('OpenReview 公开稿', 'OpenReview copy')
+    case 'proceedings':
+      return t('会议论文集', 'Proceedings')
+    case 'linked':
+      return [t('在线文件', 'Linked PDF'), item.source_origin?.split('/')[0]].filter(Boolean).join(' ')
+    case 'uploaded':
+      return t('上传文件', 'Uploaded PDF')
+    default:
+      return t('目录原文', 'Catalog source')
+  }
+}
+export function editionRange(item: Task) {
+  return [editionLabel(item), item.repair_from && t('局部重译', 'Page revision'), rangeOf(item)]
+    .filter(Boolean)
+    .join(' · ')
+}
+export function modelLabel(item: Task) {
+  return [item.model, item.profile_version && t('配置 v', 'Profile v') + item.profile_version]
+    .filter(Boolean)
+    .join(' · ')
+}
 export function sourceLabel(item: Task) {
-  const edition = item.source_version
-  const description =
-    edition === 'preprint'
-      ? t('预印本', 'Preprint')
-      : edition === 'review'
-        ? t('OpenReview 公开稿', 'OpenReview copy')
-        : edition === 'proceedings'
-          ? t('会议论文集', 'Proceedings')
-          : edition === 'linked'
-            ? t('在线文件', 'Linked PDF')
-            : item.source.type === 'upload'
-              ? t('上传文件', 'Uploaded PDF')
-              : t('目录原文', 'Catalog source')
   return [
-    description,
-    item.preprint_id ? 'arXiv ' + item.preprint_id : item.source_origin,
+    editionLabel(item),
+    item.repair_from && t('局部重译', 'Page revision'),
+    item.source_version === 'proceedings' && item.source_origin,
     item.source_match === 'title'
       ? t('题名已匹配', 'Title matched')
       : item.source_match === 'verified'
@@ -201,7 +219,7 @@ export function reasonText(x: Reason) {
     ),
     identifier_fidelity: t('核对标识符及数字', 'Verify identifiers and numbers'),
     upstream_fallback_used: t(
-      '单独翻译的段落需检查衔接',
+      '部分片段单独翻译，请对照原文核对前后衔接',
       'Check continuity across separately translated passages.',
     ),
     no_translatable_content: t('未识别到可翻译的正文', 'No translatable text found'),

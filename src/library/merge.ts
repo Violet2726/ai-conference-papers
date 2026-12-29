@@ -1,3 +1,4 @@
+import { mergePdfPositions, type PdfPosition } from './pdf-position.ts'
 import type { Restorable } from './database.ts'
 import type { RecordValue } from './sync-types.ts'
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
@@ -56,15 +57,19 @@ export function reconcile(
         delete next.pdfPosition
       }
     }
-    for (const field of ['position', 'pdfPosition']) {
-      if (
-        next.opened &&
-        changed(field, null) &&
-        local[field] &&
-        Number((local[field] as { at: number }).at) > Number((remote[field] as { at?: number })?.at ?? 0)
+    if (
+      next.opened &&
+      changed('position', null) &&
+      local.position &&
+      Number((local.position as { at: number }).at) >
+        Number((remote.position as { at?: number })?.at ?? 0)
+    )
+      next.position = local.position
+    if (next.opened && changed('pdfPosition', null) && local.pdfPosition)
+      next.pdfPosition = mergePdfPositions(
+        remote.pdfPosition as PdfPosition | undefined,
+        local.pdfPosition as PdfPosition,
       )
-        next[field] = local[field]
-    }
   }
   return { value: next, conflict }
 }

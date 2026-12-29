@@ -1,5 +1,13 @@
-import { computed, shallowReactive, shallowRef, watch } from 'vue'
-import { connection, fetchTask, canResumeProgress, cloudJobs, paperOf, listJobs } from './client.ts'
+import { computed, shallowRef, watch } from 'vue'
+import {
+  connection,
+  openedPdfs,
+  fetchTask,
+  canResumeProgress,
+  cloudJobs,
+  paperOf,
+  listJobs,
+} from './client.ts'
 import { ongoing, type Task } from './contract.ts'
 import { briefStatus } from './status.ts'
 import { isId } from '../data/types.ts'
@@ -26,7 +34,7 @@ export function activityFor(id?: string) {
   return cloudJobs.value.find((j) => ongoing(j) && (!id || id === paperOf(j)))
 }
 // Remember navigation only. Browsing papers never contacts the service.
-export const openedPdfs = shallowReactive(new Map<string, string>())
+export { openedPdfs }
 export function pdfPaperId(task: Task) {
   if (task.kind !== 'pdf') return
   const { source } = task

@@ -48,7 +48,9 @@ Translation is optional. Check the service, operator, provider, model, price, re
 
 Close the translation dialog to keep reading. This tab follows the last running job you opened. Return via the header or **More** on small screens. Status checks pause while the tab is hidden and resume after a temporary connection loss. Only progress is requested again. Find other jobs in **Job history**.
 
-The built-in reader opens verified cloud PDFs. Use whole-page, left and right views, zoom, jump to flagged pages or open the native viewer. With reading history enabled, the source hash and original page number link reading positions across devices and selected ranges. Unverified alignment indicates a limit of automatic matching. Review the page before choosing **Retranslate pages**, which creates a separate result.
+The paper reader lists available PDFs by source and page range, with complete proceedings copies first. Choose between model configurations and dates when several versions exist. Page revisions remain separate. Preprints show an identified arXiv version when available.
+
+The reader verifies length and SHA-256 before opening the PDF. Follow preserved citations and outline entries, then return to the previous view. On phones, switch columns, pinch to zoom or swipe between whole pages. With history enabled, translated and bilingual views of the same source and range share a reading position across devices. An excerpt can start at the full text's position when it falls in range. Reading the excerpt or a page revision keeps the full text position intact. Review links open the pages in question.
 
 Choose **Read side by side** for the source and machine-translated abstracts. In a narrower column, switch between the two at approximately the same reading position. Sentences are not individually aligned. Translated excerpts are labeled in your notes. Printing keeps the original only.
 

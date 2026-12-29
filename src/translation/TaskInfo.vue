@@ -116,6 +116,7 @@ function toReader() {
   void returnToPaper(related.value.id)
 }
 const fetching = ref<PdfKind>()
+const received = ref(0)
 const ready = shallowRef<{ kind: PdfKind; file: Blob; url: string }>()
 function release() {
   if (ready.value?.url) URL.revokeObjectURL(ready.value.url)
@@ -231,8 +232,9 @@ watch(
     }
     if (tracking.value) follow()
     const reader = pdfPaperId(item)
-    if (reader && item.artifact_state === 'available') openedPdfs.set(reader, item.id)
-    else forgetPdf(item)
+    if (reader && item.artifact_state === 'available') {
+      if (!connection.value?.cloud) openedPdfs.set(reader, item.id)
+    } else forgetPdf(item)
     if (ask.value === 'cancel') ask.value = ''
     if (item.artifact_state === 'available' && item.available_outputs.includes('text') && !text.value)
       void getSummary()
@@ -306,17 +308,20 @@ function pdf(kind: PdfKind, action: 'read' | 'download', page?: number) {
       waiting.body.style.cssText =
         'font:1rem/1.6 system-ui;color-scheme:light dark;margin:3rem auto;padding:0 1.25rem;max-width:40rem'
     }
+    received.value = 0
     fetching.value = kind
     try {
       if (ready.value?.kind !== kind) {
-        const file = await getPDF(id, kind, life.signal)
+        const file = await getPDF(id, kind, life.signal, (n) => {
+          received.value = n
+        })
         if (life.signal.aborted) return
         release()
         ready.value = { kind, file, url: !inApp && canOpen ? URL.createObjectURL(file) : '' }
       }
       const filename = outputName(task.value, uploadInfo.value, kind)
       if (action === 'download') download(ready.value.file, filename)
-      else if (inApp) openDocument(ready.value.file, task.value, kind, page)
+      else if (inApp) openDocument(ready.value.file, task.value, kind, page, related.value?.card)
       else if (!waiting)
         error.value = t(
           '已校验文件。新标签页被阻止，请再次选择打开。',
@@ -608,7 +613,13 @@ function downloadText() {
             <span role="status" class="file-receipt">
               <template v-if="fetching === kind">
                 <LoaderCircle class="activity-indicator" />
-                {{ t('正在校验…', 'Verifying…') }}
+                {{
+                  received === 100
+                    ? t('正在校验…', 'Verifying…')
+                    : received
+                      ? received + '%'
+                      : t('读取中…', 'Loading…')
+                }}
               </template>
               <template v-else-if="ready?.kind === kind">
                 <Check />

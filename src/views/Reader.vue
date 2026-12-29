@@ -2,6 +2,7 @@
 import {
   connection,
   jobFor,
+  loadPaperHistory,
   restoreCloud,
   getPDF,
   getText,
@@ -11,7 +12,8 @@ import {
 } from '../translation/client.ts'
 import { activity, activityFor, activityLabel, openedPdfs } from '../translation/activity.ts'
 import { cloudEnabled } from '../translation/profiles.ts'
-import { reasonText, briefStatus, pdfName, rangeOf } from '../translation/status.ts'
+import { availablePdfs } from '../translation/matching.ts'
+import { reasonText, briefStatus, pdfName, editionRange, modelLabel } from '../translation/status.ts'
 import { computed, ref, nextTick, watch, onBeforeUnmount, onMounted } from 'vue'
 import {
   ChevronLeft,
@@ -70,6 +72,7 @@ import {
   count,
   issue,
   readerSize,
+  language,
   wide,
   copy,
   notify,
@@ -102,13 +105,39 @@ const canPair = computed(
 )
 const task = computed(() => activityFor(p.value?.id))
 if (cloudEnabled) void restoreCloud()
+const pdfChoices = computed(() => (p.value ? availablePdfs(cloudJobs.value, p.value.id) : []))
+watch(
+  [() => p.value?.id, () => connection.value?.cloud],
+  ([id, cloud], _, cleanup) => {
+    if (!id || !cloud) return
+    const controller = new AbortController()
+    cleanup(() => controller.abort())
+    void loadPaperHistory(id, controller.signal).catch(() => {
+      /* Recent copies remain usable offline. */
+    })
+  },
+  { immediate: true },
+)
+function choosePdf(event: Event) {
+  const id = (event.target as HTMLSelectElement).value
+  if (p.value && pdfChoices.value.some((j) => j.id === id)) openedPdfs.set(p.value.id, id)
+}
 const recentPdf = computed(() => p.value && jobFor(p.value.id, 'pdf'))
 const recentText = computed(() => p.value && !translation.value && jobFor(p.value.id, 'summary'))
-const previousPdf = computed(() => p.value && (recentPdf.value || openedPdfs.has(p.value.id)))
+const previousPdf = computed(
+  () => p.value && (recentPdf.value || (!connection.value?.cloud && openedPdfs.has(p.value.id))),
+)
 const trouble = computed(
   () => p.value && cloudJobs.value.find((j) => paperOf(j) === p.value?.id)?.status === 'failed',
 )
 const fetchingTranslation = ref('')
+const received = ref(0)
+let fetchingFile: AbortController | undefined
+watch(
+  () => p.value?.id,
+  () => fetchingFile?.abort(),
+)
+onBeforeUnmount(() => fetchingFile?.abort())
 async function openTranslation(kind: 'text' | 'bilingual' | 'monolingual') {
   const item = kind === 'text' ? recentText.value : recentPdf.value
   const paper = p.value
@@ -121,15 +150,20 @@ async function openTranslation(kind: 'text' | 'bilingual' | 'monolingual') {
     viewer.opener = null
     viewer.document.body.textContent = t('正在取回并校验 PDF…', 'Retrieving and verifying PDF…')
   }
+  received.value = 0
   fetchingTranslation.value = kind
   try {
-    const signal = new AbortController().signal
+    fetchingFile = new AbortController()
+    const signal = fetchingFile.signal
     if (kind === 'text') {
       await storeTranslation(paper, item, await getText(item.id, signal))
       if (p.value === paper) showTranslation.value = paper.id
     } else {
-      const file = await getPDF(item.id, kind, signal)
-      if (connection.value?.cloud) openDocument(file, item, kind)
+      const file = await getPDF(item.id, kind, signal, (n) => {
+        received.value = n
+      })
+      if (signal.aborted || p.value?.id !== paper.id) return
+      if (connection.value?.cloud) openDocument(file, item, kind, undefined, paper)
       else if (viewer) {
         const url = URL.createObjectURL(file)
         viewer.location.replace(url)
@@ -138,8 +172,9 @@ async function openTranslation(kind: 'text' | 'bilingual' | 'monolingual') {
     }
   } catch (e) {
     viewer?.close()
-    notify(serviceIssue(e))
+    if (!fetchingFile?.signal.aborted) notify(serviceIssue(e))
   } finally {
+    fetchingFile = undefined
     fetchingTranslation.value = ''
   }
 }
@@ -592,7 +627,28 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
                 {{ t('摘要对照', 'Compare abstract') }}
               </button>
               <template v-if="recentPdf">
-                <span class="hint">{{ rangeOf(recentPdf) }}</span>
+                <label v-if="pdfChoices.length > 1" class="edition-choice">
+                  <span>{{ editionRange(recentPdf) }} · {{ modelLabel(recentPdf) }}</span>
+                  <ChevronDown />
+                  <select
+                    :aria-label="t('选择译稿版本', 'Choose PDF version')"
+                    :value="recentPdf.id"
+                    :disabled="!!fetchingTranslation"
+                    @change="choosePdf"
+                  >
+                    <option v-for="choice in pdfChoices" :key="choice.id" :value="choice.id">
+                      {{ editionRange(choice) }} · {{ modelLabel(choice) }} ·
+                      {{ new Date(choice.created_at).toLocaleString(language) }} ·
+                      {{
+                        choice.available_outputs
+                          .filter((k) => k !== 'text')
+                          .map((k) => pdfName(k))
+                          .join(' / ')
+                      }}
+                    </option>
+                  </select>
+                </label>
+                <span v-else class="hint">{{ editionRange(recentPdf) }}</span>
                 <template v-for="kind in recentPdf.available_outputs" :key="kind">
                   <button
                     v-if="kind !== 'text'"
@@ -605,7 +661,16 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
                   </button>
                 </template>
               </template>
-              <LoaderCircle v-if="fetchingTranslation" class="activity-indicator" />
+              <span v-if="fetchingTranslation" class="row hint" role="status">
+                <LoaderCircle class="activity-indicator" />
+                {{
+                  received === 100
+                    ? t('校验中', 'Verifying')
+                    : received
+                      ? received + '%'
+                      : t('读取中', 'Loading')
+                }}
+              </span>
             </div>
             <section class="abstract-block" :class="{ 'has-translation': canPair }">
               <div v-if="p.abstract" class="abstract-head" :class="{ searchable: matchCount }">

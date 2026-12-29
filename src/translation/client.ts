@@ -6,11 +6,21 @@ import {
   onInvalidated,
   type Account,
 } from '../account/session.ts'
-import { shallowRef, ref, watch } from 'vue'
+import { shallowRef, shallowReactive, ref, watch } from 'vue'
 import { isObject, fail, isPin, CatalogFailure } from '../data/types.ts'
 import { digest, readLimited } from '../data/snapshot.ts'
 import { change, storageMode, getAll } from '../library/database.ts'
-import { capabilities, session, history, uuidOf, upload, task, translated } from './contract.ts'
+import { availablePdfs } from './matching.ts'
+import {
+  recentJobCount,
+  capabilities,
+  session,
+  history,
+  uuidOf,
+  upload,
+  task,
+  translated,
+} from './contract.ts'
 import type { Capabilities, Session, Order, Output, Task, Upload } from './contract.ts'
 import {
   profiles,
@@ -75,7 +85,14 @@ function rememberJobs(items: Task[]) {
     (a, b) => Date.parse(b.created_at) - Date.parse(a.created_at),
   )
 }
+// Only an explicit selection overrides the ordering of a paper's results.
+export const openedPdfs = shallowReactive(new Map<string, string>())
 export function jobFor(id: string, kind: Task['kind']) {
+  if (kind === 'pdf') {
+    const choices = availablePdfs(cloudJobs.value, id)
+    const preferred = openedPdfs.get(id)
+    return choices.find((j) => j.id === preferred) ?? choices[0]
+  }
   const matches = cloudJobs.value.filter(
     (j) =>
       paperOf(j) === id &&
@@ -83,7 +100,7 @@ export function jobFor(id: string, kind: Task['kind']) {
       j.artifact_state === 'available' &&
       (!j.expires_at || Date.parse(j.expires_at) > Date.now()),
   )
-  return matches.find((j) => !j.repair_from) ?? matches[0]
+  return matches[0]
 }
 
 export const receiptProblem = shallowRef<Receipt | 'read'>()
@@ -503,6 +520,7 @@ type Options = {
   modelKey?: string
   file?: boolean
   pdf?: boolean
+  progress?: ((percent: number) => void) | undefined
   signal?: AbortSignal
 }
 async function request(
@@ -560,6 +578,7 @@ async function request(
         JSON.parse(new TextDecoder().decode(await readLimited(res.body, 32 * 1024))),
         !!options.pdf,
         timer.signal,
+        options.progress,
       )
     }
     if (res.ok && options.pdf) {
@@ -872,6 +891,17 @@ export async function listJobs(signal: AbortSignal, paperId?: string, cursor?: s
   if (c === connection.value) rememberJobs(page.items)
   return page
 }
+// The initial session is bounded. An older full paper can sit behind
+// many newer translations. Reuse the account's paged history on demand.
+export async function loadPaperHistory(id: string, signal: AbortSignal) {
+  if (!connection.value?.cloud || cloudJobs.value.length < recentJobCount) return
+  let cursor: string | undefined
+  do {
+    const result = await listJobs(signal, id, cursor)
+    if (signal.aborted || !result.next_cursor || cursor === result.next_cursor) return
+    cursor = result.next_cursor
+  } while (true)
+}
 export async function remove(kind: 'translations' | 'uploads', id: string) {
   await call(kind + '/' + uuidOf(id), { method: 'DELETE' })
   announceChange()
@@ -912,8 +942,13 @@ export async function getPDF(
   id: string,
   kind: Exclude<Output, 'text'> | 'original',
   signal: AbortSignal,
+  progress?: (percent: number) => void,
 ) {
-  const file = await call('translations/' + uuidOf(id) + '/artifacts/' + kind, { pdf: true, signal })
+  const file = await call('translations/' + uuidOf(id) + '/artifacts/' + kind, {
+    pdf: true,
+    signal,
+    progress,
+  })
   if (!(file instanceof Blob)) fail('INVALID_SERVICE_RESPONSE')
   return file
 }
@@ -941,20 +976,42 @@ const transfer = {
   credentials: 'omit',
   referrerPolicy: 'no-referrer',
 } as const
-async function signedFile(spec: unknown, pdf: boolean, signal: AbortSignal) {
+async function signedFile(
+  spec: unknown,
+  pdf: boolean,
+  signal: AbortSignal,
+  progress?: Options['progress'],
+) {
   const limit = pdf ? 256 * 1024 * 1024 : 4 * 1024 * 1024
   if (
     !isObject(spec) ||
     !isPin(spec.sha256) ||
     typeof spec.bytes !== 'number' ||
+    !Number.isSafeInteger(spec.bytes) ||
     spec.bytes <= 0 ||
     spec.bytes > limit
   )
     return fail('INVALID_SERVICE_RESPONSE')
   const response = await fetch(transferUrl(spec.url), { ...transfer, signal })
   if (!response.ok || !response.body) throw new ServiceFailure(410, 'ARTIFACT_UNAVAILABLE')
-  const bytes = await readLimited(response.body, spec.bytes)
-  if (bytes.length !== spec.bytes || (await digest(bytes)) !== spec.sha256) fail('INTEGRITY_FAILED')
+  // The grant gives the exact size. Fill one owned buffer instead of
+  // retaining the response chunks while allocating a second full copy.
+  const bytes = new Uint8Array(spec.bytes)
+  const reader = response.body.getReader()
+  let offset = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    if (offset + value.length > bytes.length) {
+      await reader.cancel()
+      fail('INTEGRITY_FAILED')
+    }
+    bytes.set(value, offset)
+    offset += value.length
+    progress?.(Math.floor((offset * 100) / bytes.length))
+  }
+  if (offset !== spec.bytes || (await digest(bytes)) !== spec.sha256) fail('INTEGRITY_FAILED')
+  signal.throwIfAborted()
   if (pdf) {
     if (new TextDecoder().decode(bytes.slice(0, 5)) !== '%PDF-') fail('INTEGRITY_FAILED')
     return new Blob([bytes], { type: 'application/pdf' })

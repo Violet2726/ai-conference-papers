@@ -1,3 +1,4 @@
+import type { PdfPosition } from './pdf-position.ts'
 import { owner } from '../account/session.ts'
 import { computed, ref, shallowReactive } from 'vue'
 import { minimal, isId, fail } from '../data/types.ts'
@@ -18,7 +19,7 @@ export type Position = {
 export type Entry = {
   tags?: string[]
   position?: Position
-  pdfPosition?: { sha256: string; page: number; at: number }
+  pdfPosition?: PdfPosition
   searchId?: string
   card: Card
   snapshot: string

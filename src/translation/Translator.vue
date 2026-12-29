@@ -47,7 +47,7 @@ import type { Receipt } from './client.ts'
 import { catalog } from '../data/client.ts'
 import type { Paper } from '../data/types.ts'
 import { ongoing, type Task, type Upload } from './contract.ts'
-import { rangeOf, briefStatus, pdfName, documentName } from './status.ts'
+import { rangeOf, briefStatus, pdfName, documentName, editionRange, modelLabel } from './status.ts'
 import Prepare from './Prepare.vue'
 import Models from './Models.vue'
 import Login from '../account/Login.vue'
@@ -165,12 +165,8 @@ const jobs = computed(() => {
       item,
       name,
       detail: [
-        item.source_version === 'preprint'
-          ? t('预印本', 'Preprint')
-          : scoped && upload && t('上传文件', 'Upload'),
-        range,
-        item.model,
-        item.repair_from && t('局部重译', 'Page revision'),
+        item.kind === 'pdf' ? editionRange(item) : range,
+        modelLabel(item),
         item.kind === 'pdf' &&
           item.artifact_state === 'available' &&
           !item.expires_at &&

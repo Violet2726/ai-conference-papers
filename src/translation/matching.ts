@@ -1,5 +1,47 @@
 import type { Task, Output, Range, Upload } from './contract.ts'
 
+export function editionOf(item: Task) {
+  if (item.source_version) return item.source_version
+  if (item.preprint_id || item.source.arxiv_id) return 'preprint'
+  if (item.source_origin === 'openreview.net') return 'review'
+  if (item.source.type === 'upload') return item.source_origin ? 'linked' : 'uploaded'
+  // A pinned catalog locator is not evidence of a particular publisher's file.
+  return 'catalog'
+}
+export function fullText(job: Task) {
+  const p = job.pages
+  return p === 'all' || (!!p && p.first === 1 && p.last === job.source_pages)
+}
+function order(job: Task) {
+  const origin = { proceedings: 0, catalog: 1, review: 2, preprint: 3, linked: 4, uploaded: 5 }[
+    editionOf(job)
+  ]
+  return [Number(!!job.repair_from), Number(!fullText(job)), origin]
+}
+export function availablePdfs(jobs: Task[], paper: string, now = Date.now()) {
+  return jobs
+    .filter(
+      (j) =>
+        j.kind === 'pdf' &&
+        (j.source.paper_id ?? j.source.reader_paper_id) === paper &&
+        j.status === 'succeeded' &&
+        j.artifact_state === 'available' &&
+        (!j.expires_at || Date.parse(j.expires_at) > now) &&
+        j.available_outputs.some((k) => k === 'bilingual' || k === 'monolingual'),
+    )
+    .sort((a, b) => {
+      const x = order(a),
+        y = order(b)
+      return (
+        x[0]! - y[0]! ||
+        x[1]! - y[1]! ||
+        x[2]! - y[2]! ||
+        Date.parse(b.created_at) - Date.parse(a.created_at) ||
+        a.id.localeCompare(b.id)
+      )
+    })
+}
+
 export type Selection = {
   kind: Task['kind']
   paper: string | undefined

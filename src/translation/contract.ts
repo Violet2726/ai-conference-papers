@@ -1,4 +1,5 @@
 import { isObject, isPin, fail } from '../data/types.ts'
+export const recentJobCount = 40
 export type ModelLimits = {
   requests: number
   input_tokens: number

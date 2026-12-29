@@ -1,3 +1,4 @@
+import { checkedPdfPosition } from './pdf-position.ts'
 import { minimal, isId, isObject, isPin, fail } from '../data/types.ts'
 import { checkCard, digest } from '../data/snapshot.ts'
 import { queryFrom } from '../data/query.ts'
@@ -106,22 +107,12 @@ export async function validateRecord(table: Batch['table'], v: unknown): Promise
       )
         fail('INVALID_BACKUP')
     }
-    const pdf = v.pdfPosition
-    if (
-      pdf !== undefined &&
-      (!isObject(pdf) ||
-        !isPin(pdf.sha256) ||
-        !goodTime(pdf.at) ||
-        typeof pdf.page !== 'number' ||
-        !Number.isSafeInteger(pdf.page) ||
-        pdf.page < 1 ||
-        !v.opened)
-    )
-      fail('INVALID_BACKUP')
+    if (v.pdfPosition !== undefined && !v.opened) fail('INVALID_BACKUP')
+    const pdf = v.pdfPosition === undefined ? undefined : checkedPdfPosition(v.pdfPosition, goodTime)
     key = v.card.id
     const pos = v.position
     value = {
-      ...(isObject(pdf) ? { pdfPosition: { sha256: pdf.sha256, page: pdf.page, at: pdf.at } } : {}),
+      ...(pdf ? { pdfPosition: pdf } : {}),
       ...(isObject(pos)
         ? {
             position: { section: pos.section, ratio: pos.ratio, snapshot: pos.snapshot, at: pos.at },

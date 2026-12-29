@@ -24,7 +24,7 @@ import {
   taskFor,
 } from '../server/jobs.ts'
 import { check } from '../server/sandbox.ts'
-import type { Task } from '../src/translation/contract.ts'
+import { recentJobCount, type Task } from '../src/translation/contract.ts'
 
 export default endpoint(async (request, path, cookies) => {
   const account = await authenticate(request, cookies)
@@ -45,7 +45,7 @@ export default endpoint(async (request, path, cookies) => {
       sql<{ task: Task }[]>`select task from jobs where owner=${owner} and (
         status in ('queued','running','cancelling') or id=any(${ids}::uuid[]) or id in
         (select id from jobs where owner=${owner} and status in ('succeeded','failed','cancelled')
-          order by created_at desc,id desc limit 40)) order by created_at desc,id desc`,
+          order by created_at desc,id desc limit ${recentJobCount})) order by created_at desc,id desc`,
     ])
     const active: Task[] = [],
       recent: Task[] = []
