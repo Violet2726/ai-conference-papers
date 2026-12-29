@@ -211,7 +211,7 @@ class Anchor:
 
 
 def _continues(box, other):
-    return 0 < other.y0 - box.y0 <= 2 * box.height and box.x0 - box.height <= other.x0 <= box.x1
+    return 0 < other.y0 - box.y0 <= 2 * box.height and box.x0 - 2 * box.height <= other.x0 <= box.x1
 
 
 class PageSearch:

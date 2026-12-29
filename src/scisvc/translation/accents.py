@@ -1,7 +1,7 @@
 """Identify mathematical overprints and match their bases across reflowed pages."""
 
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 from math import dist
 from typing import NamedTuple
 
@@ -159,6 +159,8 @@ def reattachments(source, page, dx, absent=None):
         # of the missing one. Do not spend its accent on the first match.
         if not ordinary or any(mark in ordinary for mark, _ in attached):
             ordinary = _scripted_accents(old, new, pairs, attached, absent)
+            if not ordinary:
+                ordinary = _context_accents(old, new, pairs, attached, absent)
     return ordinary | _accent_moves(old, new, list(_wide_pairs(source)), absent, True)
 
 
@@ -195,6 +197,85 @@ def _scripted_accents(old, new, pairs, attached, absent):
     moves = _accent_moves([*source_marks, *source], [*dest_marks, *dest], pending, absent, False)
     destinations = {b for b, _ in moves.values()}
     if any(a in moves or b in destinations for a, b in attached):
+        return {}
+    return moves
+
+
+def _context_accents(old, new, pairs, attached, absent):
+    """Match function calls and free indexed operands by their printed context.
+
+    Identical function calls can trade places in translation. All occurrences
+    of the same base and first operand must have the same printed mark and
+    offset, and every proposed mark must be a loose glyph at the right scale.
+    """
+    styles = {b: m for m, b in pairs}
+    bases = {b.key for m, b in pairs if (m.key[1], b.key[1]) in absent}
+    if not bases:
+        return {}
+
+    def patterns(stream):
+        groups = defaultdict(list)
+        for base, following, arg in zip(stream, stream[1:], stream[2:], strict=False):
+            if base.key not in bases or base.size <= 0:
+                continue
+            x = (following.at[0] - base.at[0]) / base.size
+            y = (following.at[1] - base.at[1]) / base.size
+            if not 0 < x < 1.3:
+                continue
+            if following.key[1] == "(" and abs(y) < 0.1 and arg.key[1].isalpha():
+                # A line can wrap immediately after the opening fence.
+                gap = (arg.at[0] - following.at[0]) / base.size
+                rise = (arg.at[1] - base.at[1]) / base.size
+                if (0 < gap < 1 and abs(rise) < 0.15) or (gap < 0 and 0.75 < rise < 2):
+                    groups["call", base.key, arg.key].append(base)
+            elif (
+                0.45 < following.size / base.size < 0.9
+                and 0.08 < y < 0.7
+                and following.key[1].isalnum()
+                and arg.size > base.size * 0.9
+                and (arg.key[1] in " .,;。，；" or arg.key[1].islower())
+            ):
+                groups["index", base.key, following.key, round(x, 2), round(y, 2)].append(base)
+        return groups
+
+    source, dest = patterns(old), patterns(new)
+    fixed = dict(attached)
+    targets = set(fixed.values())
+    keys = {m.key for m, b in pairs if (m.key[1], b.key[1]) in absent}
+    loose = [m for m in new if m.key in keys and m not in fixed]
+    moves = {}
+    for key, group in source.items():
+        if len(group) != len(dest[key]) or any(b not in styles for b in group):
+            continue
+        signatures = {
+            (
+                styles[b].key,
+                round(styles[b].size / b.size, 3),
+                *(round((x - y) / b.size, 3) for x, y in zip(styles[b].at, b.at, strict=True)),
+            )
+            for b in group
+        }
+        if len(signatures) != 1:
+            continue
+        ((face, scale, _, _),) = signatures
+        sample = group[0]
+        for b in dest[key]:
+            if b in targets:
+                continue
+            mark = next(
+                (m for m in loose if m.key == face and abs(m.size - b.size * scale) < 0.01), None
+            )
+            if mark is None:
+                return {}
+            loose.remove(mark)
+            pos = tuple(
+                t + (x - y) * b.size / sample.size
+                for t, x, y in zip(b.at, styles[sample].at, sample.at, strict=True)
+            )
+            moves[mark] = (b, pos)
+    # Other sizes can belong to a stacked accent. Two viable origins
+    # for a single displacement are ambiguous even if their ink agrees.
+    if any(g.key == m.key and abs(g.size - m.size) < 0.01 for g in loose for m in moves):
         return {}
     return moves
 

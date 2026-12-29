@@ -454,3 +454,19 @@ def test_a_cross_page_author_list_can_break_only_between_works():
     )
     assert parts[0].rstrip().endswith("(2022);") and parts[1].lstrip().startswith("Miller")
     assert "".join(parts) == text
+
+
+def test_nearby_reference_stays_on_its_own_page_without_truncating_the_combined_reading():
+    from scisvc.translation.continuations import _citation_cut, _visible_widths
+
+    citation = "(Li et al., 2020; Smith, 2021)"
+    first = "Several related prior works"
+    second = "describe a similar approach " + citation + " in detail."
+    text = "已有多篇研究描述了相似的方法 " + citation + "，下文将详细介绍。"
+    rows = [{"input": first}, {"input": second}]
+    cut = text.index("，")
+    assert _citation_cut(rows, 0, text, cut, _visible_widths(text)) == text.index(citation)
+    repeated = text + citation
+    assert _citation_cut(rows, 0, repeated, cut, _visible_widths(repeated)) == cut
+    rows[0]["input"] += citation
+    assert _citation_cut(rows, 0, text, cut, _visible_widths(text)) == cut

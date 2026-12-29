@@ -490,6 +490,15 @@ def _notation_glue_merges(text: str, left: tuple[int, int], right: tuple[int, in
     gap = text[left[1] : right[0]]
     if not _is_notation_glue(gap):
         return False
+    # A reference followed immediately by an equation ends at its
+    # locator. A dropped space must not turn both into a numeric tuple.
+    if (
+        gap.strip() == ","
+        and text[left[0] : left[1]].isdecimal()
+        and ENGINE_PLACEHOLDER_PATTERN.match(text, right[0])
+        and _REFERENCE_LABEL.search(text[: left[0]].rstrip())
+    ):
+        return False
     # A colon introducing a caption is not a ratio. Keep a leading
     # technical name separate from the caption number, even across styles.
     if (

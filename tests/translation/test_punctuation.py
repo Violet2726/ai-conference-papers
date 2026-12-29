@@ -284,3 +284,13 @@ def test_reference_ranges_across_colored_slots_keep_all_delimiters_inside_one_va
         "For {v1}, measure the response in {v2}", formulas={"{v1}": "[1,3", "{v2}": "5]"}
     )
     assert "measure the response" in text
+
+
+def test_a_reference_number_and_the_equation_introduced_by_its_clause_are_distinct_values():
+    from scisvc.protection import protect
+
+    text, tokens = protect("By Theorem 5,{v2} follows.")
+    assert list(tokens.values()) == ["5", "{v2}"]
+    assert "Theorem [[V1]],[[V2]]" in text
+    _, coordinates = protect("Compare (5,{v2}) on both axes.")
+    assert any("5,{v2}" in value for value in coordinates.values())

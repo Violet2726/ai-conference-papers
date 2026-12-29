@@ -832,3 +832,103 @@ def test_a_cited_numeric_name_keeps_its_suffix_but_not_a_footnote_or_count():
     for word in ("rate 10", "name2", "Sample", "a-12"):
         assert not names(word)
     assert not names("Tools3", True)
+
+
+def test_terminal_operand_and_adjacent_prose_keep_one_set_of_formula_ids():
+    from scisvc.translation.formula_boxes import _split_math_wraps
+
+    def boxes(first, second):
+        model = SimpleNamespace(
+            names={0: "plain text"}, boxes=[SimpleNamespace(cls=0, xyxy=[10, 10, 213, 50])]
+        )
+
+        def row(source, x, y):
+            return [
+                (
+                    {
+                        "c": c,
+                        "origin": (x + 5 * i, y),
+                        "bbox": (x + 5 * i, y - 8, x + 5 * i + 5, y + 2),
+                    },
+                    {"font": "CMMI10", "size": 10},
+                )
+                for i, c in enumerate(source)
+            ]
+
+        _split_math_wraps(model, [row(first, 174, 23), row(second, 13, 36)])
+        return len(model.boxes)
+
+    assert boxes("F(X=t+", "s) is defined") == 2
+    assert boxes("P(X=", "z) and text") == 1
+    assert boxes("P(X=", "z+1) and text") == 2
+
+
+def test_identical_marked_calls_can_wrap_but_unmarked_duplicates_are_ambiguous():
+    from scisvc.translation.accents import Glyph, _context_accents
+
+    def g(c, x, y):
+        return Glyph(("font", c), (x, y), 10)
+
+    mark, base = g("^", 12, 18), g("F", 10, 20)
+    old = [mark, base, g("(", 16, 20), g("x", 20, 20)]
+    loose, b = g("^", 65, 31), g("F", 100, 40)
+    new = [loose, b, g("(", 106, 40), g("x", 12, 53)]
+
+    def match(before, after):
+        return _context_accents(before, after, [(mark, base)], [], {("^", "F")})
+
+    assert match(old, new) == {loose: (b, (102, 38))}
+    assert not match(old, new[:-1] + [g("y", 12, 53)])
+    assert not match(old, new + [g("^", 20, 30)])
+    plain = [g("F", 40, 50), g("(", 46, 50), g("x", 50, 50)]
+    assert not match(old + plain, new + plain)
+
+
+def test_overlapping_display_detections_expose_only_separated_prose_runs():
+    from scisvc.translation.grids import GRID_LAYOUT
+    from scisvc.translation.structure import recover_display_prose
+
+    def classify(tokens):
+        model = SimpleNamespace(
+            names={0: "isolate_formula"},
+            boxes=[
+                SimpleNamespace(cls=0, xyxy=[50, 10, 270, 115]),
+                SimpleNamespace(cls=0, xyxy=[51, 35, 270, 115]),
+            ],
+        )
+        words = [(55 + 25 * i, 12, 76 + 25 * i, 21, t, 0, 0, i) for i, t in enumerate(tokens)]
+        words += [
+            (55 + 25 * i, 22, 76 + 25 * i, 31, t, 1, 0, i)
+            for i, t in enumerate(["λ", "Now", "we", "evaluate"])
+        ]
+        recover_display_prose(model, words)
+        return [model.names[b.cls] for b in model.boxes]
+
+    assert classify(["Using", "these", "facts", "x", "="]) == [
+        GRID_LAYOUT,
+        "isolate_formula",
+        "plain text",
+        "plain text",
+    ]
+    assert classify(["Using", "these", "facts", "x"]) == ["isolate_formula", "isolate_formula"]
+    assert classify(["log", "exp", "max", "="]) == [GRID_LAYOUT, "isolate_formula", "plain text"]
+
+
+def test_stacked_variable_marks_are_counted_and_reserved_at_the_top():
+    from scisvc.translation.formula_boxes import accent_pairs
+
+    first = {"size": 10, "font": "math", "flags": 0}
+    base = {**first, "font": "variable"}
+
+    def ch(c, y):
+        return {"c": c, "origin": (15, y), "bbox": (15, y - 8, 21, y + 2)}
+
+    row = [(ch("ˆ", 17), first), (ch("˜", 20), first), (ch("w", 20), base)]
+    assert [(a["c"], b["c"]) for (a, _), (b, _) in accent_pairs(row)] == [("˜", "w"), ("ˆ", "˜")]
+    model = SimpleNamespace(
+        names={0: "plain text"}, boxes=[SimpleNamespace(cls=0, xyxy=[10, 3, 150, 26])]
+    )
+    protect_variable_groups(model, [row], [])
+    assert any(box.xyxy[1] <= 9 and model.names[box.cls] == "formula" for box in model.boxes)
+    row[0][0]["origin"] = (8, 17)
+    assert len(list(accent_pairs(row))) == 1

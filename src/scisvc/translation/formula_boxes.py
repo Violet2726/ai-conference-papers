@@ -217,6 +217,18 @@ def accent_pairs(chars, left=0.0):
         # Superscripts, primes and adjacent punctuation sit to one side.
         if (a & b).width > min(a.width, b.width) / 2:
             yield (mark, style), (base, font)
+            # A second overprint can sit directly above an existing
+            # accent. Both levels are printed evidence, not prose.
+            if i:
+                top, cap = chars[i - 1]
+                if (
+                    len(top["c"]) == 1
+                    and unicodedata.category(top["c"]) in {"Lm", "Sk", "Mn"}
+                    and abs(cap["size"] - style["size"]) < 0.01
+                    and abs(top["origin"][0] - mark["origin"][0]) < 0.1 * size
+                    and 0.1 * size < mark["origin"][1] - top["origin"][1] < 0.7 * size
+                ):
+                    yield (top, cap), (mark, style)
 
 
 def accent_groups(chars, left=0.0):
@@ -266,8 +278,20 @@ def _split_math_wraps(result, lines, scripts=()):
         # The engine also treats decimal digits adjacent to maths as formula
         # glyphs. Purely numeric runs can still reflow as ordinary prose.
         math_a, math_b = in_formula(a, fa), in_formula(b, fb)
+        # The accent may be in a text font even though its base is a variable.
+        if math_a and not math_b and unicodedata.category(b["c"]) in {"Lm", "Sk", "Mn"}:
+            math_b = any(mark is b for (mark, _), _ in accent_pairs(lower))
         if not (math_a and (math_b or b["c"].isdecimal()) or math_b and a["c"].isdecimal()):
             continue
+        # A single terminal operand before a closing fence is broken
+        # out by the paragraph parser already. Splitting this row again
+        # resets placeholder IDs inside the argument list and can turn
+        # the operand into a detached mark or displaced prose.
+        if a["c"] in "=<>≤≥" and b["c"].isalpha():
+            lhs = "".join(c["c"] for c, _ in upper)
+            rhs = "".join(c["c"] for c, _ in lower).lstrip()
+            if re.search(r"\([^()]*$", lhs) and re.match(r"^\w\)\s", rhs):
+                continue
         for i, box in enumerate(result.boxes):
             if result.names[int(box.cls)] != "plain text":
                 continue
@@ -757,6 +781,7 @@ def protect_variable_groups(result, lines, stacked, urls=(), tokens=()) -> None:
     boxes.extend(_wide_formulas(lines))
     boxes.extend(argument_groups(lines))
     boxes.extend(scripts)
+    overprints = set()
     for chars in lines:
         for (mark, _), (base, style) in accent_pairs(chars):
             rect = pymupdf.Rect(mark["bbox"]) | pymupdf.Rect(base["bbox"])
@@ -766,6 +791,10 @@ def protect_variable_groups(result, lines, stacked, urls=(), tokens=()) -> None:
             if rect.y1 > baseline + 0.5 * em:
                 rect.y0 = min(rect.y0, baseline - em)
                 rect.y1 = baseline + 0.05 * em
+            # The top layer is small enough to pass an area-based
+            # containment test while *all* its ink is still uncovered.
+            if not base["c"].isalpha():
+                overprints.add(tuple(rect))
             boxes.append(rect)
         boxes.extend(_annotated_identifiers(chars))
         boxes.extend(_cited_names(chars))
@@ -789,7 +818,10 @@ def protect_variable_groups(result, lines, stacked, urls=(), tokens=()) -> None:
             for b in text
         ):
             continue
-        if any(_covers(group, rect) for group in owned):
+        if any(
+            _covers(group, rect) and (tuple(rect) not in overprints or group.y0 <= rect.y0)
+            for group in owned
+        ):
             continue
         owned.append(rect)
     for rect in sorted(owned, key=lambda box: (box.y0, box.x0)):

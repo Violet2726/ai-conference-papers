@@ -1001,3 +1001,16 @@ def test_wrapped_locator_and_elided_noun_identify_the_reference():
     assert _referrer("D.2", "available in Ap- pendix ", ".") == "附录"
     assert _referrer("7", "see Figures 4, ", ")") == "图"
     assert _referrer("7", "measurements 4, ", ")") == ""
+
+
+def test_author_anchor_can_cross_a_hanging_indent_but_not_a_column():
+    from scisvc.translation.anchors import PageSearch
+
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        page.insert_text((80, 64), "Yu and", fontsize=10)
+        page.insert_text((61, 80), "Cheng, 2024", fontsize=10)
+        page.insert_text((315, 93), "Elsewhere", fontsize=10)
+        find = PageSearch(page, page.rect)
+        assert len(find._matches("Yu and Cheng")) == 1
+        assert not find._matches("2024 Elsewhere")

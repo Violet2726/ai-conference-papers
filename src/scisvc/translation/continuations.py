@@ -16,6 +16,7 @@ from scisvc.errors import ServiceError
 from scisvc.literals import _visible_stream
 from scisvc.quality.rich_text import flatten_rich_text
 from scisvc.text_shape import (
+    AUTHOR_YEAR_CITATION,
     CITATION_YEAR,
     ENGINE_PLACEHOLDER_PATTERN,
     MARKER_PATTERN,
@@ -404,6 +405,24 @@ def _locator_break(source, translated, target, widths):
     return matches[0] if len(matches) == 1 else None
 
 
+def _citation_cut(rows, i, text, cut, widths):
+    """Prefer the printed page of a nearby, uniquely retained author citation."""
+    left, right = (plain_text(row["input"]) for row in rows[i : i + 2])
+    if "(" not in left + right:
+        return cut
+    normalized = text.replace("\xa0", " ")
+    for source, other, before in ((right, left, True), (left, right, False)):
+        for m in AUTHOR_YEAR_CITATION.finditer(source):
+            label = m[0]
+            if label in other or normalized.count(label) != 1:
+                continue
+            at = normalized.index(label)
+            edge = at if before else at + len(label)
+            if (edge < cut if before else edge > cut) and abs(widths[edge] - widths[cut]) <= 24:
+                return edge
+    return cut
+
+
 def _split_continuation_translation(
     translated: str,
     weights: list[int],
@@ -466,6 +485,8 @@ def _split_continuation_translation(
         cut = _weighted_cut(translated, target, lower, upper, atomic_spans, widths, term_interiors)
         if rows and cut:
             edge = _locator_break(rows[index + 1]["input"], translated, target, widths)
+            if edge is None:
+                edge = _citation_cut(rows, index, translated, cut, widths)
             if (
                 edge is not None
                 and lower <= edge <= upper
