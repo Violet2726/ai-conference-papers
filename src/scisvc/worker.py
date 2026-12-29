@@ -17,7 +17,7 @@ from scisvc.errors import SAFE_ERRORS, ServiceError
 from scisvc.inspection.coverage import evaluate_coverage
 from scisvc.inspection.pages import invalid, read_outputs, within
 from scisvc.links import restore_source_links
-from scisvc.protection import introduced_name
+from scisvc.protection import introduced_name, section_model_name
 from scisvc.translation.document import DocumentContext
 from scisvc.translation.engine import run_engine
 from scisvc.translation.headings import heading_contexts
@@ -188,7 +188,7 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
         translator.keyword_rows = context.keywords
         translator.document_text = context.punctuation
         front = context.source.texts[0]
-        translator.introduced_name = introduced_name(front, front)
+        translator.introduced_name = introduced_name(front, front) or section_model_name(front)
         translator.document_vocabulary = context.vocabulary
         translator.document_bibliography_rows = context.bibliography
         translator.bibliography_only_selection = context.references_only

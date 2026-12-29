@@ -9,6 +9,7 @@ from os.path import commonprefix
 
 import pymupdf
 
+from scisvc.text_shape import CITATION_YEAR
 from scisvc.translation.line_edges import raised_number
 
 
@@ -53,11 +54,11 @@ _NOUNS = {noun for aliases in _REFERENCE_NAMES.values() for noun in aliases}
 _IDENTIFIER = r"(?:[A-Z]|\d+)(?:\.\d+)*[a-z]?"
 
 
-_YEAR = re.compile(r"(?:19|20)\d{2}[a-z]?(?![0-9A-Za-z])")
+_YEAR = re.compile(CITATION_YEAR + r"(?![0-9A-Za-z])")
 
 
 def _following_year(text: str) -> str:
-    text = re.sub(r"^\s*(?:et\s*al\.?|等人?)\s*", "", text)
+    text = re.sub(r"^\s*(?:et\s*al\.?|等(?:\s*人)?)\s*", "", text)
     match = _YEAR.match(text.lstrip(" ,.(\t\n"))
     return match[0] if match else ""
 
@@ -70,11 +71,16 @@ def _referrer(label: str, before: str, after: str, *, colored: bool = False) -> 
         # A PDF can split the final surname at a discretionary hyphen.
         before = re.sub(r"(?<=[a-zA-Z])-\s+(?=[a-z])", "", before)
         author = re.search(
-            r"([A-Z][^\W\d_]+(?:-[^\W\d_]+)*)(?:\s+et\s+al\.?|\s*等人?)?[\s,(、\[]*$", before
+            r"([A-Z][^\W\d_]+(?:-[^\W\d_]+)*)(?:\s+et\s+al\.?|\s*等(?:\s*人)?)?[\s,(、\[]*$", before
         )
         if not author:
-            author = re.search(r"([a-z]{2,})\s*(?:et\s+al\.?|等人?)\s*[,(、\[]*\s*$", before)
+            author = re.search(r"([a-z]{2,})\s*(?:et\s+al\.?|等(?:\s*人)?)\s*[,(、\[]*\s*$", before)
         return author[1] if author else ""
+    # A repeated noun is often elided in paired references.
+    before = re.sub(
+        r"(Figures?|Tables?|Sections?)\s+\d+(?:\.\d+)*\s+(?:and|or)\s+$", r"\1 ", before, flags=re.I
+    )
+    before = re.sub(r"([图表])\s*\d+(?:\.\d+)*\s*[和与及或、]\s*$", r"\1", before)
     prefix = before.rstrip(" .(")
     if after.lstrip().startswith("节") or prefix.endswith("§"):
         return "节"
@@ -108,7 +114,8 @@ def _evidence(before: str, after: str) -> tuple[str, str]:
 def _translated_refs(original: str, label: str) -> tuple[str, ...]:
     """Only fixed reference words change language. Names and identifiers survive."""
     if author := re.fullmatch(r"(.+)\s+et\s+al\.?", original):
-        return tuple(_compact(author[1]) + s for s in ("等人", "等"))
+        # Spaces permit line breaks at these boundaries, never inside the surname.
+        return tuple(author[1] + s for s in (" 等 人", " 等"))
     if pair := re.fullmatch(r"([A-Z][^\W\d_]+)\s+and\s+([A-Z][^\W\d_]+)", original):
         return tuple(pair[1] + c + pair[2] for c in ("和", "与"))
     match = re.fullmatch(rf"([A-Za-z]+)\.?({_IDENTIFIER})", label)
@@ -275,15 +282,15 @@ class PageSearch:
                 while start >= 0:
                     # A superscript can share a PDF word with the address.
                     prefix = raw[: positions[start][0]]
-                    if re.search(r"(?:^|\s|[：（「【(\[])\d{0,3}$", prefix) and (
+                    if re.search(r"(?:^|\s|[：（「【(\[\u3400-\u9fff])\d{0,3}$", prefix) and (
                         boxes := self._address(uri, index, start)
                     ):
                         hits.add(boxes)
                     start = text.find(uri[:4], start + 1)
         return self.urls[uri]
 
-    def literal_url(self, target: dict, rect) -> Anchor:
-        uri = target["uri"]
+    def literal_url(self, target: dict, rect, printed: str | None = None) -> Anchor:
+        uri = printed or target["uri"]
         return Anchor(target, rect, self.url_boxes(uri), False, len(uri))
 
     def _read_lines(self):
@@ -387,7 +394,7 @@ class PageSearch:
             before = self.lines[index - 1][1] + " " + before
         if (
             index + 1 < len(self.lines)
-            and re.fullmatch(r"\s*(?:(?:et\s*al\.?|等人?)\s*)?[,，(（]?\s*", after)
+            and re.fullmatch(r"\s*(?:(?:et\s*al\.?|等(?:\s*人)?)\s*)?[,，(（]?\s*", after)
             and adjacent(bounds, self.lines[index + 1][3])
         ):
             after = after + " " + self.lines[index + 1][1]
@@ -531,6 +538,7 @@ class PageSearch:
         kind = _referrer(reduced, *context[:2]) if internal else ""
         group = context[2] if internal else ""
         year = _following_year(context[1]) if internal and any(c.isalpha() for c in label) else ""
+        appendices = set()
         for spelling in dict.fromkeys((original if internal else label, reduced, *localized)):
             ranked = {}
             for box, (ink, edges) in self._matches(
@@ -541,11 +549,15 @@ class PageSearch:
                 if year and _following_year(edges[1]) != year:
                     continue
                 if kind or localized:
-                    if (
-                        not kind
-                        or _referrer(reduced, *edges[:2], colored=bool(colors & ink)) == kind
-                    ):
+                    found = _referrer(reduced, *edges[:2], colored=bool(colors & ink))
+                    if not kind or found == kind:
                         matches.add(box)
+                    elif (
+                        kind == "节"
+                        and found == "附录"
+                        and re.fullmatch(r"[A-Z](?:\.\d+)*", reduced)
+                    ):
+                        appendices.add(box)
                     continue
                 shared = max(
                     len(commonprefix(pair))
@@ -574,6 +586,10 @@ class PageSearch:
                 )
                 matches = {box for box, score in ranked.items() if score == best}
                 break
+        # Only accept a single localized appendix when no literal section
+        # survived. Multiple plausible anchors remain an explicit review.
+        if not matches and len(appendices) == 1:
+            matches = appendices
         return Anchor(target, rect, matches, weak, len(label))
 
 

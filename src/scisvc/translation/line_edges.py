@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from itertools import groupby
 
 import pymupdf
+
+from scisvc.vocabulary import REFERENCE_LABEL_WORDS
 
 _HYPHENS = str.maketrans("", "", "-‐‑–")
 
@@ -65,7 +68,19 @@ def expand_prose(bounds, lines, obstacles):
             )
             if not clipped or len(clipped) > 4:
                 continue
-            if not all(w[4].strip('",.:;!?“”()').translate(_HYPHENS).isalpha() for w in clipped):
+            # Recover an explicitly named locator only before lower-case
+            # sentence text. Bare section and equation numbers stay separate.
+            leading_reference = (
+                side == "left"
+                and line[0][4].casefold().rstrip(".") in REFERENCE_LABEL_WORDS
+                and re.fullmatch(r"[A-Z]\.\d+(?:\.\d+)*", line[1][4])
+                and line[2][4][:1].islower()
+            )
+            if not all(
+                (leading_reference and w is line[1])
+                or w[4].strip('",.:;!?“”()').translate(_HYPHENS).isalpha()
+                for w in clipped
+            ):
                 continue
             if any(
                 a <= (w[0] + w[2]) / 2 <= c and b <= (w[1] + w[3]) / 2 <= d

@@ -414,3 +414,16 @@ def test_folded_body_style_returns_to_both_columns_without_moving_math():
         return re.sub(r"<[^<>]+>", "", s)
 
     assert strip("".join(parts)) == strip(text)
+
+
+def test_closing_stop_is_not_stranded_at_the_top_of_the_next_column():
+    from scisvc.translation.continuations import layout_slices
+
+    first = {"input": "as shown in {v1}<style id='7'>. Although </style>"}
+    second = {"input": "the next sentence continues here."}
+    parts = ["如图{v1}", "<style id='7'>。尽管</style>条件不同，结果一致。"]
+    assert layout_slices(parts, [first, second]) == ["如图{v1}。", "尽管条件不同，结果一致。"]
+    # A style owned by the receiving block stays atomic. Neither a decimal
+    # point nor punctuation belonging to a code literal should move.
+    assert layout_slices(parts, [first, first]) == parts
+    assert layout_slices(["值为{v1}", ".25"], [first, second]) == ["值为{v1}", ".25"]

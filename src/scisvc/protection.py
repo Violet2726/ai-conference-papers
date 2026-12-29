@@ -9,6 +9,7 @@ from scisvc.errors import ServiceError
 from scisvc.literals import _literal_spans, _visible_stream
 from scisvc.text_shape import (
     AUTHOR_YEAR_CITATION,
+    CITATION_YEAR,
     CODE_PATTERN,
     DOTTED_LEADERS_PATTERN,
     EMAIL_PATTERN,
@@ -54,11 +55,8 @@ _LATEX_REF = re.compile(
 _AUTHOR = r"[A-Z][\w'’.-]+(?:\s+(?:et al\.|(?:&|and)\s+[A-Z][\w'’.-]+))*(?:\s+[A-Z][\w'’.-]+)?"
 
 
-_YEAR = r"(?:19|20)\d{2}[a-z]?"
-
-
 _NARRATIVE_AUTHOR_YEAR_CITATION = re.compile(
-    rf"\b{_AUTHOR}\s+\({_YEAR}(?:\s*;\s*(?:[a-z]|{_YEAR}))*\)"
+    rf"\b{_AUTHOR}\s+\({CITATION_YEAR}(?:\s*;\s*(?:[a-z]|{CITATION_YEAR}))*\)"
 )
 
 
@@ -210,9 +208,32 @@ _VALUES = (
 )
 
 
+_NAME_SHAPE = r"[A-Z][a-zA-Z]{1,32}(?: [A-Z][a-zA-Z]{1,32}){1,3}"
+
+
+def section_model_name(text: str) -> str:
+    """A selected page may identify the named method without the title page.
+
+    Require the *same* name as a numbered heading and as the authors' model
+    in running text. A heading in title case alone is not a proper name.
+    """
+    headings = set(re.findall(rf"(?m)^\d+(?:\.\d+)*\.? +({_NAME_SHAPE}) *$", text))
+    if not headings:
+        return ""
+    subjects = set(
+        re.findall(
+            rf"\b[Oo]ur ({_NAME_SHAPE}) "
+            r"(?:(?:is|was) (?:pre-?trained|trained|fine-?tuned)\b|outperforms\b|achieves\b)",
+            " ".join(text.split()),
+        )
+    )
+    names = headings & subjects
+    return names.pop() if len(names) == 1 else ""
+
+
 def introduced_name(title: str, body: str) -> str:
     """A short title prefix explicitly named by the authors in running text."""
-    match = re.match(r"^([A-Z][a-zA-Z]{1,32}(?: [A-Z][a-zA-Z]{1,32}){1,3}):\s", title.strip())
+    match = re.match(rf"^({_NAME_SHAPE}):\s", title.strip())
     if not match:
         return ""
     name = match[1]

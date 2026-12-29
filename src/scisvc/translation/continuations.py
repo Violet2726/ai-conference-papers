@@ -484,6 +484,21 @@ _STYLE_TAG = re.compile(r"<style\s+id=['\"]?(\d+)['\"]?[^>]*>|</style\s*>", re.I
 _STYLE_ID = re.compile(r"<style\s+id=['\"]?(\d+)['\"]?", re.IGNORECASE)
 
 
+def layout_slices(parts: list[str], rows: list[dict]) -> list[str]:
+    """Apply run ownership before judging the visible beginning of each slice."""
+    output = []
+    for row, part in zip(rows, parts, strict=True):
+        visible = _strip_foreign_style_tags(part, set(_STYLE_ID.findall(row["input"])))
+        # A foreign style may have kept the full stop and the opening of
+        # the next sentence atomic. Move only exposed closing punctuation,
+        # never a style, formula, numeric marker or the new sentence itself.
+        if output and (end := re.match(r"[。！？；，、][”’」』】）]*(?=[\u3400-\u9fff])", visible)):
+            output[-1] += end[0]
+            visible = visible[end.end() :]
+        output.append(visible)
+    return output
+
+
 def _strip_foreign_style_tags(part: str, own_ids: set[str]) -> str:
     """Drop style pairs the receiving slice does not own, keep the text.
 

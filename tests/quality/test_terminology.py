@@ -218,3 +218,26 @@ def test_author_introduced_multiword_name_survives_a_font_and_footnote_boundary(
     assert restore(protected, tokens) == line
     assert "Example" in protect(line, name=name, formulas={"{v3}": "x"})[0]
     assert "Example Toolkit" in protect(title, name=name)[1].values()
+
+
+def test_partial_translation_requires_independent_evidence_for_a_method_heading():
+    from scisvc.protection import section_model_name
+
+    fragment = (
+        "3.2. Example Toolkit\nTable 2. Our Example Toolkit is trained on paired observations."
+    )
+    assert section_model_name(fragment) == "Example Toolkit"
+    assert not section_model_name(fragment.replace("Our", "The"))
+    assert not section_model_name("2. Related Work\nOur Related Work is organized as follows.")
+    assert not section_model_name(
+        fragment + "\n4. Other Toolkit\nOur Other Toolkit outperforms prior versions."
+    )
+
+
+def test_historical_author_references_have_the_same_identity_protection():
+    from scisvc.protection import protect, restore
+
+    for value in ("(Laplace, 1774)", "Lovelace (1843)"):
+        text = "An example from " + value + " is given below."
+        protected, slots = protect(text)
+        assert value in slots.values() and restore(protected, slots) == text

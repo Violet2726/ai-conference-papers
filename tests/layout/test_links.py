@@ -861,3 +861,58 @@ def test_annotation_ending_in_a_ligature_requires_an_overprinted_character():
         for i, word in enumerate(page.search_for("Rafi")):
             word.x1 = ends.x0 + 0.4
             assert search.source_anchor(word)[0] == ("Rafi" if i == 0 else "Raf")
+
+
+def test_localized_appendix_and_wrapped_authors_respect_their_years():
+    from scisvc.translation.anchors import PageSearch
+
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        for i, line in enumerate(
+            ["见附录 B 的说明", "关于 Green", "等人（2024）的实验", "Green 等人（2023）"]
+        ):
+            page.insert_text((42, 80 + i * 14), line, fontname="china-s")
+        search = PageSearch(page, page.rect)
+        assert search.anchor({"page": 3}, page.rect, "B", set(), ("Section ", " shows", "")).matches
+        result = search.anchor(
+            {"page": 1}, page.rect, "Green et al.", set(), ("for ", " (2024) about", "")
+        ).matches
+        assert len(result) == 1 and len(next(iter(result))) == 2
+        assert not search.anchor(
+            {"page": 1}, page.rect, "Green et al.", set(), ("in ", " (2022)", "")
+        ).matches
+        page.insert_text((42, 180), "参见附录 B 的例子", fontname="china-s")
+        search = PageSearch(page, page.rect)
+        assert not search.anchor(
+            {"page": 3}, page.rect, "B", set(), ("Section ", " shows", "")
+        ).matches
+
+
+def test_only_exact_visible_https_authority_and_path_can_drop_the_scheme(tmp_path):
+    src, dst = tmp_path / "s.pdf", tmp_path / "t.pdf"
+    uri = "https://example.org/Repo/files"
+    for f in [src, dst]:
+        with pymupdf.open() as doc:
+            page = doc.new_page()
+            if f == src:
+                page.insert_text((38, 75), uri[8:])
+                page.insert_link(
+                    {"kind": pymupdf.LINK_URI, "uri": uri, "from": page.search_for(uri[8:])[0]}
+                )
+            else:
+                for i, txt in enumerate(
+                    [
+                        "example.org/repo/files",
+                        "otherexample.org/Repo/files",
+                        "example.org/Repo/files/extra",
+                        "example.org/Repo/",
+                        "files.",
+                    ]
+                ):
+                    page.insert_text((38, 75 + 14 * i), txt)
+            doc.save(f)
+    restore_source_links(src, {"monolingual": dst}, first_source_page=0)
+    with pymupdf.open(dst) as doc:
+        links = doc[0].get_links()
+        assert len(links) == 2
+        assert all(link["uri"] == uri and link["from"].y0 > 104 for link in links)

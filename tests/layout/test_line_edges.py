@@ -159,3 +159,15 @@ def test_formula_detection_covering_a_full_sentence_with_tall_math_glyphs():
     separate_formulas(result, [block], words, {1})
     assert result.boxes == [text]
     assert text.xyxy == [38, 77, 248, 92]
+
+
+def test_a_numbered_reference_needs_its_noun_and_body_continuation():
+    bounds = (138, 89, 430, 104)
+    for start, want in (
+        ("Section K.2 shows", 64.5),
+        ("Case K.2 shows", 138),
+        ("Section K.2: Results", 138),
+    ):
+        words = _words(start + " the effect of data on the model.")
+        assert expand_prose(bounds, list(prose_lines(words)), [])[0] == want
+        assert expand_prose(bounds, list(prose_lines(words)), [(63, 88, 120, 110)])[0] == 138

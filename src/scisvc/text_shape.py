@@ -17,8 +17,8 @@ _PARTICLE = "(?:" + "|".join(sorted(NAME_PARTICLES)) + ")"
 _NAME = r"[A-ZÀ-ÖØ-Þ](?:[\w'’.-]|\{[vf]\d+\}(?=[^\W\d_]))+"
 _PERSON = rf"(?:{_PARTICLE}\s+){{0,2}}{_NAME}(?:\s+{_NAME})?"
 _AUTHORS = rf"{_PERSON}(?:(?:,\s*(?:and\s+)?|\s+(?:&|and)\s+){_PERSON})*(?:\s+et al\.)?"
-_YEAR = r"(?:19|20)\d{2}[a-z]?"
-_AUTHOR_YEAR = rf"{_AUTHORS}(?:\s*,\s*|\s+){_YEAR}"
+CITATION_YEAR = r"(?:1\d{3}|20\d{2})[a-z]?"
+_AUTHOR_YEAR = rf"{_AUTHORS}(?:\s*,\s*|\s+){CITATION_YEAR}"
 # Without a comma, an isolated capitalized word and a year may
 # be a date. A list, conjunction or "et al." supplies the evidence.
 AUTHOR_YEAR_CITATION = re.compile(

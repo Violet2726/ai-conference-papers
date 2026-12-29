@@ -180,7 +180,7 @@ def _wrapped_author(first, second, printed, search):
     if not (left and right and a[1].strip().startswith(right) and b[0].rstrip().endswith(left)):
         return None
     if re.fullmatch(r"[^\W\d_]+-", left) and re.fullmatch(
-        r"[a-z][^\W\d_]*(?:\s+&\s+[^\W\d_]+)?", right
+        r"[a-z][^\W\d_]*(?:\s+&\s+[^\W\d_]+|\s+et\s+al\.?)?", right
     ):
         name = left[:-1] + right
     elif re.fullmatch(r"et\s+al\.?", right) and left[-1].isalpha():
@@ -245,6 +245,11 @@ def _restore_page(source, output, offset: int, count: int, bilingual: bool, metr
                 continue
             if re.sub(r"^[0-9]{1,3}(?=https?://)", "", visible) == destination["uri"]:
                 entries.append(search.literal_url(destination, rect))
+                continue
+            # An author may omit only the HTTPS scheme in a printed address.
+            # Both papers must show its complete host and case-sensitive path.
+            if destination["uri"].startswith("https://") and visible == destination["uri"][8:]:
+                entries.append(search.literal_url(destination, rect, visible))
                 continue
             if intact:
                 # Never mirror a URL hidden behind a label.

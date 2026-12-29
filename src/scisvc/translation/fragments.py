@@ -22,12 +22,11 @@ from scisvc.quality.numbers import _validate_preserved_numbers
 from scisvc.quality.rich_text import _validate_rich_tags, space_rich_boundaries
 from scisvc.text_shape import ENGINE_PLACEHOLDER_PATTERN, MARKER_PATTERN
 from scisvc.translation.continuations import (
-    _STYLE_ID,
     _atomic_value_spans,
     _split_continuation_translation,
     _split_title_translation,
-    _strip_foreign_style_tags,
     joined_source,
+    layout_slices,
 )
 from scisvc.translation.prompts import _MARKER_CONTRACT
 from scisvc.translation.roles import marker_guidance, shared_readings
@@ -210,10 +209,7 @@ def translate_continuation(
         _term_interiors(translated, session.terminology.entries),
         rows=rows,
     )
-    parts = [
-        _strip_foreign_style_tags(part, set(_STYLE_ID.findall(row["input"])))
-        for row, part in zip(rows, parts, strict=True)
-    ]
+    parts = layout_slices(parts, rows)
     if any(not part.strip() for part in parts):
         raise ServiceError(
             "MODEL_OUTPUT_INCOMPLETE",
