@@ -1,5 +1,5 @@
 import DescopeClient from '@descope/node-sdk'
-import { database } from './db.ts'
+import { database, retryDatabase } from './db.ts'
 import { Problem, requireThat } from './http.ts'
 
 export type Account = { id: string; email: string; name: string }
@@ -73,9 +73,11 @@ export async function authenticate(request: Request, cookies: string[], opening 
     throw new Problem(401, 'CLOUD_SIGN_IN')
   })
   requireThat(info.token.sub, 'CLOUD_SIGN_IN', 401)
-  const [account] = await database()<
-    Account[]
-  >`select id,email,name from accounts where subject=${info.token.sub}`
+  const [account] = await retryDatabase(
+    'account',
+    async () =>
+      database()<Account[]>`select id,email,name from accounts where subject=${info.token.sub!}`,
+  )
   requireThat(account, 'CLOUD_SIGN_IN', 401)
   requireThat(opening || request.headers.get('x-acp-account') === account.id, 'ACCOUNT_CHANGED', 401)
   if (info.jwt !== jwt || info.refreshJwt) issue(cookies, info.jwt, info.token.exp, info.refreshJwt)

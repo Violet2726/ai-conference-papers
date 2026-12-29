@@ -4,14 +4,15 @@ import { del } from '@vercel/blob'
 import { isObject, isPin } from '../src/data/types.ts'
 import { task, ongoing, type Task, type Order } from '../src/translation/contract.ts'
 import { database, type Tx } from './db.ts'
-import { Problem, requireThat, uuid } from './http.ts'
+import { Problem, requireThat, uuid, fault, report } from './http.ts'
 import { capacity, limits, maxOutput, maxCheckpoint, MiB, publishers } from './policy.ts'
-import { publish, type Wake, type Publish } from './queue.ts'
+import { notify, publish, type Wake, type Publish } from './queue.ts'
 import { jobKey } from './models.ts'
 import type { Job } from './jobs.ts'
 import { boot, command, lookup, progress } from './sandbox.ts'
 import {
   filesFor,
+  keepFiles,
   findUpload,
   grant,
   jobPath,
@@ -72,6 +73,7 @@ function observed(job: Job, item: Task): Task {
       : 'unknown'
     : item.usage_state
   return {
+    ...before,
     ...item,
     source: before.source,
     ...(before.file_label ? { file_label: before.file_label } : {}),
@@ -95,7 +97,7 @@ export function stopped(t: Task, code: string, unknown = false): Task {
     available_outputs: [],
     quality: null,
     artifact_state: 'none',
-    progress: { stage: status, percent: t.progress.percent },
+    progress: { ...t.progress, stage: status },
     usage_state: unknown ? 'unknown' : t.usage_state,
     error: {
       code,
@@ -181,17 +183,29 @@ async function prepare(tx: Tx, job: Job, attempt: string) {
   }
   return { data, lifetime, hosts: fetchOriginal ? [...hosts, ...publishers] : hosts }
 }
-async function dispatch(tx: Tx, job: Job): Promise<Step> {
-  // Allocate the final available slot exactly once across concurrent functions.
+// Commit a unique VM name and reserve capacity before crossing the Sandbox
+// boundary. A replay can always find a VM, even if create() lost its response.
+async function reserveAttempt(tx: Tx, job: Job): Promise<Step> {
   await tx`select pg_advisory_xact_lock(917437)`
   const [slots] =
     await tx`select count(*)::int as used from jobs where attempt is not null and status in ('running','cancelling')`
   if (slots!.used >= capacity) return { delay: 20 }
-  const attempt = randomUUID()
+  job.attempt = randomUUID()
+  job.deadline = new Date(Date.now() + sessionMs)
+  job.task = {
+    ...job.task,
+    status: 'running',
+    progress: { stage: 'startup', percent: job.task.progress.percent },
+  }
+  return { delay: 0 }
+}
+
+async function dispatch(tx: Tx, job: Job): Promise<Step> {
+  const attempt = job.attempt!
   let box: Sandbox | undefined
   try {
     const plan = await prepare(tx, job, attempt)
-    box = await boot(attempt, plan.hosts, plan.lifetime, job.task.kind === 'pdf')
+    box = await boot(attempt, plan.hosts, plan.lifetime, job.task.kind === 'pdf', job.image ?? undefined)
     const cmd = await command(box)
     const key = await jobKey(tx, job)
     job.attempt = attempt
@@ -203,22 +217,35 @@ async function dispatch(tx: Tx, job: Job): Promise<Step> {
       segments: (job.task.segments ?? 0) + 1,
       progress: { stage: plan.data.resume ? 'restore' : 'startup', percent: job.task.progress.percent },
     }
-    // This closure runs only after the row AND its next observation are
-    // committed. A lost stdin acknowledgment never authorizes another POST.
+    // Send the private input once, only after the command ID and its
+    // observation deadline are durable. A lost stdin ACK never authorizes a POST.
     return {
       delay: job.task.kind === 'pdf' ? 10 : 5,
       box,
       async start() {
-        await cmd.writeStdin(JSON.stringify({ ...plan.data, key }) + '\n')
-        await cmd.closeStdin().catch(() => {})
+        try {
+          await cmd.writeStdin(JSON.stringify({ ...plan.data, key }) + '\n')
+        } finally {
+          await cmd.closeStdin().catch(() => {})
+        }
       },
     }
   } catch (e) {
-    await box?.stop().catch(() => {})
+    report('sandbox.start_failed', { job: job.id, tick: job.tick, code: fault(e) }, 'warn')
+    // No input went to this command. Before freeing its slot, reconcile a
+    // possible successful create that returned a timeout or a name conflict.
+    const allocated = box ?? (e instanceof Problem ? undefined : await lookup(attempt))
+    if (allocated && ['pending', 'running'].includes(allocated.status)) await allocated.stop()
+    job.attempt = job.command = job.deadline = null
+    job.task = {
+      ...job.task,
+      status: 'queued',
+      progress: { stage: 'queued', percent: job.task.progress.percent },
+    }
     if (e instanceof APIError && [409, 429].includes(e.response.status)) return { delay: 25 }
     if (e instanceof APIError && e.response.status === 402) job.task = stopped(job.task, 'CLOUD_QUOTA')
     else if (e instanceof Problem) job.task = stopped(job.task, e.message)
-    else if (job.tick < 3) return { delay: 5 * (job.tick + 1) }
+    else if (job.tick < 6) return { delay: 5 * (job.tick + 1) }
     else job.task = stopped(job.task, 'CLOUD_START_FAILED')
     return {}
   }
@@ -256,6 +283,8 @@ async function collectOriginal(tx: Tx, job: Job, original: unknown, existing: St
   const path = jobPath(job.owner, job.id, job.attempt!, 'original')
   await verifyFile(path, info)
   await persistFile(tx, job.owner, job.id, 'original', path, info, fileExpiry())
+  if (job.task.source_pages)
+    await tx`update files set pages=${job.task.source_pages} where owner=${job.owner} and job=${job.id} and kind='original'`
 }
 
 async function checkpointLive(
@@ -337,7 +366,14 @@ async function settle(tx: Tx, job: Job, record: unknown, box?: Sandbox): Promise
         discard.push(checkpoint.path)
         checkpoint = undefined
       }
-      job.task.expires_at = expiry?.toISOString() ?? null
+      if (expiry && job.task.retain) {
+        await keepFiles(
+          tx,
+          owner,
+          (await filesFor(tx, owner, id)).filter((f) => f.kind !== 'checkpoint'),
+        )
+      }
+      job.task.expires_at = job.task.retain ? null : (expiry?.toISOString() ?? null)
       delete job.task.saved_responses
     } else if (record.checkpoint && part.kind === 'pdf') {
       const cp = checkpointSpec(record.checkpoint)
@@ -377,7 +413,8 @@ async function settle(tx: Tx, job: Job, record: unknown, box?: Sandbox): Promise
 async function observe(tx: Tx, job: Job): Promise<Step> {
   const box = await lookup(job.attempt!)
   let row: Record<string, unknown> | undefined
-  if (box?.status === 'pending') return { delay: 5 }
+  if (box?.status === 'pending' && job.deadline && job.deadline.getTime() > Date.now())
+    return { delay: 5 }
   if (box?.status === 'running') {
     row = await progress(box)
     if (row?.terminal) return settle(tx, job, row.terminal, box)
@@ -411,10 +448,21 @@ async function observe(tx: Tx, job: Job): Promise<Step> {
 }
 
 async function abort(tx: Tx, job: Job): Promise<Step> {
-  const box = job.attempt ? await lookup(job.attempt) : undefined
+  const box = job.attempt
+    ? await lookup(job.attempt).catch((e) => {
+        if (!job.deadline || Date.now() < job.deadline.getTime() + 60000) throw e
+        return undefined
+      })
+    : undefined
   if (box?.status === 'running') {
     const row = await progress(box).catch(() => undefined)
-    if (row?.task) job.task = observed(job, task(row.task))
+    if (row?.task) {
+      try {
+        job.task = observed(job, task(row.task))
+      } catch {
+        report('sandbox.cancel', { job: job.id, code: 'INVALID_RESULT' }, 'warn')
+      }
+    }
     if (job.command)
       await box
         .getCommand(job.command)
@@ -437,42 +485,92 @@ async function abort(tx: Tx, job: Job): Promise<Step> {
 export async function advance(message: Wake, delivery = 1, enqueue: Publish = publish) {
   requireThat(uuid(message.id) && Number.isInteger(message.tick), 'INVALID_OPERATION')
   let stage: Step | undefined
+  let phase = 'database'
+  const start = Date.now()
   try {
     await database().begin(async (tx) => {
       const [job] = await tx<Job[]>`select * from jobs where id=${message.id} for update`
-      if (!job) {
-        if (delivery < 3 && message.tick === 0) throw new Problem(503, 'WAITING_FOR_COMMIT')
-        return
-      }
-      if (!ongoing(job.task) || job.tick > message.tick) return
-      requireThat(job.tick === message.tick, 'WAITING_FOR_COMMIT', 503)
+      if (!job || !ongoing(job.task) || job.tick !== message.tick) return
+      const before = job.task.progress.stage
+      phase =
+        job.task.status === 'cancelling'
+          ? 'cancel'
+          : job.command
+            ? 'observe'
+            : job.attempt
+              ? 'sandbox'
+              : 'reserve'
       try {
         if (job.task.status === 'cancelling') stage = await abort(tx, job)
-        else if (job.attempt) stage = await observe(tx, job)
-        else stage = await dispatch(tx, job)
+        else if (job.command) stage = await observe(tx, job)
+        else if (job.attempt) stage = await dispatch(tx, job)
+        else stage = await reserveAttempt(tx, job)
+        if (stage.box && !stage.start && ['running', 'pending'].includes(stage.box.status))
+          await stage.box.stop()
       } catch (e) {
-        // Lost observations are safe to retry. Never feed the command twice.
+        report(
+          'job.interrupted',
+          { job: job.id, tick: job.tick, stage: phase, delivery, code: fault(e) },
+          'warn',
+        )
+        // Never re-feed a command. Failed observations can wait for the
+        // terminal manifest, and cancellation remains possible during outages.
         if (delivery < 5 || job.task.status === 'cancelling') throw e
-        const box = job.attempt ? await lookup(job.attempt) : undefined
-        if (box?.status === 'running') await box.stop()
-        job.task = stopped(job.task, e instanceof Problem ? e.message : 'MODEL_RESULT_UNKNOWN', true)
+        if (job.attempt && job.deadline && Date.now() < job.deadline.getTime() + 60000) {
+          const box = await lookup(job.attempt)
+          if (box && ['running', 'pending'].includes(box.status)) await box.stop()
+        }
+        job.task = stopped(
+          job.task,
+          e instanceof Problem ? e.message : 'MODEL_RESULT_UNKNOWN',
+          !!job.command,
+        )
         job.command = job.attempt = job.deadline = null
         stage = {}
       }
       job.task.updated_at = new Date().toISOString()
       const next = job.tick + 1
+      const due = stage.delay === undefined ? null : new Date(Date.now() + stage.delay * 1000)
       await tx`update jobs set task=${tx.json(job.task)},request=${tx.json(job.request)},attempt=${job.attempt},
-        command=${job.command},deadline=${job.deadline},tick=${next},updated_at=now(),
+        command=${job.command},deadline=${job.deadline},tick=${next},updated_at=now(),wake_at=${due},
         previous_usage=${job.previous_usage ? tx.json(job.previous_usage) : null},
         one_time_key=case when ${ongoing(job.task)} then one_time_key else null end where id=${job.id}`
-      if (stage.delay !== undefined) await enqueue({ id: job.id, tick: next }, stage.delay)
+      if (before !== job.task.progress.stage || !ongoing(job.task) || stage.start)
+        report(
+          'job.transition',
+          {
+            job: job.id,
+            tick: next,
+            stage: job.task.error?.stage ?? job.task.progress.stage,
+            code: job.task.error?.code ?? job.task.status,
+            calls: job.task.usage.model_requests,
+            ms: Date.now() - start,
+            ...(job.task.error?.http_status ? { status: job.task.error.http_status } : {}),
+          },
+          job.task.status === 'failed' ? 'warn' : 'info',
+        )
     })
   } catch (e) {
     if (stage?.start) await stage.box?.stop().catch(() => {})
+    report(
+      'job.retry',
+      { job: message.id, tick: message.tick, stage: phase, delivery, code: fault(e) },
+      'warn',
+    )
     throw e
   }
   if (!stage) return
-  if (stage.start) await stage.start().catch(() => {})
-  else if (stage.box) await stage.box.stop().catch(() => {})
+  if (stage.start)
+    await stage
+      .start()
+      .catch((e) =>
+        report(
+          'sandbox.input_unconfirmed',
+          { job: message.id, tick: message.tick, code: fault(e) },
+          'warn',
+        ),
+      )
+  if (stage.delay !== undefined)
+    await notify({ id: message.id, tick: message.tick + 1 }, stage.delay, enqueue)
   if (stage.discard?.length) await del([...new Set(stage.discard)]).catch(() => {})
 }

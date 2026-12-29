@@ -18,12 +18,18 @@ const blocked = [
   '224.0.0.0/4',
   '240.0.0.0/4',
 ]
-export async function boot(id: string, hosts: string[], timeout: number, large: boolean) {
-  requireThat(process.env.ACP_SANDBOX, 'CLOUD_UNAVAILABLE', 503)
+export async function boot(
+  id: string,
+  hosts: string[],
+  timeout: number,
+  large: boolean,
+  image = process.env.ACP_SANDBOX,
+) {
+  requireThat(image, 'CLOUD_UNAVAILABLE', 503)
   return Sandbox.create({
     name: name(id),
     region: 'iad1',
-    source: { type: 'snapshot', snapshotId: process.env.ACP_SANDBOX! },
+    source: { type: 'snapshot', snapshotId: image },
     resources: { vcpus: large ? 2 : 1 },
     persistent: false,
     timeout,

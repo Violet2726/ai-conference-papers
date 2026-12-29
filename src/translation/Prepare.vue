@@ -341,7 +341,7 @@ async function uploadFile(combined = false) {
   error.value = ''
   try {
     if (remoteMode.value) {
-      const item = await sendUrl(remoteUrl.value.trim())
+      const item = await sendUrl(remoteUrl.value.trim(), props.paper?.id)
       if (!active || connection.value !== conn) return
       uploadInfo.value = item
       acceptedUpload.value = item.upload_id
@@ -357,7 +357,7 @@ async function uploadFile(combined = false) {
     const hash = await digest(bytes)
     // Local reading and hashing can outlive this dialog or its connection.
     if (!active || connection.value !== conn) return
-    const receipt = await sendUpload(chosen, hash)
+    const receipt = await sendUpload(chosen, hash, props.paper?.id)
     if (connection.value !== conn) return
     uploadInfo.value = { ...receipt, name: chosen.name }
     acceptedUpload.value = receipt.upload_id
@@ -741,8 +741,8 @@ async function submit() {
             <button
               type="button"
               class="button align-left"
-              :class="{ primary: enabled && file && !pending.length }"
-              :disabled="!enabled || !file || locked || !!pending.length"
+              :class="{ primary: enabled && file && !waiting }"
+              :disabled="!enabled || !file || locked || waiting"
               v-if="!conn.cloud"
               @click="uploadFile()"
             >

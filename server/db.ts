@@ -1,5 +1,6 @@
 import postgres from 'postgres'
-import { requireThat } from './http.ts'
+import { attachDatabasePool } from '@vercel/functions'
+import { databaseFault, report, requireThat } from './http.ts'
 
 let pool: postgres.Sql | undefined
 export function database() {
@@ -20,11 +21,25 @@ export function database() {
     ssl: local ? false : 'verify-full',
     prepare: false,
     max: 3,
-    idle_timeout: 10,
+    idle_timeout: 5,
     connect_timeout: 12,
     onnotice: () => {},
   })
+  if (process.env.VERCEL) attachDatabasePool(pool)
   return pool
+}
+
+// Only for reads or transactions guarded by a durable idempotency key.
+// A dropped COMMIT acknowledgment is indistinguishable from a lost connection.
+export async function retryDatabase<T>(stage: string, fn: () => Promise<T>) {
+  try {
+    return await fn()
+  } catch (e) {
+    const code = databaseFault(e)
+    if (!code) throw e
+    report('database.retry', { stage, code }, 'warn')
+    return await fn()
+  }
 }
 export type Tx = postgres.TransactionSql
 export async function lockAccount(sql: Tx, owner: string) {

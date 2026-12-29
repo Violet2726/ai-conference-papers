@@ -1,14 +1,20 @@
 import { handleCallback } from '@vercel/queue'
 import { advance } from '../server/runner.ts'
-import type { Wake } from '../server/queue.ts'
+import { fault, report } from '../server/http.ts'
+import { recoverOverdue, type Wake } from '../server/queue.ts'
 
+type Sweep = { name: 'recover-paper-jobs'; executionId: string }
 export default {
-  fetch: handleCallback<Wake>(
+  fetch: handleCallback<Wake | Sweep>(
     async (message, meta) => {
       try {
+        if ('name' in message) {
+          if (message.name === 'recover-paper-jobs' && message.executionId) await recoverOverdue()
+          return
+        }
         await advance(message, meta.deliveryCount)
-      } catch {
-        // Never attach SDK exceptions, signed URLs or task bodies to queue traces.
+      } catch (e) {
+        report('worker.retry', { code: fault(e), delivery: meta.deliveryCount }, 'warn')
         throw new Error('JOB_OBSERVATION_FAILED')
       }
     },

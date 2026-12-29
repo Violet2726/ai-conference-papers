@@ -89,9 +89,18 @@ export async function updateModel(owner: string, body: Body) {
       return
     }
     if (prior) {
-      const [active] = await tx`select 1 from jobs where owner=${owner} and profile->>'id'=${id}
-        and model_version is not null and status in ('queued','running','cancelling') limit 1`
-      requireThat(!active, 'MODEL_IN_USE', 409)
+      const active = await tx`select id from jobs where owner=${owner} and profile->>'id'=${id}
+        and model_version is not null and status in ('queued','running','cancelling') order by id for update`
+      if (active.length) {
+        // Freeze only an in-use revision, just before replacing it. Job-bound
+        // envelopes are erased atomically on terminal transition.
+        requireThat(action === 'save' && body.store === true, 'MODEL_IN_USE', 409)
+        const current = open(owner, prior)
+        for (const job of active) {
+          const copy = encrypt(current, context(owner, job.id, prior.profile.base_url, null))
+          await tx`update jobs set one_time_key=${tx.json(copy)},model_version=null where id=${job.id}`
+        }
+      }
     }
     if (action === 'delete' && prior) {
       await tx`delete from models where owner=${owner} and id=${id}`

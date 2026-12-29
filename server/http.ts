@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { isObject } from '../src/data/types.ts'
 
 export class Problem extends Error {
@@ -51,17 +51,85 @@ export async function json(request: Request, limit = 160 * 1024) {
   }
   throw new Problem(400, 'INVALID_REQUEST')
 }
+// Drop exception text, stack traces, URLs, bodies, subjects and SDK payloads.
+// Only fixed labels, opaque correlation IDs, status codes and counters belong here.
+export function databaseFault(e: unknown) {
+  if (!isObject(e) || typeof e.code !== 'string') return
+  if (
+    /^(CONNECTION_(CLOSED|ENDED|DESTROYED)|CONNECT_TIMEOUT|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|EAI_AGAIN|08[A-Z0-9]{3}|40001|40P01|57P0[123]|53300)$/.test(
+      e.code,
+    )
+  )
+    return e.code
+}
+export function fault(e: unknown) {
+  if (e instanceof Problem && /^[A-Z][A-Z_0-9]{1,63}$/.test(e.message)) return e.message
+  const db = databaseFault(e)
+  if (db) return db
+  if (isObject(e)) {
+    if (typeof e.code === 'string' && /^[A-Z0-9]{5}$/.test(e.code) && 'severity' in e)
+      return 'SQL_' + e.code
+    if (isObject(e.response) && typeof e.response.status === 'number') return 'HTTP_' + e.response.status
+  }
+  return 'UNAVAILABLE'
+}
+export function report(
+  event: string,
+  data: {
+    stage?: string | undefined
+    code?: string
+    status?: number
+    job?: string
+    tick?: number
+    request?: string
+    operation?: string | undefined
+    delivery?: number
+    attempt?: number
+    ms?: number
+    calls?: number
+  },
+  level: 'info' | 'warn' | 'error' = 'info',
+) {
+  console[level](JSON.stringify({ event, ...data }))
+}
+
 export function endpoint(
   handle: (request: Request, path: string, cookies: string[]) => Promise<Response>,
 ) {
   return {
     async fetch(request: Request) {
+      const correlation = randomUUID(),
+        start = Date.now()
+      const key = request.headers.get('idempotency-key')
+      let route = 'request'
       const cookies: string[] = []
       let result: Response
       try {
         const url = new URL(request.url)
         const path = url.searchParams.get('path')
         requireThat(path && path.length < 180, 'NOT_FOUND', 404)
+        const part = path.split('/')[0]
+        if (
+          part &&
+          [
+            'translations',
+            'uploads',
+            'imports',
+            'operations',
+            'session',
+            'library',
+            'code',
+            'verify',
+            'models',
+            'test',
+            'profile',
+            'preferences',
+            'export',
+            'erase',
+            'sessions',
+          ].includes(part)
+        )
+          route = part
         const origin = request.headers.get('origin')
         requireThat(
           request.headers.get('x-acp-client') === '1' &&
@@ -72,12 +140,29 @@ export function endpoint(
         )
         result = await handle(request, path, cookies)
       } catch (e) {
-        // Database, authentication and storage errors can include sensitive material.
-        result =
+        const code =
           e instanceof Problem
-            ? reply({ code: e.message }, e.status)
-            : reply({ code: 'CLOUD_UNAVAILABLE' }, 503)
+            ? e.message
+            : databaseFault(e)
+              ? 'DATABASE_UNAVAILABLE'
+              : 'CLOUD_UNAVAILABLE'
+        const status = e instanceof Problem ? e.status : 503
+        if (status >= 500 || (route === 'operations' && status === 404))
+          report(
+            'http.failure',
+            {
+              request: correlation,
+              stage: route,
+              operation: uuid(key) ? key : undefined,
+              code: fault(e),
+              status,
+              ms: Date.now() - start,
+            },
+            status >= 500 ? 'error' : 'warn',
+          )
+        result = reply({ code, request_id: correlation }, status)
       }
+      result.headers.set('X-Request-Id', correlation)
       for (const value of cookies) result.headers.append('set-cookie', value)
       return result
     },

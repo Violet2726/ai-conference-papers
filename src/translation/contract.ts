@@ -14,6 +14,7 @@ export type Limits = ModelLimits & {
 }
 export type Capabilities = {
   instance_id: string
+  engine?: string
   api_version: '1'
   summary: boolean
   pdf: boolean
@@ -41,6 +42,7 @@ export type Session = {
   retention_hours: number
 }
 export type Upload = {
+  origin?: string
   label?: string
   upload_id: string
   sha256: string
@@ -76,6 +78,14 @@ export type Reason = {
   unverified_source_char_share?: number | null
 }
 export type Task = {
+  engine?: string
+  profile_version?: number
+  temporary_key?: boolean
+  retain?: boolean
+  source_origin?: string
+  source_version?: 'proceedings' | 'review' | 'preprint' | 'uploaded' | 'linked'
+  source_match?: 'title' | 'verified' | 'unconfirmed'
+  replaces?: string
   file_label?: string
   id: string
   kind: 'summary' | 'pdf'
@@ -87,7 +97,13 @@ export type Task = {
   resumed_from?: string
   status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelling' | 'cancelled'
   artifact_state: 'none' | 'available' | 'expired' | 'deleted' | 'unavailable'
-  source: { type: string; paper_id?: string; reader_paper_id?: string; upload_id?: string }
+  source: {
+    type: string
+    paper_id?: string
+    reader_paper_id?: string
+    upload_id?: string
+    snapshot?: string
+  }
   source_sha256: string
   source_pages: number | null
   pages: Range | null

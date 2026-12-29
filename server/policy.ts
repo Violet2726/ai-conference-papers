@@ -1,4 +1,5 @@
 import { isObject, isId } from '../src/data/types.ts'
+import { serviceCommit } from '../src/translation/endpoint.ts'
 import type { CloudModel } from '../src/translation/endpoint.ts'
 import type { Order, Source, Task, Output } from '../src/translation/contract.ts'
 import { hash, requireThat, uuid, Problem } from './http.ts'
@@ -37,6 +38,7 @@ export const publishers = [
 ]
 export const features = {
   // Receipts are bound to this service, deployment origin and account.
+  engine: serviceCommit,
   instance_id: '32e07b53-858d-4bd0-85e0-e07cc7066569',
   api_version: '1',
   summary: true,
@@ -149,6 +151,7 @@ export function initial(id: string, order: Order, now: number): Task {
   const time = new Date(now).toISOString()
   return {
     id,
+    engine: serviceCommit,
     kind,
     model,
     provider_id,

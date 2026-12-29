@@ -66,6 +66,11 @@ export default endpoint(async (request, path, cookies) => {
   const [route, id, action, kind, ...rest] = path.split('/')
   requireThat(uuid(id) && !rest.length, 'NOT_FOUND', 404)
   if (route === 'operations' && method === 'GET' && !action) return reply(await operation(owner, id))
+  if (route === 'operations' && method === 'POST' && action === 'resolve' && !kind) {
+    const { kind: resource } = await json(request, 100)
+    requireThat(resource === 'upload' || resource === 'translation')
+    return reply(await operation(owner, id, resource))
+  }
   if (route === 'uploads' && !kind) {
     if (method === 'POST' && !action) return reply(await inspect(owner, id))
     if (method === 'GET' && !action)

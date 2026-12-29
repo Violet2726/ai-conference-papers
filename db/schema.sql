@@ -86,6 +86,15 @@ CREATE TABLE IF NOT EXISTS files (
 CREATE INDEX IF NOT EXISTS uploads ON files(owner,sha256) WHERE kind='upload';
 CREATE INDEX IF NOT EXISTS expiring_files ON files(expires_at) WHERE expires_at IS NOT NULL;
 
+-- The current tick doubles as a transactional outbox. A non-null wake_at is
+-- the deadline for this generation to run, even if the producer disappeared.
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS wake_at timestamptz;
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS image text;
+CREATE INDEX IF NOT EXISTS pending_ticks ON jobs(wake_at) WHERE wake_at IS NOT NULL;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS preferences jsonb NOT NULL DEFAULT '{}';
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS preference_revision integer NOT NULL DEFAULT 0;
+ALTER TABLE files ADD COLUMN IF NOT EXISTS origin text;
+
 -- Different submissions can refer to the same active job or verified upload.
 -- Keeping a receipt across deletion prevents a late retry from charging twice.
 CREATE TABLE IF NOT EXISTS operations (
@@ -93,7 +102,9 @@ CREATE TABLE IF NOT EXISTS operations (
   key uuid NOT NULL,
   kind text NOT NULL CHECK (kind IN ('translation','upload')),
   fingerprint text NOT NULL,
-  resource uuid NOT NULL,
+  resource uuid,
   PRIMARY KEY(owner,key)
 );
+-- A resolved negative receipt prevents late arrival of the same POST.
+ALTER TABLE operations ALTER COLUMN resource DROP NOT NULL;
 COMMIT;

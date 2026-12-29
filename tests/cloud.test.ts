@@ -5,13 +5,13 @@ import api from '../api/translation.ts'
 import { apiBase } from '../src/translation/endpoint.ts'
 import { capabilities, task } from '../src/translation/contract.ts'
 import { features, initial, orderFor, pdfUrl } from '../server/policy.ts'
-import { modelProfile, updateModel } from '../server/models.ts'
+import { modelProfile, updateModel, jobKey } from '../server/models.ts'
 import { hash } from '../server/http.ts'
 import { remaining, totalUsage, stopped, advance } from '../server/runner.ts'
 import { verifyBytes } from '../server/storage.ts'
 import { database } from '../server/db.ts'
 import { artifact, cancel, history, operation, removeJob, submit, taskFor } from '../server/jobs.ts'
-import type { Wake } from '../server/queue.ts'
+import { recoverOverdue, type Wake } from '../server/queue.ts'
 import { reconcile } from '../src/library/merge.ts'
 const p = {
   id: 'm' + randomUUID().replaceAll('-', ''),
@@ -148,7 +148,7 @@ test('three-way merge preserves notes, labels, reading and tombstones', () => {
   assert.equal(reconcile('papers', base, local, null).value, null)
 })
 test(
-  'transactional queue, owner isolation, cancellation, version locks and late delivery',
+  'committed outbox, fenced negative receipts, owner isolation, immutable keys and late delivery',
   { skip: !process.env.ACP_TEST_DATABASE_URL },
   async () => {
     process.env.DATABASE_URL = process.env.ACP_TEST_DATABASE_URL
@@ -176,13 +176,20 @@ test(
       })
       const body = { order, version: 1, model_id: p.id }
       const key = randomUUID()
-      await assert.rejects(
-        submit(owner, key, body, async () => {
-          throw Error('QUEUE_DOWN')
-        }),
-        /QUEUE_DOWN/,
-      )
-      await assert.rejects(operation(owner, key), /NOT_FOUND/)
+      const delayed = randomUUID()
+      assert.equal((await operation(owner, delayed, 'translation')).state, 'not_accepted')
+      await assert.rejects(submit(owner, delayed, body, enqueue), /NOT_ACCEPTED/)
+      let visible = false
+      const accepted = await submit(owner, key, body, async (m) => {
+        visible = (await operation(owner, key)).id === m.id
+        throw Error('QUEUE_DOWN')
+      })
+      assert.equal(visible, true)
+      assert.equal((await operation(owner, key, 'translation')).id, accepted.id)
+      assert.equal(wake.length, 0)
+      await sql`update jobs set wake_at=now()-interval '5 minutes' where id=${accepted.id}`
+      await Promise.all([recoverOverdue(enqueue), recoverOverdue(enqueue)])
+      assert.equal(wake.length, 1)
       const [one, two, three] = await Promise.all(
         [key, key, randomUUID()].map((k) => submit(owner, k, body, enqueue)),
       )
@@ -195,6 +202,13 @@ test(
         updateModel(owner, { action: 'delete', id: p.id, version: 1 }),
         /MODEL_IN_USE/,
       )
+      const limited = await submit(
+        owner,
+        randomUUID(),
+        { ...body, order: { ...order, limits: { ...order.limits, requests: 1 } } },
+        async () => {},
+      )
+      assert.notEqual(limited.id, accepted.id)
       const id = one!.id
       await Promise.all(
         [
@@ -218,7 +232,55 @@ test(
       await cancel(owner, once.id, enqueue)
       await advance(wake.at(-1)!, 1, enqueue)
       assert.equal((await row()).one_time_key, null)
+      const onceKey = randomUUID()
+      const nextSecret = randomBytes(22).toString('hex')
+      const otherOnce = await submit(owner, onceKey, { ...body, key: secret }, enqueue)
+      const distinct = await submit(owner, randomUUID(), { ...body, key: nextSecret }, enqueue)
+      assert.notEqual(distinct.id, otherOnce.id)
+      await assert.rejects(
+        submit(owner, onceKey, { ...body, key: nextSecret }, enqueue),
+        /IDEMPOTENCY_CONFLICT/,
+      )
+      await updateModel(owner, {
+        action: 'save',
+        profile: { ...p, model: 'new' },
+        id: p.id,
+        label: 'B',
+        version: 1,
+        key: nextSecret,
+        store: true,
+      })
+      const after = await submit(
+        owner,
+        randomUUID(),
+        { ...body, version: 2, order: { ...order, model: 'new' } },
+        enqueue,
+      )
+      const old = await sql.begin(async (tx) => {
+        const [row] = await tx<
+          import('../server/jobs.ts').Job[]
+        >`select * from jobs where id=${limited.id}`
+        assert.equal(row!.profile.model, p.model)
+        return jobKey(tx, row!)
+      })
+      assert.equal(old, secret)
+      assert.equal(after.model, 'new')
+      assert.equal(after.profile_version, 2)
+      const last = wake.at(-1)!
+      const reservation: Wake[] = []
+      await Promise.all(
+        [1, 2, 3].map((n) =>
+          advance(last, n, async (m) => {
+            reservation.push(m)
+          }),
+        ),
+      )
+      assert.equal(reservation.length, 1)
+      assert.equal(reservation[0]?.tick, 1)
+      const [bound] = await sql`select attempt,command,wake_at from jobs where id=${after.id}`
+      assert(bound!.attempt && bound!.wake_at && !bound!.command)
       await removeJob(owner, id)
+      assert.equal((await operation(owner, key, 'translation')).state, 'removed')
       await assert.rejects(submit(owner, key, body, enqueue), /NOT_FOUND/)
     } finally {
       await sql`delete from accounts where id in (${owner},${other})`

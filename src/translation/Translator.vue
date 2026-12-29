@@ -31,7 +31,7 @@ import {
   serviceIssue,
   listJobs,
   fetchTask,
-  pending,
+  pending as receipts,
   receiptProblem,
   retryReceipts,
   recover,
@@ -173,6 +173,15 @@ const cursor = ref<string | null>(null)
 const clearId = ref('')
 const controller = new AbortController()
 const body = ref<HTMLElement>()
+const pending = computed(() =>
+  !connection.value?.cloud
+    ? receipts.value
+    : receipts.value.filter((r) => {
+        if (mode.value === 'task' || configuring.value) return false
+        if (mode.value === 'history' && !filter.value) return true
+        return r.paper === (repeat.value?.paper ?? paper)?.id
+      }),
+)
 const recovery = ref<HTMLElement>()
 watch(
   () => pending.value.length,

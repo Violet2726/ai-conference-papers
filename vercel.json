@@ -52,6 +52,9 @@
   ],
   "installCommand": "npm ci",
   "regions": ["iad1"],
+  "schedules": {
+    "recover-paper-jobs": { "schedule": "*/30 * * * *", "topic": "paper-jobs" }
+  },
   "functions": {
     "api/translation.ts": {
       "maxDuration": 300

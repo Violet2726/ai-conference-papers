@@ -29,6 +29,7 @@ export type Receipt = {
   key: string
   owner: string
   remote?: boolean
+  paper?: string | undefined
   kind: 'translation' | 'upload'
   when: number
 }
@@ -98,13 +99,27 @@ export function serverOrigin(raw: string) {
 }
 class ServiceFailure extends Error {
   status: number
-  constructor(status: number, code: string) {
+  reference: string
+  constructor(status: number, code: string, reference = '') {
     super(code)
+    this.reference = reference
     this.status = status
   }
 }
 export function serviceMessage(code: string) {
   switch (code) {
+    case 'NOT_ACCEPTED':
+      return t(
+        '已核实这次提交未受理，没有启动翻译。可以重新提交。',
+        'The submission was not accepted. No translation started. You can submit again.',
+      )
+    case 'DATABASE_UNAVAILABLE':
+      return t(
+        '暂时无法连接账号数据库，请稍后重试。',
+        'Account storage is temporarily unavailable. Try again shortly.',
+      )
+    case 'RECEIPT_REMOVED':
+      return t('已受理的任务或文件已删除。', 'The accepted job or file has been removed.')
     case 'CLOUD_SIGN_IN':
     case 'ACCOUNT_CHANGED':
       return t(
@@ -426,7 +441,10 @@ export function serviceIssue(e: unknown) {
       429: t('任务繁忙，请稍后再试。', 'Too many requests. Try later.'),
     }
     return (
-      (label || reasons[e.status] || t('服务未完成请求。', 'Service request failed.')) + ' ' + e.message
+      (label || reasons[e.status] || t('服务未完成请求。', 'Service request failed.')) +
+      ' ' +
+      e.message +
+      (e.reference ? ' · ' + e.reference : '')
     )
   }
   if (e instanceof CatalogFailure) return serviceMessage(e.code) || issue(e)
@@ -487,13 +505,15 @@ async function request(
   }
   const after = setTimeout(
     end,
-    cloud && (options.method === 'POST' || options.pdf)
-      ? 205000
-      : options.body
-        ? 137000
-        : options.pdf
-          ? 120000
-          : 18000,
+    cloud && (path === 'translations' || path.startsWith('operations/'))
+      ? 30000
+      : cloud && (options.method === 'POST' || options.pdf)
+        ? 205000
+        : options.body
+          ? 137000
+          : options.pdf
+            ? 120000
+            : 18000,
   )
   try {
     const target = cloud ? origin + '?path=' + path.replace('?', '&') : origin + '/v1/' + path
@@ -547,7 +567,13 @@ async function request(
           ? result.code
           : 'HTTP ' + res.status
       if (cloud && ['ACCOUNT_CHANGED', 'CLOUD_SIGN_IN'].includes(code)) expired.value = true
-      throw new ServiceFailure(res.status, code)
+      const reference =
+        isObject(result) &&
+        typeof result.request_id === 'string' &&
+        /^[a-f0-9-]{36}$/.test(result.request_id)
+          ? result.request_id.slice(0, 8)
+          : ''
+      throw new ServiceFailure(res.status, code, reference)
     }
     return result
   } finally {
@@ -613,8 +639,15 @@ export async function retryReceipts() {
 }
 export async function recover(r: Receipt): Promise<Upload | Task> {
   if (connection.value?.owner !== r.owner) fail('SERVICE_NOT_READY')
-  const res = await call('operations/' + uuidOf(r.key))
+  const path = 'operations/' + uuidOf(r.key)
+  const res = connection.value?.cloud
+    ? await call(path + '/resolve', { method: 'POST', body: JSON.stringify({ kind: r.kind }) })
+    : await call(path)
   if (!isObject(res) || r.kind !== res.kind) fail('INVALID_SERVICE_RESPONSE')
+  if (res.state === 'not_accepted' || res.state === 'removed') {
+    await forget(r)
+    throw new ServiceFailure(409, res.state === 'not_accepted' ? 'NOT_ACCEPTED' : 'RECEIPT_REMOVED')
+  }
   const record =
     r.kind === 'upload' && connection.value?.cloud
       ? rememberUpload(
@@ -642,6 +675,7 @@ async function submit<T>(
   fingerprint: string,
   run: (key: string) => Promise<T>,
   remote = false,
+  paper?: string,
 ) {
   const owner = connection.value?.owner
   if (!owner || sending.value) fail('PENDING_OPERATION')
@@ -650,7 +684,7 @@ async function submit<T>(
     if (storageMode.value !== 'persistent' || receiptProblem.value) fail('STORAGE_UNAVAILABLE')
     const key = crypto.randomUUID()
     const id = await digest(JSON.stringify([owner, kind, fingerprint]))
-    const r: Receipt = { owner, kind, id, key, when: Date.now(), remote }
+    const r: Receipt = { owner, kind, id, key, when: Date.now(), remote, paper }
     try {
       await change<Receipt>('operations', id, (previous) => {
         if (previous) fail('PENDING_OPERATION')
@@ -674,14 +708,28 @@ async function submit<T>(
         [400, 401, 403, 404, 409, 413, 415, 422, 429].includes(e.status)
       )
         await forget(r)
-      else await receipts()
+      else if (connection.value?.cloud && kind === 'translation') {
+        // Resolve the uncertain operation under the same account lock as submit.
+        // No second translation POST is made, even on a network timeout.
+        try {
+          const found = await recover(r)
+          if ('id' in found) return found as T
+        } catch (check) {
+          if (
+            check instanceof ServiceFailure &&
+            ['NOT_ACCEPTED', 'RECEIPT_REMOVED'].includes(check.message)
+          )
+            throw check
+          await receipts()
+        }
+      } else await receipts()
       throw e
     }
   } finally {
     sending.value = false
   }
 }
-export async function sendUrl(url: string) {
+export async function sendUrl(url: string, paper?: string) {
   if (!connection.value?.cloud) return fail('CLOUD_SIGN_IN')
   return submit(
     'upload',
@@ -697,26 +745,40 @@ export async function sendUrl(url: string) {
         ),
       ),
     true,
+    paper,
   )
 }
-export async function sendUpload(file: File, hash: string) {
-  return submit('upload', hash, async (key) => {
-    const item = connection.value?.cloud
-      ? await cloudUpload(file, hash, key)
-      : upload(await call('uploads', { method: 'POST', key, body: file, file: true }))
-    if (item.sha256 !== hash || item.bytes !== file.size) fail('INTEGRITY_FAILED')
-    return item
-  })
+export async function sendUpload(file: File, hash: string, paper?: string) {
+  return submit(
+    'upload',
+    hash,
+    async (key) => {
+      const item = connection.value?.cloud
+        ? await cloudUpload(file, hash, key)
+        : upload(await call('uploads', { method: 'POST', key, body: file, file: true }))
+      if (item.sha256 !== hash || item.bytes !== file.size) fail('INTEGRITY_FAILED')
+      return item
+    },
+    false,
+    paper,
+  )
 }
-export function sendOrder(order: Order, modelKey: string, resumeFrom?: string, file_label?: string) {
+export async function sendOrder(
+  order: Order,
+  modelKey: string,
+  resumeFrom?: string,
+  file_label?: string,
+) {
   const body = JSON.stringify(order)
   const c = connection.value
   let data = body
+  let localFingerprint = body
   if (c?.cloud) {
     const p = profiles.value.find((m) => m.id === order.provider_id && m.model === order.model)
     if (!p) return fail('MODEL_CHANGED')
     const key = modelKey || credential(p)
     if (!key && !p.has_key) return fail('INVALID_PROVIDER_KEY')
+    localFingerprint = JSON.stringify([order, p.version, !!key, resumeFrom])
     data = JSON.stringify({
       order,
       model_id: p.id,
@@ -726,22 +788,35 @@ export function sendOrder(order: Order, modelKey: string, resumeFrom?: string, f
       file_label,
     })
   }
-  return submit('translation', body, async (key) => {
-    if (connection.value !== c) return fail('ACCOUNT_CHANGED')
-    const created = task(
-      await call('translations', { method: 'POST', key, body: data, ...(c?.cloud ? {} : { modelKey }) }),
-    )
-    if (connection.value === c) {
-      rememberJobs([created])
-      if (created.file_label && created.source.upload_id) {
-        const u = uploads.value.find((v) => v.upload_id === created.source.upload_id)
-        if (u) rememberUpload({ ...u, label: created.file_label })
-      }
-      const p = profiles.value.find((m) => m.id === order.provider_id)
-      if (c?.cloud && p) consumeKey(p)
+  const accepted = await submit(
+    'translation',
+    localFingerprint,
+    async (key) => {
+      if (connection.value !== c) return fail('ACCOUNT_CHANGED')
+      const created = task(
+        await call('translations', {
+          method: 'POST',
+          key,
+          body: data,
+          ...(c?.cloud ? {} : { modelKey }),
+        }),
+      )
+      return created
+    },
+    false,
+    order.source.type === 'paper' ? order.source.paper_id : order.source.reader_paper_id,
+  )
+  if (connection.value === c) {
+    const created = accepted
+    rememberJobs([created])
+    if (created.file_label && created.source.upload_id) {
+      const u = uploads.value.find((v) => v.upload_id === created.source.upload_id)
+      if (u) rememberUpload({ ...u, label: created.file_label })
     }
-    return created
-  })
+    const p = profiles.value.find((m) => m.id === order.provider_id)
+    if (c?.cloud && p) consumeKey(p)
+  }
+  return accepted
 }
 export async function fetchTask(id: string, signal: AbortSignal) {
   const result = task(await call('translations/' + uuidOf(id), { signal }))
@@ -890,7 +965,26 @@ export async function openCloud(signal: AbortSignal) {
   }
   rememberJobs([...recent, ...active])
   await receipts()
+  void reconcileReceipts()
   return active
+}
+let reconciling = false
+async function reconcileReceipts() {
+  if (reconciling || !connection.value?.cloud || sending.value) return
+  reconciling = true
+  try {
+    await receipts()
+    for (const item of pending.value) {
+      if (item.kind !== 'translation' || Date.now() - item.when < 60000) continue
+      try {
+        await recover(item)
+      } catch (e) {
+        if (!(e instanceof ServiceFailure && e.status === 409)) break
+      }
+    }
+  } finally {
+    reconciling = false
+  }
 }
 let restoring: Promise<void> | undefined
 export function restoreCloud() {

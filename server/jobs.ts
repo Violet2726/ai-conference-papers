@@ -4,13 +4,13 @@ import type { CloudModel } from '../src/translation/endpoint.ts'
 import type { Order, Task } from '../src/translation/contract.ts'
 import { ongoing } from '../src/translation/contract.ts'
 import { isId } from '../src/data/types.ts'
-import { database, lockAccount, type Tx } from './db.ts'
+import { database, lockAccount, retryDatabase, type Tx } from './db.ts'
 import { bindModel } from './models.ts'
 import { activeTask, filesFor, findUpload, keepFiles, publicUpload, signedFile } from './storage.ts'
 import { initial, orderFor } from './policy.ts'
-import { hash, requireThat, uuid } from './http.ts'
-import { publish, type Publish } from './queue.ts'
-import type { Envelope } from './vault.ts'
+import { hash, report, requireThat, uuid } from './http.ts'
+import { notify, publish, type Publish } from './queue.ts'
+import { credentialTag, type Envelope } from './vault.ts'
 
 export type Job = {
   id: string
@@ -26,6 +26,8 @@ export type Job = {
   deadline: Date | null
   previous_usage: Task['usage'] | null
   tick: number
+  image: string | null
+  wake_at: Date | null
   updated_at: Date
 }
 export async function getJob(tx: Tx, owner: string, id: string, lock = false) {
@@ -38,6 +40,7 @@ export async function getJob(tx: Tx, owner: string, id: string, lock = false) {
 export async function receipt(tx: Tx, owner: string, key: string, kind: string, fingerprint: string) {
   const [op] = await tx`select * from operations where owner=${owner} and key=${key}`
   if (!op) return
+  requireThat(op.resource, 'NOT_ACCEPTED', 409)
   requireThat(op.kind === kind && op.fingerprint === fingerprint, 'IDEMPOTENCY_CONFLICT', 409)
   return op.resource as string
 }
@@ -52,19 +55,55 @@ export async function record(
   await tx`insert into operations(owner,key,kind,fingerprint,resource)
     values(${owner},${key},${kind},${fingerprint},${id})`
 }
-export async function operation(owner: string, key: string) {
-  return database().begin(async (tx) => {
-    const [op] = await tx`select resource as id,kind from operations where owner=${owner} and key=${key}`
-    requireThat(op, 'NOT_FOUND', 404)
-    if (op.kind === 'translation')
-      return { ...op, task: activeTask((await getJob(tx, owner, op.id)).task) }
-    const item = await findUpload(tx, owner, op.id)
-    return { ...op, upload: item.pages ? publicUpload(item) : null }
-  })
+// Resolve after a lost response. A negative answer fences that exact key under
+// the same account lock as submission. A delayed POST can no longer be accepted.
+export async function operation(owner: string, key: string, resolve?: 'translation' | 'upload') {
+  return retryDatabase('receipt', () =>
+    database().begin(async (tx) => {
+      if (resolve) {
+        await lockAccount(tx, owner)
+        await tx`insert into operations(owner,key,kind,fingerprint,resource)
+        values(${owner},${key},${resolve},'',null) on conflict(owner,key) do nothing`
+      }
+      const [op] = await tx<
+        { id: string | null; kind: string }[]
+      >`select resource as id,kind from operations where owner=${owner} and key=${key}`
+      requireThat(op, 'NOT_FOUND', 404)
+      requireThat(!resolve || resolve === op.kind, 'IDEMPOTENCY_CONFLICT', 409)
+      if (!op.id) return { ...op, state: 'not_accepted' }
+      if (op.kind === 'translation') {
+        const [job] = await tx<
+          { task: Task }[]
+        >`select task from jobs where owner=${owner} and id=${op.id}`
+        return job
+          ? { ...op, state: 'accepted', task: activeTask(job.task) }
+          : { ...op, state: 'removed' }
+      }
+      const [file] = await tx<
+        import('./storage.ts').StoredFile[]
+      >`select * from files where owner=${owner}
+       and id=${op.id} and kind='upload' and (expires_at is null or expires_at>now())`
+      return file
+        ? { ...op, state: 'accepted', upload: file.pages ? publicUpload(file) : null }
+        : { ...op, state: 'removed' }
+    }),
+  )
+}
+function canonical(value: unknown) {
+  return JSON.stringify(value, (_, v) =>
+    v && typeof v === 'object' && !Array.isArray(v)
+      ? Object.fromEntries(
+          Object.keys(v)
+            .sort()
+            .map((k) => [k, v[k]]),
+        )
+      : v,
+  )
 }
 export function identity(order: Order, p: CloudModel) {
   return hash(
     JSON.stringify([
+      order.kind,
       order.source,
       order.pages,
       order.target_language,
@@ -94,77 +133,120 @@ export async function submit(
         !/[\x00-\x1f\x7f]/.test(file_label)),
   )
   requireThat(resume === undefined || uuid(resume), 'RESUME_MISMATCH')
-  const fingerprint = hash(
-    JSON.stringify([
-      body.order,
-      body.model_id,
-      body.version,
-      resume,
-      file_label,
-      body.key !== undefined,
-    ]),
-  )
-  return database().begin(async (tx) => {
-    await lockAccount(tx, owner)
-    const existing = await receipt(tx, owner, key, 'translation', fingerprint)
-    if (existing) return activeTask((await getJob(tx, owner, existing)).task)
-    const { profile, version, once } = await bindModel(tx, owner, body, id)
-    const order = orderFor(body.order, profile)
-    const signature = hash(identity(order, profile) + JSON.stringify([...order.outputs].sort()))
-    const [duplicate] = await tx<
-      Job[]
-    >`select * from jobs where owner=${owner} and signature=${signature}
+  const retain = body.retain
+  requireThat(retain === undefined || typeof retain === 'boolean')
+  requireThat(body.key === undefined || typeof body.key === 'string', 'INVALID_PROVIDER_KEY')
+  const token = body.key
+  const created = await retryDatabase('submit', () =>
+    database().begin(async (tx) => {
+      await lockAccount(tx, owner)
+      const [prior] =
+        await tx`select fingerprint,kind,resource from operations where owner=${owner} and key=${key}`
+      if (prior) {
+        requireThat(prior.resource, 'NOT_ACCEPTED', 409)
+        requireThat(prior.kind === 'translation', 'IDEMPOTENCY_CONFLICT', 409)
+      }
+      const oldVersion = prior?.fingerprint.match(/^([1-9][0-9]*)\./)?.[1]
+      const tag = token !== undefined ? credentialTag(owner, token, oldVersion) : null
+      const fingerprint =
+        (tag ? tag.split('.')[0] + '.' : '') +
+        hash(
+          canonical([
+            body.order,
+            body.model_id,
+            body.version,
+            resume,
+            file_label,
+            tag,
+            retain,
+            body.repair_from,
+          ]),
+        )
+      if (prior) {
+        requireThat(prior.fingerprint === fingerprint, 'IDEMPOTENCY_CONFLICT', 409)
+        return { task: activeTask((await getJob(tx, owner, prior.resource)).task) }
+      }
+      const { profile, version, once } = await bindModel(tx, owner, body, id)
+      const order = orderFor(body.order, profile)
+      const task = initial(id, order, Date.now())
+      task.profile_version = Number(body.version)
+      task.temporary_key = !!once
+      if (order.kind === 'pdf') task.retain = retain === true
+      const signature = hash(
+        canonical([
+          identity(order, profile),
+          task.engine,
+          task.profile_version,
+          tag,
+          order.limits,
+          [...order.outputs].sort(),
+          resume,
+          task.retain,
+          body.repair_from,
+        ]),
+      )
+      const [duplicate] = await tx<
+        Job[]
+      >`select * from jobs where owner=${owner} and signature=${signature}
       and status in ('queued','running','cancelling')`
-    if (duplicate) {
-      await record(tx, owner, key, 'translation', fingerprint, duplicate.id)
-      return duplicate.task
-    }
-    const task = initial(id, order, Date.now())
-    const source = order.source
-    if (source.type === 'upload') {
-      const upload = await findUpload(tx, owner, source.upload_id)
-      requireThat(upload.pages && upload.pages > 0, 'INVALID_PDF')
-      if (order.pages && order.pages !== 'all')
-        requireThat(order.pages.last <= upload.pages, 'PAGE_RANGE_OUT_OF_BOUNDS')
-      task.source_sha256 = upload.sha256
-      task.source_pages = upload.pages
-      // Only an explicit private title is shared. File names, paths and URLs stay out of the order.
-      if (file_label && file_label !== upload.label)
-        await tx`update files set label=${file_label}
+      if (duplicate) {
+        await record(tx, owner, key, 'translation', fingerprint, duplicate.id)
+        return { task: duplicate.task }
+      }
+      const source = order.source
+      if (source.type === 'upload') {
+        const upload = await findUpload(tx, owner, source.upload_id)
+        requireThat(upload.pages && upload.pages > 0, 'INVALID_PDF')
+        if (order.pages && order.pages !== 'all')
+          requireThat(order.pages.last <= upload.pages, 'PAGE_RANGE_OUT_OF_BOUNDS')
+        task.source_sha256 = upload.sha256
+        task.source_pages = upload.pages
+        task.source_version = upload.origin ? 'linked' : 'uploaded'
+        if (upload.origin) task.source_origin = upload.origin
+        // Only an explicit private title is shared. File names, paths and URLs stay out of the order.
+        if (file_label && file_label !== upload.label)
+          await tx`update files set label=${file_label}
         where owner=${owner} and id=${source.upload_id}`
-      if (file_label || upload.label) task.file_label = file_label || upload.label!
-    }
-    if (resume) {
-      const previous = await getJob(tx, owner, resume, true)
-      requireThat(
-        order.kind === 'pdf' &&
-          previous.task.status === 'failed' &&
-          activeTask(previous.task).saved_responses,
-        'RESUME_UNAVAILABLE',
-      )
-      requireThat(
-        identity(order, profile) ===
-          identity(orderFor(previous.request, previous.profile), previous.profile),
-        'RESUME_MISMATCH',
-      )
-      const files = await filesFor(tx, owner, resume)
-      requireThat(
-        files.some((f) => f.kind === 'checkpoint'),
-        'RESUME_UNAVAILABLE',
-      )
-      task.resumed_from = resume
-      task.source_sha256 = previous.task.source_sha256
-    }
-    const paper = source.type === 'paper' ? source.paper_id : source.reader_paper_id
-    await tx`insert into jobs(id,owner,paper,upload_id,signature,request,profile,model_version,one_time_key,task)
+        if (file_label || upload.label) task.file_label = file_label || upload.label!
+      }
+      if (resume) {
+        const previous = await getJob(tx, owner, resume, true)
+        requireThat(
+          order.kind === 'pdf' &&
+            previous.task.status === 'failed' &&
+            activeTask(previous.task).saved_responses,
+          'RESUME_UNAVAILABLE',
+        )
+        requireThat(
+          previous.task.engine === task.engine &&
+            identity(order, profile) ===
+              identity(orderFor(previous.request, previous.profile), previous.profile),
+          'RESUME_MISMATCH',
+        )
+        const files = await filesFor(tx, owner, resume)
+        requireThat(
+          files.some((f) => f.kind === 'checkpoint'),
+          'RESUME_UNAVAILABLE',
+        )
+        task.resumed_from = resume
+        task.source_sha256 = previous.task.source_sha256
+        task.source_pages = previous.task.source_pages
+      }
+      const paper = source.type === 'paper' ? source.paper_id : source.reader_paper_id
+      await tx`insert into jobs(id,owner,paper,upload_id,signature,request,profile,model_version,one_time_key,task,wake_at,image)
       values(${id},${owner},${paper ?? null},${source.type === 'upload' ? source.upload_id : null},${signature},
-      ${tx.json(order)},${tx.json(profile)},${version},${once ? tx.json(once) : null},${tx.json(task)})`
-    await record(tx, owner, key, 'translation', fingerprint, id)
-    // A rejected publish aborts the write. The consumer retries an early
-    // delivery until it can see the committed row. No browser has to wake it.
-    await enqueue({ id, tick: 0 }, 1)
-    return task
+      ${tx.json(order)},${tx.json(profile)},${version},${once ? tx.json(once) : null},${tx.json(task)},now(),${process.env.ACP_SANDBOX ?? null})`
+      await record(tx, owner, key, 'translation', fingerprint, id)
+      return { task, dispatch: true }
+    }),
+  )
+  report('job.accepted', {
+    operation: key,
+    job: created.task.id,
+    stage: 'dispatch' in created ? 'new' : 'existing',
   })
+  if ('dispatch' in created) await notify({ id: created.task.id, tick: 0 }, 0, enqueue)
+  return created.task
 }
 export async function history(owner: string, url: URL) {
   const paper = url.searchParams.get('paper_id'),
@@ -186,14 +268,18 @@ export async function taskFor(owner: string, id: string) {
   return activeTask(row.task)
 }
 export async function cancel(owner: string, id: string, enqueue: Publish = publish) {
-  return database().begin(async (tx) => {
-    const job = await getJob(tx, owner, id, true)
-    if (!ongoing(job.task) || job.task.status === 'cancelling') return activeTask(job.task)
-    const task: Task = { ...job.task, status: 'cancelling', updated_at: new Date().toISOString() }
-    await tx`update jobs set task=${tx.json(task)},tick=tick+1,updated_at=now() where id=${id}`
-    await enqueue({ id, tick: job.tick + 1 }, 0)
-    return task
-  })
+  const result = await retryDatabase('cancel', () =>
+    database().begin(async (tx) => {
+      const job = await getJob(tx, owner, id, true)
+      if (!ongoing(job.task)) return { task: activeTask(job.task) }
+      if (job.task.status === 'cancelling') return { task: job.task, tick: job.tick }
+      const task: Task = { ...job.task, status: 'cancelling', updated_at: new Date().toISOString() }
+      await tx`update jobs set task=${tx.json(task)},tick=tick+1,wake_at=now(),updated_at=now() where id=${id}`
+      return { task, tick: job.tick + 1 }
+    }),
+  )
+  if (result.tick !== undefined) await notify({ id, tick: result.tick }, 0, enqueue)
+  return result.task
 }
 export async function keep(owner: string, id: string) {
   return database().begin(async (tx) => {
@@ -206,6 +292,7 @@ export async function keep(owner: string, id: string) {
     )
     await keepFiles(tx, owner, await filesFor(tx, owner, id))
     task.expires_at = null
+    task.updated_at = new Date().toISOString()
     await tx`update jobs set task=${tx.json(task)},updated_at=now() where id=${id}`
     return task
   })

@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto'
 import { Problem, requireThat } from './http.ts'
 
 export type Envelope = { version: string; nonce: string; ciphertext: string; tag: string }
@@ -11,6 +11,16 @@ function key(version: string) {
   const value = process.env['ACP_KEY_V' + version]
   requireThat(value && /^[A-Za-z0-9+/]{43}=$/.test(value), 'KEY_UNAVAILABLE', 503)
   return Buffer.from(value, 'base64')
+}
+// Stable only within this owner and secret version. No bare digests of API keys.
+export function credentialTag(owner: string, value: string, version = activeVersion()) {
+  return (
+    version +
+    '.' +
+    createHmac('sha256', key(version))
+      .update(JSON.stringify(['order-key', owner, value]))
+      .digest('hex')
+  )
 }
 // Context is constructed only from authenticated database fields. Moving a
 // ciphertext to another account, endpoint, job or version invalidates its tag.

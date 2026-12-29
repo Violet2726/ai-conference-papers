@@ -16,6 +16,7 @@ export type StoredFile = FileInfo & {
   owner: string
   path: string
   label: string | null
+  origin: string | null
   pages: number | null
   responses: number | null
   expires_at: Date | null
@@ -145,6 +146,7 @@ export async function filesFor(sql: Tx, owner: string, id: string) {
 export function publicUpload(item: StoredFile): Upload {
   return {
     upload_id: item.id,
+    ...(item.origin ? { origin: item.origin } : {}),
     ...(item.label ? { label: item.label } : {}),
     sha256: item.sha256,
     bytes: item.bytes,
