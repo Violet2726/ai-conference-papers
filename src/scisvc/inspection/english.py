@@ -34,6 +34,17 @@ def unpack_block(
     return str(block), None
 
 
+def _cited_identifiers(blocks: list[str]) -> Counter[tuple[str, str]]:
+    """A sequence of named datasets is not a surviving English sentence."""
+    return Counter(
+        (name, citation)
+        for block in blocks
+        if "[" in block
+        for name, citation in re.findall(r"(?<![a-zA-Z0-9])([A-Z][a-zA-Z0-9-]+)\s*\[(\d+)\]", block)
+        if not name.isupper() and re.search(r"[A-Z0-9]", name[1:])
+    )
+
+
 def _mask_verbatim(source: list[str], output: list[str], values: Counter[str]) -> list[str]:
     """Ignore only complete, equally frequent values, even across line and block breaks."""
     original = "\n".join(source)
@@ -96,8 +107,15 @@ def _unchanged_english_run(
         prose.translatable_blocks,
         alignment_status,
     )
-    if verbatim:
-        output_blocks = _mask_verbatim(source_blocks, output_blocks, verbatim)
+    # A cited identifier must keep both its spelling and its reference.
+    # The exact multiplicity check also protects any uncited use as prose.
+    literals = Counter(verbatim or {})
+    cited = _cited_identifiers(source_blocks)
+    if cited:
+        for (name, _), count in (cited & _cited_identifiers(output_blocks)).items():
+            literals[name] = max(literals[name], count)
+    if literals:
+        output_blocks = _mask_verbatim(source_blocks, output_blocks, literals)
     output_text_by_mapping: dict[tuple[int, ...], str] = {}
     output_words_by_mapping: dict[tuple[int, ...], list[str]] = {}
     output_windows_by_mapping: dict[tuple[int, ...], set[tuple[str, ...]]] = {}

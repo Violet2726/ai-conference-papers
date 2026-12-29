@@ -153,8 +153,12 @@ def reattachments(source, page, dx, absent=None):
     # The compositor can move all wide hats to the start of their paragraph,
     # ahead of unrelated single-letter accents in the same source page.
     ordinary = _accent_moves(old, new, pairs, absent, False)
-    if absent and not ordinary:
-        ordinary = _scripted_accents(old, new, pairs, _pairs(page, dx), absent)
+    if absent:
+        attached = _pairs(page, dx)
+        # A sentence can move another, already marked, variable in front
+        # of the missing one. Do not spend its accent on the first match.
+        if not ordinary or any(mark in ordinary for mark, _ in attached):
+            ordinary = _scripted_accents(old, new, pairs, attached, absent)
     return ordinary | _accent_moves(old, new, list(_wide_pairs(source)), absent, True)
 
 

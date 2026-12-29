@@ -42,6 +42,11 @@ def test_superscript_near_two_numbered_caption_rows_separates_only_those_rows():
     assert bands([a, b, c], "plain text") == [BOUNDS]
     assert bands([a, b[:-1], c], "figure_caption") == [BOUNDS]
     assert bands([a, c], "table_caption") == [BOUNDS]
+    top = line(14, "Table 7. Detection on Example-640 [1,")
+    end = line(25, "2]. We show mean recall.")
+    assert len(bands([top, end], "table_caption")) == 2
+    assert bands([top, c], "table_caption") == [BOUNDS]
+    assert bands([top, end], "plain text") == [BOUNDS]
 
 
 def test_grid_requires_numeric_density_and_aligned_rows_inside_the_detector_box():

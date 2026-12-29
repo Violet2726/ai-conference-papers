@@ -786,3 +786,49 @@ def test_rebind_only_an_ordered_index_with_identical_relative_geometry():
     assert not match(a, element("k", 56, 18, 7))
     assert not match(a, element("l", 56, 22, 7))
     assert not match(a, new_index, first, index)
+
+
+def test_a_reordered_intact_accent_cannot_be_loaned_to_a_different_variable(monkeypatch):
+    from scisvc.translation import accents as m
+
+    def g(c, x, y=30, size=10):
+        return m.Glyph(("math", c), (x, y), size)
+
+    first, base, index = g("^", 20, 28), g("q", 20), g("i", 26, 32, 7)
+    second, z = g("^", 60, 28), g("z", 60)
+    old = [first, base, index, second, z]
+    floating, q, i = g("^", 82, 23), g("q", 98), g("i", 104, 32, 7)
+    new = [second, z, floating, q, i]
+    monkeypatch.setattr(m, "glyphs", lambda page, *_: page)
+    monkeypatch.setattr(m, "_wide_pairs", lambda _: [])
+    monkeypatch.setattr(
+        m, "_pairs", lambda page, *_: [(first, base), (second, z)] if page is old else [(second, z)]
+    )
+    assert m.reattachments(old, new, 0, {("^", "q")}) == {floating: (q, (98, 28))}
+    assert not m.reattachments(old, new[:-1] + [g("j", 104, 32, 7)], 0, {("^", "q")})
+
+
+def test_a_cited_numeric_name_keeps_its_suffix_but_not_a_footnote_or_count():
+    from scisvc.translation.formula_boxes import _cited_names
+
+    def names(word, raised=False):
+        label = word + " [13]"
+        line = [
+            (
+                {
+                    "c": c,
+                    "origin": (i * 5, 12 - (4 if raised and c.isdigit() else 0)),
+                    "bbox": (5 * i, 4, 5 * i + 5, 13),
+                },
+                {"size": 9},
+            )
+            for i, c in enumerate(label)
+        ]
+        return list(_cited_names(line))
+
+    for word in ("ExampleNet3", "M3Dv5", "Track-420"):
+        (box,) = names(word)
+        assert (box.x0, box.x1) == (0.5, 5 * len(word) - 0.5)
+    for word in ("rate 10", "name2", "Sample", "a-12"):
+        assert not names(word)
+    assert not names("Tools3", True)

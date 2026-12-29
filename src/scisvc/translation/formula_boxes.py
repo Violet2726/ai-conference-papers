@@ -324,6 +324,23 @@ def script_groups(chars):
             yield rect, "".join(char["c"] for char, _ in chars[i:end] if not char["c"].isspace())
 
 
+def _cited_names(line):
+    """A numeric suffix immediately before a citation can leave the word behind."""
+    text = "".join(ch["c"] for ch, _ in line)
+    if "[" not in text or len(text) != len(line):
+        return
+    for match in re.finditer(r"(?<![\w-])[A-Za-z][A-Za-z0-9-]*[A-Za-z]-?\d+(?=\s*\[\d)", text):
+        if not any(c.isupper() for c in match[0]) or match[0].count("-") > 1:
+            continue
+        first, last = line[match.start()], line[match.end() - 1]
+        # Footnotes and compound captions keep their own geometry.
+        if abs(first[0]["origin"][1] - last[0]["origin"][1]) > first[1]["size"] * 0.12:
+            continue
+        box = pymupdf.Rect(first[0]["bbox"]) | pymupdf.Rect(last[0]["bbox"])
+        if box.width > 2 and box.height > 2:
+            yield box + (0.5, 0.5, -0.5, -0.5)
+
+
 def _annotated_identifiers(line):
     """Keep a name and its numeric superscript together at their printed heights."""
     for i, ((prev, font), (char, span)) in enumerate(pairwise(line), 1):
@@ -751,6 +768,7 @@ def protect_variable_groups(result, lines, stacked, urls=(), tokens=()) -> None:
                 rect.y1 = baseline + 0.05 * em
             boxes.append(rect)
         boxes.extend(_annotated_identifiers(chars))
+        boxes.extend(_cited_names(chars))
     if not boxes:
         return
     label = layout_class(result, "formula")

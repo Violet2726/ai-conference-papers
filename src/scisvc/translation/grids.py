@@ -256,16 +256,23 @@ def split_caption_numbers(result, lines) -> None:
             if not chars:
                 continue
             text = "".join(c["c"] for c, _ in line if left <= c["origin"][0] <= right)
-            if len(re.findall(r"\d+", text)) < 2 or len(re.findall(r"[a-zA-Z]{3,}", text)) < 2:
+            text = text.strip()
+            continuation = bool(re.match(r"^\d+(?:,\s*\d+)*\]", text))
+            if not continuation and (
+                len(re.findall(r"\d+", text)) < 2 or len(re.findall(r"[a-zA-Z]{3,}", text)) < 2
+            ):
                 continue
             size = median(s["size"] for _, s in chars)
             y = median(c["origin"][1] for c, _ in chars)
             raised = any(
                 s["size"] < 0.85 * size and y - c["origin"][1] > 0.2 * size for c, s in chars
             )
-            rows.append((y, size, raised))
-        for (upper, size, _), (lower, _, raised) in pairwise(sorted(rows)):
-            if not raised or not size * 0.8 < lower - upper < size * 1.5:
+            # A wrapped numeric reference spans the entire column in its
+            # bounding box. Its left edge can swallow the caption number.
+            wrapped = bool(CAPTION_PREFIX.match(text) and re.search(r"\[(?:\d+,\s*)+$", text))
+            rows.append((y, size, raised, wrapped, continuation))
+        for (upper, size, _, wrapped, _), (lower, _, raised, _, end) in pairwise(sorted(rows)):
+            if not (raised or wrapped and end) or not size * 0.8 < lower - upper < size * 1.5:
                 continue
             cut = upper + 0.25 * (lower - upper)
             if cut - top < 4 or bottom - cut < 4:

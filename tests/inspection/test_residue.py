@@ -424,3 +424,37 @@ def test_a_script_name_needs_the_same_printed_attachment_in_each_output():
     assert _scan_alignment(source, {"monolingual": output}, {})[0] == [1]
     output.script_names = scripts
     assert not _scan_alignment(source, {"monolingual": output}, {})[0]
+
+
+def test_cited_dataset_names_require_the_same_identity_and_leave_prose_visible():
+    from scisvc.inspection.english import _cited_identifiers
+
+    names = [
+        "Cardin",
+        "GroundData",
+        "Calibre",
+        "SynthFace",
+        "Atlas",
+        "WestImages",
+        "TargetSet",
+        "Holder",
+        "HillCrest",
+        "Phantom",
+        "Norstar",
+        "Delft",
+    ]
+    listing = ", ".join(f"{name} [{i}]" for i, name in enumerate(names, 1))
+    source = (
+        "We use public datasets for our study, including "
+        + listing
+        + ". This comparison improves the quality of the predictions."
+    )
+    translated = "我们的研究使用以下公开数据集：" + listing + "。该对比改进了预测的质量。"
+    assert _unchanged_english_run([source], [translated])[0] == 0
+    assert _unchanged_english_run([source], [source])[0] > 0
+    overlap = _cited_identifiers([source]) & _cited_identifiers(
+        [translated.replace("GroundData [2]", "GroundData [16]")]
+    )
+    assert ("GroundData", "2") not in overlap
+    assert ("TargetSet", "7") in overlap
+    assert ("Cardin", "1") not in overlap
