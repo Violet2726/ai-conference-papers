@@ -733,6 +733,41 @@ def test_wrapped_author_links_follow_year_suffixes_after_reordering(tmp_path):
         ]
 
 
+def test_rejoined_author_uses_both_lines_only_for_a_shared_destination(tmp_path):
+    src, dst = tmp_path / "src.pdf", tmp_path / "out.pdf"
+    with pymupdf.open() as a, pymupdf.open() as b:
+        for doc in (a, b):
+            for _ in range(3):
+                doc.new_page(width=300, height=360)
+        page = a[0]
+        page.insert_text((32, 74), "Earlier research on this subject (Exam-")
+        page.insert_text((32, 88), "pleAI, 2024) is relevant.")
+        for text in ("Exam-", "pleAI", "2024"):
+            page.insert_link(
+                dict(
+                    kind=pymupdf.LINK_GOTO,
+                    page=2,
+                    to=pymupdf.Point(12, 43),
+                    **{"from": page.search_for(text)[0]},
+                )
+            )
+        a.save(src)
+        p = b[0]
+        p.insert_text((30, 48), "ExampleAI, 2023")
+        p.insert_text((30, 94), "ExampleAI, 2024")
+        b.save(dst)
+    restore_source_links(src, {"monolingual": dst}, first_source_page=0)
+    with pymupdf.open(dst) as doc:
+        page = doc[0]
+        links = page.get_links()
+        assert len(links) == 2
+        assert all(link["from"].y0 > 70 and link["page"] == 2 for link in links)
+        assert sorted(page.get_textbox(link["from"]).strip() for link in links) == [
+            "2024",
+            "ExampleAI",
+        ]
+
+
 def test_line_wrap_is_not_inferred_across_columns_or_inside_a_name():
     from scisvc.translation.anchors import PageSearch
 

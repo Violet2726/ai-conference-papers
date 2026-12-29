@@ -164,6 +164,31 @@ def _wrapped_links(printed: PageSearch, anchors: list[tuple]) -> dict[int, int]:
     return groups
 
 
+def _wrapped_author(first, second, printed, search):
+    """Two adjacent PDF annotations can name one citation split over a line."""
+    rect, target = first
+    other, dest = second
+    if (
+        "uri" in dest
+        or not same_link(dest, target)
+        or rect.x0 <= other.x0
+        or not 0 < other.y0 - rect.y0 <= 2 * max(rect.height, other.height)
+    ):
+        return None
+    left, ink, a = printed.source_anchor(rect)
+    right, more, b = printed.source_anchor(other)
+    if not (left and right and a[1].strip().startswith(right) and b[0].rstrip().endswith(left)):
+        return None
+    if re.fullmatch(r"[^\W\d_]+-", left) and re.fullmatch(r"[a-z][^\W\d_]*", right):
+        name = left[:-1] + right
+    elif re.fullmatch(r"et\s+al\.?", right) and left[-1].isalpha():
+        name = left + " " + right
+    else:
+        return None
+    found = search.anchor(target, rect, name, ink | more, (a[0], b[1], ""))
+    return found if found.matches else None
+
+
 def _restore_page(source, output, offset: int, count: int, bilingual: bool, metrics: dict) -> bool:
     links = source.get_links()
     if not links:
@@ -188,10 +213,21 @@ def _restore_page(source, output, offset: int, count: int, bilingual: bool, metr
         if (dest := _destination(source.parent, link, offset, count, metrics)) is not None
     ]
     wrapped = _wrapped_links(printed, anchors)
+    continuation = None
     for i, (rect, destination) in enumerate(anchors):
         if intact:
             # The source half retains its coordinates, including image anchors.
             changed |= _put(output, destination, (tuple(rect),), existing, metrics)
+        if i == continuation:
+            continue
+        if (
+            "uri" not in destination
+            and i + 1 < len(anchors)
+            and (author := _wrapped_author(anchors[i], anchors[i + 1], printed, search))
+        ):
+            entries.append(author)
+            continuation = i + 1
+            continue
         if wrapped.get(i, i) != i:
             continue
         if i in wrapped:
@@ -202,6 +238,9 @@ def _restore_page(source, output, offset: int, count: int, bilingual: bool, metr
             continue
         visible, colors, context = printed.source_anchor(rect)
         if "uri" in destination:
+            if stamp := search.identifier_link(destination, rect, printed):
+                entries.append(stamp)
+                continue
             if re.sub(r"^[0-9]{1,3}(?=https?://)", "", visible) == destination["uri"]:
                 entries.append(search.literal_url(destination, rect))
                 continue

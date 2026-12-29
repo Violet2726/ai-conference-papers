@@ -17,6 +17,33 @@ def cells():
     ]
 
 
+def test_superscript_near_two_numbered_caption_rows_separates_only_those_rows():
+    from scisvc.translation.grids import split_caption_numbers
+
+    def line(y, text, raised=False):
+        items = [
+            ({"c": char, "origin": (2 + n * 4, y)}, {"size": 9}) for n, char in enumerate(text)
+        ]
+        if raised:
+            items.append(({"c": "†", "origin": (178, y - 4)}, {"size": 6}))
+        return items
+
+    def bands(lines, kind):
+        layout = SimpleNamespace(
+            names={0: kind}, boxes=[SimpleNamespace(cls=0, xyxy=BOUNDS.copy())]
+        )
+        split_caption_numbers(layout, lines)
+        return [b.xyxy for b in layout.boxes]
+
+    a = line(14, "The 7B and 13B models of Lee, 2024")
+    b = line(25, "Their 8B models were used in 2025", True)
+    c = line(36, "with fewer parameters.")
+    assert bands([a, b, c], "table_caption") == [[0, 0, 210, 16.75], [0, 16.75, 210, 60]]
+    assert bands([a, b, c], "plain text") == [BOUNDS]
+    assert bands([a, b[:-1], c], "figure_caption") == [BOUNDS]
+    assert bands([a, c], "table_caption") == [BOUNDS]
+
+
 def test_grid_requires_numeric_density_and_aligned_rows_inside_the_detector_box():
     assert numeric_grid(BOUNDS, cells())
     assert not numeric_grid([0, 0, 210, 22], cells())

@@ -363,6 +363,33 @@ def test_rendered_citation_keeps_its_brackets_across_columns():
     assert "{v2}" in parts[1]
 
 
+def test_reference_number_stays_with_its_label_at_a_folded_style_boundary():
+    rows = [
+        {"input": "<style id='9'>In the original experi-</style>"},
+        {"input": "<style id='1'>ment we refer to Table </style><style id='3'>6</style>"},
+    ]
+    text = (
+        "<style id='9'>这次实验提高了准确率。具体而言，如表 </style>"
+        "<style id='3'>6</style> 所示，结果超过基线。"
+    )
+    parts = _split_continuation_translation(
+        text, [12, 14], _atomic_value_spans(text, {}), rows=rows
+    )
+    assert parts[0].endswith("。</style>")
+    assert parts[1].startswith("<style id='1'>具体而言，如表 </style><style id='3'>6")
+
+
+def test_plain_to_styled_continuation_does_not_split_a_word():
+    rows = [
+        {"input": "We update the mag-"},
+        {"input": "<style id='1'>nitude and direction together. More text follows.</style>"},
+    ]
+    text = "我们调整模 <style id='1'>长和方向这两个分量。下一段继续讨论它们的意义和影响。</style>"
+    a, b = _split_continuation_translation(text, [14, 18], _atomic_value_spans(text, {}), rows=rows)
+    assert "模长" in a and "<style" not in a
+    assert b.startswith("<style id='1'>") and b.endswith("</style>")
+
+
 def test_folded_body_style_returns_to_both_columns_without_moving_math():
     rows = [
         {"input": "<style id='5'>One boundary crosses a hyphe-</style>"},

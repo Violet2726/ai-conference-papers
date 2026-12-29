@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from bisect import bisect_left
 from copy import copy
-from itertools import groupby
+from itertools import groupby, pairwise
 from statistics import median
 
 from scisvc.classification.decision import classify_row
@@ -227,6 +227,52 @@ def _align_cells(result, table, words) -> None:
                 cell.cls = layout_class(result, "table_cell")
                 cell.xyxy = bounds
                 result.boxes.append(cell)
+
+
+def split_caption_numbers(result, lines) -> None:
+    """Keep model sizes and citation years on their own caption baselines.
+
+    Where a superscript reaches into the preceding row, the paragraph
+    parser can combine every number on the two rows in one math box.
+    Only separate prose rows that contain several distinct numeric runs.
+    """
+    for box in list(result.boxes):
+        if result.names[int(box.cls)] not in {"figure_caption", "table_caption"}:
+            continue
+        left, top, right, bottom = box.xyxy
+        rows = []
+        for line in lines:
+            if not line:
+                continue
+            chars = [
+                (c, s)
+                for c, s in line
+                if left <= c["origin"][0] <= right
+                and top < c["origin"][1] < bottom
+                and not c["c"].isspace()
+            ]
+            if not chars:
+                continue
+            text = "".join(c["c"] for c, _ in line if left <= c["origin"][0] <= right)
+            if len(re.findall(r"\d+", text)) < 2 or len(re.findall(r"[a-zA-Z]{3,}", text)) < 2:
+                continue
+            size = median(s["size"] for _, s in chars)
+            y = median(c["origin"][1] for c, _ in chars)
+            raised = any(
+                s["size"] < 0.85 * size and y - c["origin"][1] > 0.2 * size for c, s in chars
+            )
+            rows.append((y, size, raised))
+        for (upper, size, _), (lower, _, raised) in pairwise(sorted(rows)):
+            if not raised or not size * 0.8 < lower - upper < size * 1.5:
+                continue
+            cut = upper + 0.25 * (lower - upper)
+            if cut - top < 4 or bottom - cut < 4:
+                continue
+            following = copy(box)
+            box.xyxy = [left, top, right, cut]
+            following.xyxy = [left, cut, right, bottom]
+            result.boxes.append(following)
+            box, top = following, cut
 
 
 def align_tables(result, words, blocks, stacked=()) -> None:

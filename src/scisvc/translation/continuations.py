@@ -117,7 +117,11 @@ def _weighted_cut(
         if left in "（【《「『“‘([" or right in "，。！？：；、）】》」』”’.,:;!?)]":
             penalty += 6
         elif left in "，。！？：；、":
-            penalty -= 3
+            # A short lead-in after a full stop belongs with its clause.
+            if left != "，" or not re.search(
+                r"[。！？][\u3400-\u9fff]{1,4}，$", translated[max(0, boundary - 6) : boundary]
+            ):
+                penalty -= 3
         distance = abs(offset - target) + penalty + (4 if boundary in term_interiors else 0)
         if distance < best_distance:
             best, best_distance = boundary, distance
@@ -343,11 +347,16 @@ def _folded_run(translated: str, rows: list[dict], target: int, widths: list[flo
     a, b = (row["input"].strip() for row in rows)
     left = re.search(r"(<style id=['\"]?\d+['\"]?>)[^<>]*[a-zA-Z][-\u00ad](</style>)$", a)
     right = re.match(r"(<style id=['\"]?\d+['\"]?>)[^\W_]", b)
-    if not left or not right:
+    if not right:
         return None
-    for run in re.finditer(re.escape(left[1]) + r"([^<>]+)</style>", translated):
+    # A plain-to-styled word has only a right tag. In that case the
+    # caller also requires the chosen cut to coincide with that tag.
+    if not left and not re.search(r"[a-zA-Z][-\u00ad]$", a):
+        return None
+    style = left[1] if left else right[1]
+    for run in re.finditer(re.escape(style) + r"([^<>]+)</style>", translated):
         if widths[run.start(1)] < target < widths[run.end(1)]:
-            return run, left[2], right[1]
+            return run, left[2] if left else "", right[1]
     return None
 
 
@@ -413,12 +422,20 @@ def _split_continuation_translation(
         cut = _weighted_cut(translated, target, lower, upper, atomic_spans, widths, term_interiors)
         # The collapsed run can otherwise push a full paragraph into the
         # second column. Keep every other atomic value and formula constraint.
-        if rows and (cut is None or abs(widths[cut] - target) > 8):
+        # A reference noun and its styled identifier must stay together.
+        split_ref = bool(
+            cut
+            and re.search(
+                r"(?:图|表|式|定理|引理|算法)\s*$", RICH_TAG_PATTERN.sub("", translated[:cut])
+            )
+            and re.match(r"\s*[（(]?[A-Z0-9]", RICH_TAG_PATTERN.sub("", translated[cut:]))
+        )
+        if rows and (cut is None or abs(widths[cut] - target) > 8 or split_ref):
             folded = _folded_run(translated, rows, target, widths)
             if folded:
                 run, closing, opening = folded
                 spans = list(atomic_spans)
-                if run.span() in spans:
+                if run.span() in spans and (closing or cut == run.start()):
                     spans.remove(run.span())
                     split = _weighted_cut(
                         translated,
@@ -432,7 +449,17 @@ def _split_continuation_translation(
                     if split and (
                         cut is None or abs(widths[split] - target) < abs(widths[cut] - target)
                     ):
-                        return [translated[:split] + closing, opening + translated[split:]]
+                        if closing:
+                            return [translated[:split] + closing, opening + translated[split:]]
+                        before = translated[: run.start()]
+                        moved = translated[run.start(1) : split]
+                        # Spaces inserted around the style tag would
+                        # otherwise split a Chinese word inside the line.
+                        if re.search(r"[\u3400-\u9fff]\s*$", before) and re.match(
+                            r"\s*[\u3400-\u9fff]", moved
+                        ):
+                            before, moved = before.rstrip(), moved.lstrip()
+                        return [before + moved, opening + translated[split:]]
         if cut is None:
             raise ServiceError(
                 "MODEL_OUTPUT_INVALID",

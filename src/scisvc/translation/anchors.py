@@ -57,6 +57,7 @@ _YEAR = re.compile(r"(?:19|20)\d{2}[a-z]?(?![0-9A-Za-z])")
 
 
 def _following_year(text: str) -> str:
+    text = re.sub(r"^\s*(?:et\s*al\.?|等人?)\s*", "", text)
     match = _YEAR.match(text.lstrip(" ,.(\t\n"))
     return match[0] if match else ""
 
@@ -66,9 +67,13 @@ def _referrer(label: str, before: str, after: str) -> str:
     if not re.fullmatch(_IDENTIFIER, label):
         return ""
     if _YEAR.fullmatch(label):
+        # A PDF can split the final surname at a discretionary hyphen.
+        before = re.sub(r"(?<=[a-zA-Z])-\s+(?=[a-z])", "", before)
         author = re.search(
             r"([A-Z][^\W\d_]+(?:-[^\W\d_]+)*)(?:\s+et\s+al\.?|\s*等人?)?[\s,(、\[]*$", before
         )
+        if not author:
+            author = re.search(r"([a-z]{2,})\s*(?:et\s+al\.?|等人?)\s*[,(、\[]*\s*$", before)
         return author[1] if author else ""
     prefix = before.rstrip(" .(")
     if after.lstrip().startswith("节") or prefix.endswith("§"):
@@ -207,6 +212,7 @@ class PageSearch:
         self.cache: dict[tuple[str, str, bool], dict[tuple, tuple]] = {}
         self.urls: dict[str, set[tuple]] = {}
         self.superscripts: dict[str, set[tuple]] = {}
+        self.rotated: list[tuple[str, pymupdf.Rect]] = []
         self.lines = self._read_lines()
 
     def _address(self, uri: str, line: int, start: int) -> tuple:
@@ -293,10 +299,36 @@ class PageSearch:
                                 positions.append((len(raw), char["bbox"], span["color"]))
                             raw.append(char["c"] if len(normalized) == 1 else c)
                 if positions:
+                    if abs(line["dir"][1]) > 0.98:
+                        self.rotated.append(("".join(raw), pymupdf.Rect(line["bbox"])))
                     output.append(
                         ("".join(letters), "".join(raw), positions, pymupdf.Rect(line["bbox"]))
                     )
         return output
+
+    def identifier_link(self, target, rect, original: "PageSearch") -> Anchor | None:
+        """A vertical preprint stamp can be offset from its glyph centres.
+
+        Mirror only the exact identifier printed in both margins, and only
+        when it names the canonical address of that very version.
+        """
+        match = re.fullmatch(r"https://arxiv\.org/abs/(\d{4}\.\d{4,5}v\d+)", target.get("uri", ""))
+        if not match or rect.height <= rect.width:
+            return None
+        label = "arXiv:" + match[1]
+        src = [
+            s
+            for s, b in original.rotated
+            if s.split()[:1] == [label]
+            and _rect_overlap_fraction(b, rect) >= 0.25
+            and (b & rect).height >= b.height * 0.9
+        ]
+        if len(src) != 1:
+            return None
+        boxes = {(tuple(b),) for s, b in self.rotated if s == src[0]}
+        if len(boxes) != 1:
+            return None
+        return Anchor(target, rect, boxes, False, len(label))
 
     @cached_property
     def citations(self):
@@ -343,10 +375,10 @@ class PageSearch:
             before = self.lines[index - 1][1] + " " + before
         if (
             index + 1 < len(self.lines)
-            and not after.strip(" ,，(（")
+            and re.fullmatch(r"\s*(?:(?:et\s*al\.?|等人?)\s*)?[,，(（]?\s*", after)
             and adjacent(bounds, self.lines[index + 1][3])
         ):
-            after = self.lines[index + 1][1]
+            after = after + " " + self.lines[index + 1][1]
         first, last = start, end
         while first < last and text[first] in "[,":
             first += 1
@@ -486,6 +518,7 @@ class PageSearch:
                 if (
                     colors
                     and not colored
+                    and not year
                     and shared < 4
                     and len(re.sub("[^a-zA-Z]", "", spelling)) < 5
                 ):

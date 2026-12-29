@@ -34,7 +34,7 @@ from scisvc.translation.geometry import (
     overlap_area,
     snap_edges,
 )
-from scisvc.translation.grids import GRID_LAYOUT, align_tables
+from scisvc.translation.grids import GRID_LAYOUT, align_tables, split_caption_numbers
 from scisvc.translation.line_edges import expand_prose, prose_lines, raised_number
 from scisvc.translation.structure import assign_steps, reserve_inline_images, split_structured_rows
 
@@ -479,6 +479,7 @@ class TextBoxLayoutModel:
                 keep_byline(result, source_blocks)
             split_structured_rows(result, source_page, source_blocks, source_words, rules)
             if lines:
+                split_caption_numbers(result, lines)
                 reserve_inline_images(
                     result,
                     source_words,

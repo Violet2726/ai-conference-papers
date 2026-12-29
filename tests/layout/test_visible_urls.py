@@ -33,6 +33,31 @@ def page_pair(tmp_path: Path, label: str, translated: list[str], conflict=False)
     return source, output
 
 
+@pytest.mark.parametrize("same", [True, False])
+def test_rotated_version_stamp_requires_exact_target_and_source_evidence(tmp_path, same):
+    label = "arXiv:2401.12345v2  [cs.AI]  12 Jan 2024"
+    uri = "https://arxiv.org/abs/2401.12345v2"
+    src, dst = tmp_path / "paper.pdf", tmp_path / "copy.pdf"
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=WIDTH, height=400)
+        page.insert_text((38, 340), label, rotate=90)
+        box = page.search_for(label)[0]
+        box.x1 = box.x0 + box.width * 0.4
+        page.insert_link({"from": box, "kind": pymupdf.LINK_URI, "uri": uri})
+        doc.save(src)
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=WIDTH * 2, height=400)
+        page.insert_text((38, 340), label, rotate=90)
+        page.insert_text((WIDTH + 38, 340), label if same else label.replace("v2", "v1"), rotate=90)
+        doc.save(dst)
+    for _ in range(2):
+        restore_source_links(src, {"bilingual": dst}, first_source_page=0)
+        with pymupdf.open(dst) as doc:
+            hits = doc[0].get_links()
+            assert len(hits) == (2 if same else 1)
+            assert all(a["uri"] == uri for a in hits)
+
+
 def test_reflowed_address_clickable_on_both_sides_at_most_once(tmp_path):
     src, dst = page_pair(tmp_path, URI, [URI, URI])
     for _ in range(2):
