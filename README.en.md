@@ -48,7 +48,7 @@ Translation is optional. Check the service, operator, provider, model, price, re
 
 Close the translation dialog to keep reading. This tab follows the last running job you opened. Return via the header or **More** on small screens. Status checks pause while the tab is hidden and resume after a temporary connection loss. Only progress is requested again. Find other jobs in **Job history**.
 
-The paper reader lists available PDFs by source and page range, with complete proceedings copies first. Choose between model configurations and dates when several versions exist. Page revisions remain separate. Preprints show an identified arXiv version when available.
+The paper reader lists available PDFs by source and page range, with complete proceedings copies first. Choose between model configurations and dates when several versions exist. Page revisions remain separate. Preprints show an identified arXiv version when available. Cloud PDF filenames include the page range, profile version and job creation time (UTC).
 
 The reader verifies length and SHA-256 before opening the PDF. Follow preserved citations and outline entries, then return to the previous view. On phones, switch columns, pinch to zoom or swipe between whole pages. With history enabled, translated and bilingual views of the same source and range share a reading position across devices. An excerpt can start at the full text's position when it falls in range. Reading the excerpt or a page revision keeps the full text position intact. Review links open the pages in question.
 

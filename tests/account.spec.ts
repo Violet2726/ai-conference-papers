@@ -512,6 +512,12 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
   await open.click()
   const reader = page.locator('.pdf-reader')
   await expect(reader.locator('.pdf-context')).toContainText('2401.12345v2')
+  await expect(reader.locator('.pdf-context')).toContainText('配置 v2')
+  const [saved] = await Promise.all([page.waitForEvent('download'), button(page, '下载 PDF').click()])
+  expect(saved.suggestedFilename()).toContain(
+    '-arXiv-2401.12345v2-2-3-v2-19700101T000000Z-monolingual.pdf',
+  )
+  await saved.delete()
   await expect(reader.locator('.pdf-links a')).toHaveAttribute('href', 'https://example.org/paper')
   await expect(reader.locator('.pdf-links a')).toHaveAttribute('rel', /noreferrer/)
   await reader.locator('.pdf-links button').click()

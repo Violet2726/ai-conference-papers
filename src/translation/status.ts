@@ -35,7 +35,7 @@ export function outputName(task: Task, file: ReceiptFile, kind: Output) {
     .trim()
   const stem =
     Array.from(base || '')
-      .slice(0, 54)
+      .slice(0, task.profile_version && kind !== 'text' ? 40 : 54)
       .join('')
       .replace(/[^\p{L}\p{M}\p{N}._()-]+/gu, '_')
       .replace(/^\.+|\.+$/g, '') || 'paper-' + task.source_sha256.slice(0, 12)
@@ -43,8 +43,23 @@ export function outputName(task: Task, file: ReceiptFile, kind: Output) {
   const pages = task.pages
   const range = pages && pages !== 'all' ? pages.first + '-' + pages.last : 'all'
   const version = task.preprint_id ?? task.source.arxiv_id
-  const edition = version && /^\d{4}\.\d{4,5}v\d+$/.test(version) ? 'arXiv-' + version : undefined
-  return [stem, edition, task.repair_from && 'revision', range, kind].filter(Boolean).join('-') + '.pdf'
+  const edition =
+    version && /^\d{4}\.\d{4,5}v\d+$/.test(version)
+      ? 'arXiv-' + version
+      : task.source_version === 'review'
+        ? 'OpenReview'
+        : task.source_version
+  // A retranslation can have exactly the same source, page range and profile.
+  // Keep the creation time stable across devices, without exposing the account or service URL.
+  const created = new Date(task.created_at)
+  const stamp =
+    task.profile_version && Number.isFinite(created.getTime())
+      ? `v${task.profile_version}-${created.toISOString().slice(0, 19).replace(/[-:]/g, '')}Z`
+      : undefined
+  return (
+    [stem, edition, task.repair_from && 'revision', range, stamp, kind].filter(Boolean).join('-') +
+    '.pdf'
+  )
 }
 
 export function pdfName(kind: Exclude<Output, 'text'>) {

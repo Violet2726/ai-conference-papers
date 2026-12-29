@@ -355,6 +355,15 @@ export function task(x: unknown) {
     ['text', 'paper', 'upload'].includes(String(x.source.type)) && Object.values(x.source).every(string),
   )
   check(x.file_label === undefined || string(x.file_label))
+  check(
+    x.source_version === undefined ||
+      (string(x.source_version) &&
+        ['proceedings', 'review', 'preprint', 'uploaded', 'linked'].includes(x.source_version)),
+  )
+  check(
+    x.profile_version === undefined ||
+      (Number.isSafeInteger(x.profile_version) && Number(x.profile_version) > 0),
+  )
   check(x.saved_responses == null || nonnegativeInteger(x.saved_responses))
   if (x.resumed_from != null) uuidOf(x.resumed_from)
   const progress = x.progress

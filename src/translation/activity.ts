@@ -33,7 +33,7 @@ export function activityFor(id?: string) {
   if (item && (!id || id === paperOf(item))) return item
   return cloudJobs.value.find((j) => ongoing(j) && (!id || id === paperOf(j)))
 }
-// Remember navigation only. Browsing papers never contacts the service.
+// Selections are local to this connection and cleared on account change.
 export { openedPdfs }
 export function pdfPaperId(task: Task) {
   if (task.kind !== 'pdf') return

@@ -419,6 +419,9 @@ onBeforeUnmount(() => {
           <span :title="modelLabel(task)">
             {{ editionRange(task) }}
             <template v-if="!small">· {{ modelLabel(task) }}</template>
+            <template v-else-if="task.profile_version">
+              · {{ t('配置 v', 'Profile v') + task.profile_version }}
+            </template>
             <template v-if="small && pages > 1 && sourcePage !== page">
               · {{ t('原文第 ', 'Source p. ') }}{{ sourcePage }}{{ t(' 页', '') }}
             </template>

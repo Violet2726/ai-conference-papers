@@ -54,6 +54,7 @@ import {
   acceptsUpload,
   reasonText,
   sourceLabel,
+  modelLabel,
   evidenceLabel,
   alignmentText,
   reviewPages,
@@ -783,7 +784,7 @@ function downloadText() {
       <details class="job-details">
         <summary>
           {{ t('用量与任务详情', 'Usage and job details') }}
-          <small>{{ task.model }}</small>
+          <small>{{ modelLabel(task) }}</small>
         </summary>
         <dl class="facts">
           <dt>{{ t('模型', 'Model') }}</dt>
