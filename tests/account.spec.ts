@@ -269,3 +269,56 @@ test('an uncertain POST resolves once, and an absent submission never blocks ano
   await expect(page.locator('.recovery')).toHaveCount(0)
   expect({ posts, checked }).toEqual({ posts: 2, checked: 2 })
 })
+
+test('retention shows the pending choice and restores the last confirmed setting on failure', async ({
+  page,
+}) => {
+  const user = {
+    id: randomUUID(),
+    email: 'reader@example.org',
+    name: '',
+    preferences: { retain: false },
+    preference_revision: 0,
+  }
+  await page.addInitScript((id) => localStorage.setItem('papers.account-id', id), user.id)
+  let fail = false
+  await page.route('**/api/**', async (route) => {
+    const u = new URL(route.request().url()),
+      path = u.searchParams.get('path')
+    if (u.pathname === '/api/translation')
+      return route.fulfill({
+        json: {
+          client_id: user.id,
+          features,
+          models: [],
+          uploads: [],
+          active: [],
+          recent: [],
+          account: user,
+        },
+      })
+    if (path === 'library')
+      return route.fulfill({
+        json: { cursor: 0, accepted: [], conflicts: [], changes: [], more: false },
+      })
+    if (path === 'preferences') {
+      await new Promise((resolve) => setTimeout(resolve, 180))
+      if (fail) return route.fulfill({ status: 503, json: { code: 'DATABASE_UNAVAILABLE' } })
+      const data = route.request().postDataJSON()
+      expect(data.revision).toBe(user.preference_revision)
+      user.preferences.retain = data.retain
+      user.preference_revision++
+    }
+    await route.fulfill({ json: user })
+  })
+  await page.goto('/')
+  await button(page, '我的账号').click()
+  const field = page.getByLabel('默认长期保存新 PDF 译稿')
+  await field.check()
+  await expect(field).toBeChecked()
+  await expect(page.getByText('译稿保存偏好已更新')).toBeVisible()
+  fail = true
+  await field.uncheck()
+  await expect(page.getByText(/未完成，请检查网络/)).toBeVisible()
+  await expect(field).toBeChecked()
+})

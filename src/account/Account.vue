@@ -31,6 +31,7 @@ import Login from './Login.vue'
 const confirming = ref<'everywhere' | 'erase' | ''>('')
 const erasureCode = ref('')
 const importing = ref(false)
+const retentionChoice = ref<boolean>()
 const busy = ref(false),
   note = ref(''),
   error = ref(''),
@@ -85,7 +86,7 @@ async function run(action: () => Promise<void>) {
 function saveRetention(event: Event) {
   const input = event.target as HTMLInputElement
   const retain = input.checked
-  input.checked = !retain
+  retentionChoice.value = retain
   void run(async () => {
     account.value = await accountCall<Account>('preferences', {
       retain,
@@ -93,6 +94,8 @@ function saveRetention(event: Event) {
     })
     invalidate()
     note.value = t('译稿保存偏好已更新', 'PDF retention preference updated')
+  }).finally(() => {
+    retentionChoice.value = undefined
   })
 }
 function save() {
@@ -248,7 +251,7 @@ function openTranslation() {
         <label class="choice">
           <input
             type="checkbox"
-            :checked="account?.preferences?.retain === true"
+            :checked="retentionChoice ?? account?.preferences?.retain === true"
             :disabled="busy || !account"
             @change="saveRetention"
           />
