@@ -503,6 +503,10 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
   await expect(page.locator('.toast')).toBeVisible()
   await expect(page.locator('.pdf-reader')).toHaveCount(0)
   corrupt = false
+  await page.route(blob, (r) => r.abort('internetdisconnected'), { times: 1 })
+  await open.click()
+  await expect(page.locator('.toast').filter({ hasText: '文件下载中断' })).toBeVisible()
+  await expect(page.locator('.pdf-reader')).toHaveCount(0)
   await versions.selectOption(preprint.id)
   await expect(area.locator('.edition-choice span')).toContainText('预印本 arXiv 2401.12345v2')
   await open.click()
@@ -521,7 +525,7 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
   await versions.selectOption(full.id)
   await open.click()
   await expect(page.getByLabel('PDF 页码')).toHaveValue('1')
-  expect(fetched).toEqual([full.id, preprint.id, full.id])
+  expect(fetched).toEqual([full.id, full.id, preprint.id, full.id])
   expect(await reader.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBeTruthy()
 })
 

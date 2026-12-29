@@ -52,7 +52,7 @@ function currentView(): Spot {
     y: area?.offsetHeight && view ? (view.scrollTop + view.clientHeight / 2) / area.offsetHeight : 0,
   }
 }
-async function followLink(dest: Destination) {
+async function followLink(dest: Destination, fromOutline = false) {
   const doc = documentPdf
   if (!doc || busy.value) return
   const now = ++navigation
@@ -62,7 +62,9 @@ async function followLink(dest: Destination) {
     if (!place) throw Error('unavailable')
     back.value.push(currentView())
     page.value = place.page
-    if (side.value && place.x !== undefined) side.value = place.x < 0.5 ? 'left' : 'right'
+    // The outline belongs to the whole spread even when its X points to the original.
+    if (side.value && place.x !== undefined && !(fromOutline && kind === 'bilingual'))
+      side.value = place.x < 0.5 ? 'left' : 'right'
     void draw(side.value ? center() : (place.x ?? 0), place.y ?? 0, true)
   } catch {
     if (now === navigation && !closed) navigationError.value = true
@@ -80,7 +82,7 @@ function chapter(e: Event) {
   const input = e.target as HTMLSelectElement
   const dest = chapters.value[Number(input.value)]?.dest
   input.value = ''
-  if (dest) void followLink(dest)
+  if (dest) void followLink(dest, true)
 }
 const center = () =>
   side.value === 'left'

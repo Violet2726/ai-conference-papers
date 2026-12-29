@@ -825,6 +825,10 @@
     justify-content: space-between;
     min-height: 42px;
   }
+  .reader-page .ready-translations > .hint {
+    flex-basis: 100%;
+    overflow-wrap: anywhere;
+  }
   .ready-translations .link {
     min-height: 40px;
   }

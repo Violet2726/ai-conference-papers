@@ -356,6 +356,11 @@ export function serviceMessage(code: string) {
         '请核对请求次数、输入输出词元和处理时长上限。',
         'Check the request, token and time limits.',
       )
+    case 'PDF_DOWNLOAD_INTERRUPTED':
+      return t(
+        '文件下载中断。恢复联网后可重新打开或下载 PDF。',
+        'PDF download interrupted. Reconnect and open or download the file again.',
+      )
     case 'PDF_TOO_LARGE':
       return t(
         'PDF 超过单个文件的大小上限，请选择较小的文件。',
@@ -620,6 +625,16 @@ async function request(
       throw new ServiceFailure(res.status, code, reference)
     }
     return result
+  } catch (e) {
+    if (
+      cloud &&
+      options.pdf &&
+      !chain.some((s) => s.aborted) &&
+      (e instanceof TypeError ||
+        (e instanceof DOMException && ['AbortError', 'NetworkError'].includes(e.name)))
+    )
+      fail('PDF_DOWNLOAD_INTERRUPTED')
+    throw e
   } finally {
     clearTimeout(after)
     for (const s of chain) s.removeEventListener('abort', end)
@@ -993,6 +1008,7 @@ async function signedFile(
   )
     return fail('INVALID_SERVICE_RESPONSE')
   const response = await fetch(transferUrl(spec.url), { ...transfer, signal })
+  if (pdf && response.status >= 500) fail('PDF_DOWNLOAD_INTERRUPTED')
   if (!response.ok || !response.body) throw new ServiceFailure(410, 'ARTIFACT_UNAVAILABLE')
   // The grant gives the exact size. Fill one owned buffer instead of
   // retaining the response chunks while allocating a second full copy.
