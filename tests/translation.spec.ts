@@ -207,6 +207,12 @@ test('real local session, explicit consent, disconnected acknowledgement and pri
     await page.reload()
     await expect(views.getByRole('button', { name: '原文' })).toHaveAttribute('aria-pressed', 'true')
     await expect(machine).toBeHidden()
+    // Loading a shared translation must not squeeze the paper into the
+    // width of a phone when notes are already beside it on desktop.
+    await page.goto('/#/search?s=' + pin.snapshot + '&q=' + paperId + '&paper=' + paperId)
+    await expect(page.locator('.reader-page .notes-area')).toHaveCSS('position', 'sticky')
+    await expect(source).toBeVisible()
+    expect((await source.boundingBox())!.width).toBeGreaterThan(600)
     await views.getByRole('button', { name: '中英对照' }).press('Enter')
     await expect(page.locator('.translation-block')).toContainText('reference')
     expect(posts).toBe(1)

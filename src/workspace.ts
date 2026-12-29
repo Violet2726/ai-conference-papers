@@ -208,8 +208,10 @@ function locationFor(r: Route) {
 }
 function setRoute(r: Route, mode: HistoryMode, depth = 0) {
   destination.value = undefined
-  if (mode !== 'pop') {
-    trackScroll()
+  // Pasting a hash link into this tab creates a history entry with no key.
+  // Stamp it in place so a reader opened from Compare has a return target.
+  if (mode !== 'pop' || !mine()) {
+    if (mode !== 'pop') trackScroll()
     const state = {
       session,
       key: globalThis.crypto?.randomUUID?.() ?? String(Date.now() + Math.random()),

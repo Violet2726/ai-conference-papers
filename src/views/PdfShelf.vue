@@ -10,8 +10,8 @@ import {
   serviceIssue,
   restoreCloud,
 } from '../translation/client.ts'
-import { recentJobCount, type Task } from '../translation/contract.ts'
-import { documentName, editionRange, modelLabel } from '../translation/status.ts'
+import { ongoing, recentJobCount, type Task } from '../translation/contract.ts'
+import { briefStatus, documentName, editionRange, modelLabel } from '../translation/status.ts'
 import { readablePdf } from '../translation/matching.ts'
 import { jobPapers } from '../translation/activity.ts'
 import PdfLinks from '../translation/PdfLinks.vue'
@@ -33,6 +33,8 @@ const loading = ref(false),
   saving = ref('')
 const kept = ref(false),
   limit = ref(20)
+const running = computed(() => cloudJobs.value.filter((job) => job.kind === 'pdf' && ongoing(job)))
+watch(running, (active) => void titles(active), { immediate: true })
 const source = computed(() => cloudJobs.value.filter((job) => readablePdf(job)))
 const files = computed(() => {
   const filter = localFilter.value
@@ -146,6 +148,13 @@ function date(value: string) {
     {{ issue }}
     <button class="link" @click="load">{{ t('重试', 'Retry') }}</button>
   </p>
+  <div v-if="connection?.cloud && running.length && !term && !kept" class="pdf-running">
+    <button v-for="job in running" :key="job.id" @click="inspect(job)">
+      <span>{{ briefStatus(job) }}</span>
+      <span><PaperText :text="paperFor(job)?.title || documentName(job, undefined)" math /></span>
+      <ChevronRight />
+    </button>
+  </div>
   <div v-if="!connection?.cloud" class="blank">
     <h2>{{ t('云端译稿', 'Cloud PDFs') }}</h2>
     <button v-if="expired" class="button" @click="sheet = 'account'">
@@ -158,7 +167,12 @@ function date(value: string) {
       {{ t('连接云端', 'Connect to cloud') }}
     </button>
   </div>
-  <div v-else-if="!rows.length && !loading && !scanningTitles && !issue" class="blank">
+  <div
+    v-else-if="
+      !rows.length && !loading && !scanningTitles && !issue && (!running.length || kept || term)
+    "
+    class="blank"
+  >
     <FileText />
     <h2>
       {{
@@ -214,6 +228,36 @@ function date(value: string) {
   </button>
 </template>
 <style>
+.pdf-running button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 3rem;
+  font-size: var(--label);
+  color: var(--body);
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+}
+.pdf-running button span:first-child {
+  color: var(--key);
+  font-weight: 570;
+  flex: none;
+}
+.pdf-running button span:nth-child(2) {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pdf-running button:hover {
+  color: var(--key);
+}
+.pdf-running svg {
+  width: 1rem;
+  flex: none;
+  color: var(--dim);
+}
 .pdf-entry {
   padding: 1.3rem 0 1.15rem;
   border-bottom: 1px solid var(--line);
@@ -282,13 +326,25 @@ function date(value: string) {
   font-variant-numeric: tabular-nums;
 }
 @container library (min-width:65rem) {
+  .pdf-entry {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) fit-content(42%);
+    column-gap: 1.5rem;
+  }
   .pdf-stamp {
-    position: absolute;
-    right: 0;
-    top: 1.45rem;
+    grid-column: 2;
+    grid-row: 1;
+    text-align: right;
+    align-self: start;
+    padding-top: 0.2rem;
+    text-wrap: balance;
   }
   .pdf-entry h2 {
-    padding-right: min(32rem, 45%);
+    grid-area: 1/1;
+  }
+  .pdf-entry-actions,
+  .pdf-details {
+    grid-column: 1/-1;
   }
   .pdf-entry h2 svg {
     display: none;

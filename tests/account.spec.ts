@@ -92,7 +92,7 @@ test('independent devices sync notes, recover offline edits and share a masked m
     await expect(button(phone, '移除标签 review')).toBeAttached()
     await phone.context().route('**/api/account?path=library', (r) => r.abort())
     await phone.locator('#paper-notes').fill('phone offline')
-    await expect(phone.getByText('已存本机，等待同步')).toBeVisible()
+    await expect(phone.getByText('已存本机，同步失败')).toBeVisible()
     await desktop.locator('#paper-notes').fill('desktop edited')
     await expect.poll(note).toBe('desktop edited')
     await phone.context().unroute('**/api/account?path=library')

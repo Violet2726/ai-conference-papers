@@ -6,7 +6,7 @@ import { acceptExisting, draftOf, editDraft, flush } from '../library/notes.ts'
 import { notebook } from '../library/notebook.ts'
 import { storageMode } from '../library/database.ts'
 import { owner } from '../account/session.ts'
-import { offline, syncing, pendingCount, conflicts, lastSync } from '../library/sync.ts'
+import { offline, syncFailed, syncing, pendingCount, conflicts, lastSync } from '../library/sync.ts'
 import { items, durable, tagPaper } from '../library/library.ts'
 import { t, download, notify } from '../ui/preferences.ts'
 const props = defineProps<{
@@ -37,13 +37,17 @@ const state = computed(
             ? owner
               ? conflicts.value.some((entry) => entry.key === id)
                 ? t('请在账号中处理冲突', 'Review conflict in account')
-                : offline.value
-                  ? t('已存本机，等待同步', 'Saved locally, sync pending')
-                  : syncing.value || pendingCount.value
-                    ? t('同步中…', 'Syncing…')
-                    : lastSync.value
-                      ? t('已同步', 'Synced')
-                      : t('账号书库', 'Account library')
+                : syncFailed.value
+                  ? t('已存本机，同步失败', 'Saved locally, sync failed')
+                  : offline.value
+                    ? t('已存本机，等待同步', 'Saved locally, sync pending')
+                    : syncing.value
+                      ? t('同步中…', 'Syncing…')
+                      : pendingCount.value
+                        ? t('已存本机，等待同步', 'Saved locally, sync pending')
+                        : lastSync.value
+                          ? t('已同步', 'Synced')
+                          : t('账号书库', 'Account library')
               : draft.value.text
                 ? t('已保存在本机', 'Saved on device')
                 : t('仅在本机保存', 'On this device')
