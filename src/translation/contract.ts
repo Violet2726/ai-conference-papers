@@ -114,6 +114,7 @@ export type Task = {
   pages: Range | null
   created_at: string
   updated_at: string
+  published_at?: string
   expires_at: string | null
   limits: ModelLimits
   progress: {
@@ -340,6 +341,12 @@ export function task(x: unknown) {
       x.pages === 'all' ||
       (isObject(x.pages) && page(x.pages.first) && page(x.pages.last) && x.pages.first <= x.pages.last),
   )
+  check(
+    x.published_at === undefined ||
+      (x.status === 'succeeded' &&
+        string(x.published_at) &&
+        Number.isFinite(Date.parse(x.published_at))),
+  )
   check(x.quality == null || reviewSignals(x.quality))
   if (x.quality?.page_mapping.length) {
     const map = x.quality.page_mapping
@@ -405,6 +412,11 @@ export function task(x: unknown) {
         (x.error.attempts == null || (page(x.error.attempts) && x.error.attempts <= 3))),
   )
   return x as Task
+}
+export function publicationSeconds(item: Task) {
+  if (!item.published_at) return
+  const seconds = (Date.parse(item.published_at) - Date.parse(item.created_at)) / 1000
+  if (Number.isFinite(seconds) && seconds >= 0) return seconds
 }
 export function history(x: unknown): History {
   check(isObject(x) && Array.isArray(x.items) && (x.next_cursor === null || string(x.next_cursor)))

@@ -35,7 +35,7 @@ import {
   remove,
 } from './client.ts'
 import { openDocument, prepareReader } from './reader.ts'
-import { ongoing } from './contract.ts'
+import { publicationSeconds, ongoing } from './contract.ts'
 import {
   activity,
   follow,
@@ -268,6 +268,7 @@ const reviewKind = computed<PdfKind>(
         ? 'bilingual'
         : 'monolingual'),
 )
+const elapsed = computed(() => publicationSeconds(task.value))
 const timings = computed(() =>
   Object.entries(task.value.usage.metrics?.seconds ?? {})
     .filter(([, s]) => s >= 0.1)
@@ -731,6 +732,10 @@ function downloadText() {
               / {{ count(task.limits.requests) }}
             </template>
           </dd>
+          <template v-if="elapsed !== undefined">
+            <dt>{{ t('受理至发布', 'Accepted to ready') }}</dt>
+            <dd>{{ Number(elapsed.toFixed(1)) }} s</dd>
+          </template>
           <template v-if="timings">
             <dt>{{ t('阶段用时', 'Phase times') }}</dt>
             <dd>{{ timings }}</dd>

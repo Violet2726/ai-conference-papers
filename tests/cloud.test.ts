@@ -439,3 +439,59 @@ test('PDF reading positions merge independently of text scroll and notes, and cl
     version: 1,
   })
 })
+
+test('matched measurements retain failures and missing observations without mixing billing or editions', async () => {
+  const { benchmark } = await import('../tools/compare-translations.ts')
+  const base = task({
+    ...initial(randomUUID(), order, 1000),
+    kind: 'pdf',
+    pages: 'all',
+    status: 'succeeded',
+    engine: 'a'.repeat(40),
+    source_sha256: 'c'.repeat(64),
+    outputs: ['bilingual', 'monolingual'],
+    profile_version: 3,
+    temporary_key: false,
+    updated_at: new Date(999999).toISOString(),
+    published_at: new Date(19000).toISOString(),
+  })
+  const one = {
+    ...base,
+    usage: {
+      ...base.usage,
+      metrics: { seconds: { translate: 12 }, completed: { paragraph_repair: 1 } },
+    },
+  }
+  const next = { ...one, id: randomUUID(), engine: 'b'.repeat(40), outputs: [...one.outputs].reverse() }
+  const other = {
+    ...next,
+    id: randomUUID(),
+    usage: { ...one.usage, metrics: { seconds: { translate: 7 }, completed: { paragraph_repair: 3 } } },
+  }
+  const result = benchmark([
+    one,
+    one,
+    next,
+    other,
+    { ...next, id: randomUUID(), status: 'failed' },
+    { ...next, id: randomUUID(), source_sha256: 'e'.repeat(64) },
+    { ...next, id: randomUUID(), model: 'different' },
+    { ...next, id: randomUUID(), profile_version: 4 },
+    { ...next, id: randomUUID(), temporary_key: true },
+    { ...next, id: randomUUID(), usage: { ...one.usage, reused: 4 } },
+    { ...next, id: randomUUID(), limits: { ...next.limits, requests: 1 } },
+  ])
+  assert.equal(result.comparisons.length, 1)
+  assert.equal(result.excluded, 2)
+  assert.equal(result.unpaired, 4)
+  const comparison = result.comparisons[0]!.engines
+  assert.equal(comparison[0]!.attempts, 1)
+  const b = comparison[1]!
+  assert.equal(b.ready, 2)
+  assert.equal(b.attempts, 3)
+  assert.equal(b.modelSeconds!.median, 9.5)
+  assert.equal(b.acceptedToReadySeconds!.median, 18)
+  assert.equal(b.repairs!.median, 2)
+  assert.equal(b.tokens, null)
+  assert(!JSON.stringify(result).includes(one.provider_id))
+})

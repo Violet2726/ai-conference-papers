@@ -569,6 +569,9 @@ export async function advance(message: Wake, delivery = 1, enqueue: Publish = pu
         stage = {}
       }
       job.task.updated_at = new Date().toISOString()
+      // Subsequent retention changes update the task without moving the
+      // original publication instant. Include queue time and final verification.
+      if (job.task.status === 'succeeded') job.task.published_at = job.task.updated_at
       const next = job.tick + 1
       const due = stage.delay === undefined ? null : new Date(Date.now() + stage.delay * 1000)
       await tx`update jobs set task=${tx.json(job.task)},request=${tx.json(job.request)},attempt=${job.attempt},
