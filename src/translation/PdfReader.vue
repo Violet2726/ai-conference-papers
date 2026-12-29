@@ -12,8 +12,14 @@ import {
   Plus,
   X,
 } from '@lucide/vue'
-import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask, TextLayer } from 'pdfjs-dist'
-import worker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import type {
+  PDFDocumentLoadingTask,
+  PDFDocumentProxy,
+  PDFWorker,
+  RenderTask,
+  TextLayer,
+} from 'pdfjs-dist'
+import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { expired } from '../account/session.ts'
 import { t, download, small } from '../ui/preferences.ts'
 import { recordPage, type DocumentView } from './reader.ts'
@@ -108,6 +114,8 @@ let ticket = 0,
   closed = false,
   previous = 0,
   taskLoad: PDFDocumentLoadingTask | undefined,
+  bridge: PDFWorker | undefined,
+  port: Worker | undefined,
   documentPdf: PDFDocumentProxy | undefined
 let painting: RenderTask | undefined, layer: TextLayer | undefined, resize: ResizeObserver | undefined
 function close() {
@@ -303,23 +311,51 @@ function key(e: KeyboardEvent) {
   else return
   e.preventDefault()
 }
-async function load() {
+function releaseDocument() {
+  const task = taskLoad,
+    channel = bridge,
+    worker = port
+  taskLoad = bridge = port = undefined
+  const stop = () => {
+    channel?.destroy()
+    worker?.terminate()
+  }
+  // A worker that never started cannot acknowledge a destroy message.
+  const done = task?.destroy().catch(() => {})
+  if (documentPdf && done) void done.finally(stop)
+  else stop()
+  documentPdf = undefined
+}
+async function load(restarted = false): Promise<void> {
+  let failedToStart = false
   busy.value = true
   error.value = false
   try {
-    const [{ getDocument, GlobalWorkerOptions }, bytes] = await Promise.all([
+    const [{ getDocument, PDFWorker }, bytes] = await Promise.all([
       import('pdfjs-dist'),
       file.arrayBuffer(),
     ])
     if (closed) return
-    GlobalWorkerOptions.workerSrc = worker
+    // Own the worker for this document. PDF.js otherwise caches a rejected
+    // fallback import after a network interruption, including across retries.
+    const worker = new Worker(workerUrl, { type: 'module' })
+    port = worker
+    const startup = new Promise<never>((_, reject) => {
+      worker.onerror = () => {
+        failedToStart = true
+        reject(new Error('PDF worker unavailable'))
+      }
+    })
+    bridge = PDFWorker.create({ port: worker, verbosity: 0 })
     taskLoad = getDocument({
+      worker: bridge,
       data: new Uint8Array(bytes),
       enableXfa: false,
       useWasm: false,
       verbosity: 0,
     })
-    documentPdf = await taskLoad.promise
+    documentPdf = await Promise.race([taskLoad.promise, startup])
+    worker.onerror = null
     if (closed) return
     pages.value = documentPdf.numPages
     void outline(documentPdf)
@@ -339,7 +375,9 @@ async function load() {
     resize.observe(viewport.value!)
     await draw()
   } catch {
+    releaseDocument()
     if (!closed) {
+      if (failedToStart && !restarted && navigator.onLine) return load(true)
       error.value = true
       busy.value = false
     }
@@ -347,8 +385,7 @@ async function load() {
 }
 async function retry() {
   if (documentPdf) return draw()
-  await taskLoad?.destroy().catch(() => {})
-  if (!closed) await load()
+  if (!closed && !busy.value) await load()
 }
 onMounted(() => {
   dialog.value?.showModal()
@@ -361,7 +398,7 @@ onBeforeUnmount(() => {
   resize?.disconnect()
   painting?.cancel()
   layer?.cancel()
-  void taskLoad?.destroy().catch(() => {})
+  releaseDocument()
   const canvas = surface.value?.querySelector('canvas')
   if (canvas) canvas.width = canvas.height = 0
   URL.revokeObjectURL(url)

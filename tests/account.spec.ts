@@ -442,6 +442,18 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
     model: 'other',
   }
   await page.addInitScript((id) => localStorage.setItem('papers.account-id', id), identity.id)
+  // A failed worker load must not poison the page or download the private file again.
+  await page.addInitScript(() => {
+    let failures = 2
+    window.Worker = class extends Worker {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(
+          String(url).includes('pdf.worker') && failures-- > 0 ? '/assets/missing-test-worker.mjs' : url,
+          options,
+        )
+      }
+    }
+  })
   const blob = 'https://sample.private.blob.vercel-storage.com/reader.pdf'
   let corrupt = true
   const fetched: string[] = []
@@ -511,6 +523,8 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
   await expect(area.locator('.edition-choice span')).toContainText('预印本 arXiv 2401.12345v2')
   await open.click()
   const reader = page.locator('.pdf-reader')
+  await button(page, '重新加载').click({ timeout: 12000 })
+  await expect(reader.locator('canvas[aria-label]')).toBeVisible()
   await expect(reader.locator('.pdf-context')).toContainText('2401.12345v2')
   await expect(reader.locator('.pdf-context')).toContainText('配置 v2')
   const [saved] = await Promise.all([page.waitForEvent('download'), button(page, '下载 PDF').click()])
