@@ -164,7 +164,11 @@ async function history(reader: Reader, data: Store, url: URL) {
   const start = cursor ? jobs.findIndex((j) => j.task.id === cursor) + 1 : 0
   requireThat(!cursor || start > 0, 'NOT_FOUND', 404)
   const items = await Promise.all(jobs.slice(start, start + 20).map((j) => refresh(reader, j)))
-  return reply({ items, next_cursor: jobs.length > start + 20 ? items.at(-1)!.id : null })
+  return reply({
+    items,
+    uploads: data.uploads.filter((u) => u.pages > 0),
+    next_cursor: jobs.length > start + 20 ? items.at(-1)!.id : null,
+  })
 }
 async function handleJob(reader: Reader, id: string, method: string, tail: string[]) {
   if (method === 'POST' && tail.join('/') === 'cancel') return reply(await cancel(reader, id))

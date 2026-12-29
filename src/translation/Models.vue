@@ -28,11 +28,7 @@ const error = ref(''),
 const active = computed(() => profiles.value.find((p) => p.id === editing.value))
 const endpoint = computed(() => apiBase(base.value.trim()))
 const existing = computed(
-  () =>
-    active.value &&
-    hasKey.value.has(active.value.id) &&
-    endpoint.value === active.value.base_url &&
-    model.value.trim() === active.value.model,
+  () => active.value && hasKey.value.has(active.value.id) && endpoint.value === active.value.base_url,
 )
 const preset = computed(() => presets.find((item) => item[1] === endpoint.value)?.[1] ?? '')
 const life = new AbortController()
@@ -98,7 +94,7 @@ function fields(list = false) {
     return
   }
   const p: CloudModel = { id, model: name, base_url: url, reasoning: reasoning.value }
-  const secret = key.value.trim() || (existing.value ? credential(p) : '')
+  const secret = key.value.trim() || (existing.value && active.value ? credential(active.value) : '')
   if (!/^[!-~]{8,8192}$/.test(secret) || [name, url, label.value].some((v) => v.includes(secret))) {
     error.value = t('请将有效密钥单独填入 API Key。', 'Enter a valid key in the API Key field only.')
     return
@@ -184,7 +180,11 @@ function forget(keyOnly = false) {
       <div class="input-pair">
         <label class="stack">
           {{ t('模型提供方', 'Provider') }}
-          <select :value="preset" @change="choose(($event.target as HTMLSelectElement).value)">
+          <select
+            :aria-label="t('模型提供方', 'Provider')"
+            :value="preset"
+            @change="choose(($event.target as HTMLSelectElement).value)"
+          >
             <option value="">{{ t('自定义兼容接口', 'Custom endpoint') }}</option>
             <option v-for="[name, url] in presets" :key="name" :value="url">{{ name }}</option>
           </select>
@@ -260,13 +260,12 @@ function forget(keyOnly = false) {
             v-model="model"
             required
             maxlength="200"
-            list="cloud-model-options"
             autocomplete="off"
             spellcheck="false"
             :placeholder="t('手动输入或从列表选择', 'Type or select an ID')"
           />
         </label>
-        <datalist id="cloud-model-options"><option v-for="m in choices" :key="m" :value="m" /></datalist>
+
         <button type="button" class="button" :disabled="!canCheck" @click="check('models')">
           <LoaderCircle v-if="busy === 'models'" />
           {{ t('获取列表', 'List models') }}

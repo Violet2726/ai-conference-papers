@@ -2,6 +2,8 @@
 import { computed, onBeforeUnmount, ref, shallowRef, nextTick, watch } from 'vue'
 import {
   ChevronRight,
+  Download,
+  Trash2,
   RefreshCw,
   Unplug,
   ArrowUpRight,
@@ -12,7 +14,7 @@ import {
   Plus,
 } from '@lucide/vue'
 import { selected, sheet, info, repositoryUrl, visiblePaper } from '../workspace.ts'
-import { t, language, small } from '../ui/preferences.ts'
+import { t, language, small, fileSize, download } from '../ui/preferences.ts'
 import { durable } from '../library/library.ts'
 import Modal from '../ui/Modal.vue'
 import PaperText from '../ui/PaperText.vue'
@@ -32,10 +34,13 @@ import {
   forget,
   sending,
   uploadInfo,
+  uploads,
+  getUpload,
+  remove,
 } from './client.ts'
 import type { Receipt } from './client.ts'
 import type { Paper } from '../data/types.ts'
-import { ongoing, type Task } from './contract.ts'
+import { ongoing, type Task, type Upload } from './contract.ts'
 import { rangeOf, briefStatus, pdfName, documentName } from './status.ts'
 import Prepare from './Prepare.vue'
 import Models from './Models.vue'
@@ -240,7 +245,7 @@ function top() {
     const target =
       recovery.value ??
       root.querySelector<HTMLElement>(
-        '.job-heading, .job, .preparation button[aria-pressed="true"], input:not(:disabled)',
+        '.job-heading, .job, .cloud-models select, .preparation button[aria-pressed="true"], input:not(:disabled)',
       ) ??
       root.closest('dialog')?.querySelector<HTMLButtonElement>('button:not(:disabled)')
     target?.focus({ preventScroll: true })
@@ -339,6 +344,19 @@ async function lookup(r: Receipt) {
       uploadInfo.value = record
       create()
     } else show(record)
+  })
+}
+const deletingUpload = ref('')
+function saveFile(item: Upload) {
+  void action(async () => {
+    const file = await getUpload(item, controller.signal)
+    if (!controller.signal.aborted) download(file, 'original-' + item.sha256.slice(0, 12) + '.pdf')
+  })
+}
+function eraseFile(item: Upload) {
+  void action(async () => {
+    await remove('uploads', item.upload_id)
+    deletingUpload.value = ''
   })
 }
 function changeAddress() {
@@ -601,6 +619,55 @@ function changeAddress() {
           </div>
         </div>
         <div v-if="mode === 'history'" class="job-list">
+          <details v-if="connection.cloud && !filter && uploads.length" class="cloud-files">
+            <summary>{{ t('上传的原件', 'Uploaded originals') }} · {{ uploads.length }}</summary>
+            <p class="hint">
+              {{
+                t(
+                  '原件和译稿分别保留。删除原件不会删除已有译稿。',
+                  'Originals and translations are kept separately. Removing an original keeps its translations.',
+                )
+              }}
+            </p>
+            <div v-for="item in uploads" :key="item.upload_id" class="row cloud-file">
+              <span class="flex">
+                {{ item.pages }} {{ t('页', 'pages') }} · {{ fileSize(item.bytes) }} ·
+                {{ item.sha256.slice(0, 12) }}
+                <small>
+                  {{ t('可用至', 'Available until') }}
+                  {{ new Date(item.expires_at).toLocaleString(language) }}
+                </small>
+              </span>
+              <template v-if="deletingUpload === item.upload_id">
+                <button type="button" class="link" :disabled="locked" @click="deletingUpload = ''">
+                  {{ t('保留', 'Keep') }}
+                </button>
+                <button type="button" class="text danger" :disabled="locked" @click="eraseFile(item)">
+                  {{ t('确认删除原件', 'Delete original') }}
+                </button>
+              </template>
+              <template v-else>
+                <button
+                  type="button"
+                  class="icon mini"
+                  :disabled="locked"
+                  :aria-label="t('下载原件', 'Download original')"
+                  @click="saveFile(item)"
+                >
+                  <Download />
+                </button>
+                <button
+                  type="button"
+                  class="icon mini danger"
+                  :disabled="locked"
+                  :aria-label="t('删除原件', 'Remove original')"
+                  @click="deletingUpload = item.upload_id"
+                >
+                  <Trash2 />
+                </button>
+              </template>
+            </div>
+          </details>
           <h3 v-if="paper && filter" class="job-paper">
             <bdi lang="en"><PaperText :text="paper.title" math /></bdi>
           </h3>

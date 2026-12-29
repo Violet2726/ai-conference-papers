@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { cloudEnabled } from '../translation/profiles.ts'
 import FilePicker from '../ui/FilePicker.vue'
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import { Download, Languages, ArrowRight } from '@lucide/vue'
@@ -523,10 +524,15 @@ function manageTranslations() {
           </button>
           <p class="hint">
             {{
-              t(
-                '独立服务为可选项。只有主动连接才会访问。',
-                'Optional. This app contacts a service only when you connect.',
-              )
+              cloudEnabled
+                ? t(
+                    '云端翻译使用个人邀请码和自带模型，也可连接自托管服务。',
+                    'Translate in the cloud with an invitation and your model, or connect a self-hosted service.',
+                  )
+                : t(
+                    '独立服务为可选项。只有主动连接才会访问。',
+                    'Optional. This app contacts a service only when you connect.',
+                  )
             }}
           </p>
         </section>

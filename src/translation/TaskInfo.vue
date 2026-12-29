@@ -20,6 +20,7 @@ import { t, count, download, language, fileSize } from '../ui/preferences.ts'
 import {
   uploadInfo,
   connection,
+  uploads,
   canResumeProgress,
   serviceMessage,
   serviceIssue,
@@ -466,7 +467,11 @@ function downloadText() {
         </div>
       </template>
       <button
-        v-if="connection?.cloud && task.kind === 'pdf'"
+        v-if="
+          connection?.cloud &&
+          task.kind === 'pdf' &&
+          (task.source.type === 'paper' || uploads.some((u) => u.upload_id === task.source.upload_id))
+        "
         class="text"
         :disabled="working"
         @click="downloadSource"

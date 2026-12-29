@@ -518,7 +518,14 @@ export async function listJobs(signal: AbortSignal, paperId?: string, cursor?: s
   const q = new URLSearchParams({ limit: '20' })
   if (paperId) q.set('paper_id', paperId)
   if (cursor) q.set('cursor', cursor)
-  return history(await call('translations?' + q.toString(), { signal }))
+  const c = connection.value
+  const result = await call('translations?' + q.toString(), { signal })
+  if (c?.cloud && c === connection.value && isObject(result) && Array.isArray(result.uploads)) {
+    uploads.value = result.uploads.map(upload)
+    if (uploadInfo.value && !uploads.value.some((u) => u.upload_id === uploadInfo.value?.upload_id))
+      uploadInfo.value = undefined
+  }
+  return history(result)
 }
 export async function remove(kind: 'translations' | 'uploads', id: string) {
   await call(kind + '/' + uuidOf(id), { method: 'DELETE' })
@@ -531,6 +538,12 @@ export async function cancelJob(id: string) {
   const result = task(await call('translations/' + uuidOf(id) + '/cancel', { method: 'POST' }))
   if (result.id !== id) fail('INVALID_SERVICE_RESPONSE')
   return result
+}
+export async function getUpload(item: Upload, signal: AbortSignal) {
+  if (!connection.value?.cloud) return fail('CLOUD_SIGN_IN')
+  const blob = await call('uploads/' + uuidOf(item.upload_id), { pdf: true, signal })
+  if (!(blob instanceof Blob) || blob.size !== item.bytes) return fail('INTEGRITY_FAILED')
+  return blob
 }
 export async function getText(id: string, signal: AbortSignal) {
   return translated(await call('translations/' + uuidOf(id) + '/artifacts/text', { signal }))
@@ -638,7 +651,14 @@ export async function openCloud(signal: AbortSignal, invite?: string) {
   return active
 }
 export async function signOut() {
-  if (connection.value?.cloud) await call('session', { method: 'DELETE' })
+  if (connection.value?.cloud) {
+    try {
+      await call('session', { method: 'DELETE' })
+    } catch (e) {
+      // A different login in another tab must keep its own cookie.
+      if (!(e instanceof ServiceFailure && e.status === 401)) throw e
+    }
+  }
   disconnect()
 }
 export async function testProfile(profile: CloudModel, key: string, list: boolean, signal: AbortSignal) {
