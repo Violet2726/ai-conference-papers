@@ -499,7 +499,7 @@ def template_rows(page, text):
     return [rows for _, rows in _listings(lines, _fixed_width(lines)) if rows]
 
 
-def _commands(lines, fixed):
+def _commands(lines, fixed, short_rules=()):
     """Preserve the tokens of an inline command, even across a printed line break."""
     for line in lines:
         for font, group in groupby(line, key=lambda pair: pair[1]["font"]):
@@ -507,10 +507,25 @@ def _commands(lines, fixed):
             if font not in fixed and not run[0][1]["flags"] & pymupdf.TEXT_FONT_MONOSPACED:
                 continue
             s = "".join(ch["c"] for ch, _ in run)
+            # TeX can draw an underscore between two fragments of a fixed-width
+            # identifier. The extractor supplies a synthetic space in its place.
+            # Require the actual stroke at this baseline before treating it as code.
+            underscored = any(
+                abs(c["origin"][1] - y) < 0.5
+                and abs(c["bbox"][0] - x) < 1
+                and abs(c["bbox"][2] - r) < 1
+                for c, _ in run
+                if c["c"] == " " and c.get("synthetic")
+                for x, r, y in short_rules
+            )
             if not (
                 " " in s.strip()
                 and "://" not in s
-                and (is_code_fragment(s) or re.search(r"\w\.\w|(?<!\S)[-–]{1,2}[a-zA-Z]", s))
+                and (
+                    underscored
+                    or is_code_fragment(s)
+                    or re.search(r"\w\.\w|(?<!\S)[-–]{1,2}[a-zA-Z]", s)
+                )
             ):
                 continue
             first, span = run[len(s) - len(s.lstrip())]
@@ -519,7 +534,7 @@ def _commands(lines, fixed):
             yield [a, y - span["size"] * 0.6, end["bbox"][2], y]
 
 
-def assign_steps(result, words, rules, lines):
+def assign_steps(result, words, rules, lines, short_rules=()):
     """Recover programs and pseudocode even across detector boundaries."""
     if not result.boxes:
         return
@@ -536,13 +551,13 @@ def assign_steps(result, words, rules, lines):
             for region in result.boxes
         ):
             continue
-        _replace_region(result, [(GRID_LAYOUT, rect)], words)
+        replace_region(result, [(GRID_LAYOUT, rect)], words)
     for frame in frames:
         layers = list(_step_regions(frame, lines, words, fixed, rules))
         if layers:
-            _replace_region(result, layers, words)
+            replace_region(result, layers, words)
     prose = [b.xyxy for b in result.boxes if result.names[int(b.cls)] == "plain text"]
-    for rect in _commands(lines, fixed):
+    for rect in _commands(lines, fixed, short_rules):
         if any(overlap_area(rect, b) for b in prose):
             token = copy(result.boxes[0])
             token.cls = layout_class(result, "formula")
@@ -572,7 +587,7 @@ def split_contents(result, words):
     layers = [(GRID_LAYOUT, bounds)]
     for _, title, page in rows:
         layers.append(("title", [title[0][0], page[1], title[-1][2], page[3]]))
-    _replace_region(result, layers, words)
+    replace_region(result, layers, words)
 
 
 def reserve_inline_images(result, words, images):
@@ -597,11 +612,11 @@ def reserve_inline_images(result, words, images):
                 continue
             if any(a < (w[0] + w[2]) / 2 < r and any(c.isalnum() for c in w[4]) for w in line):
                 continue
-            _replace_region(result, [("figure", image)], words)
+            replace_region(result, [("figure", image)], words)
             break
 
 
-def _replace_region(result, layers, words):
+def replace_region(result, layers, words):
     template = result.boxes[0]
     x, y, r, b = layers[0][1]
     # Preserve material outside this source region. A residual strip

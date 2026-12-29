@@ -1,0 +1,90 @@
+"""Keep examples aligned without treating their surrounding discussion as data."""
+
+from types import SimpleNamespace
+
+import pymupdf as pdf
+
+from scisvc.translation.callouts import framed_labels, frames, reserve_quoted_fields
+from scisvc.translation.formula_boxes import glyph_lines
+from scisvc.translation.rules import repair_reflow
+from scisvc.translation.structure import _commands
+
+BLUE = (0.1, 0.3, 0.8)
+RED = (0.8, 0.3, 0.1)
+
+
+def tag(page, x, y, ink, text="Query", *, move=0, color=None):
+    width = pdf.get_text_length(text, fontsize=8)
+    page.insert_text((x + move, y), text, fontsize=8, color=ink)
+    page.draw_rect((x - 1.5, y - 7, x + width + 1.5, y + 2.5), color=color or ink, width=0.6)
+
+
+def test_translated_side_only_drops_stale_outlines_and_keeps_stationary_ink(tmp_path):
+    source, target = tmp_path / "original.pdf", tmp_path / "spread.pdf"
+    for path in (source, target):
+        with pdf.open() as doc:
+            page = doc.new_page(width=200 if path == source else 400, height=200)
+            for dx in range(0, int(page.rect.width), 200):
+                tag(page, dx + 34, 40, BLUE, move=65 if dx else 0)
+                tag(page, dx + 34, 70, BLUE)
+                tag(page, dx + 34, 100, RED, color=BLUE, move=65 if dx else 0)
+                page.draw_rect((dx + 32.5, 125, dx + 64, 134), color=BLUE)
+            if path == target:
+                text = page.get_text()
+            doc.save(path)
+    assert repair_reflow(source, {"bilingual": target}) == 1
+    with pdf.open(target) as doc:
+        page = doc[0]
+        rects = [r for r, _ in frames(page.get_drawings())]
+        assert page.get_text() == text
+        assert len(rects) == 7
+        assert len([r for r in rects if r.x0 < 200]) == 4
+        assert not any(r.x0 > 200 and r.y0 < 50 for r in rects)
+
+
+def test_ruled_examples_translate_unmarked_fields_and_leave_the_acronym_in_place():
+    with pdf.open() as doc:
+        p = doc.new_page(width=300, height=290)
+        for y in (46, 116):
+            p.insert_text((32, y), "Q&A", fontname="hebo", fontsize=9)
+            p.insert_text((62, y), "An example in the paper.", fontsize=9)
+            p.insert_text((32, y + 24), "Answer", fontname="hebo", fontsize=9)
+            tag(p, 84, y + 24, RED)
+            tag(p, 125, y + 24, BLUE, "Score")
+            tag(p, 170, y + 24, BLUE, "Score")
+        lines = list(glyph_lines(p, ink=True))
+        tags = framed_labels(p.get_drawings(), lines)
+        assert len(tags) == 6
+
+        def detect(caption=True, rules=True, labels=tags):
+            r = SimpleNamespace(
+                names={0: "plain text"}, boxes=[SimpleNamespace(cls=0, xyxy=[30, 30, 260, 195])]
+            )
+            reserve_quoted_fields(
+                r,
+                labels,
+                lines,
+                [(30, 260, h) for h in (30, 100, 170)] if rules else [],
+                p.get_text("words"),
+                [(81, 180, 209, 191, "Table 5: Model samples")] if caption else [],
+            )
+            return [(r.names[b.cls], b.xyxy) for b in r.boxes]
+
+        for boxes in (detect(caption=False), detect(rules=False), detect(labels=tags[:3])):
+            assert len(boxes) == 1 and boxes[0][0] == "plain text"
+        boxes = detect()
+        texts = [b for kind, b in boxes if kind == "plain text"]
+        assert len(texts) == 2
+        assert all(58 < b[0] < 65 and b[3] - b[1] < 24 for b in texts)
+        assert [kind for kind, _ in boxes].count("table_caption") == 1
+
+
+def test_synthetic_whitespace_is_code_only_with_matching_drawn_underscore():
+    with pdf.open() as doc:
+        p = doc.new_page()
+        p.insert_text((25, 80), "model", fontsize=10, fontname="cour")
+        p.insert_text((58, 80), "sample", fontsize=10, fontname="cour")
+        lines = list(glyph_lines(p, ink=True))
+        fixed = {s["font"] for line in lines for _, s in line}
+        assert not list(_commands(lines, fixed, [(55, 58, 81)]))
+        assert list(_commands(lines, fixed, [(55, 58, 79.8)])) == [[25, 74, 94, 80]]

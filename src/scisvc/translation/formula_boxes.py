@@ -573,7 +573,7 @@ def _wide_formulas(lines):
             yield rect
 
 
-def protect_variable_groups(result, lines, stacked, urls=()) -> None:
+def protect_variable_groups(result, lines, stacked, urls=(), tokens=()) -> None:
     """Keep relative glyph positions intact as prose moves around the formula."""
     if not result.boxes:
         return
@@ -583,6 +583,7 @@ def protect_variable_groups(result, lines, stacked, urls=()) -> None:
     boxes = list(stacked)
     boxes.extend(_fraction_arguments(lines, stacked))
     boxes.extend(urls)
+    boxes.extend(tokens)
     boxes.extend(_wide_formulas(lines))
     boxes.extend(scripts)
     for chars in lines:

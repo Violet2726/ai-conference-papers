@@ -17,6 +17,7 @@ from scisvc.classification.people import address_line, is_affiliation_line, is_a
 from scisvc.classification.provenance import BibliographyProvenance, bibliography_row_key
 from scisvc.classification.rows import normalize_text
 from scisvc.text_shape import URL_PATTERN
+from scisvc.translation.callouts import framed_labels, reserve_quoted_fields
 from scisvc.translation.continuations import display_boundaries
 from scisvc.translation.diagram import add_panel, prose_panels
 from scisvc.translation.formula_boxes import (
@@ -504,15 +505,35 @@ class TextBoxLayoutModel:
             split_structured_rows(result, source_page, source_blocks, source_words, rules)
             if lines:
                 split_caption_numbers(result, lines)
+                drawings = source_page.get_bboxlog()
                 reserve_inline_images(
                     result,
                     source_words,
-                    [box for op, box in source_page.get_bboxlog() if op == "fill-image"],
+                    [box for op, box in drawings if op == "fill-image"],
                 )
                 split_footnotes(result, lines)
-                assign_steps(result, source_words, rules, lines)
+                short_rules = [
+                    (x, r, (y + b) / 2)
+                    for op, (x, y, r, b) in drawings
+                    if op == "stroke-path" and b - y <= 1 and 1.5 < r - x < 8
+                ]
+                tokens = (
+                    framed_labels(source_page.get_drawings(), lines)
+                    if hasattr(source_page, "get_drawings")
+                    and any(
+                        op == "stroke-path" and 3 < b - y < 20 and r - x > b - y
+                        for op, (x, y, r, b) in drawings
+                    )
+                    else []
+                )
+                reserve_quoted_fields(result, tokens, lines, rules, source_words, source_blocks)
+                assign_steps(result, source_words, rules, lines, short_rules)
                 protect_variable_groups(
-                    result, lines, stacked, _wrapped_urls(source_page, source_blocks)
+                    result,
+                    lines,
+                    stacked,
+                    _wrapped_urls(source_page, source_blocks),
+                    [ink for *_, ink in tokens],
                 )
             if lines and hasattr(source_page, "get_drawings"):
                 reserve_annotated_tables(result, source_page, source_words, source_blocks, rules)
