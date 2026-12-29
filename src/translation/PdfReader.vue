@@ -42,14 +42,14 @@ const side = ref<Side>()
 type Spot = { page: number; zoom: number; side: Side; x: number; y: number }
 const back = ref<Spot[]>([])
 function currentView(): Spot {
-  const area = surface.value?.getBoundingClientRect()
-  const view = viewport.value?.getBoundingClientRect()
+  const area = surface.value
+  const view = viewport.value
   return {
     page: page.value,
     zoom: zoom.value,
     side: side.value,
-    x: area?.width && view ? (view.left + view.width / 2 - area.left) / area.width : 0,
-    y: area?.height && view ? (view.top + view.height / 2 - area.top) / area.height : 0,
+    x: area?.offsetWidth && view ? (view.scrollLeft + view.clientWidth / 2) / area.offsetWidth : 0,
+    y: area?.offsetHeight && view ? (view.scrollTop + view.clientHeight / 2) / area.offsetHeight : 0,
   }
 }
 async function followLink(dest: Destination) {
@@ -57,7 +57,7 @@ async function followLink(dest: Destination) {
   if (!doc || busy.value) return
   const now = ++navigation
   try {
-    const place = await resolveDestination(doc, dest)
+    const place = await resolveDestination(doc, dest, !!side.value && kind === 'monolingual')
     if (closed || now !== navigation) return
     if (!place) throw Error('unavailable')
     back.value.push(currentView())

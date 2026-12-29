@@ -119,6 +119,23 @@ test('PDF navigation restricts links to passive web URLs and resolvable in-docum
       id === 'figure' ? [{ num: 12, gen: 0 }, { name: 'XYZ' }, 250, 600, null] : null,
     getPage: async () => ({ getViewport: () => view }),
   } as unknown as PDFDocumentProxy
+  const columns = {
+    ...doc,
+    getPage: async () => ({
+      getViewport: () => ({ ...view, userUnit: 1 }),
+      getTextContent: async () => ({
+        items: [
+          { str: '(2)', transform: [0, 0, 0, 0, 227, 590], height: 10 },
+          { str: 'Lee, 2024', transform: [0, 0, 0, 0, 251, 588], height: 10 },
+          { str: 'caption', transform: [0, 0, 0, 0, 235, 372], height: 10 },
+        ],
+      }),
+    }),
+  } as unknown as PDFDocumentProxy
+  const point = (n: number) => [0, { name: 'XYZ' }, n, 600, null]
+  assert.equal((await resolveDestination(columns, point(235), true))?.x, 251 / 500)
+  assert.equal((await resolveDestination(columns, point(227), true))?.x, 227 / 500)
+  assert.equal((await resolveDestination(columns, point(235)))?.x, 235 / 500)
   assert.deepEqual(await resolveDestination(doc, 'figure'), { page: 2, x: 0.5, y: 0.25 })
   assert.deepEqual(await resolveDestination(doc, [0, { name: 'Fit' }]), { page: 1 })
   for (const bad of ['missing', [3, { name: 'Fit' }], [-1, { name: 'Fit' }], [0, { name: 'Launch' }]])

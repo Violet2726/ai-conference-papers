@@ -20,7 +20,7 @@ export function externalLink(url: unknown) {
 
 // Resolve named destinations only when used. A selected-page PDF already
 // owns its renumbered page tree, including the translated half of a spread.
-export async function resolveDestination(doc: PDFDocumentProxy, dest: Destination) {
+export async function resolveDestination(doc: PDFDocumentProxy, dest: Destination, columns = false) {
   const d = typeof dest === 'string' ? await doc.getDestination(dest) : dest
   if (!Array.isArray(d) || !isObject(d[1])) return
   const ref = d[0]
@@ -55,14 +55,35 @@ export async function resolveDestination(doc: PDFDocumentProxy, dest: Destinatio
     default:
       return
   }
-  const v = (await doc.getPage(page)).getViewport({ scale: 1 })
+  const sheet = await doc.getPage(page)
+  const v = sheet.getViewport({ scale: 1 })
   const [tx, ty] = v.convertToViewportPoint(
     Number.isFinite(x) ? x : v.viewBox[0],
     Number.isFinite(y) ? y : v.viewBox[3],
   )
+  // PDF destinations can sit in the gutter, just before the first
+  // glyph in the right column. Resolve against nearby text only in
+  // column view. A numbered equation at the left margin of the gutter
+  // still follows its own glyphs.
+  let left = tx
+  if (columns && Number.isFinite(x) && Number.isFinite(y) && Math.abs(tx / v.width - 0.5) < 0.1) {
+    const text = await sheet.getTextContent().catch(() => undefined)
+    let nearest = Infinity
+    for (const item of text?.items ?? []) {
+      if (!('str' in item) || !item.str.trim()) continue
+      const [a, b] = v.convertToViewportPoint(item.transform[4], item.transform[5])
+      const h = item.height * v.userUnit
+      if (h <= 0 || b < ty - h / 3 || b > ty + 3 * h || a < tx - h / 2 || a > tx + 3 * h) continue
+      const distance = Math.hypot(a - tx, b - ty)
+      if (distance < nearest) {
+        left = a
+        nearest = distance
+      }
+    }
+  }
   return {
     page,
-    x: Number.isFinite(x) ? tx / v.width : undefined,
+    x: Number.isFinite(x) ? left / v.width : undefined,
     y: Number.isFinite(y) ? ty / v.height : 0,
   }
 }
