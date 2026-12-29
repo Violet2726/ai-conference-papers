@@ -111,3 +111,22 @@ async def test_upstream_redirect_and_secret_echo_are_not_forwarded(monkeypatch):
             await gateway.complete([{"role": "user", "content": "hello"}], request_kind="summary")
         assert KEY not in str(exc.value)
     assert len(calls) == 2
+
+
+async def test_original_precedes_extraction(tmp_path):
+    import hashlib
+
+    from scisvc.cloud import _CloudCatalog
+    from scisvc.config import Settings
+
+    original = b"%PDF-1.7 full original bytes"
+    transport = httpx.MockTransport(lambda req: httpx.Response(200, content=original))
+    cfg = Settings(_env_file=None, data_dir=tmp_path, paper_pdf_host_allowlist="docs.example.org")
+    catalog = _CloudCatalog(cfg, transport)
+    workspace = tmp_path / "work.pdf"
+    checksum, size = await catalog.download(
+        {"pdf_url": "https://docs.example.org/paper.pdf"}, workspace
+    )
+    workspace.write_bytes(b"%PDF-1.7 re-rendered selection")
+    assert catalog.original.read_bytes() == original
+    assert (checksum, size) == (hashlib.sha256(original).hexdigest(), len(original))

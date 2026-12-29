@@ -11,6 +11,7 @@ import logging
 import os
 import re
 import resource
+import signal
 import sys
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -29,6 +30,7 @@ from scisvc.provider.gateway import ModelGateway, list_models
 from scisvc.provider.profile import ProviderInput
 from scisvc.provider.summary import translate_summary
 from scisvc.sandbox import failure
+from scisvc.storage import _copy
 
 STATE = Path("/tmp/translation-state.json")
 REQUEST = TypeAdapter(TranslationRequest)
@@ -114,6 +116,21 @@ async def send(client: httpx.AsyncClient, url: str, body: bytes | Path, mime: st
             raise failure("ARTIFACT_UNAVAILABLE")
 
 
+class _CloudCatalog(PaperCatalog):
+    """Keep the full paper outside the workspace that preflight replaces with selected pages."""
+
+    @property
+    def original(self) -> Path:
+        return self.settings.data_dir / "original.pdf"
+
+    async def download(self, paper: dict, destination: Path) -> tuple[str, int]:
+        checksum, size = await super().download(paper, destination)
+        await asyncio.to_thread(
+            _copy, destination, self.original, checksum, self.settings.max_pdf_bytes
+        )
+        return checksum, size
+
+
 async def execute(data: dict, client: httpx.AsyncClient, key: str) -> dict:
     inspection = data["action"] == "inspect"
     order = None if inspection else REQUEST.validate_python(data["order"])
@@ -132,7 +149,8 @@ async def execute(data: dict, client: httpx.AsyncClient, key: str) -> dict:
         paper_pdf_host_allowlist=",".join(data.get("publishers", [])) if catalog else "",
     )
     db = Database(settings.database_path)
-    manager = TaskManager(settings, db, PaperCatalog(settings))
+    source_catalog = _CloudCatalog(settings)
+    manager = TaskManager(settings, db, source_catalog)
     owner = str(uuid4())
     await manager.start()
     try:
@@ -148,10 +166,7 @@ async def execute(data: dict, client: httpx.AsyncClient, key: str) -> dict:
             order.source = order.source.model_copy(update={"upload_id": item["upload_id"]})
         rid = (await manager.submit(owner, str(uuid4()), order, key))["id"]
         del key
-        # Preserve the verified publisher copy before the manager cleans its workspace.
-        copy = settings.data_dir / "original.pdf"
-        if catalog:
-            os.link(manager.active[rid].directory / "source.pdf", copy)
+        copy = source_catalog.original
 
         def current():
             row = TaskResponse.model_validate(manager.artifacts.get(owner, rid)).model_dump(
@@ -236,7 +251,9 @@ async def main():
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     logging.disable(logging.CRITICAL)
     os.umask(0o077)
+    signal.alarm(60)
     data = json.loads(sys.stdin.buffer.readline(256 * 1024))
+    signal.alarm(0)
     sys.stdin.close()
     async with httpx.AsyncClient(timeout=60, follow_redirects=False, trust_env=False) as client:
         result = await dispatch(data, client)
