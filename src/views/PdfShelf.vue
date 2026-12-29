@@ -4,6 +4,7 @@ import { ChevronRight, FileText, Bookmark, CircleCheck } from '@lucide/vue'
 import {
   connection,
   cloudJobs,
+  paperOf,
   keepJob,
   listJobs,
   viewing,
@@ -26,7 +27,7 @@ import { selected, sheet, localFilter, libraryTerm as term } from '../workspace.
 import { expired } from '../account/session.ts'
 
 const life = new AbortController()
-const { paperFor, titles } = jobPapers(life.signal)
+const { paperFor, titles, pending } = jobPapers(life.signal)
 const cursor = ref<string | null>()
 const loading = ref(false),
   issue = ref(''),
@@ -51,20 +52,19 @@ const files = computed(() => {
     return [{ job, card, title, detail, model, page }]
   })
 })
-const rows = computed(() => files.value.slice(0, limit.value))
+// A catalog title can replace a one-line ID with four lines on phones.
+// Only expose actions above the first title still being resolved, so a tap
+// cannot land on a different row. Failed lookups fall back to file labels.
+const rows = computed(() => {
+  const batch = files.value.slice(0, limit.value)
+  if (!pending.size) return batch
+  const first = batch.findIndex(({ job, card }) => !card && pending.has(paperOf(job) ?? ''))
+  return first < 0 ? batch : batch.slice(0, first)
+})
 const more = computed(() => !!cursor.value || limit.value < files.value.length)
-const scanningTitles = ref(false)
 watch(
   [source, limit, term, kept],
-  async ([tasks, n, filter, permanent], _, cleanup) => {
-    let live = true
-    cleanup(() => {
-      live = false
-    })
-    scanningTitles.value = true
-    await titles(filter || permanent ? tasks : tasks.slice(0, n))
-    if (live) scanningTitles.value = false
-  },
+  ([tasks, n, filter, permanent]) => void titles(filter || permanent ? tasks : tasks.slice(0, n)),
   { immediate: true },
 )
 async function load() {
@@ -168,9 +168,7 @@ function date(value: string) {
     </button>
   </div>
   <div
-    v-else-if="
-      !rows.length && !loading && !scanningTitles && !issue && (!running.length || kept || term)
-    "
+    v-else-if="!rows.length && !loading && !pending.size && !issue && (!running.length || kept || term)"
     class="blank"
   >
     <FileText />
@@ -220,7 +218,7 @@ function date(value: string) {
       </template>
     </p>
   </article>
-  <p v-if="loading || scanningTitles" class="hint" role="status">
+  <p v-if="loading || pending.size" class="hint" role="status">
     {{ t('正在整理译稿…', 'Loading translations…') }}
   </p>
   <button v-else-if="more && !issue" class="button show-more" @click="showMore">

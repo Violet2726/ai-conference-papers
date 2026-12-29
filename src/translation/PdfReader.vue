@@ -18,6 +18,7 @@ import {
 import type {
   PDFDocumentLoadingTask,
   PDFDocumentProxy,
+  PDFPageProxy,
   PDFWorker,
   RenderTask,
   TextLayer,
@@ -31,7 +32,14 @@ import { loadModule } from '../ui/assets.ts'
 import { t, download, small } from '../ui/preferences.ts'
 import { recordPage, openDocument, type DocumentView } from './reader.ts'
 import { pdfName, editionRange, modelLabel } from './status.ts'
-import { linkLayer, outline, resolveDestination, type Chapter, type Destination } from './navigation.ts'
+import {
+  linkLayer,
+  twoColumnText,
+  outline,
+  resolveDestination,
+  type Chapter,
+  type Destination,
+} from './navigation.ts'
 
 const props = defineProps<{ view: DocumentView }>()
 const emit = defineEmits<{ close: [] }>()
@@ -66,7 +74,11 @@ const pages = ref(0),
 const sourcePage = computed(
   () => page.value + (task.pages && task.pages !== 'all' ? task.pages.first - 1 : 0),
 )
-const scales = [1, 1.4, kind === 'bilingual' ? 2 : 2.38, 2.8, 3.6, 5]
+const spread = kind === 'bilingual'
+const scales = spread ? [1, 1.4, 2, 2.3, 3.5, 4.76] : [1, 1.4, 2.38, 2.8, 3.6, 5]
+let columns = false
+let mobileText:
+  { page: number; content: Awaited<ReturnType<PDFPageProxy['getTextContent']>> } | undefined
 const chapters = ref<Chapter[]>([])
 const finding = ref(false),
   searchBox = ref<InstanceType<typeof PdfFind>>(),
@@ -101,7 +113,7 @@ function reveal(rect: DOMRect) {
   const x = (rect.left + rect.width / 2 - box.left) / box.width
   if (side.value) side.value = x < 0.5 ? 'left' : 'right'
   view.scrollTo(
-    Math.max(0, (side.value ? center() : x) * box.width - view.clientWidth / 2),
+    Math.max(0, (side.value ? center(x) : x) * box.width - view.clientWidth / 2),
     Math.max(0, rect.top - box.top - view.clientHeight * 0.35),
   )
 }
@@ -121,7 +133,7 @@ async function followLink(dest: Destination, fromOutline = false) {
   if (!doc || busy.value) return
   const now = ++navigation
   try {
-    const place = await resolveDestination(doc, dest, !!side.value && kind === 'monolingual')
+    const place = await resolveDestination(doc, dest, !!side.value && !spread)
     if (closed || now !== navigation) return
     if (!place) throw Error('unavailable')
     back.value.push(currentView())
@@ -129,7 +141,7 @@ async function followLink(dest: Destination, fromOutline = false) {
     // The outline belongs to the whole spread even when its X points to the original.
     if (side.value && place.x !== undefined && !(fromOutline && kind === 'bilingual'))
       side.value = place.x < 0.5 ? 'left' : 'right'
-    void draw(side.value ? center() : (place.x ?? 0), place.y ?? 0, true)
+    void draw(side.value ? center(place.x) : (place.x ?? 0), place.y ?? 0, true)
   } catch {
     if (now === navigation && !closed) navigationError.value = true
   }
@@ -148,16 +160,15 @@ function chapter(e: Event) {
   input.value = ''
   if (dest) void followLink(dest, true)
 }
-const center = () =>
-  side.value === 'left'
-    ? kind === 'bilingual'
-      ? 0.25
-      : 0.292
-    : side.value === 'right'
-      ? kind === 'bilingual'
-        ? 0.75
-        : 0.708
-      : 0
+const zoom = ref(side.value ? 2 : 0)
+function center(target?: number) {
+  if (!side.value) return 0
+  if (!spread) return side.value === 'left' ? 0.292 : 0.708
+  const half = side.value === 'left' ? 0.25 : 0.75
+  // The outermost zoom of a selected half fits one of its two columns.
+  if (zoom.value === scales.length - 1) return half + ((target ?? 0) > half ? 0.104 : -0.104)
+  return half
+}
 function focusSide(to: 'left' | 'right') {
   if (!pages.value) return
   const y = side.value && kind === 'bilingual' ? currentView().y : 0
@@ -165,7 +176,6 @@ function focusSide(to: 'left' | 'right') {
   zoom.value = 2
   void draw(center(), y)
 }
-const zoom = ref(side.value ? 2 : 0)
 const parent = props.view.trigger
 let navigation = 0
 let ticket = 0,
@@ -200,6 +210,19 @@ async function draw(x = center(), y = 0, destination = false) {
     const sheet = await doc.getPage(number)
     if (turn !== ticket) return
     const normal = sheet.getViewport({ scale: 1 })
+    if (small.value && mobileText?.page !== number) {
+      const content = await sheet.getTextContent({ disableNormalization: true }).catch(() => undefined)
+      if (turn !== ticket || closed) return
+      mobileText = content ? { page: number, content } : undefined
+      columns = !!content && twoColumnText(content, normal, spread)
+      // Wide appendices, diagrams and tables may follow two-column pages.
+      // Reset an inherited column crop, leaving manual pinch zoom alone.
+      if (previous && previous !== number && side.value && !columns) {
+        if (!spread) side.value = undefined
+        zoom.value = spread ? 2 : 0
+        x = center()
+      }
+    }
     const base = Math.min(view.clientWidth - 12, kind === 'bilingual' ? 1740 : 1010)
     const scale = (base * scales[zoom.value]!) / normal.width
     const area = sheet.getViewport({ scale })
@@ -251,7 +274,10 @@ async function draw(x = center(), y = 0, destination = false) {
     const { TextLayer } = await import('pdfjs-dist')
     if (turn !== ticket) return
     layer = new TextLayer({
-      textContentSource: sheet.streamTextContent({ disableNormalization: true }),
+      textContentSource:
+        mobileText?.page === number
+          ? mobileText.content
+          : sheet.streamTextContent({ disableNormalization: true }),
       container: text,
       viewport: area,
     })
@@ -272,9 +298,10 @@ async function draw(x = center(), y = 0, destination = false) {
 function jump(n: number) {
   if (!pages.value || !Number.isInteger(n) || n === page.value) return
   if (n < 1 || n > pages.value) return
-  if (side.value && kind === 'monolingual') side.value = 'left'
+  if (side.value && !spread) side.value = 'left'
+  const x = zoom.value && !side.value ? currentView().x : center()
   page.value = n
-  void draw()
+  void draw(x)
 }
 function enter(e: Event) {
   const field = e.target as HTMLInputElement
@@ -286,8 +313,15 @@ function magnify(step: number, event?: MouseEvent) {
     view = viewport.value
   if (!root || !view || !pages.value) return
   if (step === zoom.value) return
-  if (!zoom.value && step === 1 && small.value && !event)
-    return focusSide(kind === 'bilingual' ? 'right' : 'left')
+  if (!zoom.value && step === 1 && small.value && !event && (spread || columns))
+    return focusSide(spread ? 'right' : 'left')
+  if (small.value && spread && side.value && !event) {
+    if (zoom.value === 2 && step === 3 && columns) {
+      zoom.value = scales.length - 1
+      return void draw(center(), 0)
+    }
+    if (zoom.value === scales.length - 1 && step === zoom.value - 1) return focusSide(side.value)
+  }
   side.value = undefined
   const box = root.getBoundingClientRect(),
     bounds = view.getBoundingClientRect()
@@ -446,7 +480,7 @@ async function load(restarted = false): Promise<void> {
       if (viewport.value && width !== viewport.value.clientWidth) {
         const spot = currentView()
         width = viewport.value.clientWidth
-        void draw(side.value ? center() : spot.x, spot.y)
+        void draw(side.value ? center(spot.x) : spot.x, spot.y)
       }
     })
     resize.observe(viewport.value!)
@@ -476,6 +510,7 @@ onBeforeUnmount(() => {
   ticket++
   navigation++
   resize?.disconnect()
+  mobileText = undefined
   painting?.cancel()
   layer?.cancel()
   releaseDocument()

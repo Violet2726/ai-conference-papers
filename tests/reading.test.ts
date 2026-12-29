@@ -10,7 +10,7 @@ import {
   mergePdfPositions,
 } from '../src/library/pdf-position.ts'
 import { reconcile } from '../src/library/merge.ts'
-import { externalLink, resolveDestination } from '../src/translation/navigation.ts'
+import { externalLink, resolveDestination, twoColumnText } from '../src/translation/navigation.ts'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import type { Task } from '../src/translation/contract.ts'
 
@@ -115,6 +115,48 @@ test('a page revision never displaces the full copy, even across concurrent offl
   assert.throws(() => checkedPdfPosition({ ...progress, others: [progress] }, Number.isSafeInteger))
   assert.throws(() => checkedPdfPosition({ ...progress, first: 8, last: 11 }, Number.isSafeInteger))
 })
+test('a mobile column crop requires body lines on both sides, not a gutter-spanning appendix or chart', () => {
+  const text = (lines: number[][]) =>
+    ({
+      items: lines.flatMap(([x, width]) =>
+        Array.from({ length: 8 }, (_, i) => ({
+          str: 'section text',
+          width,
+          dir: 'ltr',
+          transform: [1, 0, 0, 1, x, 130 + 28 * i],
+        })),
+      ),
+    }) as Parameters<typeof twoColumnText>[0]
+  const viewport = {
+    width: 600,
+    height: 760,
+    userUnit: 1,
+    rotation: 0,
+    convertToViewportPoint: (x: number, y: number) => [x, y],
+  }
+  const cols = [
+    [55, 221],
+    [315, 224],
+  ]
+  assert(twoColumnText(text(cols), viewport, false))
+  assert(!twoColumnText(text([[50, 502]]), viewport, false))
+  assert(!twoColumnText(text([...cols, [124, 399]]), viewport, false))
+  assert(
+    !twoColumnText(
+      text([
+        [70, 17],
+        [320, 19],
+      ]),
+      viewport,
+      false,
+    ),
+  )
+  const spread = { ...viewport, width: 1200 }
+  assert(twoColumnText(text([...cols, [655, 220], [915, 221]]), spread, true))
+  assert(!twoColumnText(text([...cols, [650, 504]]), spread, true))
+  assert(!twoColumnText(text(cols), { ...viewport, rotation: 90 }, false))
+})
+
 test('PDF navigation restricts links to passive web URLs and resolvable in-document destinations', async () => {
   const view = {
     width: 500,

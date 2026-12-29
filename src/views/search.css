@@ -604,6 +604,7 @@
    that field wraps. Keep enough room for a keyboard focus ring. */
 .byline {
   display: flex;
+  align-items: baseline;
   flex-wrap: wrap;
   gap: 0 1.25em;
   overflow: clip;
@@ -617,7 +618,9 @@
 }
 .byline > span + span::before {
   content: '·';
-  position: absolute;
+  position: relative;
+  display: inline-block;
+  width: 0;
   inset-inline-start: -0.76em;
   color: var(--dim);
 }

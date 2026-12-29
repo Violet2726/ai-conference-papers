@@ -20,7 +20,7 @@ import { t } from '../ui/preferences.ts'
 // Fetch uncached titles in worker-sized groups and keep the map scoped to this view.
 export function jobPapers(signal: AbortSignal) {
   const mapped = shallowReactive(new Map<string, Card>())
-  const pending = new Set<string>()
+  const pending = shallowReactive(new Set<string>())
   const paperFor = (task: Task) => {
     const id = paperOf(task)
     if (id) return visiblePaper(id) ?? items.get(id)?.card ?? mapped.get(id)
@@ -47,7 +47,7 @@ export function jobPapers(signal: AbortSignal) {
       for (const id of missing) pending.delete(id)
     }
   }
-  return { paperFor, titles }
+  return { paperFor, titles, pending }
 }
 
 // Follow the last running job opened in this tab. Keep a completion reached

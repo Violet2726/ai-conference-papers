@@ -8,6 +8,35 @@ function internal(dest: unknown): dest is Destination {
   return (typeof dest === 'string' && !!dest) || (Array.isArray(dest) && dest.length >= 2)
 }
 
+// A spread contains a complete original and its translation. Measure only
+// the translation, and require repeated line starts on both sides of a clear
+// gutter. A single short heading or a formula cannot establish a column.
+export function twoColumnText(
+  content: Awaited<ReturnType<PDFPageProxy['getTextContent']>>,
+  viewport: Pick<Viewport, 'width' | 'height' | 'convertToViewportPoint' | 'rotation' | 'userUnit'>,
+  spread: boolean,
+) {
+  if (viewport.rotation % 180) return false
+  const width = viewport.width / (spread ? 2 : 1)
+  let left = 0,
+    right = 0,
+    crossing = 0
+  for (const item of content.items) {
+    if (!('str' in item) || item.str.trim().length < 4 || item.dir === 'ttb') continue
+    const [x, y] = viewport.convertToViewportPoint(item.transform[4], item.transform[5])
+    const lineStart = (x - (viewport.width - width)) / width
+    const length = (item.width * viewport.userUnit) / width
+    if (lineStart < 0 || length < 0.07 || y < 0.095 * viewport.height || y > 0.93 * viewport.height)
+      continue
+    const end = lineStart + length
+    if (lineStart > 0.03 && lineStart < 0.25 && end < 0.52) left++
+    else if (lineStart > 0.49 && lineStart < 0.64 && end < 0.98) right++
+    else if (lineStart < 0.476 && end > 0.524) crossing++
+  }
+  const evidence = Math.min(left, right)
+  return evidence >= 6 && crossing * 2 < evidence
+}
+
 export function externalLink(url: unknown) {
   if (typeof url !== 'string' || !/^https?:\/\//i.test(url) || /[\\\s]/.test(url)) return
   try {

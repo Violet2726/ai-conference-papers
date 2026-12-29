@@ -46,11 +46,13 @@ The complete site can be served from a local machine without internet access. In
 
 Translation is optional. Check the service, operator, provider, model, price, retention and content before submitting. The browser keeps self-hosted service tokens in tab memory. PDF upload and model submission require separate confirmation. The browser keeps the local filename out of requests. It identifies the most recent upload in this tab by its receipt. After reconnecting, check the page count and fingerprint. Reconcile missing replies by checking the receipt before submitting again. Providers may charge fees. Always verify claims and figures against the original.
 
-Close the translation dialog to keep reading. This tab follows the last running job you opened. Return via the header or **More** on small screens. Status checks pause while the tab is hidden and resume after a temporary connection loss. Only progress is requested again. Find other jobs in **Job history**.
+Close the translation dialog to keep reading. This tab follows the last running job you opened. Use the progress control to return to the job. On phones you can also open **Translate** in the bottom bar. Status checks pause while the tab is hidden and resume after a temporary connection loss. Only progress is requested again. Find other jobs in **Job history**.
 
 The paper reader lists available PDFs by source and page range, with complete proceedings copies first. For comparable ranges, preprints follow other linked copies. Choose between model configurations and dates when several versions exist. Page revisions remain separate. Preprints show an identified arXiv version when available. Cloud PDF filenames include the page range, profile version and job creation time (UTC).
 
-The reader verifies length and SHA-256 before opening the PDF. Follow preserved citations and outline entries, then return to the previous view. On phones, switch columns, pinch to zoom or swipe between whole pages. With history enabled, translated and bilingual views of the same source and range share a reading position across devices. An excerpt can start at the full text's position when it falls in range. Reading the excerpt or a page revision keeps the full text position intact. Review links open the pages in question.
+Sign in and open **Reading list → Translations → PDF** to find available files by title, author, venue or model. Open a title for its job details and review notes, or read and keep the PDF directly from the list.
+
+The reader verifies length and SHA-256 before opening the PDF. Follow preserved citations and outline entries, then return to the previous view. Press Ctrl/⌘ + F to find text throughout the PDF. Enter and Shift + Enter move between matches. Escape closes search. Select text in a linked paper to add it to your notes with its source page, edition and translation attribution. On phones, a bilingual PDF opens on the translated side. Zoom in to fit a detected column, pinch to zoom or swipe between whole pages. With history enabled, translated and bilingual views of the same source and range share a reading position across devices. An excerpt can start at the full text's position when it falls in range. Reading the excerpt or a page revision keeps the full text position intact. Review links open the pages in question.
 
 Choose **Read side by side** for the source and machine-translated abstracts. In a narrower column, switch between the two at approximately the same reading position. Sentences are not individually aligned. Translated excerpts are labeled in your notes. Printing keeps the original only.
 
@@ -58,7 +60,7 @@ Find saved title and abstract translations offline in **Reading list → Transla
 
 ## Connect a translation service
 
-**Cloud translation** is available after email sign-in. Select **Translate → Cloud** from a paper or **More → Translation and jobs**. Readers need no local server or Vercel account.
+**Cloud translation** is available after email sign-in. Select **Translate → Cloud** from a paper or **Translate** from the mobile navigation bar. Readers need no local server or Vercel account.
 
 1. Check the provider’s public HTTPS base URL. Supply the corresponding API key and a Chat Completions model ID. Pick a listed model or enter its ID. Testing uses the provider and may incur charges. Saving a profile makes no model call.
 2. The account stores encrypted keys by default. Choose a default model, replace or clear a key, or supply a key for just one job. A one-job key is encrypted for execution and removed on termination. Changing the base URL requires a new key.
