@@ -241,6 +241,7 @@ def _translated_fixed_label(text: str, label: str = "") -> str | None:
         "references": "参考文献",
         "bibliography": "参考文献",
         "contents": "目录",
+        "where": "其中",
         "acknowledgements": "致谢",
         "acknowledgments": "致谢",
     }

@@ -151,12 +151,19 @@ def _paint_sites(page):
     """Resolve paint operators in display order without parsing text as PDF code."""
     forms = {(owner, name.encode()): xr for xr, name, owner, _ in page.get_xobjects()}
     visited = set()
+    unchanged = set()
     paints = []
 
     def read(xr, owner):
+        # Plot markers often reuse one fill-and-stroke form. If a complete
+        # visit found no editable stroke or fill in it or its descendants,
+        # another invocation cannot affect the mapping of single paints.
+        if xr in unchanged:
+            return True
         if xr in visited:
             return False
         visited.add(xr)
+        before = len(paints)
         data = page.parent.xref_stream(xr)
         name = b""
         for token, end in _tokens(data):
@@ -169,6 +176,8 @@ def _paint_sites(page):
             elif token in (b"S", b"s", b"f", b"F", b"f*"):
                 paints.append(("s" if token in (b"S", b"s") else "f", xr, end - len(token), end))
 
+        if len(paints) == before:
+            unchanged.add(xr)
         return True
 
     try:

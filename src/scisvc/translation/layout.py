@@ -24,6 +24,7 @@ from scisvc.translation.formula_boxes import (
     glyph_lines,
     protect_variable_groups,
     separate_formulas,
+    split_display_leads,
     stacked_formulas,
 )
 from scisvc.translation.geometry import (
@@ -528,6 +529,7 @@ class TextBoxLayoutModel:
                 )
                 reserve_quoted_fields(result, tokens, lines, rules, source_words, source_blocks)
                 assign_steps(result, source_words, rules, lines, short_rules)
+                split_display_leads(result, source_words, stacked)
                 protect_variable_groups(
                     result,
                     lines,

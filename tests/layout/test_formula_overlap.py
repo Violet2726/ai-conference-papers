@@ -7,6 +7,49 @@ from scisvc.translation.geometry import (
 from scisvc.translation.layout import TextBoxLayoutModel
 
 
+def test_finite_definition_below_fraction_keeps_denominator_out_of_prose():
+    from types import SimpleNamespace
+
+    from scisvc.translation.formula_boxes import split_display_leads
+
+    words = [
+        (10, 60, 35, 70, "where"),
+        (38, 60, 45, 70, "s"),
+        (47, 60, 54, 70, "="),
+        (56, 60, 65, 70, "∑"),
+        (65, 65, 110, 72, "c∈{A,B}"),
+        (111, 60, 130, 70, "p(c)."),
+        (134, 60, 152, 70, "For"),
+        (154, 60, 195, 70, "additional"),
+        (10, 73, 58, 83, "examples,"),
+        (64, 73, 109, 83, "consider"),
+    ]
+    formula = pymupdf.Rect(58, 36, 151, 59)
+
+    def regions(rows, stack):
+        result = SimpleNamespace(
+            names={0: "plain text"}, boxes=[SimpleNamespace(cls=0, xyxy=[9, 60, 200, 84])]
+        )
+        split_display_leads(result, rows, stack)
+        return [(result.names[r.cls], engine_bounds(r.xyxy)) for r in result.boxes]
+
+    boxes = regions(words, [formula])
+    assert len(boxes) == 4
+    math = next(rect for kind, rect in boxes if kind == "isolate_formula")
+    assert not overlap_area(math, formula)
+    for x, y, r, b, value in words:
+        hits = [
+            kind
+            for kind, box in boxes
+            if box[0] < (x + r) / 2 < box[2] and box[1] < (y + b) / 2 < box[3]
+        ]
+        assert hits == ["isolate_formula" if 38 <= x <= 111 and y < 73 else "plain text"], value
+    assert len(regions(words, [])) == 1
+    assert len(regions(words, [pymupdf.Rect(58, 35, 151, 50)])) == 1
+    assert len(regions([*words[:4], (65, 60, 110, 70, "c∈{A,B}"), *words[5:]], [formula])) == 1
+    assert len(regions([*words[:4], (65, 65, 110, 72, "word"), *words[5:]], [formula])) == 1
+
+
 def test_source_prose_elsewhere_in_oversized_text_box_does_not_remove_formula():
     class Box:
         def __init__(self, xyxy, cls):

@@ -6,7 +6,7 @@ import re
 import unicodedata
 from bisect import bisect_left, bisect_right
 from copy import copy
-from itertools import groupby, pairwise
+from itertools import groupby, pairwise, takewhile
 
 import pymupdf
 
@@ -571,6 +571,63 @@ def _wide_formulas(lines):
             rect.include_rect(c["bbox"])
         if rect.height < 3 * size and rect.width >= 2 * size:
             yield rect
+
+
+def split_display_leads(result, words, stacked):
+    """Give an equation defining a finite sum its own baseline below a fraction.
+
+    A paragraph can begin with a definition that includes a set of labels in
+    the operator's subscript. Reflowing its limits as prose both changes the
+    labels and can push the paragraph into the preceding denominator. Require
+    an actual fraction, an inline equality with a braced domain, and a clear
+    line break before assigning separate text regions.
+    """
+    if not stacked or not any("∈" in w[4] for w in words):
+        return
+    for box in list(result.boxes):
+        if result.names[int(box.cls)] != "plain text":
+            continue
+        x, top, right, bottom = box.xyxy
+        row = [
+            w for w in words if x < (w[0] + w[2]) / 2 < right and top < (w[1] + w[3]) / 2 < bottom
+        ]
+        if len(row) < 6 or row[0][4].lower() != "where" or row[2][4] != "=":
+            continue
+        height = row[0][3] - row[0][1]
+        if not any(0 <= top - f.y1 < height / 3 and x < f.x0 < f.x1 < right for f in stacked):
+            continue
+        first = list(takewhile(lambda w, edge=top + height: (w[1] + w[3]) / 2 < edge, row))
+        end = next((i for i, w in enumerate(first) if w[4].endswith(".")), None)
+        if (
+            end is None
+            or end < 4
+            or end + 1 >= len(first)
+            or first[end + 1][0] - first[end][2] < 2
+            or not first[end][4].endswith(").")
+            or first[1][0] - first[0][2] < 2
+            or not any(
+                "∈" in w[4] and 0 < w[3] - w[1] < height * 0.85 and w[3] > first[0][3]
+                for w in first[:end]
+            )
+            or not re.search(r"∈\{[^{}]*,[^{}]*\}", "".join(w[4] for w in first[: end + 1]))
+        ):
+            continue
+        line_end = max(w[3] for w in first)
+        if (
+            len(row) == len(first)
+            or bottom - line_end < height * 0.7
+            or min(w[1] for w in row[len(first) :]) < line_end
+        ):
+            continue
+        following = copy(box)
+        following.xyxy = [x, line_end + 1, right, bottom]
+        label = copy(box)
+        label.xyxy = [row[0][0], top + 1, row[0][2] - 1, line_end - 2]
+        formula = copy(box)
+        formula.cls = layout_class(result, "isolate_formula")
+        formula.xyxy = [first[1][0] + 1, top + 1, first[end][2] - 1, line_end - 1]
+        box.xyxy = [first[end + 1][0], top + 1, right, line_end - 1]
+        result.boxes.extend([label, formula, following])
 
 
 def protect_variable_groups(result, lines, stacked, urls=(), tokens=()) -> None:

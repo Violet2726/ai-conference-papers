@@ -188,6 +188,7 @@ def detached_frames(source, page, dx, paths):
         ]
         for color in {color for _, color, _, _ in original}
     }
+    outlines = {tuple(b) for b, _ in targets}
     for rect, color in targets:
         old = rect + (-dx, 0, -dx, 0)
         token = next(
@@ -205,6 +206,20 @@ def detached_frames(source, page, dx, paths):
             continue
         if token in "".join(c["c"] for c in run if rect.contains(c["origin"])):
             continue
-        if any(p["rect"] != rect and rect.intersects(p["rect"]) for p in paths):
+        # A moved box can cross the abandoned one. An opaque white
+        # figure background can also extend far beyond its clip.
+        # Keep other, potentially connected artwork untouched.
+        if any(
+            rect.intersects(p["rect"])
+            and not (p["type"] == "s" and tuple(p["rect"]) in outlines)
+            and not (
+                p["type"] == "f"
+                and p.get("fill_opacity") == 1
+                and p["fill"]
+                and min(p["fill"]) > 0.99
+                and p["rect"].contains(rect)
+            )
+            for p in paths
+        ):
             continue
         yield rect

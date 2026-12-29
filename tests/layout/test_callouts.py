@@ -42,6 +42,28 @@ def test_translated_side_only_drops_stale_outlines_and_keeps_stationary_ink(tmp_
         assert not any(r.x0 > 200 and r.y0 < 50 for r in rects)
 
 
+def test_reused_chart_forms_and_a_white_backdrop_do_not_pin_detached_frames(tmp_path):
+    source, target = tmp_path / "source.pdf", tmp_path / "out.pdf"
+    for path in (source, target):
+        with pdf.open() as doc, pdf.open() as marker:
+            p = doc.new_page(width=200, height=190)
+            m = marker.new_page(width=40, height=40)
+            m.draw_rect((9, 9, 29, 29), color=BLUE, fill=RED)
+            p.draw_rect(p.rect, color=None, fill=(1, 1, 1))
+            for x in (15, 105):
+                p.show_pdf_page(pdf.Rect(x, 90, x + 40, 130), marker, 0)
+            tag(p, 25, 40, BLUE, move=62 if path == target else 0)
+            tag(p, 25, 64, BLUE)
+            doc.save(path)
+    with pdf.open(target) as doc:
+        clip = pdf.Rect(0, 86, 200, 154)
+        plot = doc[0].get_pixmap(clip=clip).digest
+    assert repair_reflow(source, {"monolingual": target}) == 1
+    with pdf.open(target) as doc:
+        assert doc[0].get_pixmap(clip=clip).digest == plot
+        assert len(list(frames(doc[0].get_drawings()))) == 1
+
+
 def test_ruled_examples_translate_unmarked_fields_and_leave_the_acronym_in_place():
     with pdf.open() as doc:
         p = doc.new_page(width=300, height=290)
