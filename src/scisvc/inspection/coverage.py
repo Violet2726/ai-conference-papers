@@ -10,7 +10,11 @@ from pathlib import Path
 from scisvc.classification.figures import is_sentence_shaped_row
 from scisvc.inspection.annotations import _has_retained_english_annotation
 from scisvc.inspection.english import _unchanged_english_run
-from scisvc.inspection.fidelity import identifier_fidelity_records, math_delimiter_pages
+from scisvc.inspection.fidelity import (
+    identifier_fidelity_records,
+    math_delimiter_pages,
+    script_delimiters,
+)
 from scisvc.inspection.pages import OutputPages, SourcePages, invalid
 from scisvc.inspection.tracking import inspect_translation_tracking
 from scisvc.quality.report import alignment_record_needs_review
@@ -78,7 +82,8 @@ def _scan_alignment(
             # physical evidence of the same attachment in both documents.
             verbatim = Counter((literals or {}).get(number, ()))
             if names := source.script_names.get(number):
-                verbatim.update(names & outputs[kind].script_names.get(number, Counter()))
+                matched = names & outputs[kind].script_names.get(number, Counter())
+                verbatim.update({name: n for name, n in matched.items() if name.isalpha()})
             unchanged_words, *_ = _unchanged_english_run(
                 source_geometry_blocks_by_page[local_index],
                 output_geometry_blocks,
@@ -220,7 +225,17 @@ def evaluate_coverage(
         )
         residual = sorted(set(visible).union(tracking["uncertain_pages"]))
         ids = identifier_fidelity_records(source.texts, final_text)
-        delimiters = math_delimiter_pages(source.texts, final_text)
+        delimiters = sorted(
+            set(math_delimiter_pages(source.texts, final_text))
+            | {
+                number
+                for number, names in source.script_names.items()
+                if any(
+                    script_delimiters(names, doc.script_names.get(number, Counter()))
+                    for doc in outputs.values()
+                )
+            }
+        )
     overlays = [
         i
         for i, blocks in source.overlays.items()

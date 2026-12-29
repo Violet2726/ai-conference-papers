@@ -21,6 +21,7 @@ from scisvc.protection import introduced_name, section_model_name
 from scisvc.translation.document import DocumentContext
 from scisvc.translation.engine import run_engine
 from scisvc.translation.headings import heading_contexts
+from scisvc.translation.indices import prepare_indices, restore_index_files
 from scisvc.translation.rules import repair_reflow
 from scisvc.translation.translator import BoundedOpenAITranslator
 
@@ -178,7 +179,10 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
 
     parse_only = bool(payload.get("parse_only", False))
     translator = None
+    projection = work_dir / "source.pdf"
+    maps = {}
     if not parse_only:
+        maps = prepare_indices(source_path, projection, context.source.comma_faces)
         translator = BoundedOpenAITranslator("broker", "en", "zh-CN", WorkerChannel(emit))
         translator.parallelism = payload.get("parallelism", 1)
         if not reference_prefix:
@@ -197,7 +201,13 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
 
     progress_state["stage"] = "engine"
     resolved_paths = await run_engine(
-        job_dir, payload["outputs"], translator, context.figures, phase_metrics, emit
+        job_dir,
+        projection if maps else source_path,
+        payload["outputs"],
+        translator,
+        context.figures,
+        phase_metrics,
+        emit,
     )
     emit({"type": "progress", "stage": "render", "percent": 100})
     artifact_validation_started = time.perf_counter()
@@ -207,6 +217,7 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
         if within(output_dir, path) and path.is_file()
     }
     if not parse_only:
+        restore_index_files(link_candidates.values(), maps)
         phase_metrics["reflow_corrections"] = repair_reflow(
             source_path, link_candidates, context.source
         )

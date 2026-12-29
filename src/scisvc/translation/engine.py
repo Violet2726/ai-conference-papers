@@ -107,7 +107,9 @@ def _outputs(
     return paths
 
 
-def _engine_config(root: Path, outputs: list[str], translator, figures, metrics: dict):
+def _engine_config(
+    root: Path, source: Path, outputs: list[str], translator, figures, metrics: dict
+):
     # Both the ONNX session and OpenCV have explicit CPU budgets. The
     # service broker alone owns provider rate and completion limits.
     cv2.setNumThreads(2)
@@ -117,7 +119,7 @@ def _engine_config(root: Path, outputs: list[str], translator, figures, metrics:
     return TrackingTranslationConfig(
         translator=translator,
         term_extraction_translator=translator,
-        input_file=root / "source.pdf",
+        input_file=source,
         lang_in="en",
         lang_out="zh-CN",
         doc_layout_model=TextBoxLayoutModel(
@@ -192,6 +194,7 @@ def stage_progress(event: dict) -> dict:
 
 async def run_engine(
     root: Path,
+    source: Path,
     outputs: list[str],
     translator: BoundedOpenAITranslator | None,
     figures: FigureTextProvenance,
@@ -206,7 +209,7 @@ async def run_engine(
     failure = None
     started = time.perf_counter()
     try:
-        config = _engine_config(root, outputs, translator, figures, metrics)
+        config = _engine_config(root, source, outputs, translator, figures, metrics)
         async for event in async_translate(config):
             event_type = event.get("type")
             if event_type in {"progress_start", "progress_update", "progress_end"}:

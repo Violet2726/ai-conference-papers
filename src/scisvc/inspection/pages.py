@@ -50,6 +50,31 @@ def invalid(code: str, **details) -> ServiceError:
     return ServiceError(code, message, status, details=details)
 
 
+def _notation_comma(chars, i):
+    """A script face can also delimit tight mathematical or affiliation indices.
+
+    These do not qualify a font by themselves. A single prose comma still
+    disqualifies the entire face regardless of page or occurrence order.
+    """
+    from babeldoc.format.pdf.document_il.utils.formular_helper import is_formulas_font
+
+    ch, face = chars[i]
+    if not 0 < i < len(chars) - 1 or not is_formulas_font(face["font"], None):
+        return False
+    x, y = ch["origin"]
+    em = face["size"]
+    for side in (-1, 1):
+        other, font = chars[i + side]
+        if not (
+            other["c"].isalnum()
+            and abs(font["size"] - em) < 0.02
+            and abs(other["origin"][1] - y) < 0.02
+            and 0 < (other["origin"][0] - x) * side < em
+        ):
+            return False
+    return True
+
+
 @dataclass(slots=True)
 class PageText:
     texts: list[str] = field(default_factory=list)
@@ -59,17 +84,35 @@ class PageText:
 
     script_names: dict[int, Counter[str]] = field(default_factory=dict)
 
-    def read_marks(self, page, left: float = 0.0) -> Counter[tuple[str, str]]:
+    def read_marks(
+        self, page, left: float = 0.0, *, comma_faces: dict[str, bool] | None = None
+    ) -> Counter[tuple[str, str]]:
         """Index attached marks and spelled-out subscripts from the same printed lines."""
         marks = wide_accents(page, left)
         names = Counter()
+        chars = []
         for line in glyph_lines(page):
             marks.update(pair for pair, _ in accent_groups(line, left))
-            names.update(
-                name
-                for rect, name in script_groups(line)
-                if rect.x0 >= left and len(name) >= 3 and name.isalpha()
-            )
+            chars.extend(line)
+        # A PDF can put a raised and a lowered index into separate extraction
+        # lines. Use the same physical script groups as the layout pass.
+        indices = []
+        for rect, name in script_groups(chars):
+            if rect.x0 < left:
+                continue
+            if len(name) >= 3 and name.replace(",", "").isalnum():
+                names[name] += 1
+            if "," in name and not name.endswith(","):
+                indices.append(rect)
+        if comma_faces is not None:
+            for i, (glyph, style) in enumerate(chars):
+                if glyph["c"] != ",":
+                    continue
+                face = style["font"]
+                if any(r.contains(pymupdf.Rect(glyph["bbox"])) for r in indices):
+                    comma_faces.setdefault(face, True)
+                elif not _notation_comma(chars, i):
+                    comma_faces[face] = False
         if names:
             self.script_names[len(self.texts)] = names
         return marks
@@ -83,6 +126,7 @@ class PageText:
 
 @dataclass(slots=True)
 class SourcePages(PageText):
+    comma_faces: dict[str, bool] = field(default_factory=dict)
     overlays: dict[int, dict[int, str]] = field(default_factory=dict)
     references: list[set[int]] = field(default_factory=list)
     listings: dict[int, list[tuple[str, ...]]] = field(default_factory=dict)

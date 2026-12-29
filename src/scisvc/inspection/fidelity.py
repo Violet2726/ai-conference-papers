@@ -203,6 +203,12 @@ def _fenced_terms(text: str) -> Counter[str]:
     return terms
 
 
+def script_delimiters(expected: Counter[str], observed: Counter[str]) -> bool:
+    """Cancel matching runs first. A different index alone is not a dropped comma."""
+    missing = {name.replace(",", "") for name in expected - observed if "," in name}
+    return any(name.rstrip(",") in missing for name in observed - expected)
+
+
 def math_delimiter_pages(source: list[str], outputs: dict[str, list[str]]) -> list[int]:
     """Require positive evidence of the same operands with different separators.
 
