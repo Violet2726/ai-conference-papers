@@ -1,14 +1,15 @@
 """Recover original glyph placement and remove specific drawing operations after reflow."""
 
 import re
+from bisect import bisect_left
 from collections import Counter
 from math import dist, hypot
-from typing import NamedTuple
 
 import pymupdf as pdf
 from pymupdf import mupdf
 
-from scisvc.translation.formula_boxes import accent_pairs, glyph_lines, variable_accents
+from scisvc.translation.accents import glyphs, reattachments, wide_accents
+from scisvc.translation.formula_boxes import variable_accents
 
 
 def _tokens(data):
@@ -205,94 +206,43 @@ def unpaint(page, paths, boxes, uses):
     return True
 
 
-class _Glyph(NamedTuple):
-    key: tuple[str, str]
-    at: tuple[float, float]
-    size: float
-
-
-def _glyphs(page, left=0.0):
-    return [
-        _Glyph((span["font"], chr(code)), at, span["size"])
-        for span in page.get_texttrace()
-        for code, _, at, _ in span["chars"]
-        if at[0] >= left and 0 <= code <= 0x10FFFF
-    ]
-
-
-def _reattachments(source, page, dx):
-    """Prove displaced marks by the ordered glyphs in each original font.
-
-    An overlay can be extracted as a line above its formula. Reflow then
-    separates the base and mark, sometimes by an entire line. Never match
-    to the nearest letter, which can be an unrelated variable.
-    """
-    pairs = [
-        tuple(_Glyph((s["font"], c["c"]), c["origin"], s["size"]) for c, s in pair)
-        for line in glyph_lines(source)
-        for pair in accent_pairs(line)
-    ]
-    old, new = _glyphs(source), _glyphs(page, dx)
-    mapping = {}
-    context = None
-    for side in (0, 1):
-        keys = {pair[side].key for pair in pairs}
-        orig = [glyph for glyph in old if glyph.key in keys]
-        dest = [glyph for glyph in new if glyph.key in keys]
-        if len(set(orig)) != len(orig) or len(set(dest)) != len(dest):
-            return {}
-        before, after = [v.key for v in orig], [v.key for v in dest]
-        if before == after:
-            mapping.update(zip(orig, dest, strict=True))
-            continue
-        # Unaccented variables in another sentence may change order.
-        # Only trust an unchanged prefix/suffix, never an occurrence
-        # inside the reorder. The accents themselves must stay in order.
-        if side == 0 or Counter(before) != Counter(after):
-            return {}
-        context = (
-            {g: i + 1 for i, g in enumerate(old) if g.key in keys},
-            {g: i + 1 for i, g in enumerate(new) if g.key in keys},
-        )
-        for order in (range(len(orig)), reversed(range(len(orig)))):
-            for i in order:
-                if before[i] != after[i]:
-                    break
-                mapping[orig[i]] = dest[i]
-
-    moves = {}
-    for mark, base in pairs:
-        if mark not in mapping or base not in mapping or min(mark.size, base.size) <= 0:
-            return {}
-        a, b = mapping[mark], mapping[base]
-        scale = b.size / base.size
-        if abs(a.size - mark.size * scale) > 0.01:
-            return {}
-        pos = tuple(t + (x - y) * scale for t, x, y in zip(b.at, mark.at, base.at, strict=True))
-        if dist(pos, a.at) > 0.2:
-            if context:
-                # Confirm the same formula follows the base, including
-                # its subscript. Parentheses can be re-typeset in CJK.
-                i, j = context[0][base], context[1][b]
-                tail = [g.key[1] for g in old[i : i + 3]]
-                if len(tail) != 3 or tail != [g.key[1] for g in new[j : j + 3]]:
-                    return {}
-            moves[a] = (b, pos)
-    return moves
-
-
 # BabelDOC emits independent, absolute text matrices for single glyphs.
 # Only move such a draw. No partial strings, kerning arrays or relative moves.
 _SINGLE_GLYPH = re.compile(rb"\s*(1 0 0 1 ([-.0-9]+) ([-.0-9]+) Tm (<[0-9A-Fa-f]{2,4}> Tj))\b")
 
 
+def _origin_lookup(positions):
+    """Match coordinates after the PDF stream ↔ page transform, without rounding buckets.
+
+    Moving a page into a spread introduces sub-millipoint floating-point
+    differences. Require a unique candidate even across decimal boundaries.
+    """
+    keys = sorted(positions)
+    tolerance = 0.001
+
+    def lookup(x, y):
+        found = None
+        for i in range(bisect_left(keys, (x - tolerance,)), len(keys)):
+            a, b = keys[i]
+            if a > x + tolerance:
+                break
+            if hypot(a - x, b - y) <= tolerance:
+                if found is not None:
+                    raise ValueError("Ambiguous text origin")
+                found = positions[keys[i]]
+        return found
+
+    return lookup
+
+
 def _bind_marks(data, moves, dx, height):
     def key(point):
-        return round(point[0] - dx, 2), round(height - point[1], 2)
+        return point[0] - dx, height - point[1]
 
     wanted = {key(g.at): g for a, (b, _) in moves.items() for g in (a, b)}
     if len(wanted) != 2 * len(moves):
         return None
+    locate = _origin_lookup(wanted)
     sites = {}
     last = 0
     font = None
@@ -307,8 +257,7 @@ def _bind_marks(data, moves, dx, height):
         elif token in (b"BT", b"ET", b"q", b"Q"):
             font = None
         elif token == b"Tm" and font and (m := _SINGLE_GLYPH.match(data, last)):
-            at = (round(float(m[2]), 2), round(float(m[3]), 2))
-            if g := wanted.get(at):
+            if g := locate(float(m[2]), float(m[3])):
                 if g in sites:
                     return None
                 sites[g] = (font, m)
@@ -331,7 +280,7 @@ def _bind_marks(data, moves, dx, height):
 
 
 def _same_glyphs(page, predicted):
-    actual = _glyphs(page)
+    actual = glyphs(page)
     return len(actual) == len(predicted) and all(
         a.key == b.key and a.size == b.size and dist(a.at, b.at) < 0.002
         for a, b in zip(actual, predicted, strict=True)
@@ -342,11 +291,11 @@ def move_glyph_runs(page, dx, shifts, uses):
     """Move intact glyph runs, retaining the font, character codes and order."""
     positions = {}
     predicted = []
-    for glyph in _glyphs(page):
+    for glyph in glyphs(page):
         x, y = glyph.at
         for box, left, down in shifts:
             if box.contains(pdf.Point(x, y)):
-                positions[round(x - dx, 2), round(page.rect.height - y, 2)] = (
+                positions[x - dx, page.rect.height - y] = (
                     x - dx + left,
                     page.rect.height - y - down,
                 )
@@ -355,6 +304,7 @@ def move_glyph_runs(page, dx, shifts, uses):
         predicted.append(glyph)
     if not positions:
         return 0
+    locate = _origin_lookup(positions)
     original_text = "".join(page.get_text().split())
     matrix = re.compile(rb"\s*(1 0 0 1 ([-.\d]+) ([-.\d]+) Tm) <[A-Fa-f0-9]+> Tj\b")
     for xr in [*page.get_contents(), *(item[0] for item in page.get_xobjects())]:
@@ -366,9 +316,8 @@ def move_glyph_runs(page, dx, shifts, uses):
             offset = 0
             for token, end in _tokens(data):
                 if token == b"Tm" and (m := matrix.match(data, offset)):
-                    key = round(float(m[2]), 2), round(float(m[3]), 2)
-                    if key in positions:
-                        edits.append((*m.span(1), b"1 0 0 1 %.6f %.6f Tm" % positions[key]))
+                    if point := locate(float(m[2]), float(m[3])):
+                        edits.append((*m.span(1), b"1 0 0 1 %.6f %.6f Tm" % point))
                 offset = end
         except ValueError:
             continue
@@ -386,18 +335,18 @@ def move_glyph_runs(page, dx, shifts, uses):
 
 def restore_accents(source, page, dx, expected, uses):
     def attached():
-        return Counter(pair for pair, _ in variable_accents(page, left=dx))
+        return Counter(pair for pair, _ in variable_accents(page, left=dx)) + wide_accents(page, dx)
 
     absent = expected - attached()
     if not absent:
         return 0
-    moves = _reattachments(source, page, dx)
+    moves = reattachments(source, page, dx, absent)
     if not moves or Counter((a.key[1], b.key[1]) for a, (b, _) in moves.items()) != absent:
         return 0
     # Neither the original half nor any unrelated glyph may change.
     insert = {base: mark._replace(at=point) for mark, (base, point) in moves.items()}
     predicted = []
-    for glyph in _glyphs(page):
+    for glyph in glyphs(page):
         if glyph in insert:
             predicted.append(insert[glyph])
         if glyph not in moves:

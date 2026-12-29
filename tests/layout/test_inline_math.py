@@ -517,10 +517,10 @@ def test_tall_vector_and_its_assignment_cannot_split_between_text_rows():
 def test_detached_accents_require_unchanged_formula_context_when_other_variables_reorder(
     monkeypatch,
 ):
-    from scisvc.translation import graphics
+    from scisvc.translation import accents
 
     def glyph(c, x):
-        return graphics._Glyph(("math", c), (x, 100), 10)
+        return accents.Glyph(("math", c), (x, 100), 10)
 
     m, a, n, b = glyph("^", 20), glyph("x", 20), glyph("~", 120), glyph("y", 120)
     suffix = [glyph(c, 26 + 5 * i) for i, c in enumerate("123")]
@@ -531,17 +531,16 @@ def test_detached_accents_require_unchanged_formula_context_when_other_variables
     def pair(g):
         return ({"c": g.key[1], "origin": g.at}, {"font": g.key[0], "size": g.size})
 
-    monkeypatch.setattr(graphics, "glyph_lines", lambda _: [None])
-    monkeypatch.setattr(
-        graphics, "accent_pairs", lambda _: [(pair(m), pair(a)), (pair(n), pair(b))]
-    )
-    monkeypatch.setattr(graphics, "_glyphs", lambda doc, *_: doc)
-    assert graphics._reattachments(source, target, 0) == {target[0]: (a, a.at)}
+    monkeypatch.setattr(accents, "_wide_pairs", lambda _: [])
+    monkeypatch.setattr(accents, "glyph_lines", lambda _: [None])
+    monkeypatch.setattr(accents, "accent_pairs", lambda _: [(pair(m), pair(a)), (pair(n), pair(b))])
+    monkeypatch.setattr(accents, "glyphs", lambda doc, *_: doc)
+    assert accents.reattachments(source, target, 0) == {target[0]: (a, a.at)}
     target[2] = glyph("5", 26)
-    assert not graphics._reattachments(source, target, 0)
+    assert not accents.reattachments(source, target, 0)
     # A reordered base at the accent itself has no trustworthy placement.
     uncertain = [glyph("^", 5), y, *suffix, x, a, n, b]
-    assert not graphics._reattachments(source, uncertain, 0)
+    assert not accents.reattachments(source, uncertain, 0)
 
 
 def test_fraction_arguments_keep_their_fences_across_extraction_lines():
@@ -593,3 +592,69 @@ def test_fraction_width_uses_attached_scripts_but_not_a_neighbouring_word():
         assert list(stacked_formulas([[glyph("x", 15, 50, 8)], bottom], [(12, 22.5, 50)])) == [
             pymupdf.Rect(12, 42, 22.5, 62)
         ]
+
+
+def test_text_matrix_lookup_requires_a_unique_origin_across_rounding_boundaries():
+    import pytest
+
+    from scisvc.translation.graphics import _origin_lookup
+
+    # A glyph drawn at x=63.115011 is reported at x=675.114990 in a
+    # 612pt bilingual spread. Rounding each coordinate loses the match.
+    origin = (675.114990 - 612, 316.974762)
+    locate = _origin_lookup({origin: "d"})
+    assert locate(63.115011, 316.974760) == "d"
+    assert locate(63.117, 316.974760) is None
+    conflict = _origin_lookup({origin: "d", (63.1155, 316.9748): "other"})
+    with pytest.raises(ValueError, match="Ambiguous"):
+        conflict(63.115011, 316.974760)
+
+
+def test_tex_wide_hat_needs_an_embedded_name_and_a_math_base(monkeypatch):
+    from scisvc.translation import accents
+
+    def span(face, c, gid, x, y, w):
+        return {"font": face, "size": 10, "chars": [(ord(c), gid, (x, y), (x, y - 10, x + w, y))]}
+
+    seen = [span("MSBM10", "\ufffd", 3, 126, 114, 23), span("CMSY10", "∇", 24, 108, 120, 8)]
+    page = SimpleNamespace(
+        get_fonts=lambda: [(8, "pfa", "Type1", "ABCDEF+MSBM10", "F64", "")],
+        get_texttrace=lambda: seen,
+        parent=SimpleNamespace(extract_font=lambda ref: ("", "", "", b"embedded")),
+    )
+    monkeypatch.setattr(accents.pdf, "Font", lambda **kw: SimpleNamespace(this=None, glyph_count=5))
+    monkeypatch.setattr(
+        accents.mupdf, "fz_get_glyph_name2", lambda f, gid: "hatwider" if gid == 3 else "sum"
+    )
+    assert accents.wide_accents(page) == {("\ufffd", "∇"): 1}
+    assert not accents.wide_accents(page, 200)
+    seen[1] = span("CMSY10", "∇", 24, 350, 130, 8)
+    assert not accents.wide_accents(page)
+    seen[1] = span("CMSY10", "∇", 24, 108, 120, 8)
+    seen[0] = span("MSBM10", "\ufffd", 1, 126, 114, 23)
+    assert not accents.wide_accents(page)
+
+
+def test_wide_accents_follow_complete_reordered_runs_without_guessing():
+    from scisvc.translation.accents import Glyph, _accent_moves
+
+    def glyph(c, x, y=60):
+        return Glyph(("font", c), (x, y), 10)
+
+    def group(text, x):
+        return [glyph(c, x + 6 * i) for i, c in enumerate(text)]
+
+    p, q = glyph("^", 60, 54), glyph("^", 132, 54)
+    a, b = group("∇zLQ1", 50), group("LQ123", 123)
+    old = [glyph("(", 45), p, *a, glyph("(", 118), q, *b]
+    v, w = glyph("^", 9, 40), glyph("^", 29, 40)
+    c, d = group("∇zLQ1", 220), group("LQ123", 110)
+    pairs = [(p, a[0]), (q, b[0])]
+    new = [v, w, glyph("(", 105), *d, glyph("(", 215), *c]
+    assert _accent_moves(old, new, pairs, None, True) == {
+        v: (c[0], (230, 54)),
+        w: (d[0], (119, 54)),
+    }
+    assert not _accent_moves(old, new + [glyph("(", 310), *group("LQ123", 315)], pairs, None, True)
+    broken = [*new[:-1], glyph("1", 246)]
+    assert not _accent_moves(old, broken, pairs, None, True)

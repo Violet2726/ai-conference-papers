@@ -56,6 +56,28 @@ def test_grid_requires_numeric_density_and_aligned_rows_inside_the_detector_box(
     assert not numeric_grid(BOUNDS, staggered)
 
 
+def test_indicators_and_totals_share_a_grid_but_not_a_checklist():
+    rows = [
+        (x, y, x + 8, y + 9, value)
+        for y in (15, 28, 41)
+        for x, value in ((6, "Places365"), (78, "✓"), (108, "✗"), (137, "Stereo"), (175, "115K"))
+    ]
+    header = [
+        (10, 2, 36, 11, "Dataset"),
+        (60, 2, 88, 11, "Indoor"),
+        (94, 2, 125, 11, "Outdoor"),
+        (136, 2, 155, 11, "Label"),
+        (165, 2, 201, 11, "Images"),
+    ]
+    assert numeric_grid(BOUNDS, header + rows)
+    assert not numeric_grid(BOUNDS, [w for w in rows if w[0] not in {108, 175}])
+    caption = SimpleNamespace(xyxy=[40, 70, 180, 92], cls=2)
+    table = SimpleNamespace(xyxy=BOUNDS.copy(), cls=1)
+    layout = SimpleNamespace(names={1: "table", 2: "table_caption"}, boxes=[table, caption])
+    align_tables(layout, header + rows, [])
+    assert layout.names[table.cls] == "form_or_table_hybrid" and caption.cls == 2
+
+
 def test_inline_fractions_do_not_turn_a_proof_into_a_table():
     # Three short stacked fractions, with a wider denominator in the middle.
     words = [(2, 9, 36, 18, "Hence")]

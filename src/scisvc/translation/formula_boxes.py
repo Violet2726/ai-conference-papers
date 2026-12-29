@@ -6,7 +6,7 @@ import re
 import unicodedata
 from bisect import bisect_left, bisect_right
 from copy import copy
-from itertools import pairwise
+from itertools import groupby, pairwise
 
 import pymupdf
 
@@ -545,6 +545,34 @@ def reserve_matrices(result, lines, scripts):
             result.boxes.append(fixed)
 
 
+def _wide_formulas(lines):
+    """Keep operators and arguments with a wide TeX accent, even across extraction lines."""
+
+    def tex(pair):
+        return bool(re.fullmatch(r"(?:CM(?:EX|MI|R|SY)|MSBM)\d+", pair[1]["font"]))
+
+    stream = (pair for line in lines for pair in line if not pair[0]["c"].isspace())
+    for formula, group in groupby(stream, tex):
+        if not formula:
+            continue
+        run = list(group)
+        if not any(
+            s["font"].startswith("MSBM")
+            and c["c"] == "\ufffd"
+            and c["bbox"][2] - c["bbox"][0] > 1.4 * s["size"]
+            for c, s in run
+        ):
+            continue
+        if re.search(r"[a-zA-Z]{5}", "".join(c["c"] for c, s in run)):
+            continue
+        rect = pymupdf.Rect()
+        size = max(s["size"] for c, s in run)
+        for c, _ in run:
+            rect.include_rect(c["bbox"])
+        if rect.height < 3 * size and rect.width >= 2 * size:
+            yield rect
+
+
 def protect_variable_groups(result, lines, stacked, urls=()) -> None:
     """Keep relative glyph positions intact as prose moves around the formula."""
     if not result.boxes:
@@ -555,6 +583,7 @@ def protect_variable_groups(result, lines, stacked, urls=()) -> None:
     boxes = list(stacked)
     boxes.extend(_fraction_arguments(lines, stacked))
     boxes.extend(urls)
+    boxes.extend(_wide_formulas(lines))
     boxes.extend(scripts)
     for chars in lines:
         boxes.extend(rect for _, rect in accent_groups(chars))

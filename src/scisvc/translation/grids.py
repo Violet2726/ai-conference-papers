@@ -22,7 +22,7 @@ _CAPTION = re.compile(r"^(?:table|figure|fig\.)\s+(?:[A-Z]?\d+[A-Za-z]?|[IVX]+)\
 
 
 def numeric_grid(bounds, words, stacked=()) -> bool:
-    """A grid repeats numeric columns across rows, even when labelled prose."""
+    """Recognize aligned measurement and presence columns, even when labelled prose."""
     left, top, right, bottom = bounds
     numbers = []
     labels = 0
@@ -30,7 +30,9 @@ def numeric_grid(bounds, words, stacked=()) -> bool:
         x, y = (x0 + x1) / 2, (y0 + y1) / 2
         if not (left < x < right and top < y < bottom):
             continue
-        if _VALUE.fullmatch(text) or MEASUREMENT.fullmatch(text):
+        # Binary indicators are cells too. Keep the alignment and density
+        # checks below so a vertical checklist remains ordinary prose.
+        if text in {"✓", "✔", "✗", "✘"} or _VALUE.fullmatch(text) or MEASUREMENT.fullmatch(text):
             # Aligned numerators and denominators in a proof look like two
             # rows of measurements. Only discount them with matching ink
             # on both sides of a short rule, as for protected inline math.

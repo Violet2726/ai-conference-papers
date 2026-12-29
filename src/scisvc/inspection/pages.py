@@ -17,6 +17,7 @@ from scisvc.inspection.rendered import (
     rule_collision_pages,
 )
 from scisvc.inspection.words import _token_coverage
+from scisvc.translation.accents import wide_accents
 from scisvc.translation.formula_boxes import accent_groups, glyph_lines, script_groups
 from scisvc.translation.graphics import Label, labels
 
@@ -52,7 +53,7 @@ class PageText:
 
     def read_marks(self, page, left: float = 0.0) -> Counter[tuple[str, str]]:
         """Index attached marks and spelled-out subscripts from the same printed lines."""
-        marks = Counter()
+        marks = wide_accents(page, left)
         names = Counter()
         for line in glyph_lines(page):
             marks.update(pair for pair, _ in accent_groups(line, left))
