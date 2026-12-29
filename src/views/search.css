@@ -1099,6 +1099,10 @@ button.row-note:hover {
     min-width: 2.15rem;
     justify-content: center;
   }
+  .row-actions button.on {
+    gap: 2px;
+    text-decoration: none;
+  }
   .row-actions .action-icon {
     display: none;
   }
@@ -1114,7 +1118,7 @@ button.row-note:hover {
     justify-content: space-between;
     gap: 0 3px;
   }
-  .row-actions button:not(:last-child) .lucide,
+  .row-actions button:not(:last-child) .lucide:not(.picked-icon),
   .row-actions a .lucide {
     display: none;
   }
@@ -1283,4 +1287,11 @@ button.row-note:hover {
   .sole .row-actions .error {
     white-space: normal;
   }
+}
+
+.paper-row .resume-file {
+  margin: 0.3rem 0 0;
+}
+.paper-row .resume-file .pdf-link {
+  overflow-wrap: anywhere;
 }

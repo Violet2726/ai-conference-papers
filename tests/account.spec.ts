@@ -377,13 +377,22 @@ test('a completed shortcut reads the newest file retention after another device 
 })
 
 // A two-page public fixture with a named jump, a chapter and a web link.
-function paperPdf() {
+function paperPdf(prose = false) {
+  const lines = prose
+    ? Array.from(
+        { length: 8 },
+        (_, i) =>
+          '0 -11 Td (Test ' +
+          (i + 1) +
+          ' documents the temperature trace for a second observation of the sample.) Tj',
+      ).join(' ')
+    : ''
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R /Dests << /figure [4 0 R /XYZ 20 410 null] >> /Outlines 9 0 R >>',
     '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 310 480] /Resources << /Font << /F1 6 0 R >> >> >>',
     '<< /Type /Page /Parent 2 0 R /Contents 5 0 R /Annots [7 0 R 8 0 R] >>',
     '<< /Type /Page /Parent 2 0 R /Contents 11 0 R >>',
-    'BT /F1 13 Tf 30 400 Td (See Figure 1) Tj 0 -30 Td (Web) Tj ET',
+    'BT /F1 13 Tf 30 400 Td (See Figure 1) Tj 0 -30 Td (Web) Tj /F1 6 Tf ' + lines + ' ET',
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
     '<< /Type /Annot /Subtype /Link /Rect [29 397 118 415] /Dest /figure >>',
     '<< /Type /Annot /Subtype /Link /Rect [29 367 71 385] /A << /S /URI /URI (https://example.org/paper) >> >>',
@@ -503,16 +512,23 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
     }
   })
   const blob = 'https://sample.private.blob.vercel-storage.com/reader.pdf'
-  let corrupt = true
+  let corrupt = true,
+    deny = false,
+    downloads = 0
+  let unblock!: () => void
+  const blocked = new Promise<void>((resolve) => {
+    unblock = resolve
+  })
   const fetched: string[] = []
-  await page.route(blob, (r) =>
-    r.fulfill({
+  await page.route(blob, (r) => {
+    downloads++
+    return r.fulfill({
       contentType: 'application/pdf',
       headers: { 'Access-Control-Allow-Origin': '*' },
       body: file,
-    }),
-  )
-  await page.route('**/api/**', (r) => {
+    })
+  })
+  await page.route('**/api/**', async (r) => {
     const req = r.request(),
       url = new URL(req.url()),
       path = url.searchParams.get('path')!
@@ -545,6 +561,10 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
       })
     if (path.endsWith('/artifacts/monolingual') || path.endsWith('/artifacts/bilingual')) {
       fetched.push(path.split('/')[1]!)
+      if (deny) {
+        await blocked
+        return r.fulfill({ status: 410, json: { code: 'ARTIFACT_UNAVAILABLE' } })
+      }
       return r.fulfill({
         json: { url: blob, bytes: file.length, sha256: corrupt ? '0'.repeat(64) : digest },
       })
@@ -648,6 +668,15 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
     /机器译文.*2401\.12345v2.*原文第 3 页】\s*“Figure 1”/,
   )
   await notes.getByRole('button', { name: '关闭', exact: true }).click()
+  const paints = await reader.evaluateHandle((el) => {
+    const state = { empty: false }
+    const observer = new MutationObserver(() => {
+      if (!el.isConnected || !el.querySelector('canvas[aria-label]')) state.empty = true
+    })
+    observer.observe(el.parentElement!, { childList: true, subtree: true })
+    return { state, observer }
+  })
+  const verified = downloads
   await button(page, '切换到双语 PDF').click()
   await expect(reader.locator('canvas[aria-label]')).toHaveAttribute('aria-label', '双语 PDF · 2')
   await expect(reader.getByRole('button', { name: '译文', exact: true })).toHaveAttribute(
@@ -655,12 +684,41 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
     'true',
   )
   expect(await reader.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBeTruthy()
+  // This fixture serves the same verified bytes for both formats.
+  // A denied grant must leave the active edition usable even on a cache hit.
+  deny = true
+  await button(page, '切换到译文 PDF').click()
+  await expect.poll(() => fetched.length).toBe(transfers + 2)
+  await expect(reader.locator('canvas')).toHaveAttribute('aria-label', '双语 PDF · 2')
+  unblock()
+  await expect(reader.getByRole('alert')).toContainText('文件已删除')
+  await expect(reader.locator('canvas')).toHaveAttribute('aria-label', '双语 PDF · 2')
+  expect(downloads).toBe(verified)
+  deny = false
+  await button(page, '切换到译文 PDF').click()
+  await expect(reader.locator('canvas')).toHaveAttribute('aria-label', '译文 PDF · 2')
+  expect(
+    await paints.evaluate(({ state, observer }) => {
+      observer.disconnect()
+      return state.empty
+    }),
+  ).toBe(false)
+  expect(downloads).toBe(verified)
+  await expect(reader.getByRole('alert')).toHaveCount(0)
   await button(page, '关闭译稿').click()
   await expect(page.locator('#paper-notes')).toHaveValue(/机器译文.*原文第 3 页/)
   await versions.selectOption(full.id)
   await open.click()
   await expect(page.getByLabel('PDF 页码')).toHaveValue('1')
-  expect(fetched).toEqual([full.id, full.id, preprint.id, preprint.id, full.id])
+  expect(fetched).toEqual([
+    full.id,
+    full.id,
+    preprint.id,
+    preprint.id,
+    preprint.id,
+    preprint.id,
+    full.id,
+  ])
   await expect(reader.locator('.pdf-context time')).toHaveAttribute('datetime', full.created_at)
   expect(await reader.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBeTruthy()
   await button(page, '下一页').click()
@@ -686,7 +744,7 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
 test('the PDF library reads across the recent window, requires a fresh grant, and drops removed files', async ({
   page,
 }) => {
-  const file = paperPdf()
+  const file = paperPdf(true)
   const hash = createHash('sha256').update(file).digest('hex')
   const person = { id: randomUUID(), email: 'shelf@example.org', name: '' }
   const make = (at: number) => ({
@@ -726,6 +784,7 @@ test('the PDF library reads across the recent window, requires a fresh grant, an
     available_outputs: [],
   }))
   const url = 'https://sample.private.blob.vercel-storage.com/from-library.pdf'
+  let histories = 0
   let reads = 0,
     grants = 0,
     denied = false,
@@ -773,6 +832,7 @@ test('the PDF library reads across the recent window, requires a fresh grant, an
         },
       })
     if (path === 'translations') {
+      if (u.searchParams.get('paper_id') === old.source.paper_id) histories++
       filtered = u.searchParams.get('ready') === 'pdf'
       return r.fulfill({ json: { items: [newer, old], next_cursor: null } })
     }
@@ -787,6 +847,15 @@ test('the PDF library reads across the recent window, requires a fresh grant, an
     return r.fulfill({ status: 404, json: { code: 'NOT_FOUND' } })
   })
   await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/#/search?s=' + features.snapshot + '&q=' + old.source.paper_id)
+  const editions = page.getByLabel('选择译稿版本')
+  await expect(editions.locator('option')).toHaveCount(2)
+  expect(histories).toBe(1)
+  await editions.selectOption(old.id)
+  await page.locator('[data-open]').first().click()
+  await expect(page.locator('.reader-page .edition-choice select')).toHaveValue(old.id)
+  expect(histories).toBe(1)
+  expect(grants).toBe(0)
   await page.goto('/#/library')
   await button(page, '译稿').click()
   const entries = page.locator('.pdf-entry')
@@ -801,6 +870,26 @@ test('the PDF library reads across the recent window, requires a fresh grant, an
   for (let i = 0; i < 2; i++) {
     await open.click()
     await expect(page.locator('.pdf-reader canvas[aria-label]')).toBeVisible()
+    if (i === 0) {
+      const spans = page.locator('.pdf-selection span')
+      // Every long line wraps, including the second half, which can
+      // start within half a display pixel of the first half's edge.
+      await expect.poll(() => spans.count()).toBeGreaterThanOrEqual(18)
+      const rows = await spans.evaluateAll((nodes) =>
+        nodes
+          .filter((e) => e.textContent?.trim())
+          .map((e) => {
+            const r = e.getBoundingClientRect()
+            return { left: r.left, right: r.right, text: e.textContent }
+          }),
+      )
+      expect(rows.every((r) => r.left >= -1 && r.right <= 391)).toBeTruthy()
+      expect(rows.map((r) => r.text).join('')).toContain('trace for a second observation')
+      await button(page, '在 PDF 中查找').click()
+      await page.getByRole('searchbox', { name: '在 PDF 中查找' }).fill('second observation')
+      await expect(page.locator('.pdf-find [role=status]')).toHaveText('1 / 8')
+      await page.keyboard.press('Escape')
+    }
     await button(page, '关闭译稿').click()
     await expect(open).toBeFocused()
   }

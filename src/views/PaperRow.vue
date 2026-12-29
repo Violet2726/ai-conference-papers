@@ -34,6 +34,10 @@ import { density, issue, notify, t, small, shortcuts, language } from '../ui/pre
 import { excerpt } from '../ui/snippet.ts'
 import AuthorNames from './AuthorNames.vue'
 import PaperText from '../ui/PaperText.vue'
+import PdfEditions from '../translation/PdfEditions.vue'
+import PdfLinks from '../translation/PdfLinks.vue'
+import { connection, cloudJobs, jobFor } from '../translation/client.ts'
+import { lastCopy } from '../library/pdf-position.ts'
 import AbstractSource from './AbstractSource.vue'
 const props = defineProps<{
   hit: Hit
@@ -46,6 +50,15 @@ const props = defineProps<{
 const card = computed(() => props.hit.card)
 const active = computed(() => readerId.value === card.value.id)
 const entry = computed(() => items.get(card.value.id))
+// A single search hit shares the edition picker with the paper reader.
+// Longer lists only offer the reader's exact last copy, without per-row requests.
+const showCopies = computed(() => connection.value?.cloud && !readerId.value && !props.unavailable)
+const ready = computed(() => (showCopies.value && props.sole ? jobFor(card.value.id, 'pdf') : undefined))
+const last = computed(() =>
+  showCopies.value && !props.sole && entry.value?.pdfPosition
+    ? lastCopy(cloudJobs.value, card.value.id, entry.value.pdfPosition)
+    : undefined,
+)
 const checked = computed(() => comparing.value.includes(card.value.id))
 const expanded = ref(false)
 const personal = computed(() => route.value.view === 'library')
@@ -388,6 +401,9 @@ async function toggleAbstract() {
         </p>
         <AbstractSource v-if="expanded && context && data" :paper="data.paper" />
       </div>
+      <div v-if="last" class="resume-file">
+        <PdfLinks :task="last.task" :card="card" :resume="last" />
+      </div>
       <div v-if="!unavailable" class="row-actions">
         <button v-if="error" class="link error" @click="load">
           {{ t('出处读取失败，重试', 'Could not load source. Retry') }}
@@ -435,7 +451,7 @@ async function toggleAbstract() {
             {{ t('引用', 'Cite') }}
           </button>
           <button :aria-pressed="checked" :class="{ on: checked }" @click="toggleCompare(card.id)">
-            <Check v-if="checked" class="action-icon" />
+            <Check v-if="checked" class="picked-icon" />
             <Columns2 v-else class="action-icon" />
             {{ t('比较', 'Compare') }}
           </button>
@@ -459,6 +475,9 @@ async function toggleAbstract() {
           )
         }}
       </p>
+      <div v-if="ready" class="row ready-translations">
+        <PdfEditions :card="card" :recent-pdf="ready" />
+      </div>
       <template v-if="sole">
         <section v-if="data?.paper.abstract" class="overview">
           <h3>

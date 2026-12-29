@@ -1102,7 +1102,8 @@ mark.expanded {
   .work-tools {
     inset: calc(var(--header) + 3px) 0.5rem auto auto;
   }
-  .header-actions .job-link.on {
+  /* Comparing takes over the mobile tray slot. Keep jobs reachable in the header. */
+  .header-actions .job-link:is(.on, .alongside) {
     display: inline-flex;
     min-width: var(--button);
     padding-inline: 7px;
@@ -1110,11 +1111,11 @@ mark.expanded {
     gap: 5px;
   }
   .search-page .job-link span,
-  .header-actions:has(.job-link.on) .repo-link {
+  .header-actions:has(.job-link:is(.on, .alongside)) .repo-link {
     display: none;
   }
   .work-tools .menu-list > .tool-mobile,
-  .header-actions:has(.job-link.on) .tool-repo,
+  .header-actions:has(.job-link:is(.on, .alongside)) .tool-repo,
   .search-page .work-tools .menu-list > .tool-repo {
     display: flex;
   }

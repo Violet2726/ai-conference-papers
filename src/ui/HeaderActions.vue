@@ -29,6 +29,7 @@ const needsSync = computed(() => expired.value || syncOffline.value || conflicts
 const accountLabel = computed(() => (owner ? t('我的账号', 'My account') : t('登录', 'Sign in')))
 const jobLabel = computed(() => {
   if (!small.value) return activityLabel.value || t('翻译', 'Translation')
+  if (!activityLabel.value) return t('翻译', 'Translate')
   const task = activity.value
   return task?.status === 'running' && task.progress.percent && !interrupted.value
     ? Math.floor(task.progress.percent) + '%'
@@ -62,7 +63,7 @@ function dismissTools(event: MouseEvent) {
     <button
       v-if="info"
       class="text job-link"
-      :class="{ on: activityLabel }"
+      :class="{ on: activityLabel, alongside: comparing.length }"
       :aria-label="activityLabel && !small ? activityLabel : t('翻译与任务', 'Translation and jobs')"
       :aria-description="small && activityLabel ? activityLabel : undefined"
       :title="activityLabel ? t('翻译与任务', 'Translation and jobs') : undefined"

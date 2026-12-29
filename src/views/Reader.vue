@@ -2,7 +2,6 @@
 import {
   connection,
   jobFor,
-  loadPaperHistory,
   restoreCloud,
   getText,
   serviceIssue,
@@ -11,15 +10,7 @@ import {
 } from '../translation/client.ts'
 import { activity, activityFor, activityLabel, openedPdfs } from '../translation/activity.ts'
 import { cloudEnabled } from '../translation/profiles.ts'
-import { availablePdfs } from '../translation/matching.ts'
-import {
-  reasonText,
-  briefStatus,
-  pdfName,
-  editionRange,
-  modelLabel,
-  copyTime,
-} from '../translation/status.ts'
+import { reasonText, briefStatus } from '../translation/status.ts'
 import { computed, ref, nextTick, watch, onBeforeUnmount, onMounted } from 'vue'
 import {
   ChevronLeft,
@@ -78,7 +69,6 @@ import {
   count,
   issue,
   readerSize,
-  language,
   wide,
   copy,
   notify,
@@ -87,7 +77,7 @@ import {
 } from '../ui/preferences.ts'
 import PaperText from '../ui/PaperText.vue'
 import AbstractSource from './AbstractSource.vue'
-import PdfLinks from '../translation/PdfLinks.vue'
+import PdfEditions from '../translation/PdfEditions.vue'
 import { rememberPosition } from '../library/position.ts'
 import NotePad from './NotePad.vue'
 import {
@@ -110,25 +100,7 @@ const canPair = computed(
 )
 const task = computed(() => activityFor(p.value?.id))
 if (cloudEnabled) void restoreCloud()
-const pdfChoices = computed(() => (p.value ? availablePdfs(cloudJobs.value, p.value.id) : []))
-watch(
-  [() => p.value?.id, () => connection.value?.cloud],
-  ([id, cloud], _, cleanup) => {
-    if (!id || !cloud) return
-    const controller = new AbortController()
-    cleanup(() => controller.abort())
-    void loadPaperHistory(id, controller.signal).catch(() => {
-      /* Recent copies remain usable offline. */
-    })
-  },
-  { immediate: true },
-)
-function choosePdf(event: Event) {
-  const id = (event.target as HTMLSelectElement).value
-  if (p.value && pdfChoices.value.some((j) => j.id === id)) openedPdfs.set(p.value.id, id)
-}
 const recentPdf = computed(() => p.value && jobFor(p.value.id, 'pdf'))
-const selectedTime = computed(() => recentPdf.value && copyTime(recentPdf.value, pdfChoices.value))
 const recentText = computed(() => p.value && !translation.value && jobFor(p.value.id, 'summary'))
 const previousPdf = computed(
   () => p.value && (recentPdf.value || (!connection.value?.cloud && openedPdfs.has(p.value.id))),
@@ -611,40 +583,13 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
               >
                 {{ t('摘要对照', 'Compare abstract') }}
               </button>
-              <template v-if="recentPdf">
-                <label v-if="pdfChoices.length > 1" class="edition-choice">
-                  <span class="edition-meta">
-                    <bdi>{{ editionRange(recentPdf) }}</bdi>
-                    <bdi>{{ modelLabel(recentPdf) }}</bdi>
-                    <time v-if="selectedTime" :datetime="recentPdf.created_at">{{ selectedTime }}</time>
-                  </span>
-                  <ChevronDown />
-                  <select
-                    :aria-label="t('选择译稿版本', 'Choose PDF version')"
-                    :value="recentPdf.id"
-                    :disabled="fetchingText || readingPdf"
-                    @change="choosePdf"
-                  >
-                    <option v-for="choice in pdfChoices" :key="choice.id" :value="choice.id">
-                      {{ editionRange(choice) }} · {{ modelLabel(choice) }} ·
-                      {{ new Date(choice.created_at).toLocaleString(language) }} ·
-                      {{
-                        choice.available_outputs
-                          .filter((k) => k !== 'text')
-                          .map((k) => pdfName(k))
-                          .join(' / ')
-                      }}
-                    </option>
-                  </select>
-                </label>
-                <span v-else class="hint">{{ editionRange(recentPdf) }}</span>
-                <PdfLinks
-                  :task="recentPdf"
-                  :card="p"
-                  :disabled="fetchingText"
-                  @pending="readingPdf = $event"
-                />
-              </template>
+              <PdfEditions
+                v-if="recentPdf"
+                :card="p"
+                :recent-pdf="recentPdf"
+                :disabled="fetchingText"
+                @pending="readingPdf = $event"
+              />
               <span v-if="fetchingText" class="row hint" role="status">
                 <LoaderCircle class="activity-indicator" />
                 {{ t('读取中', 'Loading') }}

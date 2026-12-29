@@ -782,7 +782,7 @@
     margin-top: 12pt;
   }
 }
-.reader-page .ready-translations {
+:is(.reader-page, .individual) .ready-translations {
   margin-top: 1rem;
   padding: 0.58rem 0.88rem;
   border-radius: var(--radius);
@@ -841,15 +841,15 @@
     justify-content: space-between;
     min-height: 42px;
   }
-  .reader-page .ready-translations > .hint {
+  :is(.reader-page, .individual) .ready-translations > .hint {
     flex-basis: 100%;
     overflow-wrap: anywhere;
   }
-  .reader-page .ready-translations {
+  :is(.reader-page, .individual) .ready-translations {
     gap: 0.2rem 1rem;
     padding: 0.8rem 0.88rem 0.4rem;
   }
-  .reader-page .ready-translations .link {
+  :is(.reader-page, .individual) .ready-translations .link {
     min-height: 42px;
   }
 }
@@ -865,7 +865,7 @@
   height: 1em;
 }
 @media print {
-  .reader-page .ready-translations {
+  :is(.reader-page, .individual) .ready-translations {
     display: none;
   }
 }
