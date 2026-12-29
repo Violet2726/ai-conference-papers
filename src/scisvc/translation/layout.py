@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from copy import copy
 from itertools import pairwise
+from statistics import median
 
 import pymupdf
 
@@ -152,6 +153,49 @@ def _artwork_fonts(page):
     return linked - other
 
 
+def compact_artwork(blocks, figures, fonts):
+    """Identify dense embedded diagrams whose text must stay on the original paths.
+
+    A multi-panel drawing can contain entire English sentences in 4–6 pt text.
+    Assigning them independent text boxes breaks the diagram. Require several
+    side-by-side labels, a smaller font than the body, and a font used only by
+    the embedded artwork. Ordinary explanatory panels remain editable.
+    """
+    if not fonts:
+        return set()
+    spans = [
+        s
+        for block in blocks
+        for line in block.get("lines", [])
+        for s in line["spans"]
+        if s.get("size") and s.get("font") and s["text"].strip()
+    ]
+    body = [s["size"] for s in spans if s["font"] not in fonts and len(s["text"].strip()) >= 10]
+    if not body:
+        return set()
+    cutoff = median(body) * 0.72
+    fixed = set()
+    for rect in figures:
+        left, top, right, bottom = rect
+        inside = [
+            s
+            for s in spans
+            if left <= (s["bbox"][0] + s["bbox"][2]) / 2 <= right
+            and top <= (s["bbox"][1] + s["bbox"][3]) / 2 <= bottom
+        ]
+        if len(inside) < 12 or any(s["font"] not in fonts for s in inside):
+            continue
+        if median(s["size"] for s in inside) > cutoff:
+            continue
+        # Require small text in both outer thirds on at least two baselines.
+        third = (right - left) / 3
+        lhs = [s["bbox"][1] for s in inside if s["bbox"][0] < left + third]
+        rhs = [s["bbox"][1] for s in inside if s["bbox"][0] > right - third]
+        if len({round(y / cutoff) for y in lhs if any(abs(y - z) < cutoff for z in rhs)}) >= 2:
+            fixed.add(rect)
+    return fixed
+
+
 def register_figures(
     figure_rows: FigureTextProvenance, source_page, page_number: int, result
 ) -> None:
@@ -183,7 +227,11 @@ def register_figures(
             if result.names[int(b.cls)] == "title"
             and any(overlap_area(b.xyxy, rect) for rect in figure_bounds)
         ]
-        if titles and (fonts := _artwork_fonts(source_page)):
+        fonts = _artwork_fonts(source_page) if hasattr(source_page, "get_images") else set()
+        fixed = compact_artwork(blocks, figure_bounds, fonts)
+        for rect in fixed:
+            figure_bounds[rect].cls = layout_class(result, GRID_LAYOUT)
+        if titles and fonts:
             for box in titles:
                 bounds = tuple(map(float, box.xyxy[:4]))
                 used = {
@@ -233,7 +281,12 @@ def register_figures(
                     else:
                         # Nested titles own their own ink, not the whole panel.
                         charts.add(min(owners, key=lambda b: (b[2] - b[0]) * (b[3] - b[1])))
-            for label, bounds in prose_panels(interior, headings):
+            editable = [
+                (rect, text)
+                for rect, text in interior
+                if not any(centre_inside(rect, artwork) for artwork in fixed)
+            ]
+            for label, bounds in prose_panels(editable, headings):
                 parent = next(
                     (box for rect, box in figure_bounds.items() if centre_inside(bounds, rect)),
                     None,

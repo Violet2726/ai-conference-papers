@@ -81,3 +81,34 @@ def test_emphasized_rows_split_only_inside_an_explanatory_panel():
         ("plain text", 55.6, 65.4),
     ]
     assert not list(prose_panels(lines[2:4], headings))
+
+
+def test_tiny_side_by_side_embedded_labels_do_not_become_prose():
+    from scisvc.translation.layout import compact_artwork
+
+    bounds = (20, 60, 420, 240)
+    labels = [
+        {
+            "size": 5,
+            "font": "Art",
+            "bbox": (x, y, x + 80, y + 5),
+            "text": "One dense drawing label.",
+        }
+        for x in (30, 170, 320)
+        for y in (78, 95, 111, 132, 170)
+    ]
+    body = {
+        "size": 10,
+        "font": "Body",
+        "text": "This is the original figure caption.",
+        "bbox": (20, 250, 380, 264),
+    }
+    blocks = [{"lines": [{"spans": labels + [body]}]}]
+    assert compact_artwork(blocks, [bounds], {"Art"}) == {bounds}
+    assert not compact_artwork(blocks, [bounds], {"Foreign"})
+    labels[1]["font"] = "Body"
+    assert not compact_artwork(blocks, [bounds], {"Art"})
+    labels[1]["font"] = "Art"
+    for label in labels:
+        label["size"] = 9
+    assert not compact_artwork(blocks, [bounds], {"Art"})
