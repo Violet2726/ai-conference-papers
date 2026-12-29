@@ -254,7 +254,51 @@ async def test_explicit_resume_replays_only_exact_completed_inputs(tmp_path):
 def test_ranges_are_continuous_and_ordered():
     from scisvc.models import PageRange
 
-    assert PageRange(first=2, last=80).last == 80
-    for first, last in [(1, 501), (3, 1), (0, 4), (True, 3), (3.1, 9)]:
+    assert PageRange(first=2, last=801).last == 801
+    for first, last in [(1, 2**31), (3, 1), (0, 4), (True, 3), (3.1, 9)]:
         with pytest.raises(ValueError):
             PageRange(first=first, last=last)
+
+
+async def test_checkpoint_boundary_never_reissues_completed_or_uncertain_calls():
+    from scisvc.provider.budget import CompletionUsage, RequestBudget
+    from scisvc.renderer import SavedCompletions, _complete
+
+    class Gateway:
+        budget = RequestBudget(P)
+        calls = 0
+
+        async def complete(self, *_, **kwargs):
+            self.calls += 1
+            if self.calls == 3:
+                raise ServiceError("PROVIDER_TIMEOUT", "Timeout", 504)
+            return f"result {self.calls}", CompletionUsage(10, 5)
+
+    gateway = Gateway()
+    recorded = []
+    state = SavedCompletions(None, {}, {}, persist=recorded.append)
+
+    def event(n):
+        return {
+            "number": n,
+            "request_kind": "paragraph_repair",
+            "json_mode": False,
+            "messages": [{"role": "user", "content": "identical"}],
+        }
+
+    for n in (1, 2):
+        assert (await _complete(gateway, event(n), n, state))["content"] == f"result {n}"
+    assert [len(d) for d in recorded] == [1, 2]
+    state.pause_at = 0
+    with pytest.raises(ServiceError) as pause:
+        await _complete(gateway, event(3), 3, state)
+    assert pause.value.code == "CHECKPOINT_READY"
+    assert gateway.calls == 2
+    restored = SavedCompletions("0" * 64, recorded[-1], {})
+    for n in (1, 2):
+        reused = await _complete(gateway, event(n), n, restored)
+        assert reused["content"] == f"result {n}" and reused["output"] == 0
+    with pytest.raises(ServiceError) as unknown:
+        await _complete(gateway, event(3), 3, restored)
+    assert unknown.value.code == "PROVIDER_TIMEOUT"
+    assert gateway.calls == 3 and restored.fresh == 0 and len(restored.checkpoint()) == 2

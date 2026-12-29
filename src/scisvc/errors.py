@@ -23,6 +23,7 @@ SAFE_ERRORS = {
     "PDF_TOO_LARGE": ("The PDF exceeds the service limit.", 413),
     "PDF_INSPECTION_TIMEOUT": ("The PDF did not finish validation in time.", 504),
     "CLOUD_PUBLICATION_FAILED": ("The outputs could not be stored and verified.", 503),
+    "CHECKPOINT_READY": ("A resumable boundary was reached before the next request.", 409),
     "RESUME_MISMATCH": ("The saved translation belongs to a different document or selection.", 409),
     "RESUME_UNAVAILABLE": ("Saved work could not be verified. No new requests were sent.", 410),
     "PROVIDER_ERROR": ("The provider request failed. Review usage before another attempt.", 502),

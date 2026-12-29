@@ -93,9 +93,18 @@ def run(args):
                 receipt = check(client.get(f"/v1/operations/{key}"))
                 assert receipt["task"]["id"] == task["id"]
                 expected_stages = (
-                    ["queued", "preflight", "render", "verify", "done"]
+                    [
+                        "queued",
+                        "preflight",
+                        "parse",
+                        "translate",
+                        "render",
+                        "verify",
+                        "publish",
+                        "done",
+                    ]
                     if body["kind"] == "pdf"
-                    else ["queued", "translate", "done"]
+                    else ["queued", "translate", "publish", "done"]
                 )
                 progress = [task["progress"]]
                 deadline = time.monotonic() + 125
@@ -110,7 +119,12 @@ def run(args):
                 observed = list(dict.fromkeys(p["stage"] for p in progress))
                 stages = [expected_stages.index(p["stage"]) for p in progress]
                 percentages = [p["percent"] for p in progress]
-                assert stages == sorted(stages)
+                # Each PDF part can enter parsing, translation and layout again.
+                # The publication boundary and progress figure must never regress.
+                phases = [
+                    2 if name == "done" else 1 if name == "publish" else 0 for name in observed
+                ]
+                assert phases == sorted(phases) and stages[-1] == len(expected_stages) - 1
                 assert percentages == sorted(percentages) and percentages[-1] == 100
                 report = dict(
                     observed_stages=observed,

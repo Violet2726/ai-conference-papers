@@ -5,8 +5,9 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from scisvc.database import encode, sha
@@ -44,6 +45,21 @@ class SavedCompletions:
     previous: dict[str, str]
     saved: dict[str, str]
     glossary_part: int = 0
+    pause_at: float | None = None
+    persist: Callable[[dict[str, str]], None] | None = None
+    occurrences: dict[str, int] = field(default_factory=dict)
+    fresh: int = 0
+    reserved: tuple[int, int] = (0, 0)
+
+    def entry(self, digest: str) -> str:
+        # Repeating the same request can be a deliberate second attempt at a
+        # malformed answer. Preserve each response at its original occurrence.
+        occurrence = self.occurrences.get(digest, 0)
+        self.occurrences[digest] = occurrence + 1
+        return sha(encode([digest, occurrence]))
+
+    def checkpoint(self) -> dict[str, str]:
+        return {**self.previous, **self.saved}
 
 
 async def _complete(
@@ -77,6 +93,7 @@ async def _complete(
             digest = sha(encode([purpose, memory.glossary_part, messages[0], event["json_mode"]]))
         else:
             digest = sha(encode([purpose, event["json_mode"], messages]))
+        digest = memory.entry(digest)
         cached = memory.previous.pop(digest, None)
         if cached is not None:
             memory.saved[digest] = cached
@@ -86,11 +103,19 @@ async def _complete(
             # Do not silently convert an incompatible continuation into a
             # fully billed run.
             raise failure("RESUME_MISMATCH")
+        if memory.pause_at is not None and time.monotonic() >= memory.pause_at:
+            # Only the boundary BEFORE a new remote call permits an automatic
+            # continuation. A timeout during a POST never reaches this branch.
+            raise failure("CHECKPOINT_READY" if memory.fresh else "TASK_TIMEOUT")
     content, usage = await gateway.complete(
         messages, request_kind=purpose, json_mode=event["json_mode"]
     )
     if memory is not None:
         memory.saved[digest] = content
+        memory.fresh += 1
+        memory.reserved = gateway.budget.reserved_tokens
+        if memory.persist:
+            memory.persist(memory.checkpoint())
     return dict(
         number=number, content=content, input=usage.prompt_tokens, output=usage.completion_tokens
     )

@@ -153,6 +153,11 @@ class RequestBudget:
         self._retries += 1
         self._notify()
 
+    @property
+    def reserved_tokens(self) -> tuple[int, int]:
+        """Actual reported counts, or conservative reservations when absent."""
+        return self._prompt_budget_used, self._completion_budget_used
+
     def reused(self):
         self._reused += 1
         self._notify()

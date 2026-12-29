@@ -10,7 +10,7 @@ The code is free under the [GNU AGPL v3](LICENSE). A local OpenAI-compatible mod
 
 ## Cloud reader
 
-Invited readers can select **Translate → Cloud** on the website without a local service. The one-shot `scisvc.cloud` entry point reuses the same manager, model gateway, preflight, isolated rendering and quality checks. It opens no HTTP listener. See [cloud operations](https://github.com/Violet2726/ai-conference-papers/blob/frontend/docs/cloud.md) for deployment and retention.
+Sign in by email and select **Translate → Cloud** on the website without a local service. The one-shot `scisvc.cloud` entry point reuses the same manager, model gateway, preflight, isolated rendering and quality checks. It opens no HTTP listener. See [the execution contract](docs/cloud.md) and [cloud operations](https://github.com/Violet2726/ai-conference-papers/blob/frontend/docs/cloud.md) for deployment and retention.
 
 ## Try the service without a model
 

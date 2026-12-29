@@ -70,7 +70,9 @@ The previous example runs locally. To test the hosted configuration from [Operat
 ~~~python
 provider = next(p for p in session["providers"] if p["id"] == "hosted")
 if (provider["origin"], provider["models"], provider["requires_key"]) != (
-    "https://api.openai.com", ["gpt-6-luna"], True
+    "https://api.openai.com",
+    ["gpt-6-luna"],
+    True,
 ):
     raise RuntimeError("Review the provider configuration")
 # Create the key and body as in the previous example, using this provider.

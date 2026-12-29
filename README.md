@@ -10,7 +10,7 @@
 
 ## 网页云端翻译
 
-在线站点的受邀用户可直接选择“翻译 → 云端翻译”，无需在本机运行下文的服务。云端使用同一套任务管理、模型网关、预检、隔离排版和质量检查。`scisvc.cloud` 每个进程只接受一个受控操作，不开放 HTTP 监听。部署、凭据和保留期见[云端运行与发布](https://github.com/Violet2726/ai-conference-papers/blob/frontend/docs/cloud.md)。
+在线站点用户使用邮箱登录后可直接选择“翻译 → 云端翻译”，无需在本机运行下文的服务。云端使用同一套任务管理、模型网关、预检、隔离排版和质量检查。`scisvc.cloud` 每个进程只接受一个受控操作，不开放 HTTP 监听。执行协议见[单次任务与接续](docs/cloud.md)。部署、凭据和保留期见[云端运行与发布](https://github.com/Violet2726/ai-conference-papers/blob/frontend/docs/cloud.md)。
 
 ## 先试一次，无需模型
 

@@ -141,8 +141,8 @@ class PaperSource(ApiModel):
 
 
 class PageRange(ApiModel):
-    first: int = Field(ge=1, le=500, strict=True)
-    last: int = Field(ge=1, le=500, strict=True)
+    first: int = Field(ge=1, le=2_147_483_647, strict=True)
+    last: int = Field(ge=1, le=2_147_483_647, strict=True)
 
     @model_validator(mode="after")
     def ordered(self):
@@ -152,9 +152,9 @@ class PageRange(ApiModel):
 
 
 class Limits(ApiModel):
-    requests: int = Field(ge=1, le=10000, strict=True)
-    input_tokens: int = Field(ge=128, le=5_000_000, strict=True)
-    output_tokens: int = Field(ge=128, le=1_000_000, strict=True)
+    requests: int = Field(ge=1, le=2_147_483_647, strict=True)
+    input_tokens: int = Field(ge=128, le=2_147_483_647, strict=True)
+    output_tokens: int = Field(ge=128, le=2_147_483_647, strict=True)
     seconds: int = Field(ge=1, le=7200, strict=True)
     max_cost_usd: float | None = Field(None, gt=0, le=10000, strict=True)
 

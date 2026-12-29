@@ -102,7 +102,7 @@
         "additionalProperties": false,
         "properties": {
           "input_tokens": {
-            "maximum": 5000000.0,
+            "maximum": 2147483647.0,
             "minimum": 128.0,
             "title": "Input Tokens",
             "type": "integer"
@@ -121,13 +121,13 @@
             "title": "Max Cost Usd"
           },
           "output_tokens": {
-            "maximum": 1000000.0,
+            "maximum": 2147483647.0,
             "minimum": 128.0,
             "title": "Output Tokens",
             "type": "integer"
           },
           "requests": {
-            "maximum": 10000.0,
+            "maximum": 2147483647.0,
             "minimum": 1.0,
             "title": "Requests",
             "type": "integer"
@@ -196,13 +196,13 @@
         "additionalProperties": false,
         "properties": {
           "first": {
-            "maximum": 500.0,
+            "maximum": 2147483647.0,
             "minimum": 1.0,
             "title": "First",
             "type": "integer"
           },
           "last": {
-            "maximum": 500.0,
+            "maximum": 2147483647.0,
             "minimum": 1.0,
             "title": "Last",
             "type": "integer"
@@ -596,7 +596,7 @@
         "additionalProperties": false,
         "properties": {
           "input_tokens": {
-            "maximum": 5000000.0,
+            "maximum": 2147483647.0,
             "minimum": 128.0,
             "title": "Input Tokens",
             "type": "integer"
@@ -627,7 +627,7 @@
             "type": "integer"
           },
           "output_tokens": {
-            "maximum": 1000000.0,
+            "maximum": 2147483647.0,
             "minimum": 128.0,
             "title": "Output Tokens",
             "type": "integer"
@@ -637,7 +637,7 @@
             "type": "integer"
           },
           "requests": {
-            "maximum": 10000.0,
+            "maximum": 2147483647.0,
             "minimum": 1.0,
             "title": "Requests",
             "type": "integer"
