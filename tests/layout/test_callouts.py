@@ -101,6 +101,39 @@ def test_ruled_examples_translate_unmarked_fields_and_leave_the_acronym_in_place
         assert [kind for kind, _ in boxes].count("table_caption") == 1
 
 
+def test_translated_spacing_cannot_cover_the_next_fixed_example():
+    from scisvc.translation.callouts import callout_repairs
+
+    def draw(doc, step, *, shifted=False, figure=False):
+        p = doc.new_page(width=300, height=260)
+        for y in (25, 110, 195):
+            p.draw_line((30, y), (260, y), width=0.5)
+        for y in (40, 125):
+            p.insert_text((32, y), "Question", fontname="hebo", fontsize=9)
+            p.insert_text((32, y + step), "More information about the task", fontsize=9)
+            p.insert_text((32, y + 2 * step), "The last line of the question.", fontsize=9)
+            p.insert_text((32, y + 34 + shifted), "Answer", fontname="hebo", fontsize=9)
+            tag(p, 84, y + 34, RED)
+            tag(p, 125, y + 34, BLUE, "Score")
+            tag(p, 170, y + 34, BLUE, "Score")
+            if figure:
+                p.draw_rect((40, y + 6, 60, y + 16), color=RED)
+        p.insert_text((94, 211), "Table 5: Model samples", fontsize=9)
+        return p
+
+    with pdf.open() as doc:
+        draw(doc, 11)
+
+        def moves(step, **kwargs):
+            page = draw(doc, step, **kwargs)
+            return callout_repairs(doc[0], page, 0, page.get_drawings())[1]
+
+        assert [delta for _, _, delta in moves(14)] == [-3, -6, -3, -6]
+        assert not moves(11.5)
+        assert not moves(14, shifted=True)
+        assert not moves(14, figure=True)
+
+
 def test_synthetic_whitespace_is_code_only_with_matching_drawn_underscore():
     with pdf.open() as doc:
         p = doc.new_page()

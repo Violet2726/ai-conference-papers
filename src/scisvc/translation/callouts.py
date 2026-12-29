@@ -7,6 +7,7 @@ from collections import Counter
 import pymupdf as pdf
 
 from scisvc.translation.formula_boxes import glyph_lines
+from scisvc.translation.geometry import horizontal_rules
 from scisvc.translation.grids import GRID_LAYOUT
 from scisvc.translation.structure import replace_region
 
@@ -71,13 +72,13 @@ def framed_labels(paths, lines):
     return labels if any(n >= 2 for n in counts.values()) else []
 
 
-def reserve_quoted_fields(result, labels, lines, rules, words, blocks):
+def _quoted_fields(labels, lines, rules, words, blocks):
     """Keep annotated output fields literal, with questions and notes still translatable.
 
     In a ruled examples table, a field starts with a repeated bold lead-in.
     A colored box by itself does not make a prose paragraph a quotation.
     """
-    if len(labels) < 6 or not result.boxes:
+    if len(labels) < 6:
         return
     for x, y, right, bottom, caption, *_ in blocks:
         if not re.match(r"(?i)^\s*Table\s+(?:[A-Z]?\d+|[IVX]+)\s*[:.]", caption):
@@ -94,6 +95,7 @@ def reserve_quoted_fields(result, labels, lines, rules, words, blocks):
             if len(bars) < 2:
                 continue
             starts = []
+            anchors = {}
             for line in lines:
                 if not line:
                     continue
@@ -118,7 +120,9 @@ def reserve_quoted_fields(result, labels, lines, rules, words, blocks):
                     )
                     if len(following) > 1 and following[1][0] - following[0][1] >= 2:
                         start = following[1][0]
-                starts.append((h - 0.9 * style["size"], word, start))
+                top = h - 0.9 * style["size"]
+                starts.append((top, word, start))
+                anchors[top] = first, style
             if len(starts) < 4:
                 continue
             starts.sort()
@@ -127,7 +131,7 @@ def reserve_quoted_fields(result, labels, lines, rules, words, blocks):
                 0 < starts[0][0] - h <= 15 for h in bars
             ):
                 continue
-            quoted, prose = [], []
+            quoted, prose = {}, []
             colors = Counter()
             for i, (top, word, start) in enumerate(starts):
                 last = starts[i + 1][0] if i + 1 < len(starts) else base
@@ -139,7 +143,7 @@ def reserve_quoted_fields(result, labels, lines, rules, words, blocks):
                 ]
                 if counts[word] >= 2 and len(hits) >= 2:
                     colors.update(hits)
-                    quoted.append((top, last))
+                    quoted[top, last] = anchors[top]
                 else:
                     prose.append(
                         (
@@ -162,23 +166,111 @@ def reserve_quoted_fields(result, labels, lines, rules, words, blocks):
                 continue
             # Keep even two uncolored fields separate. Broken horizontal
             # rules between them can be too short for layout detection.
-            replace_region(result, [(GRID_LAYOUT, [left, starts[0][0], end, base]), *prose], words)
-            replace_region(result, [("table_caption", [x, y, right, bottom])], words)
+            yield [left, starts[0][0], end, base], [x, y, right, bottom], prose, quoted
             break
 
 
-def detached_frames(source, page, dx, paths):
-    """Only remove an original outline whose colored label moved with surrounding text."""
+def reserve_quoted_fields(result, labels, lines, rules, words, blocks):
+    if not result.boxes:
+        return
+    for table, caption, prose, _ in _quoted_fields(labels, lines, rules, words, blocks):
+        replace_region(result, [(GRID_LAYOUT, table), *prose], words)
+        replace_region(result, [("table_caption", caption)], words)
+
+
+def _rows(lines, left, right, start, stop):
+    rows = {}
+    for line in lines:
+        for ch, _ in line:
+            x, y = ch["origin"]
+            if not (left <= x < right and start < y < stop) or ch["c"].isspace():
+                continue
+            row = rows.setdefault(round(y, 1), pdf.Rect())
+            row.include_rect(ch["bbox"])
+    return sorted(rows.items())
+
+
+def _line_moves(ref, rendered, region, anchor, size):
+    """Only tighten a collision between fields with matching line counts.
+
+    Keep the first baseline fixed. Check actual glyph bounds, so a different
+    baseline count, scripts, or too little room for the font prevent the move.
+    """
+    if len(ref) < 2 or len(ref) != len(rendered) or abs(ref[0][0] - rendered[0][0]) > 0.3:
+        return []
+    if not ref[-1][1].y1 < anchor < rendered[-1][1].y1:
+        return []
+    floor = region.y0
+    changes = []
+    for (at, _), (origin, ink) in zip(ref, rendered, strict=True):
+        delta = at - origin
+        if delta > 0.3 or -delta >= size or ink.y0 + delta < floor:
+            return []
+        floor = ink.y1 + delta
+        if abs(delta) > 0.15:
+            changes.append((pdf.Rect(region.x0, origin - 0.15, region.x1, origin + 0.15), 0, delta))
+    return changes if floor <= region.y1 else []
+
+
+def callout_repairs(source, page, dx, paths):
+    """Check reflow against the same source fields used during layout."""
     targets = list(frames(paths, dx))
     if not targets:
-        return
-    original = framed_labels(source.get_drawings(), glyph_lines(source, ink=True))
-    if not original:
-        return
-    # Decode once even for pages with dozens of markers in the examples.
+        return [], []
+    lines = list(glyph_lines(source, ink=True))
+    labels = framed_labels(source.get_drawings(), lines)
+    if not labels:
+        return [], []
+    target = list(glyph_lines(page, ink=True))
+    detached = list(_detached(labels, target, dx, paths, targets))
+    if len(labels) < 6:
+        return detached, []
+    tables = _quoted_fields(
+        labels,
+        lines,
+        list(horizontal_rules(source)),
+        source.get_text("words"),
+        source.get_text("blocks"),
+    )
+    moves = []
+    for _, _, prose, quoted in tables:
+        for _, (x, y, r, b) in prose:
+            # A protected label on a fixed baseline sets the end of this field.
+            next_label = next(
+                (tag for (top, _), tag in quoted.items() if abs(top - b - 1) < 0.1), None
+            )
+            if not next_label:
+                continue
+            anchor, style = next_label
+            start, bottom = anchor["origin"]
+            if not any(
+                c["c"] == anchor["c"]
+                and s["font"] == style["font"]
+                and abs(c["origin"][0] - dx - start) < 0.1
+                and abs(c["origin"][1] - bottom) < 0.1
+                for line in target
+                for c, s in line
+            ):
+                continue
+            region = pdf.Rect(x + dx, y - 1, r + dx, b + 1)
+            ref = _rows(lines, x, r, y - 1, bottom - 0.2)
+            rows = _rows(target, x + dx, r + dx, y - 1, bottom - 0.2)
+            changes = _line_moves(ref, rows, region, anchor["bbox"][1], style["size"])
+            if not changes or any(region.intersects(d["rect"]) for d in paths):
+                continue
+            if any(region.intersects(link["from"]) for link in page.get_links()) or any(
+                region.intersects(i["bbox"]) for i in page.get_image_info()
+            ):
+                continue
+            moves.extend(changes)
+    return detached, moves
+
+
+def _detached(original, target, dx, paths, targets):
+    """Only remove an original outline whose colored label moved with surrounding text."""
     letters = [
         (c, pdf.sRGB_to_rgb(s["color"]))
-        for line in glyph_lines(page, ink=True)
+        for line in target
         for c, s in line
         if c["origin"][0] >= dx and not c["c"].isspace()
     ]

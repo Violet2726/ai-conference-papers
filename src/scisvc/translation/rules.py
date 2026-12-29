@@ -11,7 +11,7 @@ from pathlib import Path
 import pymupdf as pdf
 
 from scisvc.inspection.pages import SourcePages
-from scisvc.translation.callouts import detached_frames
+from scisvc.translation.callouts import callout_repairs
 from scisvc.translation.citation_layout import joined_citations
 from scisvc.translation.geometry import background_rects
 from scisvc.translation.graphics import move_glyph_runs, restore_accents, restore_labels, unpaint
@@ -451,7 +451,8 @@ def _adjust(document, original, offset, context):
         paths = page.get_drawings()
         detached = _detached(source, page, dx, paths)
         detached.extend(_underlines(source, page, dx, paths))
-        detached.extend(detached_frames(source, page, dx, paths))
+        outlines, spacing = callout_repairs(source, page, dx, paths)
+        detached.extend(outlines)
         moves = []
         for drawing, crossed, spans, _ in crossed_rules(page, paths):
             # A detached underline is removed, never moved as a separator.
@@ -463,6 +464,7 @@ def _adjust(document, original, offset, context):
         accents = context.accents.get(page.number + 1)
         title = _framed_title(source, page, dx, paths, detached)
         shifts = joined_citations(source, page, dx, paths)
+        shifts.extend(spacing)
         if title and not moves:
             shifts.extend(title)
         if not moves and not detached and not accents and not shifts:
