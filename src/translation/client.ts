@@ -10,6 +10,7 @@ import { shallowRef, shallowReactive, ref, watch } from 'vue'
 import { isObject, fail, isPin, CatalogFailure } from '../data/types.ts'
 import { digest, readLimited } from '../data/snapshot.ts'
 import { change, storageMode, getAll } from '../library/database.ts'
+import { checkedPdfPosition } from '../library/pdf-position.ts'
 import { availablePdfs } from './matching.ts'
 import {
   recentJobCount,
@@ -581,12 +582,9 @@ async function request(
     if (res.status === 204) return
     if (!res.body) fail('INVALID_SERVICE_RESPONSE')
     if (cloud && res.ok && (options.pdf || path.endsWith('/artifacts/text'))) {
-      return await signedFile(
-        JSON.parse(new TextDecoder().decode(await readLimited(res.body, 32 * 1024))),
-        !!options.pdf,
-        timer.signal,
-        options.progress,
-      )
+      const grant: unknown = JSON.parse(new TextDecoder().decode(await readLimited(res.body, 32 * 1024)))
+      const file = await signedFile(grant, !!options.pdf, timer.signal, options.progress)
+      return options.pdf ? { file, position: isObject(grant) ? grant.position : undefined } : file
     }
     if (res.ok && options.pdf) {
       const bytes = await readLimited(res.body, 256 * 1024 * 1024)
@@ -597,7 +595,7 @@ async function request(
         new TextDecoder().decode(bytes.slice(0, 5)) !== '%PDF-'
       )
         fail('INTEGRITY_FAILED')
-      return new Blob([bytes], { type: 'application/pdf' })
+      return { file: new Blob([bytes], { type: 'application/pdf' }) }
     }
     const bytes = await readLimited(res.body, 4 * 1024 * 1024)
     if (path.endsWith('/artifacts/text') && res.ok) {
@@ -952,9 +950,10 @@ export async function cancelJob(id: string) {
 }
 export async function getUpload(item: Upload, signal: AbortSignal) {
   if (!connection.value?.cloud) return fail('CLOUD_SIGN_IN')
-  const blob = await call('uploads/' + uuidOf(item.upload_id), { pdf: true, signal })
-  if (!(blob instanceof Blob) || blob.size !== item.bytes) return fail('INTEGRITY_FAILED')
-  return blob
+  const downloaded = await call('uploads/' + uuidOf(item.upload_id), { pdf: true, signal })
+  if (!isObject(downloaded) || !(downloaded.file instanceof Blob) || downloaded.file.size !== item.bytes)
+    return fail('INTEGRITY_FAILED')
+  return downloaded.file
 }
 export async function getText(id: string, signal: AbortSignal) {
   return translated(await call('translations/' + uuidOf(id) + '/artifacts/text', { signal }))
@@ -965,13 +964,17 @@ export async function getPDF(
   signal: AbortSignal,
   progress?: (percent: number) => void,
 ) {
-  const file = await call('translations/' + uuidOf(id) + '/artifacts/' + kind, {
+  const read = await call('translations/' + uuidOf(id) + '/artifacts/' + kind, {
     pdf: true,
     signal,
     progress,
   })
-  if (!(file instanceof Blob)) fail('INVALID_SERVICE_RESPONSE')
-  return file
+  if (!isObject(read) || !(read.file instanceof Blob)) fail('INVALID_SERVICE_RESPONSE')
+  const position =
+    read.position === undefined
+      ? undefined
+      : checkedPdfPosition(read.position, (v) => Number.isSafeInteger(v) && Number(v) >= 0)
+  return { file: read.file, position }
 }
 const cloudOrigin = '/api/translation'
 export const uploads = shallowRef<Upload[]>([])

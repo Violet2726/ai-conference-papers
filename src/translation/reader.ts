@@ -2,7 +2,14 @@ import { shallowRef } from 'vue'
 import { recordVisits } from '../ui/preferences.ts'
 import { change } from '../library/database.ts'
 import { items, visit, type Entry } from '../library/library.ts'
-import { pdfStart, pdfPoint, savePdfPage, type PdfPoint } from '../library/pdf-position.ts'
+import {
+  pdfStart,
+  pdfPoint,
+  savePdfPage,
+  mergePdfPositions,
+  type PdfPosition,
+  type PdfPoint,
+} from '../library/pdf-position.ts'
 import type { Card } from '../data/types.ts'
 import { info } from '../workspace.ts'
 import type { Task } from './contract.ts'
@@ -31,7 +38,7 @@ function paper(task: Task) {
   return task.source.paper_id ?? task.source.reader_paper_id
 }
 export function openDocument(
-  file: Blob,
+  { file, position: remote }: { file: Blob; position?: PdfPosition | undefined },
   task: Task,
   kind: DocumentView['kind'],
   page?: number,
@@ -40,14 +47,18 @@ export function openDocument(
 ) {
   const id = paper(task)
   const entry = id && recordVisits.value === 'enabled' ? items.get(id) : undefined
+  const position =
+    remote && recordVisits.value === 'enabled'
+      ? mergePdfPositions(entry?.pdfPosition, remote)
+      : entry?.pdfPosition
   const related = id && card?.id === id && task.source_match !== 'unconfirmed' ? card : undefined
   if (related && info.value) void visit(related, info.value.snapshot)
   documentView.value = {
     file,
     kind,
     task,
-    start: page ?? pdfStart(task, entry?.pdfPosition),
-    point: page === undefined ? pdfPoint(task, kind, entry?.pdfPosition) : undefined,
+    start: page ?? pdfStart(task, position),
+    point: page === undefined ? pdfPoint(task, kind, position) : undefined,
     name: outputName(task, undefined, kind),
     trigger,
     card: related,

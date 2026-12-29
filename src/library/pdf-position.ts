@@ -44,18 +44,23 @@ export function mergePdfPositions(left: PdfPosition | undefined, right: PdfPosit
   }
   return latest([...byRange.values()].sort((a, b) => b.at - a.at))
 }
-export function pdfStart(task: Selection, position?: PdfPosition) {
+// One scoped location is sufficient to open this file. Never include a
+// paper's other sources or its notes in the artifact response.
+export function readingPlace(task: Selection, position?: PdfPosition) {
   const target = scope(task)
   const saved = places(position)
   const found =
     saved.find((p) => key(p) === key(target)) ?? saved.find((p) => key(p) === task.source_sha256)
   if (
-    !found ||
-    found.page < (target.first ?? 1) ||
-    found.page > (target.last ?? task.source_pages ?? Infinity)
+    found &&
+    found.page >= (target.first ?? 1) &&
+    found.page <= (target.last ?? task.source_pages ?? Infinity)
   )
-    return 1
-  return found.page - (target.first ?? 1) + 1
+    return found
+}
+export function pdfStart(task: Selection, position?: PdfPosition) {
+  const found = readingPlace(task, position)
+  return found ? found.page - (scope(task).first ?? 1) + 1 : 1
 }
 // Page numbers apply across editions of the same source. Coordinates are
 // meaningful only inside the specific rendering that produced them.

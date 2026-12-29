@@ -4,6 +4,7 @@ import type { CloudModel } from '../src/translation/endpoint.ts'
 import type { Order, Task } from '../src/translation/contract.ts'
 import { ongoing } from '../src/translation/contract.ts'
 import { isId } from '../src/data/types.ts'
+import { readingPlace, type PdfPosition } from '../src/library/pdf-position.ts'
 import { database, lockAccount, retryDatabase, type Tx } from './db.ts'
 import { bindModel } from './models.ts'
 import { activeTask, filesFor, findUpload, keepFiles, publicUpload, signedFile } from './storage.ts'
@@ -356,7 +357,16 @@ export async function keep(owner: string, id: string) {
 }
 export async function artifact(owner: string, id: string, kind: string) {
   return database().begin(async (tx) => {
-    const { task } = await getJob(tx, owner, id)
+    // Another device can advance between foreground syncs. Read its
+    // bookmark in the same query that authorizes this specific copy.
+    const translated = kind === 'monolingual' || kind === 'bilingual'
+    const [row] = await tx<
+      { task: Task; position: PdfPosition | null }[]
+    >`select j.task,l.value->'pdfPosition' as position
+      from jobs j left join library l on l.owner=j.owner and l.collection='papers' and l.key=j.paper and ${translated}
+      where j.owner=${owner} and j.id=${id}`
+    requireThat(row, 'NOT_FOUND', 404)
+    const { task } = row
     if (kind === 'original' && task.source.upload_id)
       return signedFile(await findUpload(tx, owner, task.source.upload_id))
     requireThat(
@@ -366,7 +376,9 @@ export async function artifact(owner: string, id: string, kind: string) {
     )
     const file = (await filesFor(tx, owner, id)).find((f) => f.kind === kind && f.kind !== 'checkpoint')
     requireThat(file, 'ARTIFACT_UNAVAILABLE', 410)
-    return signedFile(file)
+    const position =
+      row.position && task.source_match !== 'unconfirmed' ? readingPlace(task, row.position) : undefined
+    return { ...(await signedFile(file)), position }
   })
 }
 export async function removeJob(owner: string, id: string) {

@@ -840,7 +840,18 @@ test('the PDF library reads across the recent window, requires a fresh grant, an
       grants++
       return denied
         ? r.fulfill({ status: 410, json: { code: 'ARTIFACT_UNAVAILABLE' } })
-        : r.fulfill({ json: { url, bytes: file.length, sha256: hash } })
+        : r.fulfill({
+            json: {
+              url,
+              bytes: file.length,
+              sha256: hash,
+              // The other device turned a page since our last foreground sync.
+              position:
+                grants === 2
+                  ? { sha256: hash, page: 2, at: Date.now(), copy: { id: old.id, kind: 'monolingual' } }
+                  : undefined,
+            },
+          })
     }
     if (path === 'translations/' + old.id + '/keep')
       return r.fulfill({ json: { ...old, updated_at: new Date().toISOString(), expires_at: null } })
@@ -870,6 +881,7 @@ test('the PDF library reads across the recent window, requires a fresh grant, an
   for (let i = 0; i < 2; i++) {
     await open.click()
     await expect(page.locator('.pdf-reader canvas[aria-label]')).toBeVisible()
+    await expect(page.getByLabel('PDF 页码')).toHaveValue(String(i + 1))
     if (i === 0) {
       const spans = page.locator('.pdf-selection span')
       // Every long line wraps, including the second half, which can

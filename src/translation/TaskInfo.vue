@@ -114,7 +114,7 @@ function toReader() {
 }
 const fetching = ref<PdfKind>()
 const received = ref(0)
-const ready = shallowRef<{ kind: PdfKind; file: Blob; url: string }>()
+const ready = shallowRef<Awaited<ReturnType<typeof getPDF>> & { kind: PdfKind; url: string }>()
 function release() {
   if (ready.value?.url) URL.revokeObjectURL(ready.value.url)
   ready.value = undefined
@@ -304,17 +304,16 @@ function pdf(kind: PdfKind, action: 'read' | 'download', page?: number, trigger?
     fetching.value = kind
     try {
       if (inApp || ready.value?.kind !== kind) {
-        const file = await getPDF(id, kind, life.signal, (n) => {
+        const result = await getPDF(id, kind, life.signal, (n) => {
           received.value = n
         })
         if (life.signal.aborted) return
         release()
-        ready.value = { kind, file, url: !inApp && canOpen ? URL.createObjectURL(file) : '' }
+        ready.value = { kind, ...result, url: !inApp && canOpen ? URL.createObjectURL(result.file) : '' }
       }
       const filename = outputName(task.value, uploadInfo.value, kind)
       if (action === 'download') download(ready.value.file, filename)
-      else if (inApp)
-        openDocument(ready.value.file, task.value, kind, page, related.value?.card, trigger)
+      else if (inApp) openDocument(ready.value, task.value, kind, page, related.value?.card, trigger)
       else if (!waiting)
         error.value = t(
           '已校验文件。新标签页被阻止，请再次选择打开。',
@@ -351,7 +350,7 @@ function read() {
 }
 function downloadSource() {
   void command(async () => {
-    const file = await getPDF(id, 'original', life.signal)
+    const { file } = await getPDF(id, 'original', life.signal)
     if (life.signal.aborted) return
     download(file, 'original-' + task.value.source_sha256.slice(0, 12) + '.pdf')
   })

@@ -8,6 +8,7 @@ import { availablePdfs, editionOf } from '../src/translation/matching.ts'
 import {
   checkedPdfPosition,
   lastCopy,
+  readingPlace,
   savePdfPage,
   pdfStart,
   pdfPoint,
@@ -338,4 +339,21 @@ test('wide prose wraps only between verified glyphs and never through a citation
     data.fill(0, position, position + 4 * item.width)
   }
   assert.equal(reflow(image, whole, runs, at, []), undefined)
+})
+
+test('an artifact grant carries just its matching bookmark and respects an offline advance', () => {
+  const full = translated()
+  const range = { ...full, pages: { first: 4, last: 8 } }
+  const other = { ...full, source_sha256: 'b'.repeat(64) }
+  const base = savePdfPage(full, 'monolingual', 5, 1000)!
+  const unrelated = savePdfPage(other, 'monolingual', 13, 1080, base)!
+  const remote = readingPlace(range, unrelated)!
+  assert.deepEqual(remote, base)
+  assert(!('others' in remote))
+  assert.equal(readingPlace({ ...full, pages: { first: 8, last: 9 } }, unrelated), undefined)
+  const changed = savePdfPage(full, 'monolingual', 9, 1100, base)!
+  assert.equal(pdfStart(full, mergePdfPositions(changed, remote)), 9)
+  const clipped = savePdfPage(range, 'monolingual', 3, 1020, unrelated)!
+  assert.equal(readingPlace(range, clipped)?.page, 6)
+  assert.equal(readingPlace(full, clipped)?.page, 5)
 })
