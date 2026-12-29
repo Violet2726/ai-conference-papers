@@ -283,6 +283,10 @@ export function reasonText(x: Reason) {
     pdf_links_not_fully_preserved: t('部分原文链接未完整保留', 'Some source links were not preserved'),
     pdf_text_not_fully_searchable: t('部分文字无法检索', 'Some text may not be searchable'),
     pdf_variable_accents: t('核对变量上方的符号', 'Check marks above variables'),
+    pdf_math_delimiters: t(
+      '公式中的分隔符与原文文本层不同，请对照核验',
+      'Check differing math separators against the original PDF',
+    ),
     pdf_rule_collision: t('核对横线与文字是否重叠', 'Check text and rule overlaps'),
     terminology_inconsistent: t('术语译法可能不一致', 'Check terminology consistency'),
   }
