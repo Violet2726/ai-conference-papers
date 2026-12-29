@@ -219,24 +219,26 @@ def part_progress(event: dict, selection: PageSelection) -> tuple[float, dict]:
 
 
 async def _reply(inflight: list[asyncio.Task], writer):
-    """Keep responses in input order, even when a later call finishes first."""
-    head = inflight.pop(0)
+    """Release a finished slot immediately. An error drains all paid work."""
+    if not any(task.done() for task in inflight):
+        await asyncio.wait(inflight, return_when=asyncio.FIRST_COMPLETED)
+    head = next(task for task in inflight if task.done())
+    inflight.remove(head)
     try:
         answer = await head
     except ServiceError as error:
-        # Drain the other paid call, so completed content is checkpointed.
-        # No pause marker may hide an uncertain outcome on the other channel.
+        # Responses are persisted before the worker is told to pause.
+        # A clean pause must never hide a provider call with an unknown outcome.
         rest = await asyncio.gather(*inflight, return_exceptions=True)
         inflight.clear()
         for exc in rest:
-            if isinstance(exc, BaseException) and (
-                not isinstance(exc, ServiceError)
-                or exc.code.startswith("PROVIDER_")
-                or error.code == "CHECKPOINT_READY"
-                and exc.code != "CHECKPOINT_READY"
-            ):
+            if not isinstance(exc, BaseException):
+                continue
+            if not isinstance(exc, ServiceError) or exc.code.startswith("PROVIDER_"):
                 raise exc from None
-        raise
+            if error.code == "CHECKPOINT_READY":
+                error = exc
+        raise error
     writer.write(encode(answer).encode() + b"\n")
     await writer.drain()
 
@@ -253,7 +255,7 @@ async def render(
     settings = sandbox.settings
     # Bound paid work in flight independently of the renderer pool. Terms
     # are built under one glossary lock before dependent batches can run.
-    parallelism = min(2, gateway.provider.max_parallel_requests) if gateway else 1
+    parallelism = min(4, gateway.provider.max_parallel_requests) if gateway else 1
     payload = dict(
         parallelism=parallelism,
         job_dir="/job",
@@ -288,13 +290,13 @@ async def render(
             if reader is None:
                 reader = asyncio.create_task(proc.stdout.readline())
             if inflight:
-                if len(inflight) < parallelism and not inflight[0].done():
-                    await asyncio.wait(
-                        [reader, inflight[0], monitor], return_when=asyncio.FIRST_COMPLETED
-                    )
-                if monitor.done():
+                waiting = [monitor, *inflight]
+                if len(inflight) < parallelism:
+                    waiting.append(reader)
+                ready, _ = await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
+                if monitor in ready:
                     await monitor
-                if len(inflight) >= parallelism or inflight[0].done():
+                if any(call in ready for call in inflight):
                     await _reply(inflight, proc.stdin)
                     continue
             raw = await reader

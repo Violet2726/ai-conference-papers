@@ -46,15 +46,20 @@ class Completions(Protocol):
 
 
 class WorkerChannel:
+    """One input stream, with at most one outstanding reply per callback thread."""
+
     def __init__(self, emit):
         self.emit = emit
-        self.lock = threading.Lock()
         self.sequence = 0
         self.replies = threading.Condition()
-        self.next_reply = 1
+        self.pending: dict[int, dict | None] = {}
+        self.reading = False
+        self.closed = False
 
     def complete(self, messages, *, request_kind: str, json_mode: bool = False):
-        with self.lock:
+        with self.replies:
+            if self.closed:
+                raise ServiceError("MODEL_CHANNEL_INVALID", "The model channel closed.", 502)
             self.sequence += 1
             number = self.sequence
             self.emit(
@@ -66,22 +71,42 @@ class WorkerChannel:
                     json_mode=json_mode,
                 )
             )
-        # Separate the send lock from the ordered response stream. A second
-        # independent batch can be in flight while the first waits for I/O.
-        with self.replies:
-            self.replies.wait_for(lambda: self.next_reply == number)
+            self.pending[number] = None
+        while True:
+            with self.replies:
+                self.replies.wait_for(
+                    lambda: self.closed or self.pending[number] is not None or not self.reading
+                )
+                if self.closed:
+                    raise ServiceError("MODEL_CHANNEL_INVALID", "The model channel closed.", 502)
+                if (response := self.pending[number]) is not None:
+                    del self.pending[number]
+                    if response.get("error"):
+                        raise ServiceError(
+                            response["error"], "The broker refused the request.", 502
+                        )
+                    return response["content"], Counters(response["input"], response["output"])
+                self.reading = True
+            # Release the condition while blocking on the pipe. Even if this
+            # callback reads a neighbour's reply, that neighbour can return
+            # immediately and send its next request.
             try:
-                raw = sys.stdin.readline(2 * 1024 * 1024)
-                response = json.loads(raw)
-                if response["number"] != number:
-                    raise ValueError
-                if response.get("error"):
-                    raise ServiceError(response["error"], "The broker refused the request.", 502)
-                return response["content"], Counters(response["input"], response["output"])
+                reply = json.loads(sys.stdin.readline(2 * 1024 * 1024))
+                target = reply["number"]
+                with self.replies:
+                    if (
+                        type(target) is not int
+                        or self.pending[target] is not None
+                        or not (
+                            reply.get("error") or {"content", "input", "output"} <= reply.keys()
+                        )
+                    ):
+                        raise ValueError
+                    self.pending[target] = reply
             except (ValueError, KeyError, TypeError, OSError):
-                raise ServiceError(
-                    "MODEL_CHANNEL_INVALID", "The model channel closed.", 502
-                ) from None
+                with self.replies:
+                    self.closed = True
             finally:
-                self.next_reply += 1
-                self.replies.notify_all()
+                with self.replies:
+                    self.reading = False
+                    self.replies.notify_all()

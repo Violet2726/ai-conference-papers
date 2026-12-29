@@ -1,5 +1,6 @@
 """Cloud entry: no operator capabilities or untrusted provider responses cross the boundary."""
 
+import json
 import socket
 
 import httpx
@@ -321,7 +322,7 @@ async def test_uncertain_parallel_request_takes_priority_over_a_clean_pause():
     assert error.value.code == "PROVIDER_TIMEOUT"
 
 
-async def test_ordered_channel_waits_for_an_already_billed_neighbour():
+async def test_channel_waits_for_an_already_billed_neighbour():
     import asyncio
 
     from scisvc.renderer import _reply
@@ -376,3 +377,92 @@ with protocol_output() as stream:
 """
     output = subprocess.check_output([sys.executable, "-c", script])
     assert output == b"frame\n"
+
+
+def test_renderer_routes_replies_by_number_and_releases_the_ready_callback(monkeypatch):
+    import sys
+    from concurrent.futures import ThreadPoolExecutor
+    from queue import Queue
+    from types import SimpleNamespace
+
+    from scisvc.channel import WorkerChannel
+
+    incoming, outgoing = Queue(), Queue()
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(readline=lambda _: incoming.get(timeout=4)))
+    channel = WorkerChannel(outgoing.put)
+
+    def answer(n):
+        incoming.put(json.dumps(dict(number=n, content=f"result {n}", input=n, output=n * 2)))
+
+    with ThreadPoolExecutor(2) as pool:
+        slow = pool.submit(channel.complete, [], request_kind="paragraph_batch")
+        assert outgoing.get(timeout=2)["number"] == 1
+        for n in (2, 3):
+            fast = pool.submit(channel.complete, [], request_kind="paragraph_batch")
+            assert outgoing.get(timeout=2)["number"] == n
+            answer(n)
+            text, usage = fast.result(timeout=2)
+            assert text == f"result {n}" and usage.total_tokens == n * 3 and not slow.done()
+        answer(1)
+        assert slow.result(timeout=2)[0] == "result 1"
+        assert not channel.pending
+
+
+@pytest.mark.parametrize("reply", ['{"number":1}', '{"number":false}', '{"number":5}', "", "[]"])
+def test_bad_channel_reply_releases_all_waiters(monkeypatch, reply):
+    import io
+    import sys
+
+    from scisvc.channel import WorkerChannel
+
+    monkeypatch.setattr(sys, "stdin", io.StringIO(reply))
+    sent = []
+    channel = WorkerChannel(sent.append)
+    for _ in range(2):
+        with pytest.raises(ServiceError) as error:
+            channel.complete([], request_kind="paragraph_batch")
+        assert error.value.code == "MODEL_CHANNEL_INVALID"
+    assert len(sent) == 1
+
+
+async def test_fast_batch_reaches_renderer_while_first_batch_is_in_flight():
+    import asyncio
+    from types import SimpleNamespace
+
+    from scisvc.renderer import _reply
+
+    gate = asyncio.Event()
+
+    async def deliver(n):
+        if n == 1:
+            await gate.wait()
+        return {"number": n}
+
+    buffer = bytearray()
+    pipe = SimpleNamespace(write=buffer.extend, drain=lambda: asyncio.sleep(0))
+    pending = [asyncio.create_task(deliver(n)) for n in (1, 2)]
+    await asyncio.wait_for(_reply(pending, pipe), 2)
+    assert json.loads(buffer) == {"number": 2} and len(pending) == 1
+    gate.set()
+    buffer.clear()
+    await _reply(pending, pipe)
+    assert json.loads(buffer) == {"number": 1} and not pending
+
+
+async def test_ambiguous_request_also_wins_over_an_unrelated_rejection():
+    import asyncio
+
+    from scisvc.renderer import _reply
+    from scisvc.sandbox import failure
+
+    async def abort(code):
+        await asyncio.sleep(0)
+        raise failure(code)
+
+    pending = [
+        asyncio.create_task(abort(c))
+        for c in ("CHECKPOINT_READY", "MODEL_OUTPUT_INVALID", "PROVIDER_TIMEOUT")
+    ]
+    with pytest.raises(ServiceError) as error:
+        await _reply(pending, None)
+    assert not pending and error.value.code == "PROVIDER_TIMEOUT"
