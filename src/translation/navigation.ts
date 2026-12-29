@@ -8,25 +8,38 @@ function internal(dest: unknown): dest is Destination {
   return (typeof dest === 'string' && !!dest) || (Array.isArray(dest) && dest.length >= 2)
 }
 
-// A spread contains a complete original and its translation. Measure only
-// the translation, and require repeated line starts on both sides of a clear
-// gutter. A single short heading or a formula cannot establish a column.
-export function twoColumnText(
+// Measure the translated half for columns. When fitting a single column,
+// keep the outermost text on either half visible, including short markers
+// and footnotes. The page remains pannable at the selected zoom.
+export function readingArea(
   content: Awaited<ReturnType<PDFPageProxy['getTextContent']>>,
   viewport: Pick<Viewport, 'width' | 'height' | 'convertToViewportPoint' | 'rotation' | 'userUnit'>,
   spread: boolean,
 ) {
-  if (viewport.rotation % 180) return false
+  if (viewport.rotation % 180 || !(viewport.width > 0)) return { columns: false, scale: 1 }
   const width = viewport.width / (spread ? 2 : 1)
   let left = 0,
     right = 0,
-    crossing = 0
+    crossing = 0,
+    margin = 0.18
   for (const item of content.items) {
-    if (!('str' in item) || item.str.trim().length < 4 || item.dir === 'ttb') continue
+    if (!('str' in item) || item.dir === 'ttb') continue
+    const characters = item.str.trim().length
+    if (!characters) continue
     const [x, y] = viewport.convertToViewportPoint(item.transform[4], item.transform[5])
     const lineStart = (x - (viewport.width - width)) / width
     const length = (item.width * viewport.userUnit) / width
-    if (lineStart < 0 || length < 0.07 || y < 0.095 * viewport.height || y > 0.93 * viewport.height)
+    const local = spread && x < width ? x / width : lineStart
+    if (viewport.rotation === 0 && Number.isFinite(local + length))
+      margin = Math.min(margin, local, 1 - local - length)
+    else margin = 0
+    if (
+      characters < 4 ||
+      lineStart < 0 ||
+      length < 0.07 ||
+      y < 0.095 * viewport.height ||
+      y > 0.93 * viewport.height
+    )
       continue
     const end = lineStart + length
     if (lineStart > 0.03 && lineStart < 0.25 && end < 0.52) left++
@@ -34,7 +47,11 @@ export function twoColumnText(
     else if (lineStart < 0.476 && end > 0.524) crossing++
   }
   const evidence = Math.min(left, right)
-  return evidence >= 6 && crossing * 2 < evidence
+  const columns = evidence >= 6 && crossing * 2 < evidence
+  // Use the narrower margin symmetrically to keep horizontal position
+  // stable when following a link or switching sides. Leave room for ink.
+  const scale = !columns && crossing >= 4 && margin >= 0.06 ? 1 / (1 - 2 * (margin - 0.015)) : 1
+  return { columns, scale }
 }
 
 export function externalLink(url: unknown) {

@@ -11,7 +11,7 @@ import {
   mergePdfPositions,
 } from '../src/library/pdf-position.ts'
 import { reconcile } from '../src/library/merge.ts'
-import { externalLink, resolveDestination, twoColumnText } from '../src/translation/navigation.ts'
+import { externalLink, resolveDestination, readingArea } from '../src/translation/navigation.ts'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import type { Task } from '../src/translation/contract.ts'
 
@@ -161,7 +161,7 @@ test('a mobile column crop requires body lines on both sides, not a gutter-spann
           transform: [1, 0, 0, 1, x, 130 + 28 * i],
         })),
       ),
-    }) as Parameters<typeof twoColumnText>[0]
+    }) as Parameters<typeof readingArea>[0]
   const viewport = {
     width: 600,
     height: 760,
@@ -173,11 +173,11 @@ test('a mobile column crop requires body lines on both sides, not a gutter-spann
     [55, 221],
     [315, 224],
   ]
-  assert(twoColumnText(text(cols), viewport, false))
-  assert(!twoColumnText(text([[50, 502]]), viewport, false))
-  assert(!twoColumnText(text([...cols, [124, 399]]), viewport, false))
-  assert(
-    !twoColumnText(
+  assert.deepEqual(readingArea(text(cols), viewport, false), { columns: true, scale: 1 })
+  assert(!readingArea(text([[50, 502]]), viewport, false).columns)
+  assert(!readingArea(text([...cols, [124, 399]]), viewport, false).columns)
+  assert.deepEqual(
+    readingArea(
       text([
         [70, 17],
         [320, 19],
@@ -185,11 +185,25 @@ test('a mobile column crop requires body lines on both sides, not a gutter-spann
       viewport,
       false,
     ),
+    { columns: false, scale: 1 },
   )
   const spread = { ...viewport, width: 1200 }
-  assert(twoColumnText(text([...cols, [655, 220], [915, 221]]), spread, true))
-  assert(!twoColumnText(text([...cols, [650, 504]]), spread, true))
-  assert(!twoColumnText(text(cols), { ...viewport, rotation: 90 }, false))
+  assert(readingArea(text([...cols, [655, 220], [915, 221]]), spread, true).columns)
+  assert(!readingArea(text([...cols, [650, 504]]), spread, true).columns)
+  assert.deepEqual(readingArea(text(cols), { ...viewport, rotation: 90 }, false), {
+    columns: false,
+    scale: 1,
+  })
+  const single = readingArea(text([[104, 392]]), viewport, false)
+  assert(!single.columns && single.scale > 1.4 && single.scale < 1.5)
+  // A short item such as an equation number outside the regular text
+  // blocks must stay visible, even on the opposite side of a spread.
+  const wide = text([
+    [104, 392],
+    [704, 392],
+    [574, 10],
+  ])
+  assert.equal(readingArea(wide, spread, true).scale, 1)
 })
 
 test('PDF navigation restricts links to passive web URLs and resolvable in-document destinations', async () => {

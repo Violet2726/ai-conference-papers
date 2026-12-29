@@ -37,7 +37,7 @@ import { recordPage, openDocument, type DocumentView } from './reader.ts'
 import { pdfName, editionRange, modelLabel } from './status.ts'
 import {
   linkLayer,
-  twoColumnText,
+  readingArea,
   outline,
   resolveDestination,
   type Chapter,
@@ -79,7 +79,11 @@ const sourcePage = computed(
 )
 const spread = kind === 'bilingual'
 const scales = spread ? [1, 1.4, 2, 2.3, 3.5, 4.76] : [1, 1.4, 2.38, 2.8, 3.6, 5]
-let columns = false
+const layout = shallowRef({ columns: false, scale: 1 })
+const bodyZoom = spread ? 3 : 1
+function fittingBody() {
+  return small.value && layout.value.scale > 1 && zoom.value === bodyZoom && (!spread || !!side.value)
+}
 let mobileText:
   { page: number; content: Awaited<ReturnType<PDFPageProxy['getTextContent']>> } | undefined
 const chapters = ref<Chapter[]>([])
@@ -116,7 +120,7 @@ function reveal(rect: DOMRect) {
   const x = (rect.left + rect.width / 2 - box.left) / box.width
   if (side.value) side.value = x < 0.5 ? 'left' : 'right'
   view.scrollTo(
-    Math.max(0, (side.value ? center(x) : x) * box.width - view.clientWidth / 2),
+    Math.max(0, (side.value ? center(x) : fittingBody() ? 0.5 : x) * box.width - view.clientWidth / 2),
     Math.max(0, rect.top - box.top - view.clientHeight * 0.35),
   )
 }
@@ -187,10 +191,12 @@ function center(target?: number) {
 }
 function focusSide(to: 'left' | 'right') {
   if (!pages.value) return
-  const y = side.value && kind === 'bilingual' ? currentView().y : 0
+  const spot = spread && side.value ? currentView() : undefined
+  const mirror = spot && spot.side !== to && (fittingBody() || spot.zoom === scales.length - 1)
   side.value = to
-  zoom.value = 2
-  void draw(center(), y)
+  // Comparing the two halves should not reset the reader's scale or column.
+  if (!mirror) zoom.value = 2
+  void draw(center(mirror ? spot.x + (to === 'left' ? -0.5 : 0.5) : undefined), spot?.y ?? 0)
 }
 const parent = props.view.trigger
 let navigation = 0
@@ -230,15 +236,22 @@ async function draw(x = center(), y = 0, destination = false) {
       const content = await sheet.getTextContent({ disableNormalization: true }).catch(() => undefined)
       if (turn !== ticket || closed) return
       mobileText = content ? { page: number, content } : undefined
-      columns = !!content && twoColumnText(content, normal, spread)
-      // Wide appendices, diagrams and tables may follow two-column pages.
-      // Reset an inherited column crop, leaving manual pinch zoom alone.
-      if (previous && previous !== number && side.value && !columns) {
-        if (!spread) side.value = undefined
-        zoom.value = spread ? 2 : 0
-        x = center()
+      const area = content ? readingArea(content, normal, spread) : { columns: false, scale: 1 }
+      const wasFitted = fittingBody()
+      layout.value = area
+      scales[bodyZoom] = area.scale > 1 ? area.scale * (spread ? 2 : 1) : spread ? 2.3 : 1.4
+      // A selected column must not cut off a wide appendix. A page with
+      // little text (for example a figure) still opens at full width.
+      if (previous && previous !== number) {
+        if (wasFitted && area.scale === 1) zoom.value = spread ? 2 : 0
+        if (side.value && !area.columns && (!spread || zoom.value === scales.length - 1)) {
+          if (!spread) side.value = undefined
+          zoom.value = area.scale > 1 ? bodyZoom : spread ? 2 : 0
+          x = center()
+        }
       }
     }
+    if (fittingBody()) x = spread ? center(x) : 0.5
     const base = Math.min(view.clientWidth - 12, kind === 'bilingual' ? 1740 : 1010)
     const scale = (base * scales[zoom.value]!) / normal.width
     const area = sheet.getViewport({ scale })
@@ -332,7 +345,7 @@ function doubleClick(event: MouseEvent) {
   // Redrawing destroys that selection and prevents quoting into a note.
   if (!small.value && el.closest('.pdf-selection span')) return
   if (window.getSelection()?.toString().trim()) return
-  if (small.value && spread && side.value && zoom.value === 2 && columns) {
+  if (small.value && spread && side.value && zoom.value === 2 && layout.value.columns) {
     const rect = surface.value!.getBoundingClientRect()
     const x = (event.clientX - rect.left) / rect.width
     side.value = x < 0.5 ? 'left' : 'right'
@@ -347,14 +360,19 @@ function magnify(step: number, event?: MouseEvent) {
     view = viewport.value
   if (!root || !view || !pages.value) return
   if (step === zoom.value) return
-  if (!zoom.value && step === 1 && small.value && !event && (spread || columns))
+  if (!zoom.value && step === 1 && small.value && !event && (spread || layout.value.columns))
     return focusSide(spread ? 'right' : 'left')
   if (small.value && spread && side.value && !event) {
-    if (zoom.value === 2 && step === 3 && columns) {
+    if (zoom.value === 2 && step === 3 && layout.value.columns) {
       zoom.value = scales.length - 1
       return void draw(center(), 0)
     }
-    if (zoom.value === scales.length - 1 && step === zoom.value - 1) return focusSide(side.value)
+    if (zoom.value === 2 && step === bodyZoom && layout.value.scale > 1) {
+      zoom.value = bodyZoom
+      return void draw(center(), view.scrollTop ? currentView().y : 0)
+    }
+    if ((zoom.value === scales.length - 1 || fittingBody()) && step === zoom.value - 1)
+      return focusSide(side.value)
   }
   side.value = undefined
   const box = root.getBoundingClientRect(),
@@ -362,7 +380,7 @@ function magnify(step: number, event?: MouseEvent) {
   const x = ((event?.clientX ?? bounds.left + bounds.width / 2) - box.left) / box.width
   const y = ((event?.clientY ?? bounds.top + bounds.height / 2) - box.top) / box.height
   zoom.value = step
-  void draw(x, y)
+  void draw(x, fittingBody() && !view.scrollTop ? 0 : y)
 }
 // Single-finger panning belongs to the browser. Pinching previews the
 // transform, then renders once at the nearest supported scale on release.
@@ -567,18 +585,33 @@ onBeforeUnmount(() => {
       <div class="pdf-top">
         <header>
           <button class="icon" :aria-label="t('关闭译稿', 'Close PDF')" @click="close"><X /></button>
-          <div v-if="small" class="pdf-crop" role="group" :aria-label="t('阅读区域', 'View area')">
+          <div
+            v-if="small && (spread || layout.columns || layout.scale > 1)"
+            class="pdf-crop"
+            role="group"
+            :aria-label="t('阅读区域', 'View area')"
+          >
             <button :aria-pressed="zoom === 0" @click="magnify(0)">{{ t('整页', 'Full') }}</button>
-            <button :aria-pressed="side === 'left'" @click="focusSide('left')">
-              {{ kind === 'bilingual' ? t('原文', 'Source') : t('左侧', 'Left') }}
+            <button
+              v-if="!spread && !layout.columns"
+              :title="t('按正文宽度缩放', 'Fit text width')"
+              :aria-pressed="zoom === bodyZoom"
+              @click="magnify(bodyZoom)"
+            >
+              {{ t('正文', 'Text width') }}
             </button>
-            <button :aria-pressed="side === 'right'" @click="focusSide('right')">
-              {{ kind === 'bilingual' ? t('译文', 'Target') : t('右侧', 'Right') }}
-            </button>
+            <template v-else>
+              <button :aria-pressed="side === 'left'" @click="focusSide('left')">
+                {{ kind === 'bilingual' ? t('原文', 'Source') : t('左侧', 'Left') }}
+              </button>
+              <button :aria-pressed="side === 'right'" @click="focusSide('right')">
+                {{ kind === 'bilingual' ? t('译文', 'Target') : t('右侧', 'Right') }}
+              </button>
+            </template>
           </div>
           <h2 v-else>
             {{ pdfName(kind) }}
-            <small v-if="pages > 1 && sourcePage !== page">
+            <small v-if="!small && pages > 1 && sourcePage !== page">
               {{ t('原文第 ', 'Source p. ') }}{{ sourcePage }}{{ t(' 页', '') }}
             </small>
           </h2>
