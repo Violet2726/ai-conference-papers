@@ -130,6 +130,11 @@ export function serviceMessage(code: string) {
       )
     case 'CHECK_RECEIPT':
       return t('提交结果尚未确认，请查回执。', 'Submission not confirmed. Check the receipt.')
+    case 'TASK_CANCELLED':
+      return t(
+        '已取消。已发出的调用仍可能计费。',
+        'Cancelled. Requests already sent may still be charged.',
+      )
     case 'WORKER_SHUTDOWN':
     case 'WORKER_RESTARTED':
     case 'TASK_TIMEOUT':

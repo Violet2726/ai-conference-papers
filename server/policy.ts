@@ -265,7 +265,12 @@ export function initial(id: string, order: Order, now: number): Task {
     target_language,
     pages: order.pages ?? null,
     source: source.type === 'text' ? { type: 'text', reader_paper_id: source.reader_paper_id } : source,
-    source_sha256: hash(JSON.stringify(source)),
+    // The public catalog identifies a paper, not the publisher's file bytes.
+    // The signed worker result supplies the PDF digest after intake.
+    source_sha256:
+      source.type === 'text'
+        ? hash(JSON.stringify({ abstract: source.abstract.trim(), title: source.title.trim() }))
+        : '0'.repeat(64),
     source_pages: null,
     created_at: time,
     updated_at: time,

@@ -22,6 +22,7 @@ import {
   change,
   readJSON,
   filePath,
+  deleteFiles,
   findJob,
   findUpload,
   receipt,
@@ -163,7 +164,12 @@ async function stop(id: string) {
   const box = await lookup(id)
   if (box && ['running', 'pending'].includes(box.status)) await box.stop()
 }
-function completed(job: Job, record: unknown): { task: Task; files: Files } {
+export function completed(job: Job, record: unknown): { task: Task; files: Files } {
+  // The conditional write that first commits completion or cancellation wins.
+  // A process disappearing during shutdown can report a secondary IPC failure.
+  if (job.task.status === 'cancelling') {
+    return { task: interrupted(job.task, 'TASK_CANCELLED'), files: {} }
+  }
   if (isObject(record)) {
     if (typeof record.code === 'string' && /^[A-Z_]+$/.test(record.code))
       return { task: interrupted(job.task, record.code), files: {} }
@@ -194,12 +200,7 @@ function completed(job: Job, record: unknown): { task: Task; files: Files } {
     }
     return { task: { ...item, created_at: job.task.created_at, expires_at: job.task.expires_at }, files }
   }
-  const code =
-    job.task.status === 'cancelling'
-      ? 'TASK_CANCELLED'
-      : Date.now() > job.deadline
-        ? 'TASK_TIMEOUT'
-        : 'WORKER_SHUTDOWN'
+  const code = Date.now() > job.deadline ? 'TASK_TIMEOUT' : 'WORKER_SHUTDOWN'
   return { task: interrupted(job.task, code), files: {} }
 }
 // The manifest is written last. Losing the callback, the tab or the entire VM after
@@ -217,7 +218,8 @@ async function settle(reader: Reader, job: Job, notified = false) {
     }
     return saved.task
   })
-  if (final) await del(path).catch(() => {})
+  if (item.status !== 'succeeded') await deleteFiles(reader, id).catch(() => {})
+  else if (final) await del(path).catch(() => {})
   await stop(id).catch(() => {})
   return item
 }
@@ -235,6 +237,13 @@ export async function refresh(reader: Reader, job: Job): Promise<Task> {
   if (box?.status === 'pending') return t
   if (box?.status === 'running') {
     if (t.status === 'cancelling' || Date.now() > job.deadline || !job.command) {
+      if (job.command) {
+        // Terminate the complete process tree before tearing down its channels.
+        await box
+          .getCommand(job.command)
+          .then((cmd) => cmd.kill('SIGKILL'))
+          .catch(() => {})
+      }
       await box.stop()
     } else {
       try {
@@ -256,9 +265,13 @@ export async function refresh(reader: Reader, job: Job): Promise<Task> {
   return settle(reader, job)
 }
 export async function cancel(reader: Reader, id: string) {
+  const prior = findJob((await read(reader)).data, id)
+  if (!ongoing(prior.task)) return prior.task
+  const observed = await refresh(reader, prior).catch(() => prior.task)
+  if (!ongoing(observed)) return observed
   const job = await change(reader, (d) => {
     const j = findJob(d, id)
-    if (ongoing(j.task)) j.task.status = 'cancelling'
+    if (ongoing(j.task)) j.task = { ...observed, status: 'cancelling', usage_state: 'unknown' }
     return j
   })
   return refresh(reader, job)

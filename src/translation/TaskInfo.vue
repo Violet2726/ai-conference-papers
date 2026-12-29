@@ -587,7 +587,17 @@ function downloadText() {
             {{ task.model }}
           </dd>
           <dt>{{ t('模型请求', 'Requests') }}</dt>
-          <dd>{{ count(task.usage.model_requests) }} / {{ count(task.limits.requests) }}</dd>
+          <dd>
+            {{
+              connection?.cloud &&
+              task.usage_state === 'unknown' &&
+              !ongoing(task) &&
+              !task.usage.model_requests
+                ? t('未知', 'Unknown')
+                : count(task.usage.model_requests)
+            }}
+            / {{ count(task.limits.requests) }}
+          </dd>
           <dt>{{ t('输入 Token', 'Input tokens') }}</dt>
           <dd>
             {{
@@ -606,6 +616,14 @@ function downloadText() {
             }}
             / {{ count(task.limits.output_tokens) }}
           </dd>
+          <template v-if="connection?.cloud && task.usage_state === 'unknown' && !ongoing(task)">
+            <dt>{{ t('用量', 'Usage') }}</dt>
+            <dd>
+              {{
+                t('未获得完整用量，请向提供方核对。', 'Usage is incomplete. Check with your provider.')
+              }}
+            </dd>
+          </template>
           <template v-if="task.usage_state === 'partial'">
             <dt>{{ t('用量', 'Usage') }}</dt>
             <dd>{{ t('仅含已报告的用量', 'Reported usage only') }}</dd>
@@ -617,8 +635,10 @@ function downloadText() {
               · {{ task.usage.unreported_requests }} {{ t('次未报告用量', 'requests without usage') }}
             </span>
           </dd>
-          <dt>{{ t('原文指纹', 'Source SHA-256') }}</dt>
-          <dd>{{ task.source_sha256 }}</dd>
+          <template v-if="!connection?.cloud || task.kind === 'summary' || task.source_pages">
+            <dt>{{ t('原文指纹', 'Source SHA-256') }}</dt>
+            <dd>{{ task.source_sha256 }}</dd>
+          </template>
           <dt>{{ t('任务 ID', 'Job ID') }}</dt>
           <dd>{{ task.id }}</dd>
         </dl>
