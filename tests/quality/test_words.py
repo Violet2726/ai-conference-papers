@@ -240,7 +240,7 @@ def test_protection_keeps_residual_prose_prefix_visible():
 
     assert "corresponding" in protected
     assert "corresponding" not in " ".join(markers.values())
-    assert "2" in markers.values()
+    assert list(markers.values()) == ["2D"]
 
 
 @pytest.mark.parametrize(

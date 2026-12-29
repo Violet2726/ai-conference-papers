@@ -196,3 +196,91 @@ def test_displaced_mark_is_not_an_introductory_clause():
         render_inline_values("{v1}, where the input is recorded", rendered, {"{v1}": "ˆ"})
         == rendered
     )
+
+
+def test_caption_suffix_stays_after_a_reference_spanning_two_owned_rows():
+    from scisvc.translation.routing import RowContext
+    from scisvc.translation.source import close_caption_references
+
+    rows = [
+        {"id": 2, "input": "Measurements using {v8}"},
+        {"id": 7, "input": "{v1}. Details below."},
+    ]
+    contexts = {
+        2: RowContext("figure_caption", formulas={"{v8}": "Suite-30 [12,"}),
+        7: RowContext("figure_caption", formulas={"{v1}": "34]"}),
+    }
+
+    def run(first, last="{v1}。下文列出详情。"):
+        outputs = [{"output": first}, {"output": last}]
+        close_caption_references(rows, outputs, contexts)
+        return [a["output"] for a in outputs]
+
+    assert run("在 {v8} 上的测量") == ["在 {v8}", "{v1}上的测量。下文列出详情。"]
+    original = "在 {v8} 上的测量"
+    assert run("在 {v8} 上的 {v3}")[0].endswith("{v3}")
+    assert run(original, "独立 {v1}")[0] == original
+    contexts[7].formulas = {"{v1}": "[34]"}
+    assert run(original)[0] == original
+
+
+def test_only_an_adjacent_echo_of_the_same_styled_glossary_phrase_is_folded():
+    from scisvc.translation.source import fold_style_echo
+
+    terms = [{"src": "context windows", "tgt": "上下文窗口"}]
+    original = "<style id='1'>the context window</style> determines"
+    translation = "在上下文窗口 <style id='1'>上下文窗口 </style>内"
+    assert fold_style_echo(original, translation, terms) == "在<style id='1'>上下文窗口 </style>内"
+    assert fold_style_echo(original, translation, []) == translation
+    assert fold_style_echo(original + " the context window", translation, terms) == translation
+    other = translation.replace("在上下文窗口", "在上下文窗口之外，")
+    assert fold_style_echo(original, other, terms) == other
+
+
+def test_dimensional_notation_keeps_both_the_number_and_letter_in_one_slot():
+    from scisvc.protection import protect, restore
+    from scisvc.translation.roles import readings
+
+    source = "Compare 2D points with 16D features and 256x256 patches."
+    projected, markers = protect(source, translate_counts=True)
+    assert list(markers.values()) == ["2D", "16D", "256x256"]
+    assert readings(markers, {}) == markers
+    assert restore(projected, markers) == source
+
+
+def test_only_a_single_styled_abbreviation_between_the_same_punctuation_loses_an_echo():
+    from scisvc.translation.source import fold_style_echo
+
+    tag = "<style id='13'>"
+    original = "The alternatives, " + tag + "e.g</style>., are"
+    rendered = "这些选项，例如 " + tag + "例如</style>，包括"
+    assert fold_style_echo(original, rendered, []) == "这些选项，" + tag + "例如</style>，包括"
+    for s in [
+        original.replace("e.g", "text"),
+        original.replace("13", "21"),
+        original.replace(", ", " "),
+    ]:
+        assert fold_style_echo(s, rendered, []) == rendered
+    for t in [rendered.replace("选项，", "选项"), rendered.replace("例如 ", "举例来说 ")]:
+        assert fold_style_echo(original, t, []) == t
+
+
+def test_reference_ranges_across_colored_slots_keep_all_delimiters_inside_one_value():
+    from scisvc.protection import protect, restore
+
+    slots = (
+        "{v1}<style id='2'>–</style><style id='4'>18</style>"
+        "<style id='6'>, </style><style id='8'>34</style><style id='10'>,</style>{v12}"
+    )
+    row = f"Compared with {slots} under matched conditions."
+    text, values = protect(row, formulas={"{v1}": "[5,12", "{v12}": "42,51]"})
+    assert list(values.values()) == [slots]
+    assert text == "Compared with [[V1]] under matched conditions."
+    assert restore(text, values) == row
+    for left, right in (("[5]", "[43]"), ("[a", "b]"), ("[5,12", "missing")):
+        _, raw = protect(row, formulas={"{v1}": left, "{v12}": right})
+        assert slots not in raw.values()
+    text, _ = protect(
+        "For {v1}, measure the response in {v2}", formulas={"{v1}": "[1,3", "{v2}": "5]"}
+    )
+    assert "measure the response" in text

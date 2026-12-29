@@ -233,6 +233,7 @@ class DocumentVocabulary:
         self._spaced_text = spaced_text
         self._words = words
         self._cache: dict[str, str] = {}
+        self._column_breaks: dict[str, tuple[str, str]] = {}
         self._compact = spaced_text.replace(" ", "")
         self._offsets = word_offsets(spaced_text)
         self._names: set[str] = set()
@@ -253,6 +254,53 @@ class DocumentVocabulary:
         # whole. The spaced-phrase proof still guards the split.
         words = frozenset(re.findall(r"[a-z]{2,}|\b[a-z]\b", spaced))
         return cls(spaced, words)
+
+    def register_column_breaks(self, layouts) -> None:
+        """A paragraph continuing from a previous page may also cross a column.
+
+        The two edges can arrive in unrelated callbacks. Use unique line
+        contexts, physical column order and a spelling independently attested
+        in this document. Put the complete word on the left, exactly once.
+        """
+        for height, blocks in layouts:
+            for x, y, r, b, body, *_ in blocks:
+                if b < height * 0.65 or not body.rstrip().endswith("-"):
+                    continue
+                end = re.search(r"\b[a-z]+ [a-z]+ ([a-z]{3,})-$", body.rstrip())
+                if not end or self._spaced_text.count(end[0]) != 1:
+                    continue
+                matches = []
+                for u, v, w, _, other, *_ in blocks:
+                    if not (
+                        r <= u < r + (r - x) * 0.4 and v < y and 0.8 < (w - u) / (r - x) < 1.25
+                    ):
+                        continue
+                    start = re.match(r"([a-z]{2,}) [a-z]+ [a-z]+ [a-z]+\b", other)
+                    if (
+                        start
+                        and self._spaced_text.count(start[0]) == 1
+                        and self.attests_joined(end[1] + start[1])
+                        and not self.attests_hyphenated(end[1] + "-" + start[1])
+                    ):
+                        matches.append(start)
+                if len(matches) == 1:
+                    start = matches[0]
+                    self._column_breaks[end[0]] = start[0], start[1]
+
+    def separate_expressions(self, text: str, readings: dict[str, str]) -> str:
+        """Distinguish two clauses from the commas *within* their index lists."""
+
+        def split(match):
+            a, b = readings.get(match[1], ""), readings.get(match[2], "")
+            if not a or not b or "," not in a + b:
+                return match[0]
+            joined = (a + "," + b).lower()
+            spaced = (a + ", " + b).lower()
+            if spaced in self._spaced_text and joined not in self._spaced_text:
+                return match[1] + ", " + match[2]
+            return match[0]
+
+        return re.sub(r"(\{v\d+\}),(\{v\d+\})", split, text)
 
     def register_names(self, entries: list[dict[str, str]], prose: str) -> None:
         """Recognize retained names only in a spelling attested in this paper."""
@@ -332,6 +380,13 @@ class DocumentVocabulary:
         # Google"). A lowercase continuation can be a word split
         # by the style boundary itself ("super</style>vision")
         # and stays welded.
+        for ending, (opening, tail) in self._column_breaks.items():
+            # Inside a single callback the ordinary continuation join has
+            # already consumed the hyphen. Touch only independent outer edges.
+            if restored.rstrip().removesuffix("</style>").endswith(ending):
+                restored = re.sub(r"-(?=(?:</style>)?\s*$)", tail, restored)
+            if re.match(r"^\s*(?:<style [^>]+>)?" + re.escape(opening) + r"\b", restored):
+                restored = re.sub(r"^(\s*(?:<style [^>]+>)?)" + tail + r" ", r"\1", restored)
         return re.sub(
             r"(</(?:style|b|i|u|em|strong|span|a|sup|sub)\d*\s*>)(?=[A-Z])",
             r"\1 ",

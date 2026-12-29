@@ -68,11 +68,11 @@ _NARRATIVE_AUTHOR_YEAR_CITATION = re.compile(
 # the notation fragments around them as visible prose punctuation.
 
 
-# Dimensions ("256x256", "3×3") are one notation unit; the number
+# Dimensions ("2D", "256x256", "3×3") are one notation unit; the number
 # pattern alone protects only the first side, leaving "x256" visible
 # for the model to drop or re-space ("256x256" beside "256 × 256").
-_DIMENSION = re.compile(
-    r"(?<![A-Za-z0-9_])\d+(?:\.\d+)?(?:\s*[xX×]\s*\d+(?:\.\d+)?)+(?![A-Za-z0-9_])"
+DIMENSION = re.compile(
+    r"(?<![A-Za-z0-9_])\d+(?:D|(?:\.\d+)?(?:\s*[xX×]\s*\d+(?:\.\d+)?)+)(?![A-Za-z0-9_])"
 )
 
 
@@ -156,6 +156,28 @@ def _split_delimiters(text: str):
                 yield start, end
 
 
+def _typeset_references(text: str, formulas: dict[str, str]):
+    """A numbered citation may start and end in different printed slots.
+
+    Only a complete list of numbers and ranges is atomic. Formula operands,
+    separate citations and the surrounding caption must remain independent.
+    """
+    start = None
+    for match in ENGINE_PLACEHOLDER_PATTERN.finditer(text):
+        glyph = formulas.get(match[0], "").strip()
+        if "[" in glyph:
+            start = match.start() if glyph.startswith("[") else None
+        if "]" not in glyph or start is None:
+            continue
+        if start < match.start():
+            group = ENGINE_PLACEHOLDER_PATTERN.sub(
+                lambda m: formulas.get(m[0], m[0]), text[start : match.end()]
+            )
+            if NUMERIC_CITATION.fullmatch(group.rstrip(" .,;:")):
+                yield start, match.end()
+        start = None
+
+
 def _typeset_literals(text: str, formulas: dict[str, str] | None):
     """Match literal fields and addresses across typeset punctuation."""
     if not formulas:
@@ -193,7 +215,7 @@ _VALUES = (
     ENGINE_PLACEHOLDER_PATTERN,
     TEMPLATE_FIELD_PATTERN,
     OPTIMIZER_PATTERN,
-    _DIMENSION,
+    DIMENSION,
     _LATEX_REF,
     AUTHOR_YEAR_CITATION,
     _NARRATIVE_AUTHOR_YEAR_CITATION,
@@ -282,9 +304,11 @@ def _protected_spans(
                 spans.append((visible_offsets[head.start()], visible_offsets[m.end() - 1] + 1))
     for start, end in _typeset_literals(visible_text, formulas):
         spans.append((visible_offsets[start], visible_offsets[end - 1] + 1))
-    # One run may hold the last digit of a decimal together with its
-    # citation. Only join the point when the renderer attests the digit.
     if formulas:
+        for start, end in _typeset_references(visible_text, formulas):
+            spans.append((visible_offsets[start], visible_offsets[end - 1] + 1))
+        # The last digit of a decimal can share a slot with its citation.
+        # Join the point only when the renderer attests the digit.
         for slot in ENGINE_PLACEHOLDER_PATTERN.finditer(visible_text):
             i = slot.start()
             if (

@@ -222,13 +222,15 @@ class DocumentContext:
         ]
         full_text = "\n".join(pages.texts)
         labels_only, repeated_titles = _document_labels(layouts)
+        vocabulary = DocumentVocabulary.from_document_text(full_text)
+        vocabulary.register_column_breaks(layouts)
         return cls(
             source=pages,
             labels=labels_only,
             repeated_titles=repeated_titles,
             keywords=_document_keyword_rows(layouts),
             punctuation=punctuation_text(full_text),
-            vocabulary=DocumentVocabulary.from_document_text(full_text),
+            vocabulary=vocabulary,
             bibliography=_document_bibliography_rows(lines, regions),
             references_only=0 < reference_prefix == len(lines),
             figures=_document_figure_rows(lines, len(layouts)),

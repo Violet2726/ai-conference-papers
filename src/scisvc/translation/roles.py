@@ -7,7 +7,7 @@ import re
 from collections import defaultdict
 from collections.abc import Iterable
 
-from scisvc.protection import ACRONYM, MEASUREMENT
+from scisvc.protection import ACRONYM, DIMENSION, MEASUREMENT
 from scisvc.text_shape import ENGINE_PLACEHOLDER_PATTERN, MARKER_PATTERN, RICH_TAG_PATTERN
 from scisvc.vocabulary import FUNCTION_WORDS, REFERENCE_LABEL_WORDS
 
@@ -108,7 +108,7 @@ def readings(markers: dict[str, str], formulas: dict[str, str]) -> dict[str, str
     context = {}
     for token, raw in markers.items():
         value = RICH_TAG_PATTERN.sub("", raw).strip()
-        if ACRONYM.fullmatch(value):
+        if ACRONYM.fullmatch(value) or DIMENSION.fullmatch(value):
             context[token] = value
         if not ENGINE_PLACEHOLDER_PATTERN.search(value):
             continue
@@ -149,6 +149,10 @@ def marker_guidance(groups: Iterable[dict[str, str]]) -> str:
                     "integers (preserve list numbering, its delimiters and reference numbers. "
                     "Use Chinese classifiers only for actual quantities)"
                 ].append(token)
+            elif DIMENSION.fullmatch(plain):
+                kinds["complete dimensions with units (do not repeat or spell them out)"].append(
+                    token
+                )
             elif _PERCENT.fullmatch(plain):
                 kinds["percentage or rate, including its unit"].append(token)
             elif _RATIO.fullmatch(plain):

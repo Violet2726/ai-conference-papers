@@ -22,7 +22,11 @@ from scisvc.translation.prompts import (
     paper_context,
 )
 from scisvc.translation.roles import marker_guidance
-from scisvc.translation.source import render_inline_values
+from scisvc.translation.source import (
+    close_caption_references,
+    fold_style_echo,
+    render_inline_values,
+)
 
 if TYPE_CHECKING:
     from scisvc.translation.translator import BoundedOpenAITranslator
@@ -205,6 +209,7 @@ def translate_batch(session: BoundedOpenAITranslator, prefix: str, source_rows: 
         raise first_error
 
     output_rows = []
+    terms = session.terminology.entries
     for source_row in source_rows:
         row_id = source_row["id"]
         translated = (
@@ -215,8 +220,10 @@ def translate_batch(session: BoundedOpenAITranslator, prefix: str, source_rows: 
             else model_translations[row_id]
         )
         if translated != source_row["input"]:
+            translated = fold_style_echo(source_row["input"], translated, terms)
             translated = render_inline_values(
                 source_row["input"], translated, plan.contexts[row_id].formulas
             )
         output_rows.append({"id": row_id, "output": translated})
+    close_caption_references(source_rows, output_rows, plan.contexts)
     return json.dumps(output_rows, ensure_ascii=False, separators=(",", ":"))

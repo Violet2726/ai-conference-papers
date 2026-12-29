@@ -376,3 +376,41 @@ def test_inline_script_before_display_has_the_same_boundary_as_its_opaque_slot()
         "Use the updated gain {v2} to refine the estimate:", following, breaks
     )
     assert _continuation_shape("We analyze the number of samples", following, breaks)
+
+
+def test_only_proven_column_breaks_restore_one_complete_word_across_independent_batches():
+    left = "The method predicts the data distri-"
+    right = "bution across all latent states accurately."
+    blocks = [(30, 520, 280, 706, left), (318, 91, 568, 218, right)]
+
+    def load(rows, other="A distribution can be discrete."):
+        v = DocumentVocabulary.from_document_text(left + "\nTable 4.\n" + right + "\n" + other)
+        v.register_column_breaks([(792, rows)])
+        return v
+
+    v = load(blocks)
+    assert v.restore_glued_spaces(left) == left[:-1] + "bution"
+    assert (
+        v.restore_glued_spaces("<style id='1'>" + right + "</style>")
+        == "<style id='1'>across all latent states accurately.</style>"
+    )
+    for vocab in [
+        load(blocks, "Unknown."),
+        load(blocks + [blocks[1]]),
+        load([blocks[0], (31, 145, 275, 269, right)]),
+    ]:
+        assert vocab.restore_glued_spaces(left) == left
+        assert vocab.restore_glued_spaces(right) == right
+
+
+def test_layout_commas_require_both_a_verified_clause_gap_and_an_index():
+    adjacent = "images {v7},{v9} gives"
+    forms = {"{v7}": "Gk", "{v9}": "zx,y"}
+    verified = DocumentVocabulary.from_document_text("images Gk, zx,y gives the point")
+    assert verified.separate_expressions(adjacent, forms) == "images {v7}, {v9} gives"
+    assert verified.separate_expressions(adjacent, {**forms, "{v9}": "zx"}) == adjacent
+    for raw in ["Gk,zx,y", "Gk,zx,y and Gk, zx,y", "not present"]:
+        assert (
+            DocumentVocabulary.from_document_text(raw).separate_expressions(adjacent, forms)
+            == adjacent
+        )

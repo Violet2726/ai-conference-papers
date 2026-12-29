@@ -2,6 +2,7 @@
 
 import re
 import unicodedata
+from itertools import pairwise
 
 from scisvc.classification.surface import (
     plain_text,
@@ -10,6 +11,7 @@ from scisvc.classification.surface import (
 from scisvc.literals import literal_source_values
 from scisvc.text_shape import ENGINE_PLACEHOLDER_PATTERN, RICH_TAG_PATTERN
 from scisvc.translation.markers import _drop_literal_marker_duplicates
+from scisvc.translation.term_candidates import row_terms
 
 
 def punctuation_text(text: str) -> str:
@@ -20,6 +22,74 @@ def punctuation_text(text: str) -> str:
 _AFTER_EXPRESSION = re.compile(
     rf"({ENGINE_PLACEHOLDER_PATTERN.pattern})((?:\s|{RICH_TAG_PATTERN.pattern})*)[,，。；：、]"
 )
+
+
+def close_caption_references(rows, outputs, contexts) -> None:
+    """Keep a reference split between two printed lines contiguous.
+
+    Both halves are owned by their original boxes. When Chinese moves a
+    short phrase after the first half, place that phrase immediately after
+    the closing half. Never move a marker, tag, number or other annotation.
+    """
+    for i, (a, b) in enumerate(pairwise(rows)):
+        left, right = contexts[a["id"]], contexts[b["id"]]
+        if left.label not in {"figure_caption", "table_caption"} or left.label != right.label:
+            continue
+        first = re.search(r"(\{v\d+\})\s*$", a["input"])
+        last = ENGINE_PLACEHOLDER_PATTERN.match(b["input"])
+        if not first or not last:
+            continue
+        opening = (left.formulas or {}).get(first[1], "").strip()
+        closing = (right.formulas or {}).get(last[0], "").strip()
+        if not re.search(r"\[(?:\d+,\s*)+$", opening) or not re.fullmatch(
+            r"\d+(?:,\s*\d+)*\]", closing
+        ):
+            continue
+        head, slot, words = outputs[i]["output"].rpartition(first[1])
+        tail = outputs[i + 1]["output"]
+        if (
+            slot
+            and re.fullmatch(r"\s*[\u3400-\u9fff]{1,16}\s*", words)
+            and tail.startswith(last[0])
+        ):
+            outputs[i]["output"] = head + slot
+            outputs[i + 1]["output"] = last[0] + words.lstrip() + tail[last.end() :]
+
+
+def fold_style_echo(source: str, translated: str, glossary) -> str:
+    """Remove only a repeated translation of the *same* isolated span."""
+    if "</style>" not in translated:
+        return translated
+    # A punctuated abbreviation has no room for additional content
+    # between the same two commas. Preserve ordinary repeated Han words.
+    for run in re.finditer(
+        r",\s*(<style id=['\"]\d+['\"]>)(?:[a-zA-Z]\.)+[a-zA-Z]</style>\.?,", source
+    ):
+        translated = re.sub(
+            r"([，,])([\u3400-\u9fff]+)\s*(" + re.escape(run[1]) + r"\2\s*</style>)(?=[，,])",
+            r"\1\3",
+            translated,
+            count=1,
+        )
+    if not source.startswith("<style"):
+        return translated
+    opening, _, body = source.partition(">")
+    tag = opening + ">"
+    prefix, _, rest = translated.partition(tag)
+    rendered = rest.partition("</style>")[0].strip()
+    if not re.fullmatch(r"[\u3400-\u9fff]{3,}", rendered) or not prefix.rstrip().endswith(rendered):
+        return translated
+    label = body.partition("</style>")[0].strip().casefold()
+    # Require the actual phrase from the same row guidance. A shared
+    # glossary entry elsewhere in the document is not sufficient evidence.
+    for phrase, target in row_terms(label, glossary).items():
+        if (
+            target == rendered
+            and label.removeprefix("the ") == phrase.casefold().removeprefix("the ")
+            and source.casefold().count(phrase.casefold()) == 1
+        ):
+            return prefix.rstrip().removesuffix(rendered) + tag + rest
+    return translated
 
 
 def render_inline_values(source: str, translated: str, formulas: dict[str, str] | None) -> str:

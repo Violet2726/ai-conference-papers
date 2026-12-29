@@ -321,6 +321,8 @@ class BoundedOpenAITranslator(OpenAITranslator):
         self, value: str, *, start: int = 1, formulas: dict[str, str] | None = None
     ) -> tuple[str, dict[str, str]]:
         value = reference_display(self._restore_input_spaces(value), self.display_breaks)
+        if formulas and "},{" in value:
+            value = self.document_vocabulary.separate_expressions(value, formulas)
         # protect() owns engine placeholders as atomic spans and merges
         # notation units fragmented across them into one marker, so a
         # decimal split across font runs -- or an interval split
