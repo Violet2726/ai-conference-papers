@@ -125,6 +125,10 @@ function exportAccount() {
     )
   })
 }
+function cancelConfirmation() {
+  confirming.value = ''
+  erasureCode.value = ''
+}
 function confirmDelete() {
   void run(async () => {
     if (!account.value || !(await ensureSynced())) return
@@ -334,15 +338,7 @@ function openTranslation() {
               {{ t('永久删除账号数据', 'Permanently delete account data') }}
             </button>
           </template>
-          <button
-            v-if="confirming"
-            class="text"
-            :disabled="busy"
-            @click="
-              confirming = ''
-              erasureCode = ''
-            "
-          >
+          <button v-if="confirming" class="text" :disabled="busy" @click="cancelConfirmation">
             {{ t('取消', 'Cancel') }}
           </button>
         </div>
