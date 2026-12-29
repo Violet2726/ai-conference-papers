@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { loadModule } from './ui/assets.ts'
-import { documentView } from './translation/reader.ts'
+import { documentView, readerPanel } from './translation/reader.ts'
 import {
   defineAsyncComponent,
   computed,
@@ -75,12 +75,9 @@ const Account = panel(() => import('./account/Account.vue'))
 const Settings = panel(() => import('./views/Settings.vue'))
 const Compare = panel(() => import('./views/Compare.vue'))
 const Exchange = panel(() => import('./views/Exchange.vue'))
-const PdfReader = panel(
-  () => import('./translation/PdfReader.vue'),
-  () => {
-    documentView.value = undefined
-  },
-)
+const PdfReader = panel(readerPanel, () => {
+  documentView.value = undefined
+})
 watch(offlineState, (next, previous) => {
   if (sheet.value === 'offline' || (previous !== 'downloading' && previous !== 'checking')) return
   if (next === 'ready') notify(t('离线目录已就绪', 'Offline copy ready'))

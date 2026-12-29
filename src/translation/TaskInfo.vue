@@ -34,7 +34,7 @@ import {
   keepJob,
   remove,
 } from './client.ts'
-import { openDocument } from './reader.ts'
+import { openDocument, prepareReader } from './reader.ts'
 import { ongoing } from './contract.ts'
 import {
   activity,
@@ -309,6 +309,7 @@ function pdf(kind: PdfKind, action: 'read' | 'download', page?: number, trigger?
       waiting.body.style.cssText =
         'font:1rem/1.6 system-ui;color-scheme:light dark;margin:3rem auto;padding:0 1.25rem;max-width:40rem'
     }
+    if (inApp && action === 'read') prepareReader()
     received.value = 0
     fetching.value = kind
     try {

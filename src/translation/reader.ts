@@ -17,6 +17,14 @@ export type DocumentView = {
   trigger: EventTarget | null
   card?: Card | undefined
 }
+// Start only the public reader code on an explicit read action. Download,
+// ownership and integrity checks for the document stay on their own path.
+export const readerPanel = () => import('./PdfReader.vue')
+export function prepareReader() {
+  void Promise.all([readerPanel(), import('pdfjs-dist')]).catch(() => {
+    // The reader retries interrupted imports when the verified file is ready.
+  })
+}
 export const documentView = shallowRef<DocumentView>()
 function paper(task: Task) {
   return task.source.paper_id ?? task.source.reader_paper_id
@@ -43,13 +51,13 @@ export function openDocument(
     card: related,
   }
 }
-export function recordPage(task: Task, index: number) {
+export function recordPage(task: Task, kind: DocumentView['kind'], index: number) {
   const id = paper(task)
   if (!id || recordVisits.value !== 'enabled') return
   const at = Date.now()
   void change<Entry>('papers', id, (row) => {
     if (!row?.opened || recordVisits.value !== 'enabled') return row
-    const pdfPosition = savePdfPage(task, index, at, row.pdfPosition)
+    const pdfPosition = savePdfPage(task, kind, index, at, row.pdfPosition)
     return !pdfPosition || pdfPosition === row.pdfPosition
       ? row
       : { ...row, pdfPosition, opened: Math.max(row.opened, at) }

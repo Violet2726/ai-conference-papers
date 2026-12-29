@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import PaperText from '../ui/PaperText.vue'
+import PdfLinks from '../translation/PdfLinks.vue'
+import { lastCopy } from '../library/pdf-position.ts'
+import { cloudJobs, connection } from '../translation/client.ts'
 import { computed, ref, watch, nextTick } from 'vue'
 import {
   ChevronRight,
@@ -60,7 +63,15 @@ const lastQueries = computed(() =>
 )
 const lastPapers = computed(() =>
   recordVisits.value === 'enabled'
-    ? recent.value.filter((r) => r.snapshot === info.value?.snapshot).slice(0, 3)
+    ? recent.value
+        .filter((r) => r.snapshot === info.value?.snapshot)
+        .slice(0, 3)
+        .map((paper) => ({
+          paper,
+          copy: connection.value?.cloud
+            ? lastCopy(cloudJobs.value, paper.card.id, paper.pdfPosition)
+            : undefined,
+        }))
     : [],
 )
 function readingHistory() {
@@ -233,26 +244,30 @@ function removeEdition(key: string) {
                 <ChevronRight />
               </button>
             </header>
-            <button
-              v-for="(paper, index) in lastPapers"
+            <div
+              v-for="({ paper, copy }, index) in lastPapers"
               :key="paper.card.id"
-              class="reading-link"
+              class="resume-row"
               :class="{ resume: !index }"
-              @click="resume(paper)"
             >
-              <span class="resume-venue">
-                {{ paper.card.venue }}
-                <small>{{ paper.card.year }}</small>
-              </span>
-              <strong lang="en"><PaperText :text="paper.card.title" math /></strong>
-              <span class="resume-end">
-                <template v-if="paper.note">
-                  <NotebookPen />
-                  <span class="sr">{{ t('有笔记', 'Has notes') }}</span>
-                </template>
-                <ArrowRight />
-              </span>
-            </button>
+              <button class="reading-link" @click="resume(paper)">
+                <span class="resume-venue">
+                  {{ paper.card.venue }}
+                  <small>{{ paper.card.year }}</small>
+                </span>
+                <strong lang="en"><PaperText :text="paper.card.title" math /></strong>
+                <span class="resume-end">
+                  <template v-if="paper.note">
+                    <NotebookPen />
+                    <span class="sr">{{ t('有笔记', 'Has notes') }}</span>
+                  </template>
+                  <ArrowRight />
+                </span>
+              </button>
+              <div v-if="copy" class="resume-file">
+                <PdfLinks :task="copy.task" :card="paper.card" :resume="copy" />
+              </div>
+            </div>
           </section>
           <section v-if="lastQueries.length" class="search-history">
             <header class="section-heading">

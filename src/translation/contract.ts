@@ -163,8 +163,9 @@ const number = (n: unknown): n is number => typeof n === 'number' && Number.isFi
 function check(condition: unknown): asserts condition {
   if (!condition) fail('INVALID_SERVICE_RESPONSE')
 }
+export const isTaskId = (s: unknown): s is string => string(s) && uuid.test(s)
 export function uuidOf(s: unknown) {
-  check(string(s) && uuid.test(s))
+  check(isTaskId(s))
   return s
 }
 function limits(s: unknown): s is ModelLimits {

@@ -5,6 +5,7 @@ import { initial, features } from '../server/policy.ts'
 import { availablePdfs, editionOf } from '../src/translation/matching.ts'
 import {
   checkedPdfPosition,
+  lastCopy,
   savePdfPage,
   pdfStart,
   mergePdfPositions,
@@ -92,11 +93,11 @@ test('a page revision never displaces the full copy, even across concurrent offl
   const excerpt = { ...full, pages: { first: 5, last: 9 } }
   const fix = { ...excerpt, pages: { first: 3, last: 3 }, repair_from: full.id }
   const other = { ...full, source_sha256: 'b'.repeat(64) }
-  const progress = savePdfPage(full, 7, 500)!
+  const progress = savePdfPage(full, 'monolingual', 7, 500)!
   assert.equal(pdfStart(excerpt, progress), 3)
-  assert.equal(savePdfPage(fix, 1, 600, progress), progress)
-  const phone = savePdfPage(excerpt, 5, 601, progress)!
-  const pc = savePdfPage(other, 13, 602, progress)!
+  assert.equal(savePdfPage(fix, 'monolingual', 1, 600, progress), progress)
+  const phone = savePdfPage(excerpt, 'monolingual', 5, 601, progress)!
+  const pc = savePdfPage(other, 'monolingual', 13, 602, progress)!
   const record = { opened: 1, pdfPosition: progress }
   const sync = reconcile(
     'papers',
@@ -111,10 +112,44 @@ test('a page revision never displaces the full copy, even across concurrent offl
   const alternate: Task = { ...full, model: 'new', outputs: ['bilingual'] }
   assert.equal(pdfStart(alternate, merged), 7)
   assert.equal(pdfStart({ ...full, pages: { first: 11, last: 14 } }, merged), 1)
-  assert.equal(pdfStart(full, mergePdfPositions(merged, savePdfPage(full, 4, 87)!)), 7)
+  assert.equal(pdfStart(full, mergePdfPositions(merged, savePdfPage(full, 'monolingual', 4, 87)!)), 7)
   assert.throws(() => checkedPdfPosition({ ...progress, others: [progress] }, Number.isSafeInteger))
   assert.throws(() => checkedPdfPosition({ ...progress, first: 8, last: 11 }, Number.isSafeInteger))
 })
+test('continue reading resolves only the last rendered file and its exact page range', () => {
+  const first = translated()
+  const another = translated(200)
+  const subset = {
+    ...first,
+    pages: { first: 3, last: 6 },
+    available_outputs: ['bilingual', 'monolingual'] as Task['available_outputs'],
+  }
+  const spot = savePdfPage(subset, 'bilingual', 3, 900)!
+  const validated = checkedPdfPosition(spot, Number.isSafeInteger)
+  assert.deepEqual(lastCopy([another, subset], id, validated), {
+    task: subset,
+    kind: 'bilingual',
+    page: 5,
+  })
+  assert.equal(lastCopy([another], id, spot), undefined)
+  assert.equal(lastCopy([subset], id + 'x', spot), undefined)
+  for (const changed of [
+    { pages: 'all' as const },
+    { artifact_state: 'expired' as const },
+    { source_sha256: 'c'.repeat(64) },
+    { available_outputs: ['monolingual'] as Task['available_outputs'] },
+  ]) {
+    assert.equal(lastCopy([{ ...subset, ...changed }], id, spot), undefined)
+  }
+  const mono = savePdfPage(subset, 'monolingual', 3, 920, spot)!
+  assert.equal(mono.copy?.kind, 'monolingual')
+  assert.equal(pdfStart(subset, mono), 3)
+  assert.equal(savePdfPage(subset, 'monolingual', 3, 930, mono), mono)
+  assert.throws(() =>
+    checkedPdfPosition({ ...spot, copy: { id: 'foreign', kind: 'text' } }, Number.isSafeInteger),
+  )
+})
+
 test('a mobile column crop requires body lines on both sides, not a gutter-spanning appendix or chart', () => {
   const text = (lines: number[][]) =>
     ({

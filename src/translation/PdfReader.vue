@@ -261,7 +261,7 @@ async function draw(x = center(), y = 0, destination = false) {
         .getPage(previous)
         .then((p) => p.cleanup())
         .catch(() => {})
-    if (previous !== number && (previous || number > 1)) recordPage(task, number)
+    if (previous !== number && props.view.card) recordPage(task, kind, number)
     previous = number
     busy.value = false
     void linkLayer(sheet, area, followLink, t('跳转到文内引用', 'Go to reference'))
@@ -307,6 +307,23 @@ function enter(e: Event) {
   const field = e.target as HTMLInputElement
   jump(Number(field.value))
   field.value = String(page.value)
+}
+function doubleClick(event: MouseEvent) {
+  const el = event.target
+  if (!(el instanceof Element) || el.closest('a,button')) return
+  // A desktop double click is also the browser's word selection gesture.
+  // Redrawing destroys that selection and prevents quoting into a note.
+  if (!small.value && el.closest('.pdf-selection span')) return
+  if (window.getSelection()?.toString().trim()) return
+  if (small.value && spread && side.value && zoom.value === 2 && columns) {
+    const rect = surface.value!.getBoundingClientRect()
+    const x = (event.clientX - rect.left) / rect.width
+    side.value = x < 0.5 ? 'left' : 'right'
+    zoom.value = scales.length - 1
+    void draw(center(x), (event.clientY - rect.top) / rect.height)
+    return
+  }
+  magnify(zoom.value ? 0 : 2, event)
 }
 function magnify(step: number, event?: MouseEvent) {
   const root = surface.value,
@@ -637,12 +654,7 @@ onBeforeUnmount(() => {
         @touchend="finishTouch"
         @touchcancel="finishTouch"
       >
-        <div
-          ref="surface"
-          class="pdf-surface"
-          v-show="!error"
-          @dblclick="!($event.target as Element).closest('a,button') && magnify(zoom ? 0 : 2, $event)"
-        ></div>
+        <div ref="surface" class="pdf-surface" v-show="!error" @dblclick="doubleClick"></div>
         <p v-if="navigationError" class="pdf-wait" role="alert">
           {{ t('文档中找不到这个引用目标。', 'Reference destination not found.') }}
         </p>

@@ -5,14 +5,21 @@ import type { Card } from '../data/types.ts'
 import type { Task } from './contract.ts'
 import { t, notify } from '../ui/preferences.ts'
 import { connection, getPDF, serviceIssue } from './client.ts'
-import { openDocument } from './reader.ts'
-import { pdfName } from './status.ts'
+import { openDocument, prepareReader } from './reader.ts'
+import { pdfName, editionLabel, editionRange, modelLabel } from './status.ts'
 
-const props = defineProps<{ task: Task; card?: Card | undefined; disabled?: boolean }>()
+const props = defineProps<{
+  task: Task
+  card?: Card | undefined
+  disabled?: boolean
+  resume?: { kind: Kind; page: number }
+}>()
 const emit = defineEmits<{ pending: [busy: boolean] }>()
 type Kind = 'monolingual' | 'bilingual'
 const choices = computed(() =>
-  (['monolingual', 'bilingual'] as const).filter((k) => props.task.available_outputs.includes(k)),
+  (['monolingual', 'bilingual'] as const).filter(
+    (k) => (!props.resume || k === props.resume.kind) && props.task.available_outputs.includes(k),
+  ),
 )
 const opening = ref<Kind>()
 const progress = ref(0)
@@ -33,6 +40,7 @@ async function read(kind: Kind, trigger: EventTarget | null) {
   progress.value = 0
   const controller = (request = new AbortController())
   emit('pending', true)
+  prepareReader()
   try {
     const pdf = await getPDF(task.id, kind, controller.signal, (n) => {
       progress.value = n
@@ -56,14 +64,19 @@ async function read(kind: Kind, trigger: EventTarget | null) {
     v-for="kind in choices"
     :key="kind"
     class="link pdf-link"
-    :aria-label="pdfName(kind)"
+    :aria-label="resume ? undefined : pdfName(kind)"
+    :title="resume ? [editionRange(task), modelLabel(task)].join(' · ') : undefined"
     :disabled="!!opening || disabled"
     @click="read(kind, $event.currentTarget)"
   >
     <LoaderCircle v-if="opening === kind" class="activity-indicator" />
     <BookOpen v-else-if="kind === 'monolingual'" />
     <Columns2 v-else />
-    {{ pdfName(kind) }}
+    <span v-if="resume">
+      {{ pdfName(kind) }} · {{ editionLabel(task) }} ·
+      {{ t('原文第 ' + resume.page + ' 页', 'Source p. ' + resume.page) }}
+    </span>
+    <template v-else>{{ pdfName(kind) }}</template>
   </button>
   <span v-if="opening" class="hint" role="status">
     {{
