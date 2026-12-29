@@ -229,7 +229,7 @@ test('an uncertain POST resolves once, and an absent submission never blocks ano
           client_id: identity.id,
           models: [profile],
           uploads: [],
-          active: [],
+          active: accepted ? [accepted] : [],
           recent: [],
         },
       })
@@ -267,6 +267,14 @@ test('an uncertain POST resolves once, and an absent submission never blocks ano
   await button(page, '确认并开始翻译').click()
   await expect(page.locator('.job-heading')).toContainText('DoRA')
   await expect(page.locator('.recovery')).toHaveCount(0)
+  await page.setViewportSize({ width: 320, height: 710 })
+  await page.goto('/')
+  const shortcut = page.locator('.header-actions .job-link')
+  await expect(shortcut).toBeVisible()
+  await expect(shortcut).toHaveAccessibleDescription('等待处理')
+  expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBeTruthy()
+  await shortcut.click()
+  await expect(page.locator('.job-heading')).toContainText('DoRA')
   expect({ posts, checked }).toEqual({ posts: 2, checked: 2 })
 })
 

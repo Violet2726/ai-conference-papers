@@ -1013,7 +1013,7 @@ mark.expanded {
 .menu-list > button:hover {
   background: var(--wash);
 }
-.utilities .job-link {
+.job-link {
   font-variant-numeric: tabular-nums;
 }
 @container topbar (max-width: 69rem) {
@@ -1032,7 +1032,7 @@ mark.expanded {
     box-shadow: 0 0 0 2px var(--paper);
   }
   .utilities .vline,
-  .utilities .job-link,
+  .job-link,
   .utilities .extra {
     display: none;
   }
@@ -1083,7 +1083,19 @@ mark.expanded {
   .work-tools {
     inset: calc(var(--header) + 3px) 0.5rem auto auto;
   }
+  .header-actions .job-link.on {
+    display: inline-flex;
+    min-width: var(--button);
+    padding-inline: 7px;
+    font-size: var(--small);
+    gap: 5px;
+  }
+  .search-page .job-link span,
+  .header-actions:has(.job-link.on) .repo-link {
+    display: none;
+  }
   .work-tools .menu-list > .tool-mobile,
+  .header-actions:has(.job-link.on) .tool-repo,
   .search-page .work-tools .menu-list > .tool-repo {
     display: flex;
   }

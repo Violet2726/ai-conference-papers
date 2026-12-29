@@ -79,7 +79,8 @@ const task = shallowRef(props.initial),
 const error = ref(''),
   working = ref(false),
   ask = ref<'cancel' | 'delete' | ''>(''),
-  attached = shallowRef<Paper>()
+  attached = shallowRef<Paper>(),
+  summaryStored = ref(false)
 const lookupProblem = ref('')
 const id = props.initial.id
 const life = new AbortController()
@@ -178,9 +179,16 @@ async function originalPaper() {
     )
   }
 }
-if (connection.value?.cloud && task.value.kind === 'pdf' && related.value && !related.value.card) {
+// A task reopened from another device may still be queued. Resolve its
+// title now, while keeping local summary availability tied to the write.
+if (
+  connection.value?.cloud &&
+  related.value &&
+  !related.value.card &&
+  !task.value.available_outputs.includes('text')
+) {
   void originalPaper().then((p) => {
-    if (!life.signal.aborted) attached.value = p
+    if (!life.signal.aborted && p) attached.value = p
   })
 }
 function again(recovery?: 'upload' | 'resume' | 'repair') {
@@ -195,11 +203,12 @@ async function getSummary() {
     if (life.signal.aborted) return
     text.value = result
     if (task.value.source.type !== 'text') return
-    const source = await originalPaper()
+    const source = attached.value ?? (await originalPaper())
     if (!source || life.signal.aborted) return
     try {
       await storeTranslation(source, task.value, result)
       attached.value = source
+      summaryStored.value = true
     } catch {
       error.value = t(
         '译文已取回但本机保存失败，请先下载。',
@@ -569,12 +578,12 @@ function downloadText() {
       <span v-else class="hint">{{ task.error.code }}</span>
     </section>
     <div v-if="task.artifact_state === 'available'" class="row job-files">
-      <button v-if="attached && task.kind === 'summary'" class="button primary" @click="read">
+      <button v-if="summaryStored" class="button primary" @click="read">
         <BookOpen />
         {{ t('对照阅读', 'Read side by side') }}
       </button>
       <button
-        v-if="text && !attached && !lookupProblem && durable"
+        v-if="text && !summaryStored && !lookupProblem && durable"
         class="button"
         :disabled="working"
         @click="getSummary"
@@ -754,7 +763,7 @@ function downloadText() {
     <div v-if="text" class="translated">
       <h3 lang="zh-CN"><PaperText :text="text.title" math /></h3>
       <p lang="zh-CN" v-if="text.abstract"><PaperText :text="text.abstract" math /></p>
-      <small v-if="attached && !connection?.cloud">
+      <small v-if="summaryStored && !connection?.cloud">
         {{ durable ? t('已保存至本机', 'Saved locally') : t('仅当前页可用', 'Available in this tab') }}
       </small>
     </div>

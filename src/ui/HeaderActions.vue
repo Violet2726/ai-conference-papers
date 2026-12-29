@@ -19,14 +19,21 @@ import {
   Menu,
 } from '@lucide/vue'
 import { info, repositoryUrl, selected, sheet } from '../workspace.ts'
-import { night, theme, language, t } from './preferences.ts'
+import { night, theme, language, small, t } from './preferences.ts'
 import { progress, state as offline } from '../offline/catalog.ts'
-import { activityLabel, activityNotice } from '../translation/activity.ts'
+import { activity, activityLabel, activityNotice, interrupted } from '../translation/activity.ts'
 import { comparing } from '../library/library.ts'
 import { accountsEnabled, owner, expired } from '../account/session.ts'
 import { offline as syncOffline, conflicts } from '../library/sync.ts'
 const needsSync = computed(() => expired.value || syncOffline.value || conflicts.value.length > 0)
 const accountLabel = computed(() => (owner ? t('我的账号', 'My account') : t('登录', 'Sign in')))
+const jobLabel = computed(() => {
+  if (!small.value) return activityLabel.value || t('翻译', 'Translation')
+  const task = activity.value
+  return task?.status === 'running' && task.progress.percent && !interrupted.value
+    ? Math.floor(task.progress.percent) + '%'
+    : t('任务', 'Jobs')
+})
 const tools = ref<HTMLElement>()
 const transfer = computed(() =>
   offline.value === 'downloading'
@@ -56,20 +63,22 @@ function translationJobs() {
 <template>
   <div class="header-actions" @focusout="leaveTools">
     <span class="sr" role="status">{{ activityNotice }}</span>
+    <button
+      v-if="info"
+      class="text job-link"
+      :class="{ on: activityLabel }"
+      :aria-label="activityLabel && !small ? activityLabel : t('翻译与任务', 'Translation and jobs')"
+      :aria-description="small && activityLabel ? activityLabel : undefined"
+      :title="activityLabel ? t('翻译与任务', 'Translation and jobs') : undefined"
+      @click="translationJobs"
+    >
+      <Languages />
+      <span>{{ jobLabel }}</span>
+    </button>
     <div class="utilities" v-if="info">
       <button v-if="comparing.length" class="text comparison-link on" @click="sheet = 'compare'">
         <Scale />
         {{ t('比较', 'Compare') }} {{ comparing.length }}
-      </button>
-      <button
-        class="text job-link"
-        :class="{ on: activityLabel }"
-        :aria-label="activityLabel || t('翻译与任务', 'Translation and jobs')"
-        :title="activityLabel ? t('翻译与任务', 'Translation and jobs') : undefined"
-        @click="translationJobs"
-      >
-        <Languages />
-        {{ activityLabel || t('翻译', 'Translation') }}
       </button>
       <span class="vline"></span>
       <button
@@ -120,7 +129,7 @@ function translationJobs() {
     <button
       v-if="info"
       class="icon main-more"
-      :class="{ 'has-job': activityLabel }"
+      :class="{ 'has-job': !small && activityLabel }"
       :aria-description="activityLabel || undefined"
       :aria-label="t('更多', 'More')"
       :title="t('更多', 'More')"
@@ -149,7 +158,7 @@ function translationJobs() {
           <History />
           {{ t('检索记录', 'Search history') }}
         </button>
-        <button class="tool-narrow" @click="translationJobs">
+        <button v-if="!small || !activityLabel" class="tool-narrow" @click="translationJobs">
           <Languages />
           {{ t('翻译与任务', 'Translation and jobs') }}
           <small v-if="activityLabel">{{ activityLabel }}</small>
