@@ -1,5 +1,17 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, nextTick, watch } from 'vue'
+import {
+  computed,
+  onBeforeUnmount,
+  ref,
+  shallowRef,
+  nextTick,
+  watch,
+  defineAsyncComponent,
+  h,
+  type AsyncComponentLoader,
+  type Component,
+} from 'vue'
+import { loadModule } from '../ui/assets.ts'
 import {
   ChevronRight,
   Download,
@@ -48,15 +60,29 @@ import type { Receipt } from './client.ts'
 import type { Paper } from '../data/types.ts'
 import { ongoing, type Task, type Upload } from './contract.ts'
 import { rangeOf, briefStatus, pdfName, documentName, editionRange, modelLabel } from './status.ts'
-import Prepare from './Prepare.vue'
-import Models from './Models.vue'
 import Login from '../account/Login.vue'
 import { owner, expired } from '../account/session.ts'
 import { cloudEnabled, profiles } from './profiles.ts'
-import TaskInfo from './TaskInfo.vue'
 import { fail } from '../data/types.ts'
 import { activityFor, openedPdfs, pdfPaperId, forgetPdf, jobPapers } from './activity.ts'
 import './translation.css'
+// The connection form is also used from a local static copy. Only load the
+// server-backed editors and job details when a connection actually exists.
+function serviceView<T extends Component>(load: AsyncComponentLoader<T>) {
+  return defineAsyncComponent({
+    loader: () => loadModule(load),
+    loadingComponent: () => h('p', { class: 'hint', role: 'status' }, t('正在载入…', 'Loading…')),
+    errorComponent: () =>
+      h(
+        'p',
+        { class: 'error', role: 'alert' },
+        t('未能载入。联网后请重新打开。', 'Reconnect and reopen this view.'),
+      ),
+  })
+}
+const Prepare = serviceView(() => import('./Prepare.vue'))
+const Models = serviceView(() => import('./Models.vue'))
+const TaskInfo = serviceView(() => import('./TaskInfo.vue'))
 const paper = selected.value
 const last = paper ? cloudJobs.value.find((j) => paperOf(j) === paper.id) : undefined
 const resume =
@@ -583,6 +609,7 @@ function changeAddress() {
       </form>
       <template v-else>
         <TaskInfo
+          @vue:mounted="top"
           v-if="mode === 'task' && current"
           :initial="current"
           :key="current.id"
@@ -813,8 +840,9 @@ function changeAddress() {
           }}
           <button class="link" @click="action(retryReceipts)">{{ t('重试同步', 'Retry sync') }}</button>
         </p>
-        <Models v-if="configuring" :initial="editing ?? ''" @done="finishEditing" />
+        <Models v-if="configuring" @vue:mounted="top" :initial="editing ?? ''" @done="finishEditing" />
         <Prepare
+          @vue:mounted="top"
           v-else-if="mode === 'new'"
           v-show="durable && !receiptProblem"
           :key="repeat?.task.id ?? 'new'"

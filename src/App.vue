@@ -46,10 +46,15 @@ import Filters from './views/Filters.vue'
 import Discover from './views/Discover.vue'
 import Modal from './ui/Modal.vue'
 import Library from './views/Library.vue'
+import Information from './views/Information.vue'
+import Translator from './translation/Translator.vue'
+import Settings from './views/Settings.vue'
+import Compare from './views/Compare.vue'
+import Exchange from './views/Exchange.vue'
 import mark from './mark.svg'
 
-// Keep search and paper navigation immediately available, including offline.
-// Opening an optional tool loads its UI without delaying account or job sync.
+// All local tools are ready even if this tab immediately loses its network.
+// Only account access and opening an authorized PDF need a network connection.
 function panel<T extends Component>(
   loader: AsyncComponentLoader<T>,
   cancel = () => {
@@ -69,12 +74,7 @@ function panel<T extends Component>(
       ),
   })
 }
-const Information = panel(() => import('./views/Information.vue'))
-const Translator = panel(() => import('./translation/Translator.vue'))
 const Account = panel(() => import('./account/Account.vue'))
-const Settings = panel(() => import('./views/Settings.vue'))
-const Compare = panel(() => import('./views/Compare.vue'))
-const Exchange = panel(() => import('./views/Exchange.vue'))
 const PdfReader = panel(readerPanel, () => {
   documentView.value = undefined
 })
