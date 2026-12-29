@@ -18,7 +18,12 @@ from scisvc.classification.provenance import BibliographyProvenance, bibliograph
 from scisvc.text_shape import URL_PATTERN
 from scisvc.translation.continuations import display_boundaries
 from scisvc.translation.diagram import add_panel, prose_panels
-from scisvc.translation.formula_boxes import glyph_lines, protect_variable_groups, separate_formulas
+from scisvc.translation.formula_boxes import (
+    glyph_lines,
+    protect_variable_groups,
+    separate_formulas,
+    stacked_formulas,
+)
 from scisvc.translation.geometry import (
     dedupe_text_boxes,
     fit_headings,
@@ -436,18 +441,22 @@ class TextBoxLayoutModel:
                     if bibliography_row_key(text) in self._bibliography:
                         box.cls = layout_class(result, "plain text")
             align_text_boxes(result, source_words, text_label_ids, page_width)
-            align_tables(result, source_words, source_blocks)
+            lines = (
+                list(glyph_lines(source_page, ink=True))
+                if hasattr(source_page, "get_textpage")
+                else []
+            )
+            rules = (
+                list(horizontal_rules(source_page)) if hasattr(source_page, "get_bboxlog") else []
+            )
+            stacked = list(stacked_formulas(lines, rules))
+            align_tables(result, source_words, source_blocks, stacked)
             if source_page is not None:
                 separate_formulas(result, source_blocks, source_words, text_label_ids)
             result.boxes = merge_text_fragments(
                 result.boxes, result.names, source_blocks, source_words
             )
 
-            lines = (
-                list(glyph_lines(source_page, ink=True))
-                if hasattr(source_page, "get_textpage")
-                else []
-            )
             # Text recovered inside figures follows the same paragraph and
             # list boundaries as text recognized directly by the detector.
             if self._figure_rows is not None and source_page is not None:
@@ -468,9 +477,6 @@ class TextBoxLayoutModel:
                     result.boxes.append(number)
             if page_number == 0:
                 keep_byline(result, source_blocks)
-            rules = (
-                list(horizontal_rules(source_page)) if hasattr(source_page, "get_bboxlog") else []
-            )
             split_structured_rows(result, source_page, source_blocks, source_words, rules)
             if lines:
                 reserve_inline_images(
@@ -481,7 +487,7 @@ class TextBoxLayoutModel:
                 split_footnotes(result, lines)
                 assign_steps(result, source_words, rules, lines)
                 protect_variable_groups(
-                    result, lines, rules, _wrapped_urls(source_page, source_blocks)
+                    result, lines, stacked, _wrapped_urls(source_page, source_blocks)
                 )
             if self._display_breaks is not None:
                 self._display_breaks.update(display_boundaries(result, source_words))

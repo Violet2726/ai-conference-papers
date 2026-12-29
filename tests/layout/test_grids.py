@@ -29,6 +29,25 @@ def test_grid_requires_numeric_density_and_aligned_rows_inside_the_detector_box(
     assert not numeric_grid(BOUNDS, staggered)
 
 
+def test_inline_fractions_do_not_turn_a_proof_into_a_table():
+    # Three short stacked fractions, with a wider denominator in the middle.
+    words = [(2, 9, 36, 18, "Hence")]
+    fractions = []
+    for x, bottom in ((45, "8"), (85, "128"), (125, "2")):
+        width = 2 * len(bottom)
+        words.extend([(x - 2, 6, x + 2, 13, "5"), (x - width, 14, x + width, 21, bottom)])
+        fractions.append((x - width, 6, x + width, 21))
+    assert numeric_grid(BOUNDS, words)
+    assert not numeric_grid(BOUNDS, words, fractions)
+    layout = SimpleNamespace(
+        names={1: "table", 2: "plain text"},
+        boxes=[SimpleNamespace(cls=i, xyxy=BOUNDS.copy()) for i in (1, 2)],
+    )
+    align_tables(layout, words, [], fractions)
+    assert [layout.names[b.cls] for b in layout.boxes] == ["form_or_table_hybrid", "plain text"]
+    assert numeric_grid(BOUNDS, words + cells(), fractions)
+
+
 def test_caption_expands_only_with_unambiguous_source_evidence():
     caption = [52, 68, 125, 85]
     first = (9, 71, 206, 84, "Table 3: Test set scores")

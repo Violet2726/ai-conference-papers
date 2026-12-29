@@ -379,7 +379,7 @@ def _word_bounds(line):
         yield char["c"], style["size"], rect
 
 
-def _stacked(lines, rules):
+def stacked_formulas(lines, rules):
     """Use ink positions, including root signs with no Unicode mapping.
 
     A radical meets the left endpoint of its overbar. A fraction has
@@ -388,7 +388,7 @@ def _stacked(lines, rules):
     """
     if not rules:
         return
-    rules.sort(key=lambda rule: rule[2])
+    rules = sorted(rules, key=lambda rule: rule[2])
     levels = [rule[2] for rule in rules]
     numerator = [pymupdf.Rect() for _ in rules]
     denominator = [pymupdf.Rect() for _ in rules]
@@ -432,13 +432,51 @@ def _stacked(lines, rules):
             yield union
 
 
-def protect_variable_groups(result, lines, rules, urls=()) -> None:
+def _fraction_arguments(lines, stacked):
+    """Protect a numeric tuple as a unit when it contains a stacked fraction.
+
+    Extraction often splits a fraction across text lines and inserts a space
+    between digits. A bare numeric placeholder can then be reflowed as text.
+    Include both printed fences, never an adjacent word or a neighbouring row.
+    """
+    if not stacked:
+        return
+    start = None
+    for line in lines:
+        for char, style in line:
+            value = char["c"]
+            if value in {"(", "["}:
+                start = char
+                size = style["size"]
+                box = pymupdf.Rect(char["bbox"])
+                continue
+            if start is None or value.isspace():
+                continue
+            glyph = pymupdf.Rect(char["bbox"])
+            if (
+                abs(char["origin"][1] - start["origin"][1]) > 0.75 * size
+                or glyph.x0 < start["bbox"][0]
+                or glyph.x0 > box.x1 + size
+            ):
+                start = None
+                continue
+            box |= glyph
+            if value in {")", "]"}:
+                if any(box.contains(f) for f in stacked):
+                    yield box
+            elif value.isdigit() or value in {",", ".", "-", "−", "+"}:
+                continue
+            start = None
+
+
+def protect_variable_groups(result, lines, stacked, urls=()) -> None:
     """Keep relative glyph positions intact as prose moves around the formula."""
     if not result.boxes:
         return
     scripts = [rect for rect, _ in script_groups([g for line in lines for g in line])]
     _split_math_wraps(result, lines, scripts)
-    boxes = list(_stacked(lines, rules))
+    boxes = list(stacked)
+    boxes.extend(_fraction_arguments(lines, stacked))
     boxes.extend(urls)
     boxes.extend(scripts)
     for chars in lines:

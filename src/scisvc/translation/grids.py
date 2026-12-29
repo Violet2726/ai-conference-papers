@@ -21,7 +21,7 @@ _VALUE = re.compile(rf"[+−-]?{_NUMBER}(?:[+−±-]{_NUMBER})?[%‰KMGTBx×]?[*
 _CAPTION = re.compile(r"^(?:table|figure|fig\.)\s+(?:[A-Z]?\d+[A-Za-z]?|[IVX]+)\s*[:.]", re.I)
 
 
-def numeric_grid(bounds, words) -> bool:
+def numeric_grid(bounds, words, stacked=()) -> bool:
     """A grid repeats numeric columns across rows, even when labelled prose."""
     left, top, right, bottom = bounds
     numbers = []
@@ -31,7 +31,11 @@ def numeric_grid(bounds, words) -> bool:
         if not (left < x < right and top < y < bottom):
             continue
         if _VALUE.fullmatch(text) or MEASUREMENT.fullmatch(text):
-            numbers.append((y, x0, x1, y1 - y0))
+            # Aligned numerators and denominators in a proof look like two
+            # rows of measurements. Only discount them with matching ink
+            # on both sides of a short rule, as for protected inline math.
+            if not any(lx <= x <= rx and ty <= y <= by for lx, ty, rx, by in stacked):
+                numbers.append((y, x0, x1, y1 - y0))
         elif any(c.isalpha() for c in text):
             labels += 1
     if len(numbers) < 6 or len(numbers) * 2 < labels:
@@ -225,7 +229,7 @@ def _align_cells(result, table, words) -> None:
                 result.boxes.append(cell)
 
 
-def align_tables(result, words, blocks) -> None:
+def align_tables(result, words, blocks, stacked=()) -> None:
     # A single paragraph spanning several measurement columns would
     # typeset its labels through the rules separating the rows.
     graphic = next((i for i, name in result.names.items() if name == "figure"), None)
@@ -233,7 +237,9 @@ def align_tables(result, words, blocks) -> None:
         label = result.names.get(int(box.cls), "")
         if label in {"figure_caption", "table_caption", "table_footnote"}:
             box.xyxy = caption_bounds(box.xyxy, blocks)
-        if label in {"table", "plain text"} and numeric_grid(box.xyxy, words):
+        if label in {"table", "plain text"} and numeric_grid(
+            box.xyxy, words, stacked if label == "plain text" else ()
+        ):
             box.cls = layout_class(result, GRID_LAYOUT)
             continue
         if label != "table":

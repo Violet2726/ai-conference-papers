@@ -492,8 +492,25 @@ def test_reflow_binds_a_displaced_accent_in_reading_order_without_touching_other
         assert output.read_bytes() == before
 
 
+def test_fraction_arguments_keep_their_fences_across_extraction_lines():
+    from scisvc.translation.formula_boxes import _fraction_arguments
+
+    def glyph(c, x, y):
+        return {"c": c, "origin": (x, y), "bbox": (x, y - 7, x + 4, y)}, {"size": 10}
+
+    first = [glyph("(", 10, 20), glyph("1", 15, 16)]
+    second = [glyph("2", 15, 24), glyph(",", 21, 20), glyph("0", 27, 20)]
+    end = [glyph(")", 32, 20), glyph("a", 38, 20)]
+    fractions = [pymupdf.Rect(15, 9, 19, 24)]
+    lines = [first, second, end]
+    assert list(_fraction_arguments(lines, fractions)) == [pymupdf.Rect(10, 9, 36, 24)]
+    assert not list(_fraction_arguments(lines, [pymupdf.Rect(55, 9, 59, 24)]))
+    assert not list(_fraction_arguments([first, second, [glyph(")", 32, 33)]], fractions))
+    assert not list(_fraction_arguments([first, second, [glyph("a", 30, 20)], end], fractions))
+
+
 def test_fraction_width_uses_attached_scripts_but_not_a_neighbouring_word():
-    from scisvc.translation.formula_boxes import _stacked
+    from scisvc.translation.formula_boxes import stacked_formulas
 
     def glyph(text, x, y, size, gap=False):
         char = {
@@ -516,11 +533,11 @@ def test_fraction_width_uses_attached_scripts_but_not_a_neighbouring_word():
     ]
     bottom = [glyph("Q", 16.25, 59, 8)]
     rule = [(12, 24.5, 50)]
-    assert list(_stacked([numerator, bottom], rule)) == [pymupdf.Rect(12, 41, 24.5, 59)]
-    assert not list(_stacked([numerator], rule))
+    assert list(stacked_formulas([numerator, bottom], rule)) == [pymupdf.Rect(12, 41, 24.5, 59)]
+    assert not list(stacked_formulas([numerator], rule))
     # A subscript set on the right fence determines the denominator's width.
     for end in (")", "∥"):
         bottom = [glyph("Q", 12, 59, 8), glyph(end, 16, 59, 8), glyph("p", 20, 62, 5)]
-        assert list(_stacked([[glyph("x", 15, 50, 8)], bottom], [(12, 22.5, 50)])) == [
+        assert list(stacked_formulas([[glyph("x", 15, 50, 8)], bottom], [(12, 22.5, 50)])) == [
             pymupdf.Rect(12, 42, 22.5, 62)
         ]
