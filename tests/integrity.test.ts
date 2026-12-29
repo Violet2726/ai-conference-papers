@@ -230,6 +230,43 @@ test('service report distinguishes one-based source/output pages and preserves u
   assert.ok(!reviewSignals({ ...report, page_mapping: [{ source_page: 0, output_page: 1 }] }))
   assert.ok(!reviewSignals({ ...report, reasons: [{ code: 'claim_direction', fields: 42 }] }))
 })
+test('facet validation overlaps term reads and still gates the result', async () => {
+  const query = { q: queryFrom({ q: 'retrieval' }), offset: 0, limit: 20, firstVisible: 2 }
+  const expected = await engine.search(query)
+  assert.ok(expected.total)
+  for (const mode of ['cold', 'corrupt', 'invalid-filter']) {
+    const requests: string[] = []
+    let release!: () => void
+    const started = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const store = await Store.open(async (path) => {
+      requests.push(path)
+      const bytes = await raw(path)
+      if (path.startsWith('search/terms/')) release()
+      if (path === 'search/facets.json.gz' && mode !== 'invalid-filter') {
+        await started
+        if (mode === 'corrupt') bytes[0] = 0
+      }
+      return bytes
+    }, pin)
+    const s = new Engine(store)
+    if (mode === 'invalid-filter') {
+      await assert.rejects(
+        s.search({ ...query, q: queryFrom({ q: 'retrieval', tracks: ['missing'] }) }),
+        { code: 'INVALID_QUERY' },
+      )
+      assert.ok(!requests.some((p) => p.startsWith('search/terms/')))
+    } else if (mode === 'corrupt') {
+      await assert.rejects(s.search(query), { code: 'INTEGRITY_FAILED' })
+      assert.ok(!requests.some((p) => p.includes('search/cards') || p.includes('search/details')))
+    } else {
+      assert.deepEqual(await s.search(query), expected)
+      assert.equal(requests.filter((p) => p.startsWith('search/terms/')).length, 1)
+    }
+  }
+})
+
 test('the first visible block serves both titles and details, while corrupt detail bytes stay unavailable', async () => {
   const query = { q: queryFrom({}), offset: 0, limit: 20 }
   const expected = await engine.search(query)

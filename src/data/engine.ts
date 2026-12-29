@@ -180,35 +180,45 @@ export class Engine {
       exact = ids[0]
     }
     const single = exact ?? uniqueTitle
-    const [lexicon, cols] = await Promise.all([
-      (q.q && exact === undefined) || q.author ? this.lexicon(signal) : undefined,
-      this.columns(signal),
-      // Phrase and author searches need the same small term directory. Fetch
-      // it with the lexicon, after identifier and edition checks have passed.
-      (q.q && single === undefined) || q.author ? this.store.directory('postings', signal) : null,
+    // Term blocks depend on the lexicon and postings directory, not on
+    // decoding the facet columns. Overlap the two reads on a cold search.
+    // If a filter is present, validate it before loading any term blocks.
+    const filters = this.columns(signal).then((cols) => {
+      const selected = new Map<Facet, Set<string | number>>()
+      for (const f of facets)
+        if (q[f].length) {
+          const values = new Set<string | number>(cols[f])
+          if (q[f].some((k) => !values.has(k))) fail('INVALID_QUERY', 'unknown_filter:' + f)
+          selected.set(f, new Set<string | number>(q[f]))
+        }
+      return { cols, selected }
+    })
+    const termsForQuery = async () => {
+      const [lexicon] = await Promise.all([
+        (q.q && exact === undefined) || q.author ? this.lexicon(signal) : undefined,
+        (q.q && single === undefined) || q.author ? this.store.directory('postings', signal) : null,
+        facets.some((f) => q[f].length) ? filters : undefined,
+      ])
+      const expression = lexicon
+        ? parse(q, lexicon, exact !== undefined, phrase.length ? candidate : undefined)
+        : { groups: [[]], negative: [], author: [], exploration: [] }
+      // Only a unique full title can skip postings. Author and scope still apply.
+      const ranking = uniqueTitle === undefined ? expression : { ...expression, groups: [[]] }
+      const [prepared, titles] = await Promise.all([
+        prepare(this.store, ranking, signal),
+        q.sort === 'title' ? this.store.root<number[]>('titles', signal) : null,
+      ])
+      return { lexicon, expression, ranking, prepared, titles }
+    }
+    const [{ cols, selected }, { lexicon, expression, ranking, prepared, titles }] = await Promise.all([
+      filters,
+      termsForQuery(),
     ])
-    const expression = lexicon
-      ? parse(q, lexicon, exact !== undefined, phrase.length ? candidate : undefined)
-      : { groups: [[]], negative: [], author: [], exploration: [] }
-    // A title phrase can occur in longer titles. Only skip the postings
-    // if the complete corpus has one hit. Author and scope still apply.
-    const ranking = uniqueTitle === undefined ? expression : { ...expression, groups: [[]] }
-    const selected = new Map<Facet, Set<string | number>>()
-    for (const f of facets)
-      if (q[f].length) {
-        const values = new Set<string | number>(cols[f])
-        if (q[f].some((k) => !values.has(k))) fail('INVALID_QUERY', 'unknown_filter:' + f)
-        selected.set(f, new Set<string | number>(q[f]))
-      }
     const scope = {
       editions: allowed.length,
       records: allowed.reduce((a, e) => a + e.records, 0),
       abstracts: allowed.reduce((a, e) => a + e.coverage.abstract, 0),
     }
-    const [prepared, titles] = await Promise.all([
-      prepare(this.store, ranking, signal),
-      q.sort === 'title' ? this.store.root<number[]>('titles', signal) : null,
-    ])
     if (titles)
       ensure(
         Array.isArray(titles) && titles.length === records && titles.every(Number.isInteger),
