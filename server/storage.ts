@@ -39,7 +39,9 @@ export async function read(r: Reader) {
   data.usage = data.usage.filter((x) => now - x.when < day)
   data.receipts = data.receipts.filter((x) => x.until > now)
   if (data.check && data.check.until <= now) delete data.check
-  return { data, etag: record?.etag }
+  // A compressed private GET decorates the object's ETag with W/. Blob's
+  // conditional PUT compares the original quoted tag returned by HEAD.
+  return { data, etag: record?.etag.replace(/^W\/(?="[0-9a-f]{32}"$)/, '') }
 }
 // A single private conditional object per reader. Transactions are synchronous;
 // callbacks must never start compute, sign URLs, delete files or contact a provider.
