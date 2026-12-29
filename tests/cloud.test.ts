@@ -88,6 +88,7 @@ test('an invite, cookie, callback, reader ID and model credential are not interc
   assert.throws(() => authenticate(req(alternate.reader.id)), /READER_CHANGED/)
   assert.throws(() => authenticate(req(reader.id, cookie + '1')), /CLOUD_SIGN_IN/)
   assert.throws(() => login(hash(primary)), /INVALID_INVITE/)
+  assert.throws(() => profile({ profile: p, key: primary }), /INVALID_PROVIDER_KEY/)
   const signed = completion(reader, randomUUID())
   assert.equal(callback(signed).reader.id, reader.id)
   assert.throws(() => callback({ ...signed, id: randomUUID() }), /FORBIDDEN/)
@@ -216,5 +217,47 @@ test('worker loss is visible, cancellation wins over IPC shutdown and no partial
     assert.equal(result.task.status, 'cancelled')
     assert.equal(result.task.error?.code, 'TASK_CANCELLED')
     assert.deepEqual(result.files, {})
+  }
+})
+
+test('browser keys are opt-in, reader and endpoint scoped, and cleared with the profile', async () => {
+  const { loadProfiles, resetProfiles, credential, saveProfile, profiles } =
+    await import('../src/translation/profiles.ts')
+  const memory = new Map<string, string>()
+  const local = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (k: string) => memory.get(k) ?? null,
+      setItem: (k: string, v: string) => memory.set(k, v),
+      removeItem: (k: string) => memory.delete(k),
+    },
+  })
+  const key = secret()
+  try {
+    loadProfiles(reader.id)
+    saveProfile('', { ...p, label: 'title', remember: false }, key)
+    assert.equal(credential(p), key)
+    assert(![...memory.values()].join('').includes(key))
+    loadProfiles(reader.id)
+    assert.equal(credential(p), '')
+    assert.equal(profiles.value[0]?.model, p.model)
+    saveProfile(p.id, { ...p, label: 'research', remember: true }, key)
+    loadProfiles(alternate.reader.id)
+    assert.equal(profiles.value.length, 0)
+    assert.equal(credential(p), '')
+    loadProfiles(reader.id)
+    assert.equal(credential(p), key)
+    assert.equal(credential({ ...p, base_url: 'https://else.example/v1' }), '')
+    assert.equal(credential({ ...p, id: 'm' + hash('unrelated').slice(0, 32) }), '')
+    saveProfile(p.id)
+    assert.equal(memory.size, 0)
+    assert.equal(credential(p), '')
+    memory.set('papers.models.' + reader.id, '[]')
+    assert.throws(() => credential(p), /MODEL_CHANGED/)
+  } finally {
+    resetProfiles()
+    if (local) Object.defineProperty(globalThis, 'localStorage', local)
+    else Reflect.deleteProperty(globalThis, 'localStorage')
   }
 })

@@ -127,7 +127,8 @@ export async function check(
       return await change(reader, (d) => {
         const item = findUpload(d, upload.upload_id)
         item.pages = pages
-        item.expires_at = new Date(Date.now() + day).toISOString()
+        // Access never outlives the original object's TTL, even across UTC midnight.
+        item.expires_at = new Date(Date.parse(item.expires_at) - 15 * 60_000 + day).toISOString()
         if (d.check?.id === id) delete d.check
         return item
       })
@@ -146,6 +147,9 @@ function interrupted(t: Task, code: string): Task {
   return {
     ...t,
     status,
+    artifact_state: 'none',
+    available_outputs: [],
+    quality: null,
     usage_state: 'unknown',
     progress: { stage: status, percent: 0 },
     updated_at: new Date().toISOString(),
@@ -195,6 +199,9 @@ export function completed(job: Job, record: unknown): { task: Task; files: Files
           'INVALID_RESULT',
           503,
         )
+        if (kind === 'original' && spec.sha256 !== item.source_sha256) {
+          return { task: interrupted(item, 'ARTIFACT_UNAVAILABLE'), files: {} }
+        }
         files[kind] = { bytes: spec.bytes, sha256: spec.sha256 }
       }
     }

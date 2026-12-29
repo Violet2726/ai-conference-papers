@@ -3,11 +3,10 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { Sandbox } from '@vercel/sandbox'
 import { cwd, python } from '../server/runtime.ts'
-
-const services = process.argv[2]
+import { serviceCommit as services } from '../src/translation/endpoint.ts'
 const pin = JSON.parse(readFileSync('data-version.json', 'utf8'))
-if (!services || !/^[0-9a-f]{40}$/.test(services) || !/^[0-9a-f]{40}$/.test(pin.commit))
-  throw Error('Pass the full Services commit. The SDK commit comes from data-version.json.')
+if (!/^[0-9a-f]{40}$/.test(services) || !/^[0-9a-f]{40}$/.test(pin.commit))
+  throw Error('Expected full Services and SDK commits.')
 function archive(commit: string, files: string[]) {
   return execFileSync('git', ['archive', '--format=tar.gz', commit, '--', ...files], {
     maxBuffer: 32 * 1024 ** 2,

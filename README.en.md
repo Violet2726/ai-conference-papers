@@ -38,7 +38,7 @@ Notes, reading positions, saved papers, searches and cached translations belong 
 
 The complete site can be served from a local machine without internet access. In a production build, Settings also offers a verified offline installation for use when the server is unavailable. Keep the tab open during installation. You can close Settings and use the download icon to check progress or pause. Use Check site version to compare the installed app and catalog with the serving site without replacing them. To switch versions, keep the server available, remove the pinned installation and reload. Removing the offline copy preserves personal data. Browsers may reclaim storage.
 
-Translation is optional. Check the service, operator, provider, model, price, retention and content before submitting. The browser keeps the service token in tab memory. PDF upload and model submission require separate confirmation. The browser keeps the local filename out of requests. It identifies the most recent upload in this tab by its receipt. After reconnecting, check the page count and fingerprint. Reconcile missing replies by checking the receipt before submitting again. Providers may charge fees. Always verify claims and figures against the original.
+Translation is optional. Check the service, operator, provider, model, price, retention and content before submitting. The browser keeps self-hosted service tokens in tab memory. PDF upload and model submission require separate confirmation. The browser keeps the local filename out of requests. It identifies the most recent upload in this tab by its receipt. After reconnecting, check the page count and fingerprint. Reconcile missing replies by checking the receipt before submitting again. Providers may charge fees. Always verify claims and figures against the original.
 
 Close the translation dialog to keep reading. This tab follows the last running job you opened. Return via the header or **More** on small screens. Status checks pause while the tab is hidden and resume after a temporary connection loss. Only progress is requested again. Find other jobs in **Job history**.
 
@@ -49,6 +49,14 @@ Choose **Read side by side** for the source and machine-translated abstracts. In
 Find saved title and abstract translations offline in **Reading list → Translations**. Expand a title to read it or choose **Compare with original** to open the source. Paired reading requires a matching source title and abstract. Deleting the service job leaves the local copy intact.
 
 ## Connect a translation service
+
+**Cloud translation** is available by invitation on enabled deployments. Search and reading remain public. Open **Translate → Cloud** and sign in. There is no local installation or Vercel account requirement for the reader.
+
+1. Check the provider and public HTTPS base URL, enter the corresponding API key and select or type a Chat Completions model ID. **Test connection** translates a sample title and may cost money. **Save and use** makes no model requests.
+2. Use **Manage models** to edit or delete profiles and clear keys. Keys stay in tab memory unless you opt in to plain text site storage. Same-origin scripts and people with browser access could read a remembered key. Library backups exclude these settings. Use separate browser profiles on shared devices.
+3. Submit from the reader. Use the publisher copy for a catalog paper or upload an authorized PDF. After acceptance you can close the browser. Return to **Job history** to review, download or delete jobs. Uploaded originals are managed separately under **All jobs**. Access lasts 24 hours. After an interruption check the receipt and provider usage before choosing to retry.
+
+**Self-hosted** remains available with a service address and client token. For the optional cloud deployment see [the operator guide](docs/cloud.md).
 
 PDF jobs start with the operator’s request, token and time limits. Preview one or two pages first. Expand **Limits** to reduce them. If the provider has registered rates, you can also set a cost ceiling. Each model request reserves capacity in advance, so a job can stop before reported usage reaches the limit. Completed calls can still incur charges.
 
@@ -102,7 +110,7 @@ npm run preview
 
 Use `npm run dev:demo` or `npm run build:demo` with the three synthetic test papers. A standard build stops when the pinned catalog is unavailable.
 
-Deploy only `dist/` at a dedicated HTTPS origin. Preserve relative paths. Send `.json.gz` as raw `application/gzip` without `Content-Encoding`. Revalidate the HTML entry point, `catalog.json`, `offline.json` and `offline.js`. Content-addressed files can be cached long-term. Vercel builds the `frontend` branch with `npm run build`. On a cache miss, Git fetches the exact SDK commit in `data-version.json` at depth one. The build reads only the catalog, SDK pin and withdrawal list. It checks the revision, active snapshot, manifest and every browser data block.
+For a static site with self-hosted translation, deploy `dist/` at a dedicated HTTPS origin. Cloud translation also requires the Function and server dependencies. Preserve relative paths. Send `.json.gz` as raw `application/gzip` without `Content-Encoding`. Revalidate the HTML entry point, `catalog.json`, `offline.json` and `offline.js`. Content-addressed files can be cached long-term. Vercel builds the `frontend` branch with `npm run build`. On a cache miss, Git fetches the exact SDK commit in `data-version.json` at depth one. The build reads only the catalog, SDK pin and withdrawal list. It checks the revision, active snapshot, manifest and every browser data block.
 
 After a build, run `npx playwright install --with-deps chromium firefox webkit` followed by `npm run test:e2e -- --workers 1`. CI uses Python 3.12 to start the local server. Use `ACP_OFFLINE_ALL=1` for full offline checks in all engines. For SDK parity, point `ACP_CONTRACTS` at the directory containing the corresponding `*-expected.json` files and set `ACP_SUITE`. `ACP_DATA` and `ACP_PIN` override build inputs for controlled integration tests. For local translation tests, point `ACP_DATA` at the full catalog used for the build and `ACP_TEST_SERVICE` at the service checkout with `.venv` and `scripts.local_session`. PDF tests also use `ACP_TEST_ASSETS` and `ACP_TEST_BWRAP`. The service generates a sample that matches its fixed responses. The browser uses a temporary identity to verify upload, translation and download.
 

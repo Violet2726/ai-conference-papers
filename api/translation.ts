@@ -132,7 +132,23 @@ async function handleUpload(reader: Reader, id: string, method: string) {
   const u = findUpload(data, id)
   if (method === 'POST') {
     if (u.pages) return reply(u)
-    return reply(await check(reader, 'inspect', id))
+    try {
+      return reply(await check(reader, 'inspect', id))
+    } catch (e) {
+      // Drop a rejected input immediately. A transport interruption can still be reconciled.
+      if (
+        e instanceof Problem &&
+        ['INVALID_PDF', 'PDF_TOO_LARGE', 'PDF_PAGE_LIMIT_EXCEEDED', 'UNSUPPORTED_SCANNED_PDF'].includes(
+          e.message,
+        )
+      ) {
+        await change(reader, (d) => {
+          d.uploads = d.uploads.filter((item) => item.upload_id !== id)
+        })
+        await del(uploadPath(reader, id)).catch(() => {})
+      }
+      throw e
+    }
   }
   if (method === 'GET' && u.pages > 0) return download(uploadPath(reader, id), u, u.expires_at)
   if (method === 'DELETE') {

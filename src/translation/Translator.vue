@@ -44,6 +44,7 @@ import { ongoing, type Task, type Upload } from './contract.ts'
 import { rangeOf, briefStatus, pdfName, documentName } from './status.ts'
 import Prepare from './Prepare.vue'
 import Models from './Models.vue'
+import { serviceCommit } from './endpoint.ts'
 import { cloudEnabled, profiles } from './profiles.ts'
 import TaskInfo from './TaskInfo.vue'
 import { fail } from '../data/types.ts'
@@ -197,7 +198,7 @@ async function join(invite?: string) {
       const active = await openCloud(controller.signal, invite)
       if (active) show(active)
     } finally {
-      token.value = ''
+      if (invite !== undefined) token.value = ''
     }
   })
   if (!controller.signal.aborted) top()
@@ -444,6 +445,7 @@ function changeAddress() {
             v-model="token"
             data-first
             required
+            :disabled="busy"
             maxlength="64"
             autocomplete="off"
             spellcheck="false"
@@ -462,6 +464,15 @@ function changeAddress() {
           {{ busy ? t('正在连接…', 'Connecting…') : t('连接云端', 'Connect to cloud') }}
         </button>
         <p v-if="error" class="error" role="alert">{{ error }}</p>
+        <a
+          class="setup-guide align-left"
+          :href="repositoryUrl + '/tree/' + serviceCommit"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          {{ t('翻译服务源码', 'Translation service source') }}
+          <ArrowUpRight aria-hidden="true" />
+        </a>
       </form>
       <form v-else-if="!connection" class="form-flow" @submit.prevent="login">
         <p>

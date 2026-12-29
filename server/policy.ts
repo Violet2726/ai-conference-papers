@@ -141,6 +141,9 @@ export function profile(body: Record<string, unknown>, discover = false) {
   const base_url = apiBase(p.base_url)
   requireThat(base_url && base_url === p.base_url, 'EGRESS_DENIED', 403)
   requireThat(typeof key === 'string' && /^[!-~]{8,8192}$/.test(key), 'INVALID_PROVIDER_KEY')
+  // Don't forward an invitation accidentally pasted into the model key field.
+  if (key.length === 43)
+    requireThat(!readers().some((r) => equal(hash(key), r.secret)), 'INVALID_PROVIDER_KEY')
   const model = discover ? 'discovery' : p.model
   requireThat(
     typeof model === 'string' &&
