@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { CloudCheck, CloudOff, RefreshCw, LogOut, Languages, UserRound } from '@lucide/vue'
-import { t, language } from '../ui/preferences.ts'
+import { discardAccountCache } from '../library/database.ts'
+import { t, language, download } from '../ui/preferences.ts'
 import {
   owner,
   account,
@@ -27,6 +28,8 @@ import { pending } from '../library/notes.ts'
 import { selected, sheet } from '../workspace.ts'
 import Modal from '../ui/Modal.vue'
 import Login from './Login.vue'
+const confirming = ref<'everywhere' | 'erase' | ''>('')
+const erasureCode = ref('')
 const busy = ref(false),
   note = ref(''),
   error = ref(''),
@@ -42,6 +45,14 @@ async function run(action: () => Promise<void>) {
   try {
     await action()
   } catch (e) {
+    if (e instanceof Error && e.message === 'INVALID_CODE') {
+      error.value = t('验证码错误或已过期，请重新获取。', 'Check the code or request another.')
+      return
+    }
+    if (e instanceof Error && e.message === 'CLOUD_BUSY') {
+      error.value = t('请先完成或取消正在处理的任务。', 'Finish or cancel active translations first.')
+      return
+    }
     if (e instanceof Error && e.message === 'IMPORT_PENDING') {
       error.value = t(
         '资料已写入本机，账号同步尚未完成。联网后会继续，请检查同步状态。',
@@ -92,18 +103,49 @@ function bring() {
     )
   })
 }
-function logout() {
+async function ensureSynced() {
+  await syncNow()
+  if (offline.value || pendingCount.value || conflicts.value.length) {
+    error.value = t(
+      '请先同步待提交的更改并处理冲突。',
+      'Sync pending changes and resolve conflicts first.',
+    )
+    return false
+  }
+  return true
+}
+function exportAccount() {
+  void run(async () => {
+    if (!(await ensureSynced())) return
+    const file = await accountCall<Blob>('export', undefined, 'GET', AbortSignal.timeout(180000))
+    download(file, 'papers-account-' + new Date().toISOString().slice(0, 10) + '.json')
+    note.value = t(
+      '账号资料已导出，PDF 可从任务记录下载。',
+      'Export ready. Download PDFs from job history.',
+    )
+  })
+}
+function confirmDelete() {
+  void run(async () => {
+    if (!account.value || !(await ensureSynced())) return
+    await accountCall('code', { email: account.value.email })
+    erasureCode.value = ''
+    confirming.value = 'erase'
+  })
+}
+function erase() {
+  void run(async () => {
+    await accountCall('erase', { code: erasureCode.value })
+    erasureCode.value = ''
+    await discardAccountCache().catch(() => {})
+    switchOwner()
+  })
+}
+function logout(all = false) {
   void run(async () => {
     if (!expired.value) {
-      await syncNow()
-      if (offline.value || pendingCount.value || conflicts.value.length) {
-        error.value = t(
-          '请先同步待提交的更改并处理冲突。',
-          'Sync pending changes and resolve conflicts first.',
-        )
-        return
-      }
-      await accountCall('session', undefined, 'DELETE')
+      if (!(await ensureSynced())) return
+      await accountCall(all ? 'sessions' : 'session', undefined, 'DELETE')
     }
     switchOwner()
   })
@@ -226,11 +268,90 @@ function openTranslation() {
           <button class="button" :disabled="busy" @click="bring">{{ t('确认导入', 'Import') }}</button>
         </template>
       </section>
+      <details class="account-actions">
+        <summary>{{ t('导出资料与账号管理', 'Export and account controls') }}</summary>
+        <div class="form-flow">
+          <p class="hint">
+            {{
+              t(
+                '导出账号资料、阅读记录、模型设置、任务与文件清单。API Key 不会导出，PDF 请从任务记录下载。',
+                'Export your profile, library, model settings, jobs and file list. Keys are excluded. Download PDFs from history.',
+              )
+            }}
+          </p>
+          <button class="button" :disabled="busy || pending" @click="exportAccount">
+            {{ t('导出账号资料', 'Export account data') }}
+          </button>
+          <template v-if="!confirming">
+            <button
+              class="text align-left"
+              :disabled="busy || pending"
+              @click="confirming = 'everywhere'"
+            >
+              {{ t('退出所有设备', 'Sign out everywhere') }}
+            </button>
+            <button class="text danger align-left" :disabled="busy || pending" @click="confirmDelete">
+              {{ t('获取验证码并删除账号数据', 'Request code to erase account data') }}
+            </button>
+          </template>
+          <template v-else-if="confirming === 'everywhere'">
+            <p>
+              {{
+                t(
+                  '包含当前设备。正在翻译的任务会继续执行。',
+                  'This includes this device. Running jobs will continue.',
+                )
+              }}
+            </p>
+            <button class="button" :disabled="busy || pending" @click="logout(true)">
+              {{ t('确认退出所有设备', 'Confirm sign-out everywhere') }}
+            </button>
+          </template>
+          <template v-else>
+            <p class="error">
+              {{
+                t(
+                  '永久删除本站的个人资料、书库、模型与密钥、任务和私有文件。登录服务的邮箱身份保留。此操作无法撤销。',
+                  'Permanently delete your app profile, library, models, keys, jobs and private files. The email identity remains with the sign-in provider. This cannot be undone.',
+                )
+              }}
+            </p>
+            <label class="stack">
+              {{ t('输入邮箱收到的 6 位验证码', 'Enter the 6-digit code sent by email') }}
+              <input
+                type="text"
+                inputmode="numeric"
+                maxlength="6"
+                autocomplete="one-time-code"
+                v-model="erasureCode"
+              />
+            </label>
+            <button
+              class="button danger"
+              :disabled="busy || pending || !/^\d{6}$/.test(erasureCode)"
+              @click="erase"
+            >
+              {{ t('永久删除账号数据', 'Permanently delete account data') }}
+            </button>
+          </template>
+          <button
+            v-if="confirming"
+            class="text"
+            :disabled="busy"
+            @click="
+              confirming = ''
+              erasureCode = ''
+            "
+          >
+            {{ t('取消', 'Cancel') }}
+          </button>
+        </div>
+      </details>
       <p v-if="note" role="status">{{ note }}</p>
       <p v-if="error" role="alert" class="error">{{ error }}</p>
     </div>
     <template v-if="owner" #actions>
-      <button class="text" :disabled="busy || pending" @click="logout">
+      <button class="text" :disabled="busy || pending" @click="logout()">
         <LogOut />
         {{ t('退出账号', 'Sign out') }}
       </button>
@@ -238,6 +359,14 @@ function openTranslation() {
   </Modal>
 </template>
 <style scoped>
+.account-actions summary {
+  min-height: 40px;
+  cursor: pointer;
+  font-weight: 600;
+}
+.account-actions .form-flow {
+  padding-top: 10px;
+}
 .account-head {
   display: flex;
   align-items: center;

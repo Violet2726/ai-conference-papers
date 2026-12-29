@@ -47,7 +47,7 @@ export async function sendCode(input: unknown) {
   requireThat(result.ok, 'OTP_UNAVAILABLE', 503)
 }
 
-export async function verify(input: unknown, code: unknown, cookies: string[]): Promise<Account> {
+async function verifyEmail(input: unknown, code: unknown) {
   const email = emailAddress(input)
   requireThat(typeof code === 'string' && /^\d{6}$/.test(code), 'INVALID_CODE', 401)
   const result = await descope().otp.verify.email(email, code)
@@ -61,10 +61,20 @@ export async function verify(input: unknown, code: unknown, cookies: string[]): 
     'UNVERIFIED_EMAIL',
     401,
   )
+  return {
+    email,
+    userId: user.userId,
+    sessionJwt: data.sessionJwt,
+    refreshJwt: data.refreshJwt,
+    expires: identity.token.exp,
+  }
+}
+export async function verify(input: unknown, code: unknown, cookies: string[]): Promise<Account> {
+  const { email, userId, sessionJwt, refreshJwt, expires } = await verifyEmail(input, code)
   const [account] = await database()<Account[]>`
-    insert into accounts(subject,email) values (${user.userId},${email})
+    insert into accounts(subject,email) values (${userId},${email})
     on conflict(subject) do update set email=excluded.email returning id,email,name,preferences,preference_revision`
-  issue(cookies, data.sessionJwt, identity.token.exp, data.refreshJwt)
+  issue(cookies, sessionJwt, expires, refreshJwt)
   return account!
 }
 
@@ -79,17 +89,35 @@ export async function authenticate(request: Request, cookies: string[], opening 
     throw new Problem(401, 'CLOUD_SIGN_IN')
   })
   requireThat(info.token.sub, 'CLOUD_SIGN_IN', 401)
+  const issued = typeof info.token.iat === 'number' ? info.token.iat : 0
   const [account] = await retryDatabase(
     'account',
     async () =>
       database()<
         Account[]
-      >`select id,email,name,preferences,preference_revision from accounts where subject=${info.token.sub!}`,
+      >`select id,email,name,preferences,preference_revision from accounts where subject=${info.token.sub!} and (revoked_at is null or revoked_at < to_timestamp(${issued}))`,
   )
   requireThat(account, 'CLOUD_SIGN_IN', 401)
   requireThat(opening || request.headers.get('x-acp-account') === account.id, 'ACCOUNT_CHANGED', 401)
   if (info.jwt !== jwt || info.refreshJwt) issue(cookies, info.jwt, info.token.exp, info.refreshJwt)
   return account
+}
+async function revoke(token: string | undefined, cookies: string[]) {
+  requireThat(token, 'CLOUD_SIGN_IN', 401)
+  const result = await descope().logoutAll(token)
+  requireThat(result.ok, 'LOGOUT_FAILED', 503)
+  cookies.splice(0, cookies.length, cookie(session, '', 0), cookie(refresh, '', 0))
+}
+export async function logoutEverywhere(owner: string, request: Request, cookies: string[]) {
+  await revoke(read(request, refresh), cookies)
+  // Also reject previously issued access tokens before their expiry.
+  await database()`update accounts set revoked_at=clock_timestamp() where id=${owner}`
+}
+export async function confirmErasure(account: Account, code: unknown, cookies: string[]) {
+  const { userId, refreshJwt } = await verifyEmail(account.email, code)
+  const [ok] = await database()`select 1 from accounts where id=${account.id} and subject=${userId}`
+  requireThat(ok, 'ACCOUNT_CHANGED', 401)
+  return () => revoke(refreshJwt, cookies)
 }
 export async function logout(request: Request, cookies: string[]) {
   const token = read(request, refresh)

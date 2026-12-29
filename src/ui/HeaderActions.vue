@@ -151,7 +151,8 @@ function translationJobs() {
         </button>
         <button class="tool-narrow" @click="translationJobs">
           <Languages />
-          {{ activityLabel || t('翻译与任务', 'Translation and jobs') }}
+          {{ t('翻译与任务', 'Translation and jobs') }}
+          <small v-if="activityLabel">{{ activityLabel }}</small>
         </button>
         <button @click="sheet = 'review'">
           <FolderOpen />

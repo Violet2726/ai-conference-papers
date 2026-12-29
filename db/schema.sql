@@ -91,6 +91,7 @@ CREATE INDEX IF NOT EXISTS expiring_files ON files(expires_at) WHERE expires_at 
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS wake_at timestamptz;
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS image text;
 CREATE INDEX IF NOT EXISTS pending_ticks ON jobs(wake_at) WHERE wake_at IS NOT NULL;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS revoked_at timestamptz;
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS preferences jsonb NOT NULL DEFAULT '{}';
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS preference_revision integer NOT NULL DEFAULT 0;
 ALTER TABLE files ADD COLUMN IF NOT EXISTS origin text;

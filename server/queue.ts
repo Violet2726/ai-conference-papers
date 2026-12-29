@@ -49,7 +49,13 @@ export async function recoverOverdue(enqueue: Publish = publish) {
   let failed = 0
   for (let i = 0; i < due.length; i += 5) {
     const result = await Promise.all(due.slice(i, i + 5).map((m) => deliver(m, 0, enqueue, 1)))
-    failed += result.filter((v) => !v).length
+    for (const [offset, ok] of result.entries()) {
+      if (ok) continue
+      failed++
+      const m = due[i + offset]!
+      await database()`update jobs set wake_at=now()-interval '2 minutes'
+        where id=${m.id} and tick=${m.tick} and wake_at is not null`
+    }
   }
   if (due.length) report('queue.reconciled', { calls: due.length })
   if (failed) throw Error('QUEUE_DEFERRED')

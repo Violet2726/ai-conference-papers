@@ -45,6 +45,7 @@ import {
   closeReader,
   readerId,
   readerProblem,
+  restoringSearch,
   opening,
   busy,
   listedCard,
@@ -310,7 +311,7 @@ async function toggleFocus() {
   document.querySelector<HTMLElement>('#reader-title')?.focus({ preventScroll: true })
 }
 function usePaper(action: 'cite' | 'translate' | 'actions') {
-  if (!p.value) return
+  if (!p.value || p.value.id !== readerId.value || (restoringSearch.value && busy.value)) return
   selected.value = p.value
   sheet.value = action === 'translate' && pdfFirst.value ? 'translate-pdf' : action
 }
@@ -526,7 +527,7 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
             {{ t('正在加载论文详情…', 'Loading paper details…') }}
           </div>
           <template v-if="p">
-            <div class="paper-actions">
+            <div class="paper-actions" :inert="restoringSearch && busy">
               <a
                 v-if="p.pdf_url"
                 class="button primary"
@@ -573,7 +574,11 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
                 </button>
               </div>
             </div>
-            <div v-if="recentPdf || recentText" class="row ready-translations">
+            <div
+              v-if="recentPdf || recentText"
+              class="row ready-translations"
+              :inert="restoringSearch && busy"
+            >
               <button
                 v-if="recentText"
                 class="link"

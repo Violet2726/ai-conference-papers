@@ -136,8 +136,12 @@ async function titles(items: Task[]) {
     /* Offline or removed papers keep their IDs. */
   }
 }
-const jobs = computed(() =>
-  history.value.map((listed) => {
+const jobs = computed(() => {
+  const active = cloudJobs.value.filter(
+    (j) => ongoing(j) && (!paper || !filter.value || paperOf(j) === paper.id),
+  )
+  const ids = new Set(active.map((j) => j.id))
+  return [...active, ...history.value.filter((j) => !ids.has(j.id))].map((listed) => {
     const item = cloudJobs.value.find((j) => j.id === listed.id) ?? listed
     const { source } = item
     const entry = visiblePaper(paperOf(item)) ?? relatedPapers.value.get(paperOf(item) ?? '')
@@ -160,14 +164,25 @@ const jobs = computed(() =>
     return {
       item,
       name,
-      detail: [scoped && upload && t('上传文件', 'Upload'), range, item.model]
+      detail: [
+        item.source_version === 'preprint'
+          ? t('预印本', 'Preprint')
+          : scoped && upload && t('上传文件', 'Upload'),
+        range,
+        item.model,
+        item.repair_from && t('局部重译', 'Page revision'),
+        item.kind === 'pdf' &&
+          item.artifact_state === 'available' &&
+          !item.expires_at &&
+          t('已长期保存', 'Kept'),
+      ]
         .filter(Boolean)
         .join(' · '),
       related: upload && !scoped && !connection.value?.cloud ? entry?.title : undefined,
       date: jobDate(item.created_at),
     }
-  }),
-)
+  })
+})
 watch(cloudJobs, (next, prior) => {
   if (!connection.value?.cloud || mode.value !== 'history') return
   const visible = next.filter(
@@ -358,7 +373,9 @@ async function loadHistory(more = false, scope = filter.value) {
       more ? (cursor.value ?? undefined) : undefined,
     )
     for (const job of data.items) if (job.artifact_state !== 'available') forgetPdf(job)
-    history.value = more ? [...history.value, ...data.items] : data.items
+    history.value = more
+      ? [...new Map([...history.value, ...data.items].map((j) => [j.id, j])).values()]
+      : data.items
     cursor.value = data.next_cursor
     void titles(data.items)
   })
@@ -709,7 +726,7 @@ function changeAddress() {
           <h3 v-if="paper && filter" class="job-paper">
             <bdi lang="en"><PaperText :text="paper.title" math /></bdi>
           </h3>
-          <p v-if="!history.length && !busy && !error" class="blank">
+          <p v-if="!jobs.length && !busy && !error" class="blank">
             {{
               paper && filter
                 ? t('当前论文暂无翻译任务', 'No translations for this paper yet')

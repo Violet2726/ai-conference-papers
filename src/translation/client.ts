@@ -76,13 +76,14 @@ function rememberJobs(items: Task[]) {
   )
 }
 export function jobFor(id: string, kind: Task['kind']) {
-  return cloudJobs.value.find(
+  const matches = cloudJobs.value.filter(
     (j) =>
       paperOf(j) === id &&
       j.kind === kind &&
       j.artifact_state === 'available' &&
       (!j.expires_at || Date.parse(j.expires_at) > Date.now()),
   )
+  return matches.find((j) => !j.repair_from) ?? matches[0]
 }
 
 export const receiptProblem = shallowRef<Receipt | 'read'>()
@@ -183,6 +184,11 @@ export function serviceMessage(code: string) {
       return t(
         '文件上传中断。请先查回执，核实原件是否已送达。',
         'Upload interrupted. Check the receipt first.',
+      )
+    case 'CHECKPOINT_STALLED':
+      return t(
+        '本轮没有推进到新的翻译块，已暂停。继续前请核对原文、模型及用量。',
+        'No new blocks were reached. Review the source, model and usage before continuing.',
       )
     case 'MODEL_IN_USE':
       return t(
@@ -1076,7 +1082,13 @@ export function startCloudSync() {
     clearTimeout(timer)
     timer = setTimeout(() => void refreshCloud(), 160)
   }
-  onInvalidated(refresh)
+  onInvalidated(() => {
+    lastChange++
+    refresh()
+  })
+  watch(expired, (v) => {
+    if (v && connection.value?.cloud) disconnect()
+  })
   window.addEventListener('pageshow', refresh)
   window.addEventListener('online', refresh)
   window.addEventListener('focus', refresh)

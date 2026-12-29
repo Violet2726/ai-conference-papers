@@ -82,6 +82,17 @@ function openDatabase() {
 export function connect() {
   return (ready ??= openDatabase())
 }
+export async function discardAccountCache() {
+  if (!owner) return
+  const db = await connect().catch(() => undefined)
+  channel?.close()
+  db?.close()
+  // Other tabs close on versionchange. Their account pointer also changes.
+  await new Promise<void>((resolve) => {
+    const removal = indexedDB.deleteDatabase(cacheName)
+    removal.onsuccess = removal.onblocked = removal.onerror = () => resolve()
+  })
+}
 function read<T>(db: IDBDatabase, table: Collection, query: (store: IDBObjectStore) => IDBRequest<T>) {
   return new Promise<T>((resolve, reject) => {
     const tx = db.transaction(table, 'readonly')

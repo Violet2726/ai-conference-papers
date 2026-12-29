@@ -48,6 +48,7 @@ export async function accountCall<T>(
     signal: signal ?? AbortSignal.timeout(30000),
   })
   if (response.status === 204) return undefined as T
+  if (response.ok && path === 'export') return (await response.blob()) as T
   const data: unknown = await response.json()
   if (!response.ok) {
     const code = isObject(data) && typeof data.code === 'string' ? data.code : 'ACCOUNT_UNAVAILABLE'

@@ -96,9 +96,11 @@ watch(cloudJobs, (items) => {
   const current = activity.value
   if (current && ongoing(current)) {
     const latest = items.find((j) => j.id === current.id)
-    if (latest && !ongoing(latest)) follow(latest)
+    if (!latest && connection.value?.cloud) follow(items.find(ongoing))
+    else if (latest && !ongoing(latest)) follow(latest)
     return
   }
   const next = items.find(ongoing)
   if (next) follow(next)
+  else if (current && connection.value?.cloud && !items.some((j) => j.id === current.id)) follow()
 })

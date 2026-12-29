@@ -1,4 +1,14 @@
-import { authenticate, logout, retention, rename, sendCode, verify } from '../server/auth.ts'
+import { eraseRecords, exportRecords } from '../server/account-data.ts'
+import {
+  authenticate,
+  logout,
+  confirmErasure,
+  logoutEverywhere,
+  retention,
+  rename,
+  sendCode,
+  verify,
+} from '../server/auth.ts'
 import { endpoint, json, Problem, reply } from '../server/http.ts'
 import { listModels, updateModel } from '../server/models.ts'
 import { sync } from '../server/library.ts'
@@ -16,6 +26,16 @@ export default endpoint(async (request, path, cookies) => {
   const opening = path === 'session' && method === 'GET'
   const account = await authenticate(request, cookies, opening)
   if (opening) return reply(account)
+  if (path === 'export' && method === 'GET') return exportRecords(account)
+  if (path === 'sessions' && method === 'DELETE') {
+    await logoutEverywhere(account.id, request, cookies)
+    return reply()
+  }
+  if (path === 'erase' && method === 'POST') {
+    const { code } = await json(request, 256)
+    await eraseRecords(account.id, await confirmErasure(account, code, cookies))
+    return reply()
+  }
   if (path === 'session' && method === 'DELETE') {
     await logout(request, cookies)
     return reply()
