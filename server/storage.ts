@@ -14,7 +14,7 @@ export type StoredFile = FileInfo & {
   job: string | null
   kind: Kind
   owner: string
-  path: string
+  path: string | null
   label: string | null
   origin: string | null
   pages: number | null
@@ -96,14 +96,8 @@ export async function verifyBytes(input: ReadableStream<Uint8Array>, info: FileI
   }
   requireThat(bytes === info.bytes && digest.digest('hex') === info.sha256, 'INVALID_RESULT', 503)
 }
-export async function saveProgress(
-  owner: string,
-  id: string,
-  attempt: string,
-  data: Uint8Array,
-  info: FileInfo,
-) {
-  if (data.length !== info.bytes || data.length > maxCheckpoint || hash(data) !== info.sha256) return
+const smallCheckpoint = 512 * 1024
+async function writeCheckpoint(owner: string, id: string, attempt: string, data: Uint8Array) {
   const path = jobPath(owner, id, attempt, 'checkpoint').replace(
     'checkpoint.json',
     randomUUID() + '.json',
@@ -117,12 +111,53 @@ export async function saveProgress(
   })
   return path
 }
+
+// The checkpoint and its visible counter commit together. No intermediate
+// Blob uploads for a small, successful translation. Larger checkpoints and
+// final handoffs use the same signed-file protocol as the source document.
+export async function saveProgress(
+  sql: Tx,
+  owner: string,
+  id: string,
+  attempt: string,
+  data: Uint8Array,
+  info: FileInfo & { count: number },
+) {
+  if (data.length !== info.bytes || data.length > maxCheckpoint || hash(data) !== info.sha256)
+    return false
+  const location =
+    data.length <= smallCheckpoint ? Buffer.from(data) : await writeCheckpoint(owner, id, attempt, data)
+  await persistFile(sql, owner, id, 'checkpoint', location, info, fileExpiry(), info.count)
+  return true
+}
+
+// Only a lost sandbox or an interrupted publication needs the live fallback.
+// Lock that exact source row so concurrent resumes materialize it at most once.
+export async function resumeFile(sql: Tx, owner: string, file: StoredFile, write = writeCheckpoint) {
+  requireThat(file.kind === 'checkpoint' && file.owner === owner && file.job, 'RESUME_UNAVAILABLE', 410)
+  if (file.path) return file
+  const [row] = await sql<{ path: string | null; checkpoint_data: Buffer | null }[]>`
+    select path, checkpoint_data from files where owner=${owner} and job=${file.job}
+    and id=${file.id} and kind='checkpoint' and sha256=${file.sha256} and expires_at>now() for update`
+  requireThat(row, 'RESUME_UNAVAILABLE', 410)
+  if (row.path) return { ...file, path: row.path }
+  const data = row.checkpoint_data
+  requireThat(
+    data && data.length === file.bytes && hash(data) === file.sha256,
+    'RESUME_UNAVAILABLE',
+    410,
+  )
+  const path = await write(owner, file.job, randomUUID(), data)
+  await sql`update files set path=${path}, checkpoint_data=null where id=${file.id} and owner=${owner}`
+  return { ...file, path }
+}
+
 export async function persistFile(
   sql: Tx,
   owner: string,
   id: string,
   kind: Exclude<Kind, 'upload'>,
-  path: string,
+  location: string | Buffer,
   info: FileInfo,
   expiry: Date | null,
   count?: number,
@@ -132,15 +167,18 @@ export async function persistFile(
     'INVALID_RESULT',
     503,
   )
-  await sql`insert into files(owner,job,kind,path,sha256,bytes,expires_at,responses)
-    values(${owner},${id},${kind},${path},${info.sha256},${info.bytes},${expiry},${count ?? null})
+  const path = typeof location === 'string' ? location : null
+  const data = Buffer.isBuffer(location) ? location : null
+  await sql`insert into files(owner,job,kind,path,sha256,bytes,expires_at,responses,checkpoint_data)
+    values(${owner},${id},${kind},${path},${info.sha256},${info.bytes},${expiry},${count ?? null},${data})
     on conflict(owner,job,kind) do update set path=excluded.path,sha256=excluded.sha256,bytes=excluded.bytes,
-    expires_at=excluded.expires_at,responses=excluded.responses`
+    expires_at=excluded.expires_at,responses=excluded.responses,checkpoint_data=excluded.checkpoint_data`
 }
 export async function filesFor(sql: Tx, owner: string, id: string) {
   return sql<
     StoredFile[]
-  >`select * from files where owner=${owner} and job=${id} and (expires_at is null or expires_at>now())`
+  >`select id,job,kind,owner,path,label,origin,pages,responses,expires_at,bytes,sha256
+    from files where owner=${owner} and job=${id} and (expires_at is null or expires_at>now())`
 }
 export function publicUpload(item: StoredFile): Upload {
   return {
@@ -172,13 +210,14 @@ export async function findUpload(sql: Tx, owner: string, id: string) {
 }
 export async function signedFile(file: StoredFile, lifetime = 90000) {
   const ttl = Math.min(lifetime, file.expires_at ? file.expires_at.getTime() - Date.now() : Infinity)
-  requireThat(ttl > 0, 'ARTIFACT_UNAVAILABLE', 410)
+  requireThat(ttl > 0 && file.path, 'ARTIFACT_UNAVAILABLE', 410)
   return { sha256: file.sha256, bytes: file.bytes, url: await grant(file.path, 'get', ttl) }
 }
 export async function keepFiles(sql: Tx, owner: string, files: StoredFile[]) {
   requireThat(files.length, 'ARTIFACT_UNAVAILABLE', 410)
   for (const file of files) {
     if (!file.expires_at) continue
+    requireThat(file.path && file.kind !== 'checkpoint', 'ARTIFACT_UNAVAILABLE', 410)
     await setTtl(file.path, { ttlDays: null })
     await sql`update files set expires_at=null where owner=${owner} and id=${file.id}`
   }

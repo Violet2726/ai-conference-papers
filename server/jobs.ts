@@ -377,7 +377,8 @@ export async function removeJob(owner: string, id: string) {
       await tx`select 1 from jobs where owner=${owner} and (task->>'resumed_from'=${id} or task->>'repair_from'=${id})
         and status in ('queued','running','cancelling') limit 1`
     requireThat(!child, 'CLOUD_BUSY', 409)
-    const files = await tx`select path from files where owner=${owner} and job=${id}`
+    const files =
+      await tx`select path from files where owner=${owner} and job=${id} and path is not null`
     if (files.length) await del(files.map((f) => f.path))
     await tx`delete from jobs where owner=${owner} and id=${id}`
   })

@@ -71,7 +71,7 @@ CREATE TABLE IF NOT EXISTS files (
   owner uuid NOT NULL REFERENCES accounts ON DELETE CASCADE,
   job uuid,
   kind text NOT NULL CHECK(kind IN ('upload','original','text','monolingual','bilingual','checkpoint')),
-  path text NOT NULL UNIQUE,
+  path text UNIQUE,
   label text CHECK (length(label) BETWEEN 1 AND 200),
   sha256 text NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),
   bytes integer NOT NULL CHECK(bytes > 0),
@@ -95,6 +95,15 @@ ALTER TABLE accounts ADD COLUMN IF NOT EXISTS revoked_at timestamptz;
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS preferences jsonb NOT NULL DEFAULT '{}';
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS preference_revision integer NOT NULL DEFAULT 0;
 ALTER TABLE files ADD COLUMN IF NOT EXISTS origin text;
+-- A live recovery point is small and changes frequently. The same file row
+-- owns either its bounded payload or a private object, never both.
+ALTER TABLE files ADD COLUMN IF NOT EXISTS checkpoint_data bytea CHECK (
+  (path IS NOT NULL AND checkpoint_data IS NULL) OR
+  (path IS NULL AND kind='checkpoint' AND checkpoint_data IS NOT NULL
+    AND responses IS NOT NULL AND responses>0 AND expires_at IS NOT NULL
+    AND bytes=octet_length(checkpoint_data) AND bytes<=524288)
+);
+ALTER TABLE files ALTER COLUMN path DROP NOT NULL;
 
 -- Different submissions can refer to the same active job or verified upload.
 -- Keeping a receipt across deletion prevents a late retry from charging twice.

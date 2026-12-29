@@ -41,7 +41,9 @@ export async function notify(message: Wake, seconds: number, enqueue: Publish = 
 // The same queue receives an independent scheduled wake. This covers a crash
 // between commit and send, expired deliveries and a prolonged queue outage.
 export async function recoverOverdue(enqueue: Publish = publish) {
-  const due = await database()<Wake[]>`update jobs set wake_at=now() where id in (
+  const due = await database()<Wake[]>`with expired as (
+    delete from files where kind='checkpoint' and path is null and expires_at<=now()
+  ) update jobs set wake_at=now() where id in (
     select id from jobs where wake_at < now()-interval '90 seconds'
      and status in ('queued','running','cancelling')
     order by wake_at for update skip locked limit 50

@@ -20,6 +20,7 @@ import {
   signedFile,
   verifyFile,
   saveProgress,
+  resumeFile,
   persistFile,
   fileExpiry,
   type StoredFile,
@@ -183,7 +184,7 @@ async function prepare(tx: Tx, job: Job, attempt: string) {
     output.original = await sign('original', limits.max_pdf_bytes)
   const resume = checkpoint
     ? {
-        ...(await signedFile(checkpoint, 300000)),
+        ...(await signedFile(await resumeFile(tx, owner, checkpoint), 300000)),
         count: checkpoint.responses,
         source_sha256: job.task.source_sha256,
       }
@@ -337,11 +338,9 @@ async function checkpointLive(
   // response arrived between observations. Wait for the next coherent pair.
   const data = await box.readFileToBuffer({ path: '/tmp/translation-checkpoint.json' })
   if (!data) return []
-  const path = await saveProgress(job.owner, job.id, job.attempt!, data, cp)
-  if (!path) return []
-  await persistFile(tx, job.owner, job.id, 'checkpoint', path, cp, fileExpiry(), cp.count)
+  if (!(await saveProgress(tx, job.owner, job.id, job.attempt!, data, cp))) return []
   job.task.saved_responses = cp.count
-  return prior ? [prior.path] : []
+  return prior?.path ? [prior.path] : []
 }
 
 async function settle(tx: Tx, job: Job, record: unknown, box?: Sandbox): Promise<Step> {
@@ -400,7 +399,7 @@ async function settle(tx: Tx, job: Job, record: unknown, box?: Sandbox): Promise
         await persistFile(tx, owner, id, kind, path(kind), info, expiry)
       if (checkpoint) {
         await tx`delete from files where owner=${owner} and id=${checkpoint.id}`
-        discard.push(checkpoint.path)
+        if (checkpoint.path) discard.push(checkpoint.path)
         checkpoint = undefined
       }
       if (permanent) {
@@ -416,7 +415,7 @@ async function settle(tx: Tx, job: Job, record: unknown, box?: Sandbox): Promise
       const cp = checkpointSpec(record.checkpoint)
       await verifyFile(path('checkpoint'), cp)
       await persistFile(tx, owner, id, 'checkpoint', path('checkpoint'), cp, fileExpiry(), cp.count)
-      if (checkpoint) discard.push(checkpoint.path)
+      if (checkpoint?.path) discard.push(checkpoint.path)
       checkpoint = undefined
       job.task.saved_responses = cp.count
       job.task.expires_at = fileExpiry().toISOString()
@@ -467,7 +466,11 @@ async function observe(tx: Tx, job: Job): Promise<Step> {
           const discard = await checkpointLive(tx, job, box, row, files)
           return {
             discard,
-            delay: job.task.kind === 'summary' ? 4 : item.progress.stage === 'publish' ? 5 : 14,
+            delay:
+              job.task.kind === 'summary' ||
+              ['render', 'verify', 'publish'].includes(item.progress.stage ?? '')
+                ? 4
+                : 14,
           }
         }
         if (
@@ -508,7 +511,7 @@ async function abort(tx: Tx, job: Job): Promise<Step> {
   }
   if (box && ['pending', 'running'].includes(box.status)) await box.stop()
   const files = await filesFor(tx, job.owner, job.id)
-  const discard = files.map((f) => f.path)
+  const discard = files.flatMap((f) => (f.path ? [f.path] : []))
   if (job.attempt) {
     for (const kind of [...job.task.outputs, 'checkpoint', 'result', 'original'] as const)
       discard.push(jobPath(job.owner, job.id, job.attempt, kind))

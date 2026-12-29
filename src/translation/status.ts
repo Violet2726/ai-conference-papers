@@ -175,6 +175,7 @@ export function evidenceLabel(x: Reason) {
       'pdf_links_not_fully_preserved',
       'no_translatable_content',
       'pdf_text_not_fully_searchable',
+      'pdf_math_delimiters',
     ].includes(x.code)
   )
     return t('已检测', 'Detected')

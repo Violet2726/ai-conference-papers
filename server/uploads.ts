@@ -45,6 +45,7 @@ export async function reserve(owner: string, key: string, body: Body) {
     return match ?? (await findUpload(tx, owner, id))
   })
   if (item.pages) return { upload: publicUpload(item) }
+  requireThat(item.path, 'INVALID_RESULT', 503)
   return {
     id: item.id,
     url: await grant(item.path, 'put', Math.min(600000, item.expires_at!.getTime() - Date.now()), bytes),
@@ -87,7 +88,7 @@ export async function inspect(owner: string, id: string) {
     ) {
       const rejected =
         await database()`delete from files where id=${id} and owner=${owner} and pages is null returning path`
-      if (rejected.length) await del(item.path).catch(() => {})
+      if (rejected.length && item.path) await del(item.path).catch(() => {})
     }
     throw e
   }
