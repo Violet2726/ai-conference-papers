@@ -5,7 +5,7 @@ import re
 
 from scisvc.errors import ServiceError
 from scisvc.json_input import model_json
-from scisvc.protection import MARKER_CONTRACT, protect, restore
+from scisvc.protection import MARKER_CONTRACT, introduced_name, protect, restore
 from scisvc.provider.budget import CompletionUsage
 from scisvc.provider.gateway import ModelGateway
 from scisvc.quality.fields import (
@@ -71,9 +71,10 @@ async def translate_summary(
     gateway: ModelGateway, title: str, abstract: str
 ) -> tuple[str, str, CompletionUsage]:
     title, abstract = _summary_text(title), _summary_text(abstract)
-    protected_title, title_tokens = protect(title, translate_counts=True)
+    name = introduced_name(title, abstract)
+    protected_title, title_tokens = protect(title, translate_counts=True, name=name)
     protected_abstract, abstract_tokens = protect(
-        abstract, start=len(title_tokens) + 1, translate_counts=True
+        abstract, start=len(title_tokens) + 1, translate_counts=True, name=name
     )
     payload = json.dumps(
         {"title": protected_title, "abstract": protected_abstract}, ensure_ascii=False

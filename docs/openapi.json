@@ -821,6 +821,28 @@
       "TaskProgress": {
         "additionalProperties": false,
         "properties": {
+          "blocks_done": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocks Done"
+          },
+          "blocks_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocks Total"
+          },
           "page": {
             "anyOf": [
               {
@@ -842,6 +864,28 @@
               }
             ],
             "title": "Page Count"
+          },
+          "part_first": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Part First"
+          },
+          "part_last": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Part Last"
           },
           "percent": {
             "maximum": 100.0,
@@ -1178,6 +1222,18 @@
               }
             ],
             "title": "Reader Paper Id"
+          },
+          "snapshot": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshot"
           },
           "type": {
             "const": "upload",

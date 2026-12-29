@@ -203,3 +203,18 @@ def test_composite_terms_respect_protected_abbreviations():
         {"src": "approximate posterior", "tgt": "近似后验"},
     ]
     assert _supported_glossary_terms(items, source) == [items[1], items[3]]
+
+
+def test_author_introduced_multiword_name_survives_a_font_and_footnote_boundary():
+    from scisvc.protection import introduced_name, protect, restore
+
+    title = "Example Toolkit: Evaluating arbitrary data"
+    assert not introduced_name(title, "We evaluate the benefits of an example toolkit.")
+    name = introduced_name(title, "This work presents Example Toolkit1, a library for research.")
+    assert name == "Example Toolkit"
+    line = "<style id='1'>This work presents Example</style>{v3}<style id='4'>, a library.</style>"
+    protected, tokens = protect(line, name=name, formulas={"{v3}": "Toolkit1"})
+    assert "Example" not in protected
+    assert restore(protected, tokens) == line
+    assert "Example" in protect(line, name=name, formulas={"{v3}": "x"})[0]
+    assert "Example Toolkit" in protect(title, name=name)[1].values()

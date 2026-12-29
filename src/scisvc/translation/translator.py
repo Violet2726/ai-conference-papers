@@ -85,6 +85,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
         self.keyword_rows: set[str] = set()
         self.display_breaks: set[str] = set()
         self.document_text = ""
+        self.introduced_name = ""
         self.document_vocabulary = DocumentVocabulary()
         self.bibliography_only_selection = False
         self.document_bibliography_rows = BibliographyProvenance(frozenset(), "", ())
@@ -323,7 +324,13 @@ class BoundedOpenAITranslator(OpenAITranslator):
         # decimal split across font runs -- or an interval split
         # across placeholders -- stays one immutable value.
         return label_expressions(
-            *protect(value, start=start, translate_counts=True, formulas=formulas)
+            *protect(
+                value,
+                start=start,
+                translate_counts=True,
+                formulas=formulas,
+                name=self.introduced_name,
+            )
         )
 
     def do_llm_translate(self, text, rate_limit_params=None):

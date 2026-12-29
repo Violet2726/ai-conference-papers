@@ -210,7 +210,25 @@ _VALUES = (
 )
 
 
-def _protected_spans(text: str, formulas: dict[str, str] | None) -> list[tuple[int, int]]:
+def introduced_name(title: str, body: str) -> str:
+    """A short title prefix explicitly named by the authors in running text."""
+    match = re.match(r"^([A-Z][a-zA-Z]{1,32}(?: [A-Z][a-zA-Z]{1,32}){1,3}):\s", title.strip())
+    if not match:
+        return ""
+    name = match[1]
+    introduction = re.search(
+        r"(?i:\b(?:we (?:introduce|present|propose|release)|"
+        r"this (?:paper|work) (?:introduces|presents|proposes))) "
+        + re.escape(name)
+        + r"(?:[0-9*†‡]+)?(?:, (?:an?|the) |[.])",
+        " ".join(body.split()),
+    )
+    return name if introduction else ""
+
+
+def _protected_spans(
+    text: str, formulas: dict[str, str] | None, name: str = ""
+) -> list[tuple[int, int]]:
     # Single-letter units can also be prose or variables in a markerized formula.
     visible_text, visible_offsets, visible_runs = _visible_stream(text)
     # Read delimiters once without PDF styles between an amount and its sign.
@@ -229,6 +247,18 @@ def _protected_spans(text: str, formulas: dict[str, str] | None) -> list[tuple[i
     # the model may render as Chinese quotes around the marker.
     spans = _literal_spans(visible_text, visible_offsets, visible_runs)
     spans.extend(formula_spans)
+    if name:
+        for m in re.finditer(rf"(?<![a-zA-Z]){re.escape(name)}(?![a-zA-Z])", visible_text):
+            spans.append((visible_offsets[m.start()], visible_offsets[m.end() - 1] + 1))
+        # Footnote markers may absorb the final word of an italicized name.
+        # Preserve its prefix only when the glyph reading proves that seam.
+        prefix, _, tail = name.rpartition(" ")
+        for m in ENGINE_PLACEHOLDER_PATTERN.finditer(visible_text):
+            glyphs = (formulas or {}).get(m[0], "")
+            if not re.fullmatch(re.escape(tail) + r"[0-9*†‡]*", glyphs):
+                continue
+            if head := re.search(rf"(?<!\w){re.escape(prefix)}\s*$", visible_text[: m.start()]):
+                spans.append((visible_offsets[head.start()], visible_offsets[m.end() - 1] + 1))
     for start, end in _typeset_literals(visible_text, formulas):
         spans.append((visible_offsets[start], visible_offsets[end - 1] + 1))
     # One run may hold the last digit of a decimal together with its
@@ -502,6 +532,7 @@ def protect(
     start: int = 1,
     translate_counts: bool = False,
     formulas: dict[str, str] | None = None,
+    name: str = "",
 ) -> tuple[str, dict[str, str]]:
     """Assign a compact slot to each span, including any literal slot in the original.
 
@@ -509,7 +540,7 @@ def protect(
     No global counter, cross-job table or opaque model-facing nonce is needed.
     """
     text = separate_model_name(text)
-    spans = _protected_spans(text, formulas)
+    spans = _protected_spans(text, formulas, name)
     tokens: dict[str, str] = {}
     parts = []
     cursor = 0
