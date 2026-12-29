@@ -15,6 +15,7 @@ from scisvc.classification.figures import (
 )
 from scisvc.classification.people import address_line, is_affiliation_line, is_author_line
 from scisvc.classification.provenance import BibliographyProvenance, bibliography_row_key
+from scisvc.classification.rows import normalize_text
 from scisvc.text_shape import URL_PATTERN
 from scisvc.translation.continuations import display_boundaries
 from scisvc.translation.diagram import add_panel, prose_panels
@@ -317,7 +318,7 @@ def register_figures(
             )
 
 
-def align_text_boxes(result, source_words, text_label_ids, page_width) -> None:
+def align_text_boxes(result, source_words, text_label_ids, page_width, running_labels=None) -> None:
     groups = {}
     for pos, box in enumerate(result.boxes):
         label = result.names.get(int(box.cls), "")
@@ -348,8 +349,19 @@ def align_text_boxes(result, source_words, text_label_ids, page_width) -> None:
     if source_words:
         detector_bounds = [tuple(float(value) for value in box.xyxy[:4]) for box in result.boxes]
         lines = list(prose_lines(source_words))
+        margins = [
+            line
+            for line in lines
+            if running_labels and normalize_text(" ".join(w[4] for w in line)) in running_labels
+        ]
         for index, box in enumerate(result.boxes):
             if int(box.cls) not in text_label_ids:
+                # A clipped running header produces detached first/last
+                # letters and defeats exact document label recognition.
+                if margins and result.names.get(int(box.cls)) == "abandon":
+                    bounds = detector_bounds[index]
+                    obstacles = [b for i, b in enumerate(detector_bounds) if i != index]
+                    box.xyxy[0], box.xyxy[2] = expand_prose(bounds, margins, obstacles)
                 continue
             neighbours = [
                 bounds
@@ -373,7 +385,9 @@ class TextBoxLayoutModel:
         figure_rows: FigureTextProvenance | None = None,
         display_breaks: set[str] | None = None,
         bibliography: BibliographyProvenance | None = None,
+        running_labels: set[str] | None = None,
     ):
+        self._running_labels = running_labels
         self._bibliography = bibliography
         self._display_breaks = display_breaks
         self._model = model
@@ -440,7 +454,7 @@ class TextBoxLayoutModel:
                     )
                     if bibliography_row_key(text) in self._bibliography:
                         box.cls = layout_class(result, "plain text")
-            align_text_boxes(result, source_words, text_label_ids, page_width)
+            align_text_boxes(result, source_words, text_label_ids, page_width, self._running_labels)
             lines = (
                 list(glyph_lines(source_page, ink=True))
                 if hasattr(source_page, "get_textpage")

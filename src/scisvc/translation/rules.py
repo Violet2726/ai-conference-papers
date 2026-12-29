@@ -11,7 +11,7 @@ from pathlib import Path
 import pymupdf as pdf
 
 from scisvc.inspection.pages import SourcePages
-from scisvc.translation.graphics import restore_accents, restore_labels, unpaint
+from scisvc.translation.graphics import move_title_lines, restore_accents, restore_labels, unpaint
 
 
 def _spans(page):
@@ -239,6 +239,7 @@ def _underlines(source, page, dx, paths):
             text = "".join(g["c"] for g, _ in glyphs)
             if len(re.findall(r"\b[A-Za-z]{3,}", text)) < 3:
                 continue
+            initials = {}
             for r in nearby:
                 hit = [
                     (g, size)
@@ -254,6 +255,9 @@ def _underlines(source, page, dx, paths):
                 if not all(0 < r.y0 - g["origin"][1] < 0.5 * size for g, size in hit):
                     continue
                 phrase = "".join(g["c"] for g, _ in hit)
+                if len(phrase) == 1 and phrase.isascii() and phrase.isupper():
+                    initials[r.x0] = (phrase, r)
+                    continue
                 if phrase == "".join(text.split()) or not re.fullmatch(
                     "[A-Za-z][A-Za-z-]{2,}", phrase
                 ):
@@ -263,7 +267,87 @@ def _underlines(source, page, dx, paths):
                 zone = rect + (-1, -1.5 * size, 1, 0.4 * size)
                 if phrase not in "".join(page.get_text(clip=zone).split()):
                     masks.append(rect)
+            # Authors sometimes underline just the initials expanded in a
+            # title. Only a complete sequence spelling the declared name counts.
+            if initials and (name := re.match(r"([A-Z]{2,}):", text.strip())):
+                letters = [initials[x] for x in sorted(initials)]
+                if "".join(c for c, _ in letters) == name[1]:
+                    for c, r in letters:
+                        rect = rules[key(r)]
+                        if c not in page.get_text(clip=rect + (-0.5, -(bottom - y) * 1.3, 0.5, 1)):
+                            masks.append(rect)
     return masks
+
+
+def _framed_title(source, page, dx, paths, detached):
+    """A centered title may end in one or two Han glyphs after translation.
+
+    Require the same two rules enclosing just the title on both pages. The rules
+    provide independently verified free width, unlike a bounding box predicted
+    by the detector. Never expand into an affiliation, chart, link or formula.
+    """
+    if page.number:
+        return
+    bars = [
+        p["rect"]
+        for p in paths
+        if _plain_stroke(p, dx)
+        and p["rect"].width > source.rect.width * 0.65
+        and p["rect"].y0 < source.rect.height / 4
+    ]
+    if len(bars) != 2:
+        return
+    upper, lower = sorted(bars, key=lambda r: r.y0)
+    if abs(upper.x0 - lower.x0) > 1 or abs(upper.x1 - lower.x1) > 1:
+        return
+    band = pdf.Rect(upper.x0, upper.y0 + 1, upper.x1, lower.y0 - 1)
+    originals = [p["rect"] for p in source.get_drawings() if _plain_stroke(p, 0)]
+    if not all(
+        any(
+            all(abs(x - y) < 0.1 for x, y in zip(r, bar + (-dx, 0, -dx, 0), strict=True))
+            for r in originals
+        )
+        for bar in bars
+    ):
+        return
+    original = band + (-dx, 0, -dx, 0)
+    if any(original.intersects(link["from"]) for link in source.get_links()):
+        return
+    center = (original.x0 + original.x1) / 2
+    heading = [s for s in _spans(source) if original.intersects(s["bbox"])]
+    if len(heading) != 2 or any(
+        abs((s["bbox"][0] + s["bbox"][2]) / 2 - center) > s["size"] for s in heading
+    ):
+        return
+    if any(
+        op not in {"fill-text", "stroke-text"}
+        and band.intersects(rect)
+        and not any(pdf.Rect(rect).intersects(r + (-1, -1, 1, 1)) for r in detached)
+        for op, rect in page.get_bboxlog()
+    ):
+        return
+    lines = [s for s in _spans(page) if band.intersects(s["bbox"])]
+    if len(lines) != 2:
+        return
+    a, b = lines
+    size = a["size"]
+    if (
+        size < 11
+        or a["font"] != b["font"]
+        or abs(size - b["size"]) > 0.01
+        or not re.fullmatch(r"[\u3400-\u9fff]{1,2}", b["text"])
+        or len(re.findall(r"[\u3400-\u9fff]", a["text"])) < 6
+        or abs(a["bbox"][0] - b["bbox"][0]) > 1
+        or not size < b["origin"][1] - a["origin"][1] < 2.2 * size
+        or not all(band.contains(s["bbox"]) for s in lines)
+    ):
+        return
+    first, last = pdf.Rect(a["bbox"]), pdf.Rect(b["bbox"])
+    if first.width + last.width + 2 * size > band.width:
+        return
+    x = dx + center - (first.width + last.width) / 2
+    y = (band.y0 + band.y1 - first.y0 - first.y1) / 2
+    return [(first, x - first.x0, y), (last, x + first.width - last.x0, y + first.y0 - last.y0)]
 
 
 def _proof(page, masks):
@@ -393,7 +477,8 @@ def _adjust(document, original, offset, context):
             if y is not None:
                 moves.append((drawing["rect"], y, drawing["width"]))
         accents = context.accents.get(page.number + 1)
-        if not moves and not detached and not accents:
+        title = _framed_title(source, page, dx, paths, detached)
+        if not moves and not detached and not accents and not title:
             continue
         masks = [
             pdf.Rect(r.x0 - 1, pos - 1, r.x1 + 1, pos + 1) for r, y, _ in moves for pos in (r.y0, y)
@@ -406,6 +491,8 @@ def _adjust(document, original, offset, context):
                 for pg in document
                 for xr in [*pg.get_contents(), *(r[0] for r in pg.get_xobjects())]
             )
+        if title and not moves:
+            changes += move_title_lines(page, dx, title, uses)
         if accents:
             changes += restore_accents(source, page, dx, accents, uses)
         if not moves and not detached:

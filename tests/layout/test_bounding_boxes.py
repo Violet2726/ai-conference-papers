@@ -4,6 +4,25 @@ import pytest
 from scisvc.translation.layout import TextBoxLayoutModel
 
 
+def test_clipped_running_line_is_reunited_only_with_document_evidence():
+    from types import SimpleNamespace
+
+    from scisvc.translation.layout import align_text_boxes
+
+    words = [
+        (10, 35, 35, 45, "DPN:", 0, 0, 0),
+        (39, 35, 87, 45, "Decoupling", 0, 0, 1),
+        (91, 35, 120, 45, "Route", 0, 0, 2),
+        (124, 35, 170, 45, "Problems", 0, 0, 3),
+    ]
+    header = SimpleNamespace(cls=0, xyxy=[17, 34, 164, 46])
+    boxes = SimpleNamespace(names={0: "abandon", 1: "title"}, boxes=[header])
+    align_text_boxes(boxes, words, {1}, 200, {"another title"})
+    assert header.xyxy == [17, 34, 164, 46]
+    align_text_boxes(boxes, words, {1}, 200, {"dpn: decoupling route problems"})
+    assert header.xyxy[0] <= 10 and header.xyxy[2] >= 170
+
+
 def test_text_boxes_widen_only_when_source_text_supports_edge_correction():
     # Source text geometry justifies title/caption/prose corrections.
     # Missing or unrelated source blocks must never trigger blind widening.

@@ -330,6 +330,59 @@ def _bind_marks(data, moves, dx, height):
     return data
 
 
+def _same_glyphs(page, predicted):
+    actual = _glyphs(page)
+    return len(actual) == len(predicted) and all(
+        a.key == b.key and a.size == b.size and dist(a.at, b.at) < 0.002
+        for a, b in zip(actual, predicted, strict=True)
+    )
+
+
+def move_title_lines(page, dx, shifts, uses):
+    """Move intact glyph runs, retaining the font, character codes and order."""
+    positions = {}
+    predicted = []
+    for glyph in _glyphs(page):
+        x, y = glyph.at
+        for box, left, down in shifts:
+            if box.contains(pdf.Point(x, y)):
+                positions[round(x - dx, 2), round(page.rect.height - y, 2)] = (
+                    x - dx + left,
+                    page.rect.height - y - down,
+                )
+                glyph = glyph._replace(at=(x + left, y + down))
+                break
+        predicted.append(glyph)
+    if not positions:
+        return 0
+    matrix = re.compile(rb"\s*(1 0 0 1 ([-.\d]+) ([-.\d]+) Tm) <[A-Fa-f0-9]+> Tj\b")
+    for xr in [*page.get_contents(), *(item[0] for item in page.get_xobjects())]:
+        if uses[xr] != 1:
+            continue
+        data = page.parent.xref_stream(xr)
+        edits = []
+        try:
+            offset = 0
+            for token, end in _tokens(data):
+                if token == b"Tm" and (m := matrix.match(data, offset)):
+                    key = round(float(m[2]), 2), round(float(m[3]), 2)
+                    if key in positions:
+                        edits.append((*m.span(1), b"1 0 0 1 %.6f %.6f Tm" % positions[key]))
+                offset = end
+        except ValueError:
+            continue
+        if not edits:
+            continue
+        updated = bytearray(data)
+        for a, b, edit in reversed(edits):
+            updated[a:b] = edit
+        page.parent.update_stream(xr, bytes(updated))
+        if _same_glyphs(page, predicted):
+            return 1
+        page.parent.update_stream(xr, data)
+    return 0
+
+
 def restore_accents(source, page, dx, expected, uses):
     def attached():
         return Counter(pair for pair, _ in variable_accents(page, left=dx))
@@ -359,15 +412,7 @@ def restore_accents(source, page, dx, expected, uses):
         if not edited:
             continue
         page.parent.update_stream(xr, edited)
-        rendered = _glyphs(page)
-        if (
-            len(rendered) == len(predicted)
-            and all(
-                a.key == b.key and a.size == b.size and dist(a.at, b.at) < 0.002
-                for a, b in zip(predicted, rendered, strict=True)
-            )
-            and attached() == expected
-        ):
+        if _same_glyphs(page, predicted) and attached() == expected:
             return len(moves)
         page.parent.update_stream(xr, data)
     return 0
