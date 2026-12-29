@@ -492,6 +492,58 @@ def test_reflow_binds_a_displaced_accent_in_reading_order_without_touching_other
         assert output.read_bytes() == before
 
 
+def test_tall_vector_and_its_assignment_cannot_split_between_text_rows():
+    from scisvc.translation.formula_boxes import reserve_matrices
+
+    def piece(x, y, c):
+        return ({"c": c, "origin": (x, y + 7), "bbox": (x, y, x + 4, y + 10)}, {})
+
+    left = [[piece(54, i * 9 + 12, c)] for i, c in enumerate("⎡⎢⎢⎢⎣")]
+    right = [[piece(72, i * 9 + 12, c)] for i, c in enumerate("\uf8f9\uf8fa\uf8fa\uf8fa\uf8fb")]
+    rows = [[piece(45, 31, "=")], [piece(62, 54, "7")]]
+
+    def regions(lines):
+        result = SimpleNamespace(
+            names={1: "plain text"}, boxes=[SimpleNamespace(xyxy=[12, 12, 120, 39], cls=1)]
+        )
+        reserve_matrices(result, lines, [pymupdf.Rect(30, 30, 43, 40)])
+        return [r.xyxy for r in result.boxes if result.names[r.cls] == "isolate_formula"]
+
+    assert regions(left + right + rows) == [[54, 12, 76, 64], [30, 30, 49, 41]]
+    assert not regions(left + right[:-1] + rows)
+    assert not regions(left + [[piece(72, i * 9 + 30, c)] for i, c in enumerate("⎤⎥⎥⎥⎦")] + rows)
+
+
+def test_detached_accents_require_unchanged_formula_context_when_other_variables_reorder(
+    monkeypatch,
+):
+    from scisvc.translation import graphics
+
+    def glyph(c, x):
+        return graphics._Glyph(("math", c), (x, 100), 10)
+
+    m, a, n, b = glyph("^", 20), glyph("x", 20), glyph("~", 120), glyph("y", 120)
+    suffix = [glyph(c, 26 + 5 * i) for i, c in enumerate("123")]
+    x, y = glyph("x", 60), glyph("y", 80)
+    source = [m, a, *suffix, x, y, n, b]
+    target = [glyph("^", 5), a, *suffix, y, x, n, b]
+
+    def pair(g):
+        return ({"c": g.key[1], "origin": g.at}, {"font": g.key[0], "size": g.size})
+
+    monkeypatch.setattr(graphics, "glyph_lines", lambda _: [None])
+    monkeypatch.setattr(
+        graphics, "accent_pairs", lambda _: [(pair(m), pair(a)), (pair(n), pair(b))]
+    )
+    monkeypatch.setattr(graphics, "_glyphs", lambda doc, *_: doc)
+    assert graphics._reattachments(source, target, 0) == {target[0]: (a, a.at)}
+    target[2] = glyph("5", 26)
+    assert not graphics._reattachments(source, target, 0)
+    # A reordered base at the accent itself has no trustworthy placement.
+    uncertain = [glyph("^", 5), y, *suffix, x, a, n, b]
+    assert not graphics._reattachments(source, uncertain, 0)
+
+
 def test_fraction_arguments_keep_their_fences_across_extraction_lines():
     from scisvc.translation.formula_boxes import _fraction_arguments
 

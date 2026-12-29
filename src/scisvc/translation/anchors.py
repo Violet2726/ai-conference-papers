@@ -239,7 +239,7 @@ class PageSearch:
             if not rest:
                 tail = raw[positions[end - 1][0] + 1 :]
                 # Chinese sentence punctuation often touches the next word.
-                if not re.match(r"(?:[。！？、，；：]|[.,;:!?)\]]*(?:\s|$))", tail):
+                if not re.match(r"(?:[）】」]*[。！？、，；：]|[.,;:!?)\]）】」]*(?:\s|$))", tail):
                     return ()
             box = pymupdf.Rect()
             for _, glyph, _ in positions[start:end]:
@@ -263,7 +263,7 @@ class PageSearch:
                 while start >= 0:
                     # A superscript can share a PDF word with the address.
                     prefix = raw[: positions[start][0]]
-                    if re.search(r"(?:^|\s|[：（「【])\d{0,3}$", prefix) and (
+                    if re.search(r"(?:^|\s|[：（「【(\[])\d{0,3}$", prefix) and (
                         boxes := self._address(uri, index, start)
                     ):
                         hits.add(boxes)

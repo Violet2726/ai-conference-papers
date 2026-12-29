@@ -469,11 +469,88 @@ def _fraction_arguments(lines, stacked):
             start = None
 
 
+def reserve_matrices(result, lines, scripts):
+    """Keep tall, extensible brackets and their entries out of prose reflow."""
+    # TeX / Symbol and Unicode pieces for the same square brackets.
+    parts = str.maketrans("\uf8ee\uf8ef\uf8f0\uf8f9\uf8fa\uf8fb", "⎡⎢⎣⎤⎥⎦")
+    stacks = {}
+    for line in lines:
+        for char, _ in line:
+            piece = char["c"].translate(parts)
+            if piece in "⎡⎢⎣⎤⎥⎦":
+                rect = pymupdf.Rect(char["bbox"])
+                stacks.setdefault(round(rect.x0, 1), []).append((piece, rect))
+    if len(stacks) < 2:
+        return
+    brackets = []
+    for x in sorted(stacks):
+        stack = sorted(stacks[x], key=lambda p: p[1].y0)
+        text = "".join(c for c, _ in stack)
+        for hit in re.finditer("⎡⎢{2,}⎣|⎤⎥{2,}⎦", text):
+            run = stack[hit.start() : hit.end()]
+            if any(b.y0 - a.y1 > max(a.height, b.height) for (_, a), (_, b) in pairwise(run)):
+                continue
+            brackets.append((hit[0][0], run[0][1] | run[-1][1], run[-1][1].height))
+    for (start, a, size), (end, b, _) in pairwise(brackets):
+        if (
+            start != "⎡"
+            or end != "⎤"
+            or a.x1 >= b.x0
+            or max(abs(a.y0 - b.y0), abs(a.y1 - b.y1)) > 1
+        ):
+            continue
+        box = a | b
+        if box.height < 4 * size:
+            continue
+        template = next(
+            (
+                r
+                for r in result.boxes
+                if result.names[int(r.cls)] == "plain text" and overlap_area(r.xyxy, box) > 0
+            ),
+            None,
+        )
+        if template is None:
+            continue
+        # The bottom piece of a TeX fence can have a shorter extracted
+        # box than its painted extent. Include the last row of entries.
+        for line in lines:
+            for c, _ in line:
+                x, y = c["origin"]
+                if a.x1 <= x < b.x0 and a.y0 <= y <= a.y1 + size:
+                    box |= pymupdf.Rect(c["bbox"])
+        regions = [box]
+        # Keep an adjacent scripted variable and equality sign on the
+        # centre line. Do not extend the tall region through other rows.
+        for line in lines:
+            if not line or line[-1][0]["c"] != "=":
+                continue
+            sign = pymupdf.Rect(line[-1][0]["bbox"])
+            if (
+                not 0 <= box.x0 - sign.x1 < size
+                or abs(sign.y0 + sign.y1 - box.y0 - box.y1) > 2 * size
+            ):
+                continue
+            left = [
+                r
+                for r in scripts
+                if 0 <= sign.x0 - r.x1 < size and r.y0 < sign.y1 and r.y1 > sign.y0
+            ]
+            if left:
+                regions.append(min(left, key=lambda r: r.x0) | sign)
+        for region in regions:
+            fixed = copy(template)
+            fixed.cls = layout_class(result, "isolate_formula")
+            fixed.xyxy = list(region)
+            result.boxes.append(fixed)
+
+
 def protect_variable_groups(result, lines, stacked, urls=()) -> None:
     """Keep relative glyph positions intact as prose moves around the formula."""
     if not result.boxes:
         return
     scripts = [rect for rect, _ in script_groups([g for line in lines for g in line])]
+    reserve_matrices(result, lines, scripts)
     _split_math_wraps(result, lines, scripts)
     boxes = list(stacked)
     boxes.extend(_fraction_arguments(lines, stacked))

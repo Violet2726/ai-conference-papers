@@ -234,17 +234,31 @@ def _reattachments(source, page, dx):
     ]
     old, new = _glyphs(source), _glyphs(page, dx)
     mapping = {}
+    context = None
     for side in (0, 1):
         keys = {pair[side].key for pair in pairs}
         orig = [glyph for glyph in old if glyph.key in keys]
         dest = [glyph for glyph in new if glyph.key in keys]
-        if (
-            [v.key for v in orig] != [v.key for v in dest]
-            or len(set(orig)) != len(orig)
-            or len(set(dest)) != len(dest)
-        ):
+        if len(set(orig)) != len(orig) or len(set(dest)) != len(dest):
             return {}
-        mapping.update(zip(orig, dest, strict=True))
+        before, after = [v.key for v in orig], [v.key for v in dest]
+        if before == after:
+            mapping.update(zip(orig, dest, strict=True))
+            continue
+        # Unaccented variables in another sentence may change order.
+        # Only trust an unchanged prefix/suffix, never an occurrence
+        # inside the reorder. The accents themselves must stay in order.
+        if side == 0 or Counter(before) != Counter(after):
+            return {}
+        context = (
+            {g: i + 1 for i, g in enumerate(old) if g.key in keys},
+            {g: i + 1 for i, g in enumerate(new) if g.key in keys},
+        )
+        for order in (range(len(orig)), reversed(range(len(orig)))):
+            for i in order:
+                if before[i] != after[i]:
+                    break
+                mapping[orig[i]] = dest[i]
 
     moves = {}
     for mark, base in pairs:
@@ -256,6 +270,13 @@ def _reattachments(source, page, dx):
             return {}
         pos = tuple(t + (x - y) * scale for t, x, y in zip(b.at, mark.at, base.at, strict=True))
         if dist(pos, a.at) > 0.2:
+            if context:
+                # Confirm the same formula follows the base, including
+                # its subscript. Parentheses can be re-typeset in CJK.
+                i, j = context[0][base], context[1][b]
+                tail = [g.key[1] for g in old[i : i + 3]]
+                if len(tail) != 3 or tail != [g.key[1] for g in new[j : j + 3]]:
+                    return {}
             moves[a] = (b, pos)
     return moves
 

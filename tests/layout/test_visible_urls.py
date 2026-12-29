@@ -266,6 +266,20 @@ def test_unsupported_links_report_their_page_inside_the_selected_range():
             assert not selected[1].get_links()
 
 
+def test_parenthesized_address_survives_wrapping_and_a_fullwidth_closing_mark():
+    from scisvc.translation.anchors import PageSearch
+
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        page.insert_text((30, 82), "See (https://example.org/")
+        page.insert_text((30, 96), "studies/29/1")
+        x = page.search_for("studies/29/1")[0].x1
+        page.insert_text((x, 96), "）。", fontname="china-s")
+        hits = PageSearch(page, page.rect).url_boxes(URI)
+        assert len(hits) == 1 and len(next(iter(hits))) == 2
+        assert not PageSearch(page, page.rect).url_boxes(URI[:-2])
+
+
 def test_url_can_end_before_a_chinese_sentence_but_not_inside_a_longer_path():
     from scisvc.translation.anchors import PageSearch
 
