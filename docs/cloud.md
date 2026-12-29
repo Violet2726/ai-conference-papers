@@ -73,6 +73,7 @@ PDF 的成功响应以输入摘要和出现次序索引。宿主周期性持久�
 ## 资源与日常维护
 
 - [Sandbox Hobby](https://vercel.com/docs/sandbox/pricing) 单次最多 45 分钟，团队最多并发 10 个实例。默认在 2,110 秒处寻找下一次安全交接点，单次引擎最长 2,400 秒，给写入和关停留出时间。内存、磁盘、单次文件大小及供应商容量会限制任务。当前单文件输入最多 96,000,000 字节，单任务输出合计最多 192 MiB，渲染工作区 4 GiB。支持连续选页，按实际页数和所需资源预检。
+- 构建发布镜像前检查 [Sandbox 快照用量](https://vercel.com/docs/sandbox/pricing)。Hobby 的快照存储额度为 15 GB。若隔离渲染已通过，保存快照时才返回 402，先核对已持有的快照和平台返回的额度类别。保留当前线上、回滚和仍有任务引用的镜像，只删除确认停用的构建快照。
 - 查看 [Vercel Functions](https://vercel.com/docs/functions/limitations)、[Queues](https://vercel.com/docs/queues/pricing)、[Blob](https://vercel.com/docs/vercel-blob/usage-and-pricing)、[Neon](https://neon.com/docs/introduction/plans) 和 [Descope](https://www.descope.com/pricing) 的用量与计划。免费额度属于平台或项目，耗尽时能力可能暂停。模型费用由用户选择的提供方结算。
 - 若任务停止推进，使用响应的 `X-Request-Id` 和任务 ID 检索 Vercel 日志。关注 `http.failure`、`database.retry`、`job.accepted`、`queue.deferred`、`queue.recovered`、`job.transition` 与 `job.retry`，日志仅记录阶段、标识、错误类别、计数和时间。核对 `jobs.status`、`tick`、`wake_at`、`deadline` 和队列投递状态。需要时手动触发补偿检查。供应商结果未知时不要把任务改回排队状态。
 - 本地回归使用 Node.js 24 和独立 PostgreSQL。令 `DATABASE_URL` 与 `ACP_TEST_DATABASE_URL` 都指向测试库，运行 `npm run db:apply`、`npm run check`、`VITE_ACCOUNTS=1 npm run build` 和 `VITE_ACCOUNTS=1 npm run test:e2e -- tests/account.spec.ts`。浏览器测试隔离邮件发送，验收发布时另用真实邮件、模型和私有文件。
