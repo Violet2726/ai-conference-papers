@@ -256,7 +256,7 @@ async function forget(keyOnly = false) {
       <p class="hint">
         {{
           t(
-            '使用可信的 Chat Completions 兼容接口。密钥仅发往此地址，修改地址后需重新输入。',
+            '使用可信的 Chat Completions 接口，更改地址需重填密钥。',
             'Use a trusted Chat Completions endpoint. Changing the endpoint requires a new key.',
           )
         }}
@@ -277,6 +277,33 @@ async function forget(keyOnly = false) {
           "
         />
       </label>
+      <div class="model-input">
+        <label class="stack">
+          {{ t('模型 ID', 'Model ID') }}
+          <input
+            v-model="model"
+            required
+            maxlength="200"
+            autocapitalize="off"
+            autocomplete="off"
+            spellcheck="false"
+            :placeholder="t('手动输入或从列表选择', 'Type or select an ID')"
+          />
+        </label>
+
+        <button type="button" class="button" :disabled="!canCheck" @click="check('models')">
+          <LoaderCircle v-if="busy === 'models'" />
+          {{ t('获取列表', 'List models') }}
+        </button>
+      </div>
+      <select
+        v-if="choices.length"
+        :aria-label="t('可用模型', 'Available models')"
+        @change="model = ($event.target as HTMLSelectElement).value"
+      >
+        <option value="">{{ t('选择可用模型', 'Select a model') }}</option>
+        <option v-for="m in choices" :key="m" :value="m">{{ m }}</option>
+      </select>
       <div class="setting-group">
         <label class="choice">
           <input type="checkbox" v-model="remember" />
@@ -300,41 +327,11 @@ async function forget(keyOnly = false) {
             t('保存后会清除此配置的已托管密钥。', 'Saving will remove the stored key from this profile.')
           }}
         </p>
-        <label class="choice">
-          <input
-            type="checkbox"
-            v-model="makeDefault"
-            :disabled="active?.is_default || !profiles.length"
-          />
+        <label v-if="profiles.length && !active?.is_default" class="choice">
+          <input v-model="makeDefault" type="checkbox" />
           {{ t('设为账号默认模型', 'Use as account default') }}
         </label>
       </div>
-      <div class="model-input">
-        <label class="stack">
-          {{ t('模型 ID', 'Model ID') }}
-          <input
-            v-model="model"
-            required
-            maxlength="200"
-            autocomplete="off"
-            spellcheck="false"
-            :placeholder="t('手动输入或从列表选择', 'Type or select an ID')"
-          />
-        </label>
-
-        <button type="button" class="button" :disabled="!canCheck" @click="check('models')">
-          <LoaderCircle v-if="busy === 'models'" />
-          {{ t('获取列表', 'List models') }}
-        </button>
-      </div>
-      <select
-        v-if="choices.length"
-        :aria-label="t('可用模型', 'Available models')"
-        @change="model = ($event.target as HTMLSelectElement).value"
-      >
-        <option value="">{{ t('选择可用模型', 'Select a model') }}</option>
-        <option v-for="m in choices" :key="m" :value="m">{{ m }}</option>
-      </select>
       <details class="budget">
         <summary>{{ t('兼容性设置', 'Compatibility') }}</summary>
         <label class="choice">

@@ -50,13 +50,7 @@ if (conn.cloud && props.paper)
 const preprint = conn.cloud
   ? props.paper?.evidence.preprint?.match(/^https:\/\/arxiv\.org\/abs\/(\d{4}\.\d{4,5}v\d+)$/)?.[1]
   : undefined
-async function selectPreprint() {
-  if (!preprint) return
-  fromCatalog.value = false
-  remoteMode.value = true
-  await nextTick()
-  remoteUrl.value = 'https://arxiv.org/pdf/' + preprint
-}
+const publisher = props.paper?.pdf_url ? new URL(props.paper.pdf_url).hostname : ''
 const continuing = props.recovery === 'resume' && !!history
 const blockedSource =
   conn.cloud &&
@@ -86,18 +80,39 @@ const kind = ref<'summary' | 'pdf'>(
     ? 'pdf'
     : 'summary',
 )
-const fromCatalog = ref(
-  canFetch && !uploadFirst && (history ? history.source.type === 'paper' : !!conn.cloud),
+type SourceMode = 'catalog' | 'file' | 'link' | 'preprint'
+const sourceMode = ref<SourceMode>(
+  canFetch && !uploadFirst && (history ? history.source.type === 'paper' : !!conn.cloud)
+    ? 'catalog'
+    : 'file',
 )
+const fromCatalog = computed(() => sourceMode.value === 'catalog')
+const remoteMode = computed(() => sourceMode.value === 'link' || sourceMode.value === 'preprint')
 const privateLabel = ref(history?.file_label ?? '')
 const file = shallowRef<File>()
-const remoteUrl = ref(''),
-  remoteMode = ref(false)
-watch(remoteMode, () => {
-  file.value = undefined
-  remoteUrl.value = ''
-  error.value = ''
+const remoteUrl = ref('')
+const sources = computed(() => {
+  const choices: { id: SourceMode; label: string }[] = []
+  if (canFetch)
+    choices.push({
+      id: 'catalog',
+      label: publisher === 'openreview.net' ? t('公开稿', 'OpenReview') : t('出版方', 'Publisher'),
+    })
+  if (preprint) choices.push({ id: 'preprint', label: t('预印本', 'Preprint') })
+  choices.push({ id: 'file', label: t('本地文件', 'Local file') })
+  if (conn.cloud) choices.push({ id: 'link', label: t('在线链接', 'PDF link') })
+  return choices
 })
+function selectSource(next: SourceMode) {
+  if (sourceMode.value === next || repair || continuing || !sources.value.some((s) => s.id === next))
+    return
+  file.value = undefined
+  remoteUrl.value = next === 'preprint' && preprint ? 'https://arxiv.org/pdf/' + preprint : ''
+  enabled.value = false
+  error.value = ''
+  if (conn.cloud) forgetRecent()
+  sourceMode.value = next
+}
 
 const receiptLabel = ref<HTMLElement>()
 const enabled = ref(false),
@@ -124,6 +139,7 @@ const useUpload = computed(() =>
 function forgetRecent() {
   acceptedUpload.value = ''
   privateLabel.value = ''
+  if (conn.cloud) sourceMode.value = 'file'
   uploadInfo.value = undefined
   removeAsk.value = false
   replaceAsk.value = false
@@ -356,8 +372,7 @@ watch(
     kind,
     file,
     remoteUrl,
-    remoteMode,
-    fromCatalog,
+    sourceMode,
     privateLabel,
     preview,
     first,
@@ -648,62 +663,64 @@ async function submit() {
         </p>
         <section v-if="kind === 'pdf' && features.pdf" class="setting-group order-file">
           <h3 v-if="!uploadInfo || fromCatalog">{{ t('原文 PDF', 'Source PDF') }}</h3>
-          <label class="choice" v-if="canFetch && !repair && !continuing">
-            <input type="checkbox" v-model="fromCatalog" />
-            {{ t('由服务从出版方获取原文', 'Allow service to retrieve the paper from its publisher') }}
-          </label>
-          <p class="hint" v-else-if="paper && features.paper_source && features.snapshot !== snapshot">
+          <div
+            v-if="sources.length > 1 && !repair && !continuing && (!uploadInfo || fromCatalog)"
+            class="tabs control-pair source-modes"
+            :class="{ 'source-four': sources.length === 4 }"
+            role="group"
+            :aria-label="t('原文来源', 'PDF source')"
+          >
+            <button
+              type="button"
+              v-for="choice of sources"
+              :key="choice.id"
+              :aria-pressed="sourceMode === choice.id"
+              @click="selectSource(choice.id)"
+            >
+              {{ choice.label }}
+            </button>
+          </div>
+          <p v-if="fromCatalog && paper?.pdf_url" class="hint source-address">
+            <a class="link" :href="paper.pdf_url" target="_blank" rel="noreferrer noopener">
+              {{
+                publisher === 'openreview.net' ? t('OpenReview 公开稿', 'OpenReview copy') : publisher
+              }}
+              ↗
+            </a>
+          </p>
+          <p v-else-if="sourceMode === 'preprint' && preprint && !uploadInfo" class="hint">
+            <a class="link" :href="paper?.evidence.preprint" rel="noreferrer" target="_blank">
+              arXiv {{ preprint }} ↗
+            </a>
             {{
               t(
-                '目录版本不一致，请自行选择有权处理的文件。',
-                'Snapshot mismatch. Select a file you may process.',
+                '内容和页码可能与会议版不同。',
+                'Text and page numbers may differ from the conference version.',
               )
             }}
           </p>
-          <p v-if="fromCatalog && !repair && !continuing" class="hint">
-            <span v-if="!conn.cloud">{{ paper?.id }} ·</span>
+          <p v-else-if="paper && features.paper_source && features.snapshot !== snapshot" class="hint">
             {{
               t(
-                '提交后服务会取得完整 PDF。',
-                'The service will retrieve the complete PDF upon submission.',
+                '目录版本不一致，请选择有权处理的文件。',
+                'Catalog versions differ. Select a PDF you may process.',
               )
             }}
           </p>
           <p
-            v-if="
-              !fromCatalog &&
-              !repair &&
-              !continuing &&
-              conn.cloud &&
-              paper?.pdf_url &&
-              !paper.pdf_url.startsWith('https://arxiv.org/')
-            "
+            v-else-if="sourceMode === 'file' && conn.cloud && paper?.pdf_url && !uploadInfo"
             class="hint"
           >
-            <a class="link" :href="paper.pdf_url" target="_blank" rel="noopener noreferrer">
-              {{ t('打开出版方 PDF', 'Open publisher PDF') }} ↗
+            <a class="link" :href="paper.pdf_url" target="_blank" rel="noreferrer noopener">
+              {{ t('打开原文 PDF', 'Open original PDF') }} ↗
             </a>
             {{
               t(
-                '下载后选择本地文件。浏览器的登录信息不会发送给翻译服务。',
-                'Download it first, then choose the file. Publisher sign-in stays in the browser.',
+                '在浏览器下载后，选择该文件即可继续。',
+                'Download the paper in your browser, then choose the file here.',
               )
             }}
           </p>
-          <div class="hint" v-if="preprint && !repair && !continuing && !uploadInfo">
-            <a class="link" :href="paper?.evidence.preprint" rel="noreferrer" target="_blank">
-              arXiv {{ preprint }} ↗
-            </a>
-            {{ t('预印本的内容与页码可能与会议版不同。', 'Preprint text and pagination may differ.') }}
-            <button
-              type="button"
-              class="link"
-              @click="selectPreprint"
-              v-if="remoteUrl !== 'https://arxiv.org/pdf/' + preprint"
-            >
-              {{ t('选用此预印本', 'Use this preprint') }}
-            </button>
-          </div>
           <template v-if="!fromCatalog && uploadInfo">
             <div class="row upload-info">
               <FileText />
@@ -725,7 +742,7 @@ async function submit() {
                 type="button"
                 v-if="!repair && !continuing && !removeAsk && !replaceAsk"
                 class="link change-upload"
-                @click="replaceAsk = true"
+                @click="conn.cloud ? forgetRecent() : (replaceAsk = true)"
               >
                 {{ t('更换', 'Change') }}
               </button>
@@ -792,8 +809,8 @@ async function submit() {
               </button>
             </div>
           </template>
-          <template v-else-if="!fromCatalog">
-            <label v-if="conn.cloud && uploads.length" class="stack">
+          <template v-else-if="!fromCatalog && sourceMode !== 'preprint'">
+            <label v-if="conn.cloud && sourceMode === 'file' && uploads.length" class="stack">
               {{ t('已上传的原件', 'Recent uploads') }}
               <select
                 @change="
@@ -812,14 +829,6 @@ async function submit() {
                 </option>
               </select>
             </label>
-            <div class="tabs control-pair" v-if="conn.cloud">
-              <button type="button" :aria-pressed="!remoteMode" @click="remoteMode = false">
-                {{ t('本地文件', 'Local file') }}
-              </button>
-              <button type="button" :aria-pressed="remoteMode" @click="remoteMode = true">
-                {{ t('在线链接', 'PDF link') }}
-              </button>
-            </div>
             <template v-if="remoteMode">
               <label class="stack">
                 {{ t('公开 PDF 链接', 'Public PDF URL') }}
@@ -885,7 +894,17 @@ async function submit() {
               {{ locked ? t('上传中…', 'Uploading…') : t('确认上传', 'Upload PDF') }}
             </button>
           </template>
-          <label v-if="conn.cloud && !fromCatalog && canSubmit" class="stack">
+          <label
+            v-if="
+              conn.cloud &&
+              !fromCatalog &&
+              sourceMode !== 'preprint' &&
+              canSubmit &&
+              !continuing &&
+              !repair
+            "
+            class="stack"
+          >
             {{ t('文献名称（可选）', 'Document title (optional)') }}
             <input
               type="text"
@@ -952,6 +971,7 @@ async function submit() {
             <label v-if="conn.cloud" class="choice">
               <input type="checkbox" v-model="retain" />
               {{ t('长期保存本次译稿', 'Keep this translation') }}
+              <small v-if="!retain">{{ t('默认保留 7 天', '7 days by default') }}</small>
             </label>
             <p v-if="needsOutput" class="error" role="alert">
               {{ t('至少选择一种输出文件。', 'Choose at least one output file.') }}
@@ -965,8 +985,7 @@ async function submit() {
         </h3>
         <div class="model-input" v-if="conn.cloud">
           <label class="stack">
-            {{ t('常用配置', 'Model profile') }}
-            <select v-model="providerId">
+            <select v-model="providerId" :aria-label="t('常用配置', 'Model profile')">
               <option v-for="p in identity.providers" :key="p.id" :value="p.id">
                 {{ p.label }} · {{ p.models[0] }}
               </option>
@@ -1049,12 +1068,6 @@ async function submit() {
                 'Set optional limits or leave blank to use available capacity. Your provider determines charges.',
               )
             }}
-            {{
-              t(
-                '任务记录长期保留，PDF 文件默认保留 7 天，可在任务记录中长期保存。',
-                'History is retained. PDF files expire after 7 days unless kept from job history.',
-              )
-            }}
           </p>
           <p class="hint" v-if="previousLimit && !continuing">
             {{
@@ -1124,6 +1137,7 @@ async function submit() {
           }}
           → {{ t('简体中文', 'Simplified Chinese') }}
           <template v-if="kind === 'pdf'">
+            <template v-if="sourceMode === 'preprint'">· arXiv {{ preprint }}</template>
             ·
             {{
               bilingual && mono
@@ -1151,8 +1165,12 @@ async function submit() {
           {{
             conn.cloud
               ? t(
-                  '密钥仅用于所选接口。单次密钥会在任务结束时清除。',
-                  'Keys are only used at the chosen endpoint. Single-use keys are cleared when the job ends.',
+                  missingKey || replaceOnce
+                    ? '单次密钥会在任务结束时清除。'
+                    : '不会发送笔记或检索记录。',
+                  missingKey || replaceOnce
+                    ? 'The one-time key is cleared when the job ends.'
+                    : 'Notes and searches stay private.',
                 )
               : t('不发送笔记或检索历史。', 'Notes and history stay on this device.')
           }}

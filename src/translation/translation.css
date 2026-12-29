@@ -67,6 +67,34 @@
   background: var(--paper);
   box-shadow: var(--shadow);
 }
+.translation-sheet .source-modes {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+}
+.translation-sheet .source-modes button {
+  min-height: 40px;
+  padding: 6px 2px;
+  white-space: normal;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  font-size: var(--label);
+}
+.translation-sheet .source-address {
+  overflow-wrap: anywhere;
+}
+@container panel (max-width:26rem) {
+  .translation-sheet .source-four:lang(en) {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container panel (max-width:20rem) {
+  .translation-sheet .source-four {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 .service-address {
   display: flex;
   align-items: center;
@@ -658,7 +686,7 @@
   font-size: var(--label);
 }
 .scope-output .page-range,
-.scope-output small,
+.scope-output > .setting-group > small,
 .scope-output .error {
   flex-basis: 100%;
 }
