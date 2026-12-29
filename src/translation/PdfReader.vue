@@ -1,6 +1,9 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch, shallowRef, nextTick } from 'vue'
 import {
+  Search,
+  ArrowLeftRight,
+  LoaderCircle,
   ArrowUpRight,
   ArrowLeft,
   List,
@@ -20,9 +23,12 @@ import type {
   TextLayer,
 } from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import PdfFind from './PdfFind.vue'
+import PdfNotes from './PdfNotes.vue'
+import { connection, getPDF, serviceIssue } from './client.ts'
 import { expired } from '../account/session.ts'
 import { t, download, small } from '../ui/preferences.ts'
-import { recordPage, type DocumentView } from './reader.ts'
+import { recordPage, openDocument, type DocumentView } from './reader.ts'
 import { pdfName, editionRange, modelLabel } from './status.ts'
 import { linkLayer, outline, resolveDestination, type Chapter, type Destination } from './navigation.ts'
 
@@ -30,6 +36,25 @@ const props = defineProps<{ view: DocumentView }>()
 const emit = defineEmits<{ close: [] }>()
 const { file, kind, task, start, name } = props.view
 const url = URL.createObjectURL(file)
+const alternate = kind === 'bilingual' ? 'monolingual' : 'bilingual'
+const switching = ref(false)
+const switchIssue = ref('')
+const switchLife = new AbortController()
+async function swap() {
+  if (switching.value || !connection.value?.cloud || !task.available_outputs.includes(alternate)) return
+  const session = connection.value
+  switching.value = true
+  switchIssue.value = ''
+  try {
+    const copy = await getPDF(task.id, alternate, switchLife.signal)
+    if (closed || connection.value !== session) return
+    openDocument(copy, task, alternate, page.value, props.view.card, props.view.trigger)
+  } catch (e) {
+    if (!closed) switchIssue.value = serviceIssue(e)
+  } finally {
+    switching.value = false
+  }
+}
 const dialog = ref<HTMLDialogElement>(),
   viewport = ref<HTMLElement>(),
   surface = ref<HTMLElement>()
@@ -42,11 +67,43 @@ const sourcePage = computed(
 )
 const scales = [1, 1.4, kind === 'bilingual' ? 2 : 2.38, 2.8, 3.6, 5]
 const chapters = ref<Chapter[]>([])
+const finding = ref(false),
+  searchBox = ref<InstanceType<typeof PdfFind>>(),
+  findButton = ref<HTMLButtonElement>()
+const visibleText = shallowRef<TextLayer>()
 const navigationError = ref(false)
 type Side = 'left' | 'right' | undefined
-const side = ref<Side>()
+const side = ref<Side>(small.value && kind === 'bilingual' ? 'right' : undefined)
 type Spot = { page: number; zoom: number; side: Side; x: number; y: number }
 const back = ref<Spot[]>([])
+let findOrigin: Spot | undefined
+function toggleSearch() {
+  if (!pages.value) return
+  finding.value = !finding.value
+  findOrigin = finding.value ? currentView() : undefined
+  if (!finding.value) void nextTick(() => findButton.value?.focus({ preventScroll: true }))
+}
+function findPage(n: number) {
+  if (n === page.value || !pages.value || n < 1 || n > pages.value) return
+  if (findOrigin) {
+    back.value.push(findOrigin)
+    findOrigin = undefined
+  }
+  page.value = n
+  void draw()
+}
+function reveal(rect: DOMRect) {
+  const area = surface.value,
+    view = viewport.value
+  if (!area || !view) return
+  const box = area.getBoundingClientRect()
+  const x = (rect.left + rect.width / 2 - box.left) / box.width
+  if (side.value) side.value = x < 0.5 ? 'left' : 'right'
+  view.scrollTo(
+    Math.max(0, (side.value ? center() : x) * box.width - view.clientWidth / 2),
+    Math.max(0, rect.top - box.top - view.clientHeight * 0.35),
+  )
+}
 function currentView(): Spot {
   const area = surface.value
   const view = viewport.value
@@ -107,8 +164,8 @@ function focusSide(to: 'left' | 'right') {
   zoom.value = 2
   void draw(center(), y)
 }
-const zoom = ref(0)
-const parent = document.activeElement
+const zoom = ref(side.value ? 2 : 0)
+const parent = props.view.trigger
 let navigation = 0
 let ticket = 0,
   closed = false,
@@ -134,6 +191,7 @@ async function draw(x = center(), y = 0, destination = false) {
   navigationError.value = false
   painting?.cancel()
   layer?.cancel()
+  visibleText.value = undefined
   error.value = false
   busy.value = true
   const number = page.value
@@ -192,11 +250,17 @@ async function draw(x = center(), y = 0, destination = false) {
     const { TextLayer } = await import('pdfjs-dist')
     if (turn !== ticket) return
     layer = new TextLayer({
-      textContentSource: sheet.streamTextContent(),
+      textContentSource: sheet.streamTextContent({ disableNormalization: true }),
       container: text,
       viewport: area,
     })
-    await layer.render().catch(() => text.replaceChildren())
+    const shown = layer
+    await shown.render().then(
+      () => {
+        if (turn === ticket && !closed) visibleText.value = shown
+      },
+      () => text.replaceChildren(),
+    )
   } catch {
     if (turn === ticket && !closed) {
       error.value = true
@@ -301,6 +365,18 @@ function finishTouch(e: TouchEvent) {
 }
 function key(e: KeyboardEvent) {
   e.stopPropagation()
+  if (e.isComposing) return
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f' && pages.value) {
+    e.preventDefault()
+    if (finding.value) searchBox.value?.focus()
+    else toggleSearch()
+    return
+  }
+  if (e.key === 'Escape' && finding.value) {
+    e.preventDefault()
+    toggleSearch()
+    return
+  }
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return
   if (e.key === 'ArrowLeft' && e.altKey && back.value.length) {
     e.preventDefault()
@@ -384,6 +460,8 @@ async function load(restarted = false): Promise<void> {
   }
 }
 async function retry() {
+  // The retry button leaves the DOM as soon as the new attempt starts.
+  dialog.value?.focus({ preventScroll: true })
   if (documentPdf) return draw()
   if (!closed && !busy.value) await load()
 }
@@ -393,6 +471,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   closed = true
+  switchLife.abort()
   ticket++
   navigation++
   resize?.disconnect()
@@ -415,69 +494,104 @@ onBeforeUnmount(() => {
       @keydown="key"
       @cancel.prevent="close"
     >
-      <header>
-        <button class="icon" :aria-label="t('关闭译稿', 'Close PDF')" @click="close"><X /></button>
-        <div v-if="small" class="pdf-crop" role="group" :aria-label="t('阅读区域', 'View area')">
-          <button :aria-pressed="zoom === 0" @click="magnify(0)">{{ t('整页', 'Full') }}</button>
-          <button :aria-pressed="side === 'left'" @click="focusSide('left')">
-            {{ kind === 'bilingual' ? t('原文', 'Source') : t('左侧', 'Left') }}
-          </button>
-          <button :aria-pressed="side === 'right'" @click="focusSide('right')">
-            {{ kind === 'bilingual' ? t('译文', 'Target') : t('右侧', 'Right') }}
-          </button>
-        </div>
-        <h2 v-else>
-          {{ pdfName(kind) }}
-          <small v-if="pages > 1 && sourcePage !== page">
-            {{ t('原文第 ', 'Source p. ') }}{{ sourcePage }}{{ t(' 页', '') }}
-          </small>
-        </h2>
-        <div class="pdf-context">
+      <div class="pdf-top">
+        <header>
+          <button class="icon" :aria-label="t('关闭译稿', 'Close PDF')" @click="close"><X /></button>
+          <div v-if="small" class="pdf-crop" role="group" :aria-label="t('阅读区域', 'View area')">
+            <button :aria-pressed="zoom === 0" @click="magnify(0)">{{ t('整页', 'Full') }}</button>
+            <button :aria-pressed="side === 'left'" @click="focusSide('left')">
+              {{ kind === 'bilingual' ? t('原文', 'Source') : t('左侧', 'Left') }}
+            </button>
+            <button :aria-pressed="side === 'right'" @click="focusSide('right')">
+              {{ kind === 'bilingual' ? t('译文', 'Target') : t('右侧', 'Right') }}
+            </button>
+          </div>
+          <h2 v-else>
+            {{ pdfName(kind) }}
+            <small v-if="pages > 1 && sourcePage !== page">
+              {{ t('原文第 ', 'Source p. ') }}{{ sourcePage }}{{ t(' 页', '') }}
+            </small>
+          </h2>
+          <div class="pdf-context">
+            <button
+              v-if="back.length"
+              class="link return-link"
+              type="button"
+              @click="returnToLink"
+              :aria-label="t('返回跳转前的位置', 'Back to previous location')"
+            >
+              <ArrowLeft />
+              {{ t('返回', 'Back') }}
+            </button>
+            <label v-if="chapters.length" class="pdf-outline">
+              <List />
+              {{ t('目录', 'Outline') }}
+              <select :aria-label="t('文档目录', 'Document outline')" @change="chapter">
+                <option value="" disabled selected>{{ t('跳至章节', 'Jump to section') }}</option>
+                <option v-for="(entry, i) in chapters" :key="i" :value="i">
+                  {{ '　'.repeat(Math.min(entry.depth, 5)) + entry.title }}
+                </option>
+              </select>
+            </label>
+            <button
+              class="link change-copy"
+              v-if="task.available_outputs.includes(alternate)"
+              :aria-label="t('切换到', 'Switch to ') + pdfName(alternate)"
+              :disabled="switching || !pages"
+              @click="swap"
+            >
+              <LoaderCircle v-if="switching" class="activity-indicator" />
+              <ArrowLeftRight v-else />
+              {{ alternate === 'monolingual' ? t('译文版', 'Translation') : t('双语版', 'Bilingual') }}
+            </button>
+            <span :title="modelLabel(task)">
+              {{ editionRange(task) }}
+              <template v-if="!small">· {{ modelLabel(task) }}</template>
+              <template v-else-if="task.profile_version">
+                · {{ t('配置 v', 'Profile v') + task.profile_version }}
+              </template>
+              <template v-if="small && pages > 1 && sourcePage !== page">
+                · {{ t('原文第 ', 'Source p. ') }}{{ sourcePage }}{{ t(' 页', '') }}
+              </template>
+            </span>
+          </div>
           <button
-            v-if="back.length"
-            class="link"
-            type="button"
-            @click="returnToLink"
-            :aria-label="t('返回跳转前的位置', 'Back to previous location')"
+            class="icon"
+            :class="{ on: finding }"
+            :disabled="!pages"
+            ref="findButton"
+            :aria-label="t('在 PDF 中查找', 'Find in PDF')"
+            :aria-expanded="finding"
+            :title="t('在 PDF 中查找', 'Find in PDF')"
+            @click="toggleSearch"
           >
-            <ArrowLeft />
-            {{ t('返回', 'Back') }}
+            <Search />
           </button>
-          <label v-if="chapters.length" class="pdf-outline">
-            <List />
-            {{ t('目录', 'Outline') }}
-            <select :aria-label="t('文档目录', 'Document outline')" @change="chapter">
-              <option value="" disabled selected>{{ t('跳至章节', 'Jump to section') }}</option>
-              <option v-for="(entry, i) in chapters" :key="i" :value="i">
-                {{ '　'.repeat(Math.min(entry.depth, 5)) + entry.title }}
-              </option>
-            </select>
-          </label>
-          <span :title="modelLabel(task)">
-            {{ editionRange(task) }}
-            <template v-if="!small">· {{ modelLabel(task) }}</template>
-            <template v-else-if="task.profile_version">
-              · {{ t('配置 v', 'Profile v') + task.profile_version }}
-            </template>
-            <template v-if="small && pages > 1 && sourcePage !== page">
-              · {{ t('原文第 ', 'Source p. ') }}{{ sourcePage }}{{ t(' 页', '') }}
-            </template>
-          </span>
-        </div>
-        <a
-          class="icon"
-          :href="url + '#page=' + page"
-          target="_blank"
-          rel="noopener noreferrer"
-          :aria-label="t('在浏览器中打开', 'Open in browser')"
-          :title="t('在浏览器中打开', 'Open in browser')"
-        >
-          <ArrowUpRight />
-        </a>
-        <button class="icon" :aria-label="t('下载 PDF', 'Download PDF')" @click="download(file, name)">
-          <Download />
-        </button>
-      </header>
+          <a
+            class="icon"
+            :href="url + '#page=' + page"
+            target="_blank"
+            rel="noopener noreferrer"
+            :aria-label="t('在浏览器中打开', 'Open in browser')"
+            :title="t('在浏览器中打开', 'Open in browser')"
+          >
+            <ArrowUpRight />
+          </a>
+          <button class="icon" :aria-label="t('下载 PDF', 'Download PDF')" @click="download(file, name)">
+            <Download />
+          </button>
+        </header>
+        <PdfFind
+          v-if="finding && documentPdf"
+          ref="searchBox"
+          :doc="documentPdf"
+          :page="page"
+          :layer="visibleText"
+          @close="toggleSearch"
+          @goto="findPage"
+          @reveal="reveal"
+        />
+      </div>
       <div
         class="pdf-viewport"
         ref="viewport"
@@ -506,6 +620,7 @@ onBeforeUnmount(() => {
           }}
         </p>
       </div>
+      <small v-if="switchIssue" role="alert" class="pdf-wait">{{ switchIssue }}</small>
       <small class="pdf-wait" role="status" v-if="busy">{{ t('正在显示页面…', 'Rendering…') }}</small>
       <footer>
         <button
@@ -537,6 +652,13 @@ onBeforeUnmount(() => {
         >
           <ChevronRight />
         </button>
+        <PdfNotes
+          v-if="view.card && pages"
+          :view="view"
+          :card="view.card"
+          :surface="surface"
+          :page="sourcePage"
+        />
         <button
           class="icon grow"
           :disabled="!zoom"
@@ -586,6 +708,9 @@ onBeforeUnmount(() => {
   gap: 5px;
   padding: 6px max(7px, env(safe-area-inset-right)) 6px max(7px, env(safe-area-inset-left));
 }
+.pdf-top {
+  min-width: 0;
+}
 .pdf-reader header {
   padding-top: max(6px, env(safe-area-inset-top));
   border-bottom: 1px solid var(--line);
@@ -631,6 +756,7 @@ onBeforeUnmount(() => {
   font-variant-numeric: tabular-nums;
 }
 .pdf-reader .icon {
+  min-width: 0;
   width: 42px;
   height: 42px;
   flex: none;
@@ -694,6 +820,28 @@ onBeforeUnmount(() => {
   position: relative;
   font-size: inherit;
 }
+.pdf-context .change-copy {
+  white-space: nowrap;
+}
+@media (max-width: 28rem) {
+  .pdf-context .change-copy {
+    order: 2;
+  }
+  .pdf-context:has(.change-copy) span {
+    flex: 1;
+  }
+  .pdf-context:has(.change-copy):has(.return-link) {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+  .pdf-context span {
+    font-size: 0.8rem;
+  }
+  .pdf-context:has(.change-copy):has(.return-link) span {
+    order: 3;
+    flex: 1 0 100%;
+  }
+}
 .pdf-outline select {
   position: absolute;
   opacity: 0;
@@ -714,7 +862,7 @@ onBeforeUnmount(() => {
 .pdf-viewport {
   touch-action: pan-x pan-y;
   align-content: start;
-  background: #c8cdd5;
+  background: color-mix(in srgb, var(--bg) 86%, #4a566b);
   overflow: auto;
   overscroll-behavior: contain;
   min-width: 0;
@@ -795,8 +943,22 @@ onBeforeUnmount(() => {
   .pdf-reader .icon {
     width: 36px;
   }
+  .pdf-page-number input {
+    width: 44px;
+  }
+  .pdf-reader header,
   .pdf-reader footer {
     gap: 2px;
+  }
+  .pdf-crop button {
+    min-width: 36px;
+    padding-inline: 4px;
+  }
+  .pdf-reader footer .icon {
+    width: clamp(32px, 11.3vw, 39px);
+  }
+  .pdf-page-number {
+    font-size: 13px;
   }
 }
 </style>

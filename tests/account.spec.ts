@@ -438,6 +438,8 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
     source_version: 'preprint',
     source_sha256: 'b'.repeat(64),
     preprint_id: '2401.12345v2',
+    outputs: ['bilingual', 'monolingual'],
+    available_outputs: ['bilingual', 'monolingual'],
     repair_from: undefined,
     model: 'other',
   }
@@ -495,7 +497,7 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
           uploads: [],
         },
       })
-    if (path.endsWith('/artifacts/monolingual')) {
+    if (path.endsWith('/artifacts/monolingual') || path.endsWith('/artifacts/bilingual')) {
       fetched.push(path.split('/')[1]!)
       return r.fulfill({
         json: { url: blob, bytes: file.length, sha256: corrupt ? '0'.repeat(64) : digest },
@@ -527,6 +529,25 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
   await expect(reader.locator('canvas[aria-label]')).toBeVisible()
   await expect(reader.locator('.pdf-context')).toContainText('2401.12345v2')
   await expect(reader.locator('.pdf-context')).toContainText('配置 v2')
+  await page.keyboard.press('Control+f')
+  const field = reader.getByRole('searchbox', { name: '在 PDF 中查找' })
+  await expect(field).toBeFocused()
+  await field.fill('figure')
+  const counter = reader.locator('.pdf-find [role=status]')
+  await expect(counter).toHaveText('1 / 2')
+  await field.press('Enter')
+  await expect(counter).toHaveText('2 / 2')
+  await expect(reader.locator('canvas[aria-label]')).toHaveAttribute('aria-label', '译文 PDF · 2')
+  await expect.poll(() => page.evaluate(() => CSS.highlights?.get('paper-active')?.size)).toBe(1)
+  await field.press('Shift+Enter')
+  await expect(counter).toHaveText('1 / 2')
+  await expect(page.getByLabel('PDF 页码')).toHaveValue('1')
+  await field.fill('missing anchor')
+  await expect(counter).toHaveText('无匹配')
+  await field.press('Escape')
+  await expect(field).toHaveCount(0)
+  await expect(reader.getByRole('button', { name: '在 PDF 中查找' })).toBeFocused()
+  await expect(reader).toBeVisible()
   const [saved] = await Promise.all([page.waitForEvent('download'), button(page, '下载 PDF').click()])
   expect(saved.suggestedFilename()).toContain(
     '-arXiv-2401.12345v2-2-3-v2-19700101T000000Z-monolingual.pdf',
@@ -541,12 +562,172 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
   await expect(reader.locator('canvas[aria-label]')).toHaveAttribute('aria-label', '译文 PDF · 1')
   await page.getByLabel('文档目录').selectOption({ label: 'Results' })
   await expect(page.getByLabel('PDF 页码')).toHaveValue('2')
+  await expect(reader.locator('canvas[aria-label]')).toHaveAttribute('aria-label', '译文 PDF · 2')
+  await reader
+    .locator('.pdf-selection span')
+    .filter({ hasText: 'Figure 1' })
+    .first()
+    .evaluate((el) => {
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      const selection = window.getSelection()!
+      selection.removeAllRanges()
+      selection.addRange(range)
+    })
+  await button(page, '摘录到笔记').click()
+  const notes = page.getByRole('dialog', { name: '论文笔记' })
+  await expect(notes.getByRole('textbox')).toHaveValue(
+    /机器译文.*2401\.12345v2.*原文第 3 页】\s*“Figure 1”/,
+  )
+  await notes.getByRole('button', { name: '关闭', exact: true }).click()
+  await button(page, '切换到双语 PDF').click()
+  await expect(reader.locator('canvas[aria-label]')).toHaveAttribute('aria-label', '双语 PDF · 2')
+  await expect(reader.getByRole('button', { name: '译文', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  expect(await reader.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBeTruthy()
   await button(page, '关闭译稿').click()
+  await expect(page.locator('#paper-notes')).toHaveValue(/机器译文.*原文第 3 页/)
   await versions.selectOption(full.id)
   await open.click()
   await expect(page.getByLabel('PDF 页码')).toHaveValue('1')
-  expect(fetched).toEqual([full.id, full.id, preprint.id, full.id])
+  expect(fetched).toEqual([full.id, full.id, preprint.id, preprint.id, full.id])
   expect(await reader.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBeTruthy()
+})
+
+test('the PDF library reads across the recent window, requires a fresh grant, and drops removed files', async ({
+  page,
+}) => {
+  const file = paperPdf()
+  const hash = createHash('sha256').update(file).digest('hex')
+  const person = { id: randomUUID(), email: 'shelf@example.org', name: '' }
+  const make = (at: number) => ({
+    ...initial(
+      randomUUID(),
+      {
+        kind: 'pdf',
+        source: { type: 'paper', paper_id: 'icml-2025-x5RQnF7Vw9', snapshot: features.snapshot },
+        pages: 'all',
+        model: 'sample',
+        provider_id: 'personal',
+        outputs: ['monolingual'],
+        rights_confirmed: true,
+        limits: features.limits,
+        target_language: 'zh-CN',
+      },
+      at,
+    ),
+    source_sha256: hash,
+    source_pages: 2,
+    status: 'succeeded',
+    available_outputs: ['monolingual'],
+    artifact_state: 'available',
+    source_version: 'proceedings',
+    profile_version: 1,
+    expires_at: null,
+  })
+  const old = {
+    ...make(110),
+    model: 'reference-model',
+    expires_at: new Date(Date.now() + 86400000).toISOString(),
+  }
+  const newer = make(205)
+  const expired = Array.from({ length: 39 }, (_, i) => ({
+    ...make(300 + i),
+    artifact_state: 'expired',
+    available_outputs: [],
+  }))
+  const url = 'https://sample.private.blob.vercel-storage.com/from-library.pdf'
+  let reads = 0,
+    grants = 0,
+    denied = false,
+    removed = false,
+    filtered = false
+  await page.addInitScript((id) => localStorage.setItem('papers.account-id', id), person.id)
+  await page.route(url, (r) => {
+    reads++
+    return r.fulfill({
+      contentType: 'application/pdf',
+      headers: { 'Access-Control-Allow-Origin': '*' },
+      body: file,
+    })
+  })
+  await page.route('**/api/**', async (r) => {
+    const req = r.request(),
+      u = new URL(req.url()),
+      path = u.searchParams.get('path')
+    if (u.pathname === '/api/account') {
+      if (path !== 'library') return r.fulfill({ json: person })
+      const body = req.postDataJSON()
+      return r.fulfill({
+        json: {
+          accepted: body.edits.map((e: { mutation: string }, i: number) => ({
+            mutation: e.mutation,
+            revision: body.cursor + i + 1,
+          })),
+          cursor: body.cursor + body.edits.length,
+          changes: [],
+          conflicts: [],
+          more: false,
+        },
+      })
+    }
+    if (path === 'session')
+      return r.fulfill({
+        json: {
+          features,
+          client_id: person.id,
+          models: [],
+          active: [],
+          recent: [...expired, newer],
+          uploads: [],
+          removed: removed ? [old.id] : [],
+        },
+      })
+    if (path === 'translations') {
+      filtered = u.searchParams.get('ready') === 'pdf'
+      return r.fulfill({ json: { items: [newer, old], next_cursor: null } })
+    }
+    if (path === 'translations/' + old.id + '/artifacts/monolingual') {
+      grants++
+      return denied
+        ? r.fulfill({ status: 410, json: { code: 'ARTIFACT_UNAVAILABLE' } })
+        : r.fulfill({ json: { url, bytes: file.length, sha256: hash } })
+    }
+    if (path === 'translations/' + old.id + '/keep')
+      return r.fulfill({ json: { ...old, updated_at: new Date().toISOString(), expires_at: null } })
+    return r.fulfill({ status: 404, json: { code: 'NOT_FOUND' } })
+  })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/#/library')
+  await button(page, '译稿').click()
+  const entries = page.locator('.pdf-entry')
+  await expect(entries).toHaveCount(2)
+  expect(filtered).toBe(true)
+  await page.getByLabel('查找 PDF 译稿').fill('reference-model')
+  await expect(entries).toHaveCount(1)
+  await button(page, '长期保存').click()
+  await expect(entries.locator('.kept')).toHaveText('已长期保存')
+  const open = entries.getByRole('button', { name: '译文 PDF' })
+  for (let i = 0; i < 2; i++) {
+    await open.click()
+    await expect(page.locator('.pdf-reader canvas[aria-label]')).toBeVisible()
+    await button(page, '关闭译稿').click()
+    await expect(open).toBeFocused()
+  }
+  expect(grants).toBe(2)
+  expect(reads).toBe(1)
+  denied = true
+  await open.click()
+  await expect(page.locator('.toast')).toBeVisible()
+  expect(grants).toBe(3)
+  expect(reads).toBe(1)
+  await expect(page.locator('.pdf-reader')).toHaveCount(0)
+  removed = true
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(entries).toHaveCount(0)
+  await expect(page.getByText('没有匹配的译稿')).toBeVisible()
 })
 
 test('retention shows the pending choice and restores the last confirmed setting on failure', async ({
