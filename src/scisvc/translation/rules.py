@@ -12,6 +12,7 @@ import pymupdf as pdf
 
 from scisvc.inspection.pages import SourcePages
 from scisvc.translation.citation_layout import joined_citations
+from scisvc.translation.geometry import background_rects
 from scisvc.translation.graphics import move_glyph_runs, restore_accents, restore_labels, unpaint
 
 
@@ -138,26 +139,6 @@ def _position(source, page, offset, drawing, crossed, spans, paths):
     return y
 
 
-def _backgrounds(paths, offset):
-    for path in paths:
-        rect = path["rect"]
-        fill = path["fill"]
-        if (
-            rect.x0 >= offset
-            and path["type"] == "f"
-            and path.get("fill_opacity") == 1
-            and fill
-            and min(fill) < 0.98
-            and max(fill) > 0.02
-            and len(path["items"]) == 1
-            and path["items"][0][0] == "re"
-            and 0 < rect.height < rect.width * 3
-        ):
-            # Positions can differ by subpixel rounding in the joined PDF.
-            original = rect + (-offset, 0, -offset, 0)
-            yield (tuple(round(v, 1) for v in original), fill), path
-
-
 def _inline_words(page):
     """Require both neighbouring words on one continuous line of prose."""
     for block in page.get_text("dict", flags=pdf.TEXTFLAGS_TEXT)["blocks"]:
@@ -180,10 +161,10 @@ def _detached(source, page, dx, paths):
     inline run in the source only. Keep charts and table cells intact.
     Never infer which translated word should inherit a lost highlight.
     """
-    targets = list(_backgrounds(paths, dx))
+    targets = list(background_rects(paths, dx))
     if not targets:
         return []
-    originals = dict(_backgrounds(source.get_drawings(), 0))
+    originals = dict(background_rects(source.get_drawings(), 0))
     if not originals:
         return []
     runs = list(_inline_words(source))

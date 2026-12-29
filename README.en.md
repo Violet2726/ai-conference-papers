@@ -66,7 +66,7 @@ The check creates one temporary page and renders it without model calls. Preflig
 
 ## Reading a result
 
-The bilingual document places the source on the left and the translation on the right. Check the one-based page map and any review reasons before using a claim. Figures, code, equations and references may stay in the source language. The engine matches citation links to the visible text after reflow. A wrapped citation can have several clickable regions. Review links whose new positions could not be verified.
+The bilingual document places the source on the left and the translation on the right. Check the one-based page map and any review reasons before using a claim. Figures, code, equations and references may stay in the source language. Dense measurement grids and color-annotated examples can retain their wording and positions so readers can verify the evidence. The engine matches citation links to the visible text after reflow. A wrapped citation can have several clickable regions. Review links whose new positions could not be verified.
 
 A result marked `review` is available to download. For local gaps in the translation, suspected changes to values, or text absent after rendering, each requested PDF must show a verifiable majority of the source prose. The service weights rows by English words and measures visible Chinese text. Missing pages, damaged files, leaked markup and insufficient evidence of a translated majority prevent delivery. Counts of verified rows do not measure semantic accuracy. A selection with no translatable prose is marked `retained_only`.
 

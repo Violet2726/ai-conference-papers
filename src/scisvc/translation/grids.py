@@ -10,7 +10,7 @@ from statistics import median
 
 from scisvc.classification.decision import classify_row
 from scisvc.protection import MEASUREMENT
-from scisvc.translation.geometry import layout_class
+from scisvc.translation.geometry import background_rects, layout_class
 
 # In the engine a figure still accepts fallback lines. A form/table region
 # outranks those lines but yields to detected captions, footnotes and prose.
@@ -306,3 +306,68 @@ def align_tables(result, words, blocks, stacked=()) -> None:
         else:
             _align_cells(result, box, words)
     _unassigned_captions(result, blocks)
+
+
+def _tinted_words(page, words):
+    ordered = sorted((w for w in words if len(w[4]) >= 2), key=lambda w: w[0])
+    xs = [w[0] for w in ordered]
+    for (_, color), path in background_rects(page.get_drawings()):
+        rect = path["rect"]
+        if max(color) - min(color) <= 0.04:
+            continue
+        for i in range(bisect_left(xs, rect.x0 - 1), bisect_left(xs, rect.x0 + 1)):
+            left, top, right, end = ordered[i][:4]
+            y = (top + end) / 2
+            if (
+                abs(rect.x1 - right) < 1
+                and rect.y0 < y < rect.y1
+                and 0.6 * (end - top) < rect.height < 1.6 * (end - top)
+            ):
+                yield color, left, y
+
+
+def reserve_annotated_tables(result, page, words, blocks, rules):
+    """Quoted examples with color-coded spans are data, including their precise wording.
+
+    Require a nearby table caption and aligned top and bottom rules. Two
+    distinct inks must each follow several individual word bounds. Paragraph
+    shading, striped rows and colored headers alone are not enough.
+    """
+    if len(rules) < 2:
+        return
+    captions = [
+        b
+        for b in blocks
+        if b[4].lstrip().lower().startswith("table ") and _CAPTION.match(b[4].lstrip())
+    ]
+    if not captions:
+        return
+    highlighted = None
+    for box in result.boxes:
+        if result.names[int(box.cls)] not in {"plain text", "table"}:
+            continue
+        x, y, r, b = box.xyxy
+        frame = [top for left, right, top in rules if abs(x - left) < 6 and abs(r - right) < 6]
+        if not (any(abs(v - y) <= 6 for v in frame) and any(abs(v - b) <= 6 for v in frame)):
+            continue
+        # The detector can divide the example and its explanation into
+        # different rows of the same ruled frame. Keep only the marked row.
+        if not any(
+            abs(c[0] - x) < 10
+            and abs(c[2] - r) < 12
+            and any(
+                (c[1] >= b and v >= b - 6 and 0 <= c[1] - v <= 24)
+                or (c[3] <= y and v <= y + 6 and 0 <= v - c[3] <= 24)
+                for v in frame
+            )
+            for c in captions
+        ):
+            continue
+        if highlighted is None:
+            highlighted = list(_tinted_words(page, words))
+        marked = {}
+        for color, left, mid in highlighted:
+            if x <= left <= r and y <= mid <= b:
+                marked.setdefault(color, set()).add((left, mid))
+        if sum(len(hits) >= 3 for hits in marked.values()) >= 2:
+            box.cls = layout_class(result, GRID_LAYOUT)

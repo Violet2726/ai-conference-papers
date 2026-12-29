@@ -35,7 +35,12 @@ from scisvc.translation.geometry import (
     overlap_area,
     snap_edges,
 )
-from scisvc.translation.grids import GRID_LAYOUT, align_tables, split_caption_numbers
+from scisvc.translation.grids import (
+    GRID_LAYOUT,
+    align_tables,
+    reserve_annotated_tables,
+    split_caption_numbers,
+)
 from scisvc.translation.line_edges import expand_prose, prose_lines, raised_number
 from scisvc.translation.structure import assign_steps, reserve_inline_images, split_structured_rows
 
@@ -504,6 +509,8 @@ class TextBoxLayoutModel:
                 protect_variable_groups(
                     result, lines, stacked, _wrapped_urls(source_page, source_blocks)
                 )
+            if lines and hasattr(source_page, "get_drawings"):
+                reserve_annotated_tables(result, source_page, source_words, source_blocks, rules)
             if self._display_breaks is not None:
                 self._display_breaks.update(display_boundaries(result, source_words))
             yield page, result

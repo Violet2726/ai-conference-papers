@@ -221,3 +221,34 @@ def test_a_value_column_requires_a_table_and_must_not_swallow_descriptions():
     assert layout(values) == "form_or_table_hybrid"
     assert layout(values, "plain text") == "plain text"
     assert layout(("Notes", "100", "Use the same training split.", "120")) == "table"
+
+
+def test_multicolor_quoted_evidence_stays_attached_to_its_source_spans():
+    import pymupdf
+
+    from scisvc.translation.grids import reserve_annotated_tables
+
+    def region(*, wide=False, same=False, framed=True, captioned=True):
+        with pymupdf.open() as doc:
+            page = doc.new_page(width=380, height=390)
+            for y, text in [(70, "An unmodified text sample"), (105, "Different source text here")]:
+                page.insert_text((52, y), text, fontsize=10)
+            words = page.get_text("words")
+            for x0, y0, x1, y1, *_ in words:
+                fill = (1, 0.7, 0.8) if same or y0 < 80 else (0.7, 0.8, 1)
+                page.draw_rect(
+                    (x0, y0, x1 + (6 if wide else 0), y1), fill=fill, color=None, overlay=False
+                )
+            a, b = [
+                SimpleNamespace(cls=1, xyxy=xy) for xy in [[50, 41, 296, 137], [50, 144, 296, 187]]
+            ]
+            detected = SimpleNamespace(names={1: "plain text"}, boxes=[a, b])
+            rules = [(49, 297, y) for y in (40, 140, 190)] if framed else []
+            blocks = [(46, 197, 298, 224, "Table 1: Examples")] if captioned else []
+            reserve_annotated_tables(detected, page, words, blocks, rules)
+            assert detected.names[b.cls] == "plain text"
+            return detected.names[a.cls]
+
+    assert region() == "form_or_table_hybrid"
+    for missing in ({"wide": True}, {"same": True}, {"framed": False}, {"captioned": False}):
+        assert region(**missing) == "plain text"
