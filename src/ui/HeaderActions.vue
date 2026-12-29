@@ -2,6 +2,8 @@
 import { computed, ref } from 'vue'
 import {
   Settings2,
+  UserRound,
+  CloudOff,
   Download,
   History,
   Scale,
@@ -21,6 +23,10 @@ import { night, theme, language, t } from './preferences.ts'
 import { progress, state as offline } from '../offline/catalog.ts'
 import { activityLabel, activityNotice } from '../translation/activity.ts'
 import { comparing } from '../library/library.ts'
+import { accountsEnabled, owner, expired } from '../account/session.ts'
+import { offline as syncOffline, conflicts } from '../library/sync.ts'
+const needsSync = computed(() => expired.value || syncOffline.value || conflicts.value.length > 0)
+const accountLabel = computed(() => (owner ? t('我的账号', 'My account') : t('登录', 'Sign in')))
 const tools = ref<HTMLElement>()
 const transfer = computed(() =>
   offline.value === 'downloading'
@@ -85,6 +91,18 @@ function translationJobs() {
         <Settings2 v-else />
       </button>
     </div>
+    <button
+      v-if="accountsEnabled && info"
+      class="icon account-link"
+      :class="{ on: owner }"
+      :title="accountLabel"
+      :aria-label="accountLabel"
+      @click="sheet = 'account'"
+    >
+      <CloudOff v-if="needsSync" />
+      <UserRound v-else />
+      <span v-if="!owner">{{ accountLabel }}</span>
+    </button>
     <a
       class="icon repo-link"
       :href="repositoryUrl"
@@ -123,6 +141,10 @@ function translationJobs() {
       @click.capture="dismissTools"
     >
       <div class="menu-list">
+        <button v-if="accountsEnabled" class="tool-mobile" @click="sheet = 'account'">
+          <UserRound />
+          {{ accountLabel }}
+        </button>
         <button class="tool-narrow" @click="sheet = 'saved'">
           <History />
           {{ t('检索记录', 'Search history') }}

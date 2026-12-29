@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { owner } from '../account/session.ts'
 import { cloudEnabled } from '../translation/profiles.ts'
 import FilePicker from '../ui/FilePicker.vue'
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
@@ -31,7 +32,8 @@ import { byteLimit, validateBackup } from '../library/backup.ts'
 import { pending, downloadDrafts } from '../library/notes.ts'
 import { wipe, storageMode } from '../library/database.ts'
 import type { Batch } from '../library/database.ts'
-import { sheet, selected } from '../workspace.ts'
+import { serviceCommit } from '../translation/endpoint.ts'
+import { sheet, selected, repositoryUrl } from '../workspace.ts'
 import Offline from './Offline.vue'
 const tabs = computed(
   () =>
@@ -354,7 +356,11 @@ function manageTranslations() {
               :disabled="working || storageMode === 'closed'"
               @change="parts = []"
             />
-            {{ t('私人备份中包含本机译文', 'Include saved translations in backup') }}
+            {{
+              owner
+                ? t('私人备份中包含已存译文', 'Include saved translations in backup')
+                : t('私人备份中包含本机译文', 'Include saved translations in backup')
+            }}
           </label>
           <p class="hint">
             {{
@@ -452,7 +458,7 @@ function manageTranslations() {
           <p role="status" v-if="message">{{ message }}</p>
         </div>
         <section class="setting-group private-data">
-          <h3>{{ t('本机记录', 'Local history') }}</h3>
+          <h3>{{ owner ? t('账号记录', 'Account history') : t('本机记录', 'Local history') }}</h3>
           <label class="choice">
             <input v-model="recordVisits" type="checkbox" true-value="enabled" false-value="disabled" />
             {{ t('记录最近的检索和阅读', 'Remember recent searches and reading') }}
@@ -475,7 +481,11 @@ function manageTranslations() {
               data-clear="translations"
               @click="ask('translations')"
             >
-              {{ t('删除本机译文', 'Delete local translations') }}
+              {{
+                owner
+                  ? t('删除书库译文', 'Delete saved translations')
+                  : t('删除本机译文', 'Delete local translations')
+              }}
             </button>
           </div>
           <div v-else class="pref-feedback" tabindex="-1">
@@ -487,12 +497,17 @@ function manageTranslations() {
                       'Clear recent searches, visits and reading positions. Keep saved searches, bookmarks, read marks and notes.',
                     )
                   : t(
-                      '删除所有本机译文。服务上的文件和个人笔记不受影响。',
-                      'Delete all local translations. Files on the service and notes will remain.',
+                      '删除书库中所有已存译文。服务上的文件和个人笔记不受影响。',
+                      'Delete all saved translations in this library. Files on the service and notes will remain.',
                     )
               }}
             </p>
             <div class="row">
+              <p v-if="owner" class="hint">
+                {{
+                  t('此操作会同步到同一账号的其他设备。', 'This change will sync to your other devices.')
+                }}
+              </p>
               <button class="button" :disabled="working" @click="cancelRemoval">
                 {{ t('取消', 'Cancel') }}
               </button>
@@ -526,8 +541,8 @@ function manageTranslations() {
             {{
               cloudEnabled
                 ? t(
-                    '云端翻译使用个人邀请码和自带模型，也可连接自托管服务。',
-                    'Translate in the cloud with an invitation and your model, or connect a self-hosted service.',
+                    '邮箱登录后可跨设备使用自己的模型与译稿，也可连接自托管服务。',
+                    'Translate in the cloud with your account and your own model, or connect a self-hosted service.',
                   )
                 : t(
                     '独立服务为可选项。只有主动连接才会访问。',
@@ -535,6 +550,15 @@ function manageTranslations() {
                   )
             }}
           </p>
+          <a
+            v-if="cloudEnabled"
+            :href="repositoryUrl + '/tree/' + serviceCommit"
+            class="link align-left"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {{ t('翻译引擎源代码', 'Translation engine source') }} ↗
+          </a>
         </section>
       </div>
     </div>

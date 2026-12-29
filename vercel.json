@@ -1,6 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "buildCommand": "npm run build",
+  "buildCommand": "npm run build && if [ \"$ACP_ROTATE_KEYS\" = 1 ]; then npm run db:rotate; fi",
   "outputDirectory": "dist",
   "framework": "vite",
   "git": {
@@ -50,5 +50,21 @@
       ]
     }
   ],
-  "installCommand": "npm ci"
+  "installCommand": "npm ci",
+  "regions": ["iad1"],
+  "functions": {
+    "api/translation.ts": {
+      "maxDuration": 300
+    },
+    "api/worker.ts": {
+      "maxDuration": 300,
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "paper-jobs",
+          "retryAfterSeconds": 15
+        }
+      ]
+    }
+  }
 }

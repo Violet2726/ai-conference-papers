@@ -1,3 +1,4 @@
+import { owner } from '../account/session.ts'
 import { shallowRef } from 'vue'
 import type { Records } from './backup.ts'
 import { fail } from '../data/types.ts'
@@ -5,6 +6,7 @@ export const collections = ['papers', 'queries', 'translations', 'operations'] a
 type Collection = (typeof collections)[number]
 type Mutate<T> = (present: T | undefined) => T | undefined
 export type Change = { collection: Collection; key: string | null }
+const cacheName = owner ? 'conference-papers:' + owner : 'conference-papers'
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v))
 export const storageMode = shallowRef<'opening' | 'persistent' | 'temporary' | 'closed'>('opening')
 let ready: Promise<IDBDatabase | undefined> | undefined
@@ -18,7 +20,7 @@ export function subscribe(fn: (x: Change) => void) {
 function emit(x: Change) {
   for (const watch of observers) watch(x)
 }
-function announce(x: Change) {
+export function announce(x: Change) {
   try {
     channel?.postMessage(x)
   } catch {
@@ -33,7 +35,7 @@ function openDatabase() {
       resolve(undefined)
     }
     try {
-      const req = indexedDB.open('conference-papers', 1)
+      const req = indexedDB.open(cacheName, 1)
       req.onblocked = () => {
         // A blocked open can still upgrade and succeed later. Once this tab
         // accepts temporary writes it must never switch stores or join sync.
@@ -43,6 +45,8 @@ function openDatabase() {
       }
       req.onerror = temporary
       req.onupgradeneeded = () => {
+        if (owner)
+          for (const name of ['outbox', 'remote', 'disputes', 'sync']) req.result.createObjectStore(name)
         for (const table of collections) {
           const store = req.result.createObjectStore(table)
           if (table === 'translations') store.createIndex('paper', 'paperId')
@@ -56,7 +60,7 @@ function openDatabase() {
           storageMode.value = 'closed'
         }
         try {
-          channel = new BroadcastChannel('conference-papers')
+          channel = new BroadcastChannel(cacheName)
           channel.onmessage = ({ data }) => {
             if (
               collections.includes(data?.collection) &&
@@ -75,7 +79,7 @@ function openDatabase() {
     }
   })
 }
-function connect() {
+export function connect() {
   return (ready ??= openDatabase())
 }
 function read<T>(db: IDBDatabase, table: Collection, query: (store: IDBObjectStore) => IDBRequest<T>) {
@@ -135,6 +139,22 @@ export async function get<T>(table: Collection, key: string): Promise<T | undefi
   const hit = volatile.get(table)!.get(key)
   return hit === undefined ? undefined : (clone(hit) as T)
 }
+export type PendingEdit = {
+  table: Restorable
+  key: string
+  mutation: string
+  value: Record<string, unknown> | null
+}
+function writing(db: IDBDatabase, tables: string[]) {
+  return db.transaction(owner ? [...tables, 'outbox'] : tables, 'readwrite')
+}
+export function queueEdit(tx: IDBTransaction, table: Collection, key: string, value: unknown) {
+  if (!owner || table === 'operations') return
+  tx.objectStore('outbox').put(
+    { table, key, mutation: crypto.randomUUID(), value: value === undefined ? null : clone(value) },
+    [table, key],
+  )
+}
 // Transactions never await other APIs. The revision check and the write share
 // the same IDB transaction, including when another tab has the item open.
 export async function change<T>(table: Collection, key: string, fn: Mutate<T>): Promise<T | undefined> {
@@ -148,7 +168,7 @@ export async function change<T>(table: Collection, key: string, fn: Mutate<T>): 
     return next
   }
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(table, 'readwrite')
+    const tx = writing(db, [table])
     const store = tx.objectStore(table)
     const req = store.get(key)
     let result: T | undefined
@@ -156,6 +176,8 @@ export async function change<T>(table: Collection, key: string, fn: Mutate<T>): 
     req.onsuccess = () => {
       try {
         result = fn(req.result)
+        if (result === req.result) return
+        queueEdit(tx, table, key, result)
         if (result === undefined) store.delete(key)
         else store.put(clone(result), key)
       } catch (e) {
@@ -186,7 +208,7 @@ export async function editHistory<T>(edit: (row: T) => T | undefined) {
     }
   } else {
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction([...tables], 'readwrite')
+      const tx = writing(db, [...tables])
       tx.onabort = () => reject(tx.error ?? new Error('storage aborted'))
       tx.oncomplete = () => resolve()
       for (const table of tables) {
@@ -196,6 +218,7 @@ export async function editHistory<T>(edit: (row: T) => T | undefined) {
           if (!cursor) return
           const row = cursor.value as T
           const next = edit(row)
+          if (next !== row) queueEdit(tx, table, String(cursor.key), next)
           if (next === undefined) cursor.delete()
           else if (next !== row) cursor.update(next)
           cursor.continue()
@@ -211,8 +234,15 @@ export async function wipe(table: Collection) {
   if (!db) volatile.get(table)!.clear()
   else
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(table, 'readwrite')
-      tx.objectStore(table).clear()
+      const tx = writing(db, [table])
+      const store = tx.objectStore(table)
+      if (owner && table !== 'operations') {
+        const keys = store.getAllKeys()
+        keys.onsuccess = () => {
+          for (const key of keys.result) queueEdit(tx, table, String(key), undefined)
+        }
+      }
+      store.clear()
       tx.onabort = () => reject(tx.error)
       tx.oncomplete = () => resolve()
     })
@@ -226,7 +256,7 @@ export async function restore(rows: Batch[]) {
   if (!db) return fail('STORAGE_UNAVAILABLE')
   const conflicts: string[] = []
   await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(['papers', 'queries', 'translations'], 'readwrite')
+    const tx = writing(db, ['papers', 'queries', 'translations'])
     for (const r of rows) {
       const store = tx.objectStore(r.table)
       const check = store.getKey(r.key)
@@ -236,6 +266,7 @@ export async function restore(rows: Batch[]) {
           return
         }
         store.add(clone(r.value), r.key)
+        queueEdit(tx, r.table, r.key, r.value)
       }
     }
     tx.onabort = () => reject(tx.error)

@@ -18,8 +18,9 @@ import {
   serviceIssue,
   sendOrder,
   sendUpload,
+  sendUrl,
 } from './client.ts'
-import { defaults, prefer, hasKey } from './profiles.ts'
+import { defaults, prefer, hasKey, profiles } from './profiles.ts'
 import type { Order, Task, Output, ModelLimits, Source } from './contract.ts'
 import { dollars, pageLabel, wholeDocument, rangeOf, acceptsUpload } from './status.ts'
 const props = defineProps<{
@@ -64,7 +65,16 @@ const kind = ref<'summary' | 'pdf'>(
 const fromCatalog = ref(
   canFetch && !uploadFirst && (history ? history.source.type === 'paper' : !!conn.cloud),
 )
+const privateLabel = ref(history?.file_label ?? '')
 const file = shallowRef<File>()
+const remoteUrl = ref(''),
+  remoteMode = ref(false)
+watch(remoteMode, () => {
+  file.value = undefined
+  remoteUrl.value = ''
+  error.value = ''
+})
+
 const receiptLabel = ref<HTMLElement>()
 const enabled = ref(false),
   consent = ref(false)
@@ -89,6 +99,7 @@ const useUpload = computed(() =>
 )
 function forgetRecent() {
   acceptedUpload.value = ''
+  privateLabel.value = ''
   uploadInfo.value = undefined
   removeAsk.value = false
   replaceAsk.value = false
@@ -111,8 +122,18 @@ const provider = computed(() => identity.providers.find((p) => p.id === provider
 const model = ref(
   history && provider.value.models.includes(history.model) ? history.model : provider.value.models[0]!,
 )
+const replaceOnce = ref(false)
+const savedKey = computed(
+  () => conn.cloud && profiles.value.some((p) => p.id === providerId.value && p.has_key),
+)
+watch(replaceOnce, () => {
+  password.value = ''
+  consent.value = false
+})
 const missingKey = computed(
-  () => provider.value.requires_key && (!conn.cloud || !hasKey.value.has(provider.value.id)),
+  () =>
+    provider.value.requires_key &&
+    (!conn.cloud || replaceOnce.value || !hasKey.value.has(provider.value.id)),
 )
 const priced = computed(
   () =>
@@ -131,7 +152,12 @@ const maxPages = computed(() =>
     : (uploadInfo.value?.pages ?? (conn.cloud ? caps.max_pdf_pages : 1)),
 )
 const withUpload = computed(
-  () => conn.cloud && kind.value === 'pdf' && !fromCatalog.value && !uploadInfo.value && !!file.value,
+  () =>
+    conn.cloud &&
+    kind.value === 'pdf' &&
+    !fromCatalog.value &&
+    !uploadInfo.value &&
+    (remoteMode.value ? !!remoteUrl.value.trim() : !!file.value),
 )
 const canSubmit = computed(() =>
   kind.value === 'summary'
@@ -150,6 +176,8 @@ const pageError = computed(() => {
     z < 1 ||
     z > maxPages.value
   ) {
+    if (conn.cloud && maxPages.value === 2147483647)
+      return t('请输入从 1 开始的有效页码。', 'Use whole page numbers starting at 1.')
     return t('页码须在 1–', 'Enter page numbers in the range 1–') + maxPages.value
   }
   if (z < a) return t('结束页不能早于起始页。', 'The last page must follow or match the first.')
@@ -187,6 +215,10 @@ if (history && !continuing) {
 }
 const ceiling = computed(() => limitsFor(kind.value))
 const budget = computed(() => budgets.value[kind.value])
+function budgetInput(key: keyof ReturnType<typeof limitsFor>, event: Event) {
+  const raw = (event.target as HTMLInputElement).value
+  budget.value[key] = raw === '' && conn.cloud ? ceiling.value[key] : Number(raw)
+}
 const changed = computed(() => fields.value.some(({ key }) => budget.value[key] !== ceiling.value[key]))
 const previousLimit =
   history?.error?.code === 'MODEL_BUDGET_EXCEEDED' ||
@@ -212,7 +244,7 @@ const sameResult = computed(() => {
       paperOf(j) !== props.paper?.id ||
       j.kind !== kind.value ||
       j.artifact_state !== 'available' ||
-      Date.parse(j.expires_at) <= Date.now()
+      (j.expires_at && Date.parse(j.expires_at) <= Date.now())
     )
       return false
     if (j.kind === 'summary') return true
@@ -242,6 +274,7 @@ const resumeProblem = computed(
         : !preview.value || history.pages?.first !== first.value || history.pages?.last !== last.value)),
 )
 watch(provider, (now) => {
+  replaceOnce.value = false
   model.value = now.models[0]!
   password.value = ''
 })
@@ -253,7 +286,10 @@ watch(
   [
     kind,
     file,
+    remoteUrl,
+    remoteMode,
     fromCatalog,
+    privateLabel,
     preview,
     first,
     last,
@@ -300,10 +336,19 @@ function selectFile(chosen: File) {
 }
 async function uploadFile(combined = false) {
   const chosen = file.value
-  if (!chosen || locked.value || (!combined && !enabled.value)) return
+  if ((!chosen && !remoteMode.value) || locked.value || (!combined && !enabled.value)) return
   busy.value = true
   error.value = ''
   try {
+    if (remoteMode.value) {
+      const item = await sendUrl(remoteUrl.value.trim())
+      if (!active || connection.value !== conn) return
+      uploadInfo.value = item
+      acceptedUpload.value = item.upload_id
+      remoteUrl.value = ''
+      return item
+    }
+    if (!chosen) return
     const bytes = new Uint8Array(await chosen.arrayBuffer())
     if (new TextDecoder().decode(bytes.slice(0, 5)) !== '%PDF-') {
       error.value = t('请选择 PDF 文件。', 'Select a PDF file.')
@@ -413,6 +458,7 @@ async function submit() {
       order,
       provider.value.requires_key ? password.value.trim() : '',
       continuing ? history?.id : undefined,
+      source.type === 'upload' && conn.cloud ? privateLabel.value.trim() || undefined : undefined,
     )
     if (conn.cloud && connection.value === conn) prefer(order.provider_id, order)
     emit('created', item)
@@ -533,7 +579,9 @@ async function submit() {
             <div class="row upload-info">
               <FileText />
               <span class="flex" role="status" ref="receiptLabel" tabindex="-1">
-                <bdi>{{ uploadInfo.name || t('已找回的上传文件', 'Recovered upload') }}</bdi>
+                <bdi>
+                  {{ uploadInfo.label || uploadInfo.name || t('已找回的上传文件', 'Recovered upload') }}
+                </bdi>
                 <small>
                   · {{ uploadInfo.pages }} {{ t('页', uploadInfo.pages === 1 ? 'page' : 'pages') }} ·
                   <span class="receipt-value">{{ fileSize(uploadInfo.bytes) }}</span>
@@ -557,8 +605,12 @@ async function submit() {
               </button>
             </div>
             <p class="hint">
-              {{ t('原件保留至', 'Upload expires') }}
-              {{ new Date(uploadInfo.expires_at).toLocaleString(language) }} ·
+              <template v-if="uploadInfo.expires_at">
+                {{ t('原件保留至', 'Upload expires') }}
+                {{ new Date(uploadInfo.expires_at).toLocaleString(language) }}
+              </template>
+              <span v-else>{{ t('已长期保存', 'Kept until deleted') }}</span>
+              ·
               <span class="receipt-value">SHA-256 {{ uploadInfo.sha256.slice(0, 12) }}…</span>
             </p>
             <div v-if="!useUpload && !replaceAsk && !removeAsk" class="form-flow">
@@ -582,8 +634,8 @@ async function submit() {
               <p class="hint">
                 {{
                   t(
-                    '更换后这里将不再显示原件。服务会保留到过期，也可先点上方删除。',
-                    'Replacing hides this receipt. The upload remains on the service until expiry unless you delete it first.',
+                    '更换不会删除原件，也可先点上方删除。',
+                    'Changing the selection keeps the original unless you delete it.',
                   )
                 }}
               </p>
@@ -619,21 +671,63 @@ async function submit() {
                   {{ t('选择原件或上传新文件', 'Choose an existing file or upload') }}
                 </option>
                 <option v-for="u in uploads" :key="u.upload_id" :value="u.upload_id">
-                  {{ u.pages }} {{ t('页', 'pages') }} · {{ fileSize(u.bytes) }} ·
+                  {{ u.label ? u.label + ' · ' : '' }}{{ u.pages }} {{ t('页', 'pages') }} ·
+                  {{ fileSize(u.bytes) }} ·
                   {{ u.sha256.slice(0, 12) }}
                 </option>
               </select>
             </label>
+            <div class="tabs control-pair" v-if="conn.cloud">
+              <button type="button" :aria-pressed="!remoteMode" @click="remoteMode = false">
+                {{ t('本地文件', 'Local file') }}
+              </button>
+              <button type="button" :aria-pressed="remoteMode" @click="remoteMode = true">
+                {{ t('在线链接', 'PDF link') }}
+              </button>
+            </div>
+            <template v-if="remoteMode">
+              <label class="stack">
+                {{ t('公开 PDF 链接', 'Public PDF URL') }}
+                <input
+                  required
+                  type="url"
+                  v-model="remoteUrl"
+                  autocomplete="off"
+                  maxlength="2048"
+                  placeholder="https://arxiv.org/pdf/…"
+                />
+              </label>
+              <p class="hint">
+                {{
+                  t(
+                    '填写可直接下载的 HTTPS 地址。不会读取浏览器登录信息，请勿提交含访问令牌的链接。',
+                    'Use a direct public HTTPS link without access tokens. Browser credentials are never sent.',
+                  )
+                }}
+              </p>
+            </template>
             <FilePicker
+              v-else
               :label="t('选择 PDF', 'Choose PDF')"
               accept="application/pdf,.pdf"
               :disabled="locked"
               @pick="selectFile"
             />
             <p class="hint">
-              {{ t('上限', 'Limit') }} {{ fileSize(caps.max_pdf_bytes) }} · {{ caps.max_pdf_pages }}
-              {{ t('页', 'pages') }} · {{ t('服务保留', 'Retained for') }} {{ identity.retention_hours }}
-              {{ t('小时', 'hours') }}
+              {{ t('单个文件上限', 'File limit') }} {{ fileSize(caps.max_pdf_bytes) }}
+              <template v-if="!conn.cloud">
+                · {{ caps.max_pdf_pages }} {{ t('页', 'pages') }} · {{ t('服务保留', 'Retained for') }}
+                {{ identity.retention_hours }} {{ t('小时', 'hours') }}
+              </template>
+              <template v-else>
+                ·
+                {{
+                  t(
+                    '原件和译稿默认保留 7 天，可长期保存。',
+                    'Keep originals and translations for 7 days or choose to keep them indefinitely.',
+                  )
+                }}
+              </template>
             </p>
             <label v-if="!conn.cloud" class="choice">
               <input type="checkbox" v-model="enabled" :disabled="!file || locked" />
@@ -656,6 +750,26 @@ async function submit() {
               {{ locked ? t('上传中…', 'Uploading…') : t('确认上传', 'Upload PDF') }}
             </button>
           </template>
+          <label v-if="conn.cloud && !fromCatalog && canSubmit" class="stack">
+            {{ t('文献名称（可选）', 'Document title (optional)') }}
+            <input
+              type="text"
+              v-model="privateLabel"
+              maxlength="200"
+              autocomplete="off"
+              :placeholder="
+                uploadInfo?.label || t('方便在其他设备上识别', 'Recognize this paper on other devices')
+              "
+            />
+            <small class="hint">
+              {{
+                t(
+                  '只保存你填写的名称，不会上传本地文件名。',
+                  'Only the title you enter is saved. Local filenames stay on this device.',
+                )
+              }}
+            </small>
+          </label>
         </section>
         <section class="setting-group scope-output" v-if="kind === 'pdf' && canSubmit">
           <div class="setting-group">
@@ -744,7 +858,12 @@ async function submit() {
             </select>
           </label>
         </div>
-        <p v-if="conn.cloud" class="hint">{{ provider.origin }}</p>
+        <p v-if="conn.cloud" class="hint">
+          {{ provider.origin }}
+          <template v-if="savedKey && !replaceOnce">
+            · {{ t('账号密钥 ••••', 'Account key ••••') }}
+          </template>
+        </p>
         <p v-else class="hint">
           {{ provider.origin }} ·
           {{
@@ -762,6 +881,10 @@ async function submit() {
           {{ t('任务保留', 'Job retention') }} {{ identity.retention_hours }} {{ t('小时', 'hours') }} ·
           {{ t('回执保留', 'Receipt retention') }} {{ identity.receipt_hours }} {{ t('小时', 'hours') }}
         </p>
+        <label v-if="savedKey" class="choice">
+          <input type="checkbox" v-model="replaceOnce" />
+          {{ t('仅本次使用其他密钥', 'Use a different key for this job only') }}
+        </label>
         <label v-if="missingKey" class="stack">
           {{ t('此模型的密钥，仅用于本次提交', 'Provider key for this submission') }}
           <input type="password" autocomplete="off" spellcheck="false" required v-model="password" />
@@ -783,14 +906,15 @@ async function submit() {
           <p v-if="conn.cloud" class="hint">
             {{
               t(
-                '默认按服务处理能力执行，可按需调低。实际费用以模型提供方账单为准。',
-                'Leave defaults or optionally set lower limits. Your provider determines actual charges.',
+                '可选填预算上限。留空时按平台资源和模型能力执行。实际费用以模型账单为准。',
+                'Set optional limits or leave blank to use available capacity. Your provider determines charges.',
               )
             }}
             {{
-              t('任务和译稿保留 ', 'Jobs and translations are kept for ') +
-              identity.retention_hours / 24 +
-              t(' 天。', ' days.')
+              t(
+                '任务记录长期保留，PDF 文件默认保留 7 天，可在任务记录中长期保存。',
+                'History is retained. PDF files expire after 7 days unless kept from job history.',
+              )
             }}
           </p>
           <p class="hint" v-if="previousLimit && !continuing">
@@ -806,11 +930,14 @@ async function submit() {
               {{ f.label }}
               <input
                 type="number"
-                required
+                :required="!conn.cloud"
+                inputmode="numeric"
                 step="1"
                 :min="f.min"
                 :max="ceiling[f.key]"
-                v-model.number="budget[f.key]"
+                :placeholder="conn.cloud ? t('可选', 'Optional') : ''"
+                :value="conn.cloud && budget[f.key] === 2147483647 ? '' : budget[f.key]"
+                @input="budgetInput(f.key, $event)"
               />
             </label>
           </div>
@@ -885,8 +1012,8 @@ async function submit() {
           {{
             conn.cloud
               ? t(
-                  '密钥仅在本次云端执行时使用，不会持久保存。',
-                  'The cloud uses your key only for this request and does not store it.',
+                  '密钥仅用于所选接口。单次密钥会在任务结束时清除。',
+                  'Keys are only used at the chosen endpoint. Single-use keys are cleared when the job ends.',
                 )
               : t('不发送笔记或检索历史。', 'Notes and history stay on this device.')
           }}
@@ -916,10 +1043,14 @@ async function submit() {
           {{
             locked
               ? withUpload
-                ? t('上传并检查原文…', 'Checking PDF…')
+                ? remoteMode
+                  ? t('获取并检查原文…', 'Checking linked PDF…')
+                  : t('上传并检查原文…', 'Checking PDF…')
                 : t('正在提交…', 'Submitting…')
               : withUpload
-                ? t('上传并翻译', 'Upload and translate')
+                ? remoteMode
+                  ? t('获取并翻译', 'Fetch and translate')
+                  : t('上传并翻译', 'Upload and translate')
                 : continuing
                   ? t('确认继续翻译', 'Confirm and resume')
                   : t('确认并开始翻译', 'Confirm and translate')

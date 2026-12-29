@@ -361,6 +361,9 @@ async function toggleAbstract() {
       <BookmarkCheck v-if="entry?.saved" />
       <Bookmark v-else />
     </button>
+    <div v-if="entry?.tags?.length && route.view === 'library'" class="list-tags">
+      {{ entry.tags.map((tag) => '#' + tag).join('  ') }}
+    </div>
     <p v-if="annotation && unavailable" class="row-note">{{ annotation }}</p>
     <button
       v-else-if="annotation"

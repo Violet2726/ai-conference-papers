@@ -3,7 +3,7 @@ import { computed, ref, onBeforeUnmount, watch } from 'vue'
 import { Check, LoaderCircle, Plus, Trash2 } from '@lucide/vue'
 import { t } from '../ui/preferences.ts'
 import { apiBase, type CloudModel } from './endpoint.ts'
-import { credential, hasKey, profiles, saveProfile, prefer } from './profiles.ts'
+import { credential, hasKey, profiles, saveProfile, changeProfile, prefer } from './profiles.ts'
 import { serviceIssue, syncProviders, testProfile } from './client.ts'
 
 const emit = defineEmits<{ done: [] }>()
@@ -21,12 +21,13 @@ const editing = ref(''),
   reasoning = ref(false),
   legacy = ref(false),
   plainJson = ref(false),
-  remember = ref(false),
+  remember = ref(true),
+  makeDefault = ref(false),
   remove = ref(false)
 const choices = ref<string[]>([])
 const error = ref(''),
   note = ref(''),
-  busy = ref<'test' | 'models' | ''>('')
+  busy = ref<'test' | 'models' | 'save' | ''>('')
 const active = computed(() => profiles.value.find((p) => p.id === editing.value))
 const endpoint = computed(() => apiBase(base.value.trim()))
 const existing = computed(
@@ -55,7 +56,7 @@ watch(
   base,
   () => {
     key.value = ''
-    remember.value = false
+    remember.value = true
   },
   { flush: 'sync' },
 )
@@ -68,7 +69,8 @@ function load(id: string) {
   reasoning.value = p?.reasoning ?? false
   legacy.value = p?.legacy_max_tokens ?? false
   plainJson.value = p?.json_mode === false
-  remember.value = p?.remember ?? false
+  remember.value = p?.has_key ?? true
+  makeDefault.value = p?.is_default ?? profiles.value.length === 0
   key.value = ''
   choices.value = []
   clear()
@@ -108,7 +110,11 @@ function fields(list = false) {
     json_mode: !plainJson.value,
   }
   const secret = key.value.trim() || (existing.value && active.value ? credential(active.value) : '')
-  if (!/^[!-~]{8,8192}$/.test(secret) || [name, url, label.value].some((v) => v.includes(secret))) {
+  if (
+    (!secret && remember.value && !existing.value) ||
+    (secret &&
+      (!/^[!-~]{8,8192}$/.test(secret) || [name, url, label.value].some((v) => v.includes(secret))))
+  ) {
     error.value = t('请将有效密钥单独填入 API Key。', 'Enter a valid key in the API Key field only.')
     return
   }
@@ -139,36 +145,42 @@ async function check(action: 'models' | 'test') {
     busy.value = ''
   }
 }
-function save() {
+async function save() {
   if (busy.value) return
   try {
     const data = fields()
     if (!data) return
     const { p, secret } = data
     const name = label.value.trim() || new URL(p.base_url).hostname
-    saveProfile(editing.value, { ...p, label: name, remember: remember.value }, secret)
+    busy.value = 'save'
+    await saveProfile(p, name, remember.value, makeDefault.value, secret)
     prefer(p.id)
     syncProviders()
     key.value = ''
     emit('done')
   } catch (e) {
     error.value = serviceIssue(e)
+  } finally {
+    busy.value = ''
   }
 }
-function forget(keyOnly = false) {
+async function forget(keyOnly = false) {
   const p = active.value
   if (!p) return
   try {
-    saveProfile(p.id, keyOnly ? { ...p, remember: false } : undefined)
+    busy.value = 'save'
+    await changeProfile(p, keyOnly ? 'clear' : 'delete')
     syncProviders()
     load(profiles.value[0]?.id ?? '')
     if (!profiles.value.length) emit('done')
     else
       note.value = keyOnly
-        ? t('已清除此模型在本机的密钥。', 'Key cleared on this device.')
+        ? t('已清除此模型的密钥。', 'Model key cleared.')
         : t('配置已删除。', 'Profile deleted.')
   } catch (e) {
     error.value = serviceIssue(e)
+  } finally {
+    busy.value = ''
   }
 }
 </script>
@@ -184,7 +196,9 @@ function forget(keyOnly = false) {
           @change="load(($event.target as HTMLSelectElement).value)"
         >
           <option v-if="!editing" value="">{{ t('新配置', 'New profile') }}</option>
-          <option v-for="p in profiles" :value="p.id" :key="p.id">{{ p.label }} · {{ p.model }}</option>
+          <option v-for="p in profiles" :value="p.id" :key="p.id">
+            {{ p.is_default ? '★ ' : '' }}{{ p.label }} · {{ p.model }}
+          </option>
         </select>
         <button :disabled="!editing" type="button" class="text" @click="load('')">
           <Plus />
@@ -229,8 +243,8 @@ function forget(keyOnly = false) {
       <p class="hint">
         {{
           t(
-            '使用 Chat Completions 兼容接口。获取列表、测试或翻译时，密钥经 HTTPS 临时传到云端，仅用于访问该地址，云端不持久保存。更改地址后需重新输入。',
-            'Use a trusted Chat Completions endpoint. For listing, testing and translation, the key passes through the cloud over HTTPS for this endpoint only. The cloud does not store it. Changing the URL clears the key.',
+            '使用可信的 Chat Completions 兼容接口。密钥仅发往此地址，修改地址后需重新输入。',
+            'Use a trusted Chat Completions endpoint. Changing the endpoint requires a new key.',
           )
         }}
       </p>
@@ -242,7 +256,7 @@ function forget(keyOnly = false) {
           maxlength="8192"
           spellcheck="false"
           autocomplete="off"
-          :required="!existing"
+          :required="remember && !existing"
           :placeholder="
             existing
               ? t('已配置，留空保持不变', 'Configured. Leave blank to keep.')
@@ -250,23 +264,38 @@ function forget(keyOnly = false) {
           "
         />
       </label>
-      <label class="choice">
-        <input type="checkbox" v-model="remember" />
-        {{ t('在此浏览器记住密钥', 'Remember key in this browser') }}
-      </label>
-      <p class="hint">
-        {{
-          remember
-            ? t(
-                '密钥以明文保存在本机站点存储中，同源脚本和能访问此浏览器的人可能读取。请勿在共享设备上启用。',
-                'Stored as plain text. Same-origin scripts and anyone with browser access could read it. Avoid on shared devices.',
-              )
-            : t(
-                '默认只在此标签页使用，刷新或断开后需重新输入。密钥不进入资料库备份。',
-                'Kept in this tab until reload or disconnect. Never included in library backups.',
-              )
-        }}
-      </p>
+      <div class="setting-group">
+        <label class="choice">
+          <input type="checkbox" v-model="remember" />
+          {{ t('加密保存到账号，跨设备使用', 'Encrypt and save to my account') }}
+        </label>
+        <p class="hint">
+          {{
+            remember
+              ? t(
+                  '保存后仅显示密钥状态。可随时替换或清除，密钥不进入资料备份。',
+                  'Saved keys can be replaced or cleared. They stay out of backups.',
+                )
+              : t(
+                  '仅用于下一次提交。任务执行期间加密暂存，结束即清除。只保存模型参数。',
+                  'For the next submission only. The encrypted job key is erased when the job ends. Only model settings are saved.',
+                )
+          }}
+        </p>
+        <p class="notice" v-if="active?.has_key && !remember">
+          {{
+            t('保存后会清除此配置的已托管密钥。', 'Saving will remove the stored key from this profile.')
+          }}
+        </p>
+        <label class="choice">
+          <input
+            type="checkbox"
+            v-model="makeDefault"
+            :disabled="active?.is_default || !profiles.length"
+          />
+          {{ t('设为账号默认模型', 'Use as account default') }}
+        </label>
+      </div>
       <div class="model-input">
         <label class="stack">
           {{ t('模型 ID', 'Model ID') }}

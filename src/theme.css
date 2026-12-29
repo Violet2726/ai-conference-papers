@@ -1277,3 +1277,30 @@ mark.expanded {
     padding-top: 7px;
   }
 }
+
+.account-link.on {
+  color: var(--key);
+  background: var(--tint);
+  border-radius: 50%;
+}
+@media (max-width: 49rem) {
+  .header-actions .account-link {
+    display: none;
+  }
+}
+
+.account-link span {
+  display: none;
+}
+@container topbar (min-width:76rem) {
+  .header-actions .account-link:not(.on) {
+    width: auto;
+    padding-inline: 9px;
+    gap: 6px;
+    color: var(--key);
+    font-size: var(--label);
+  }
+  .account-link span {
+    display: inline;
+  }
+}

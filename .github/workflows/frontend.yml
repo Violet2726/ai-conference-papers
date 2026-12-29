@@ -35,6 +35,32 @@ jobs:
       - run: npm run test:e2e -- --workers 2
       - run: python3 -I -B tools/serve.py --check
 
+  accounts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+      ACP_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+      VITE_ACCOUNTS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run db:apply && npm test && npm run build
+      - run: npx --no-install playwright install --with-deps chromium firefox webkit
+      - run: npm run test:e2e -- tests/account.spec.ts --workers 2
+
   translation:
     uses: Violet2726/ai-conference-papers/.github/workflows/system.yml@services
     with:

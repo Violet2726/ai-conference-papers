@@ -1,3 +1,4 @@
+import { owner } from '../account/session.ts'
 import { computed, ref, shallowReactive } from 'vue'
 import { minimal, isId, fail } from '../data/types.ts'
 import type { Card, Query } from '../data/types.ts'
@@ -15,6 +16,7 @@ export type Position = {
   at: number
 }
 export type Entry = {
+  tags?: string[]
   position?: Position
   searchId?: string
   card: Card
@@ -59,7 +61,7 @@ export const annotated = computed(() =>
 export const searches = computed(() => [...requests.values()].sort((a, b) => b.at - a.at))
 export const durable = computed(() => storageMode.value === 'persistent'),
   storageError = ref(false)
-const compareKey = 'papers.comparison'
+const compareKey = 'papers.comparison' + (owner ? '.' + owner : '')
 function comparison() {
   try {
     const before: unknown = JSON.parse(localStorage.getItem(compareKey) ?? '[]')
@@ -138,9 +140,31 @@ function edit(card: Card, snapshot: string, mutate: (row: Entry) => Entry) {
       version: x?.version ?? 0,
       modified: x?.modified ?? Date.now(),
     })
-    if (!result.saved && !result.note && !result.opened && !result.read && !result.version) return
+    if (
+      !result.tags?.length &&
+      !result.saved &&
+      !result.note &&
+      !result.opened &&
+      !result.read &&
+      !result.version
+    )
+      return
     return result
   })
+}
+export async function tagPaper(card: Card, snapshot: string, tag: string) {
+  const label = tag.trim()
+  if (!label || label.length > 64) return
+  try {
+    await edit(card, snapshot, (row) => {
+      const tags = new Set(row.tags)
+      if (tags.has(label)) tags.delete(label)
+      else tags.add(label)
+      return { ...row, tags: [...tags], saved: tags.size && !row.saved ? Date.now() : row.saved }
+    })
+  } catch {
+    error()
+  }
 }
 export async function toggleSave(card: Card, snapshot: string) {
   try {
@@ -152,7 +176,9 @@ export async function toggleSave(card: Card, snapshot: string) {
 }
 export function recordedSearch(query: Query, snapshot?: string) {
   const key = JSON.stringify(query)
-  return searches.value.find((s) => s.snapshot === snapshot && JSON.stringify(s.query) === key)
+  return searches.value.find(
+    (s) => s.snapshot === snapshot && JSON.stringify(queryFrom(s.query)) === key,
+  )
 }
 export async function visit(card: Card, snapshot: string, query?: Query) {
   if (recordVisits.value !== 'enabled') return
@@ -223,7 +249,7 @@ export async function clearHistory() {
   await editHistory<Entry | SavedQuery>((row) => {
     if ('pinned' in row) return row.pinned ? row : undefined
     if (!row.opened && !row.position && !row.searchId) return row
-    if (!row.saved && !row.note && !row.version && !row.read) return
+    if (!row.tags?.length && !row.saved && !row.note && !row.version && !row.read) return
     const next = { ...row, opened: 0 }
     delete next.position
     delete next.searchId

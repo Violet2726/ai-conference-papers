@@ -1,101 +1,64 @@
-import { shallowRef } from 'vue'
-import { isObject, fail } from '../data/types.ts'
+import { computed, shallowRef } from 'vue'
+import { isObject } from '../data/types.ts'
 import type { Provider, Order, Range } from './contract.ts'
-import { apiBase, type CloudModel } from './endpoint.ts'
+import type { CloudModel } from './endpoint.ts'
+import { accountsEnabled, accountCall, owner } from '../account/session.ts'
 
-export const cloudEnabled =
-  import.meta.env?.VITE_CLOUD_TRANSLATION === '1' && location.protocol === 'https:'
-export type Profile = CloudModel & { label: string; remember: boolean }
+export const cloudEnabled = accountsEnabled
+export type Profile = CloudModel & {
+  label: string
+  version: number
+  has_key: boolean
+  is_default: boolean
+}
 export const profiles = shallowRef<Profile[]>([])
-export const hasKey = shallowRef(new Set<string>())
-const keys = new Map<string, string>()
-let namespace = ''
-let revision: string | null = null
-
+const temporary = shallowRef<{ id: string; version: number; key: string }>()
+export const hasKey = computed(
+  () => new Set(profiles.value.filter((p) => p.has_key || !!credential(p)).map((p) => p.id)),
+)
+const namespace = owner ? 'papers.translation.' + owner : ''
+let selected: string | undefined
 export function resetProfiles() {
-  namespace = ''
-  revision = null
-  keys.clear()
   profiles.value = []
-  hasKey.value = new Set()
+  temporary.value = undefined
+  selected = undefined
 }
-export function loadProfiles(reader: string) {
-  resetProfiles()
-  namespace = 'papers.models.' + reader
-  try {
-    revision = localStorage.getItem(namespace)
-    const records: unknown = JSON.parse(revision ?? '[]')
-    if (!Array.isArray(records)) return
-    for (const p of records) {
-      if (
-        !isObject(p) ||
-        typeof p.id !== 'string' ||
-        !/^m[a-f0-9]{32}$/.test(p.id) ||
-        profiles.value.some((item) => item.id === p.id) ||
-        typeof p.base_url !== 'string' ||
-        apiBase(p.base_url) !== p.base_url ||
-        typeof p.model !== 'string' ||
-        !p.model.trim() ||
-        p.model.length > 200 ||
-        typeof p.label !== 'string' ||
-        typeof p.reasoning !== 'boolean'
-      )
-        continue
-      const remember = p.remember === true && typeof p.key === 'string' && p.key.length >= 8
-      const { id, base_url, model, label, reasoning } = p
-      profiles.value = [
-        ...profiles.value,
-        {
-          id,
-          base_url,
-          model,
-          label,
-          reasoning,
-          remember,
-          legacy_max_tokens: p.legacy_max_tokens === true,
-          json_mode: p.json_mode !== false,
-        },
-      ]
-      if (remember) keys.set(id, String(p.key))
-    }
-    hasKey.value = new Set(keys.keys())
-  } catch {
-    /* A blocked store is reported on save. No automatic fallback to another credential. */
-  }
+export function loadProfiles(items: Profile[]) {
+  profiles.value = items
 }
-function unchanged() {
-  if (!namespace || localStorage.getItem(namespace) !== revision) fail('MODEL_CHANGED')
+export function credential(p: Profile) {
+  const key = temporary.value
+  return key && key.id === p.id && key.version === p.version ? key.key : ''
 }
-export function credential(p: CloudModel) {
-  unchanged()
-  const record = profiles.value.find((r) => r.id === p.id)
-  if (record && record.base_url === p.base_url && record.model === p.model)
-    return keys.get(record.id) ?? ''
-  return ''
+export function consumeKey(p: Profile) {
+  if (credential(p)) temporary.value = undefined
 }
-export function saveProfile(previous: string, p?: Profile, secret = '') {
-  unchanged()
-  const next = profiles.value.filter((item) => item.id !== previous)
-  const pending = new Map(keys)
-  pending.delete(previous)
-  if (p) {
-    if (secret) pending.set(p.id, secret)
-    next.unshift(p)
-  }
-  const data = JSON.stringify(
-    next.map((item) => (item.remember ? { ...item, key: pending.get(item.id) } : item)),
-  )
-  try {
-    if (next.length) localStorage.setItem(namespace, data)
-    else localStorage.removeItem(namespace)
-  } catch {
-    return fail('MODEL_STORAGE')
-  }
-  revision = next.length ? data : null
-  keys.clear()
-  for (const [id, value] of pending) keys.set(id, value)
-  hasKey.value = new Set(keys.keys())
-  profiles.value = next
+export async function saveProfile(
+  p: CloudModel,
+  label: string,
+  store: boolean,
+  isDefault: boolean,
+  secret: string,
+) {
+  const version = profiles.value.find((m) => m.id === p.id)?.version ?? 0
+  const next = await accountCall<Profile[]>('models', {
+    id: p.id,
+    version,
+    action: 'save',
+    profile: p,
+    label,
+    store,
+    is_default: isDefault,
+    ...(store && secret ? { key: secret } : {}),
+  })
+  const updated = next.find((m) => m.id === p.id)!
+  temporary.value = !store && secret ? { id: p.id, version: updated.version, key: secret } : undefined
+  loadProfiles(next)
+}
+export async function changeProfile(p: Profile, action: 'delete' | 'clear' | 'default') {
+  const next = await accountCall<Profile[]>('models', { action, id: p.id, version: p.version })
+  if (action !== 'default') consumeKey(p)
+  loadProfiles(next)
 }
 export function cloudProviders(): Provider[] {
   return profiles.value.map(({ id, base_url, label, model }) => ({
@@ -110,7 +73,7 @@ export function cloudProviders(): Provider[] {
 }
 
 export type Preferences = { provider?: string; pages?: Range; bilingual?: boolean; mono?: boolean }
-// One set of choices per signed-in reader. Never persist consent, keys, filenames,
+// One set of choices per account. Never persist consent, keys, filenames,
 // service limits or paper identifiers in preferences.
 export function defaults(): Preferences {
   if (!namespace) return {}
@@ -118,8 +81,8 @@ export function defaults(): Preferences {
     const p: unknown = JSON.parse(localStorage.getItem(namespace + '.choices') ?? '{}')
     if (!isObject(p)) return {}
     const result: Preferences = {}
-    if (typeof p.provider === 'string' && profiles.value.some((m) => m.id === p.provider))
-      result.provider = p.provider
+    const id = selected ?? profiles.value.find((p) => p.is_default)?.id
+    if (id) result.provider = id
     if (p.pages === 'all') result.pages = 'all'
     else if (
       isObject(p.pages) &&
@@ -142,7 +105,8 @@ export function defaults(): Preferences {
 export function prefer(provider: string, order?: Order) {
   if (!namespace) return
   const prefs = defaults()
-  prefs.provider = provider
+  selected = provider
+  delete prefs.provider
   if (order?.kind === 'pdf' && order.pages) {
     prefs.pages = order.pages
     prefs.bilingual = order.outputs.includes('bilingual')

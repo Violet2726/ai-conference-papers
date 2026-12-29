@@ -5,7 +5,9 @@ import type { Card, Paper } from '../data/types.ts'
 import { acceptExisting, draftOf, editDraft, flush } from '../library/notes.ts'
 import { notebook } from '../library/notebook.ts'
 import { storageMode } from '../library/database.ts'
-import { items, durable } from '../library/library.ts'
+import { owner } from '../account/session.ts'
+import { offline, syncing, pendingCount, conflicts, lastSync } from '../library/sync.ts'
+import { items, durable, tagPaper } from '../library/library.ts'
 import { t, download, notify } from '../ui/preferences.ts'
 const props = defineProps<{
   card: Card
@@ -18,6 +20,13 @@ const draft = computed(() => draftOf(id))
 const saved = computed(() => items.get(id))
 const editor = ref<HTMLTextAreaElement>()
 const ask = ref(false)
+const tag = ref('')
+function addTag() {
+  if (!tag.value.trim()) return
+  const value = tag.value.trim()
+  tag.value = ''
+  if (!saved.value?.tags?.includes(value)) void tagPaper(props.card, props.snapshot, value)
+}
 const state = computed(
   () =>
     ({
@@ -25,9 +34,19 @@ const state = computed(
         storageMode.value === 'closed'
           ? t('存储已断开', 'Storage disconnected')
           : durable.value
-            ? draft.value.text
-              ? t('已保存在本机', 'Saved on device')
-              : t('仅在本机保存', 'On this device')
+            ? owner
+              ? conflicts.value.some((entry) => entry.key === id)
+                ? t('请在账号中处理冲突', 'Review conflict in account')
+                : offline.value
+                  ? t('已存本机，等待同步', 'Saved locally, sync pending')
+                  : syncing.value || pendingCount.value
+                    ? t('同步中…', 'Syncing…')
+                    : lastSync.value
+                      ? t('已同步', 'Synced')
+                      : t('账号书库', 'Account library')
+              : draft.value.text
+                ? t('已保存在本机', 'Saved on device')
+                : t('仅在本机保存', 'On this device')
             : t('仅保存在当前页', 'This tab only'),
       draft: t('尚未保存', 'Unsaved'),
       busy: t('正在保存…', 'Saving…'),
@@ -130,6 +149,27 @@ function deleteNote() {
         {{ inline && durable && draft.state === 'clean' && !draft.text ? '' : state }}
       </small>
     </div>
+    <div v-if="!inline" class="paper-tags">
+      <button
+        v-for="name in saved?.tags"
+        :key="name"
+        class="text on"
+        :aria-label="t('移除标签 ', 'Remove tag ') + name"
+        @click="tagPaper(card, snapshot, name)"
+      >
+        {{ name }} ×
+      </button>
+      <form @submit.prevent="addTag">
+        <input
+          type="text"
+          v-model="tag"
+          maxlength="64"
+          :aria-label="t('个人标签', 'Personal tag')"
+          :placeholder="t('添加标签…', 'Add a tag…')"
+        />
+        <button type="submit" class="text" v-if="tag.trim()">{{ t('添加', 'Add') }}</button>
+      </form>
+    </div>
     <textarea
       ref="editor"
       :id="inline ? undefined : 'paper-notes'"
@@ -186,3 +226,28 @@ function deleteNote() {
     </div>
   </section>
 </template>
+
+<style scoped>
+.paper-tags,
+.paper-tags form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.paper-tags {
+  margin: 0 0 12px;
+}
+.paper-tags input {
+  max-width: 10rem;
+  padding: 4px 8px;
+  background: var(--bg);
+  font-size: var(--label);
+}
+.paper-tags button {
+  font-size: var(--small);
+  min-height: 32px;
+  word-break: break-word;
+}
+</style>

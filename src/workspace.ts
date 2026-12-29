@@ -63,6 +63,7 @@ export const pageSizes = [10, 20, 50]
 let pageSize = 20
 export const sheet = ref<
   | ''
+  | 'account'
   | 'help'
   | 'settings'
   | 'backup'
@@ -737,6 +738,17 @@ export async function launch() {
   try {
     info.value = await catalog.open()
     await locationChanged('replace')
+    try {
+      const backTo = sessionStorage.getItem('papers.after-login')
+      sessionStorage.removeItem('papers.after-login')
+      if (backTo === 'account') sheet.value = 'account'
+      if (backTo === 'translate' || backTo === 'translate-pdf') {
+        selected.value = current.value?.paper
+        sheet.value = backTo
+      }
+    } catch {
+      /* Session storage can be disabled. */
+    }
   } catch (e) {
     problem.value = e
   }

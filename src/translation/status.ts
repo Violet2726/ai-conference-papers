@@ -4,6 +4,7 @@ import type { Card } from '../data/types.ts'
 type ReceiptFile = (Upload & { name?: string }) | undefined
 function sourceName(task: Task, file: ReceiptFile) {
   if (task.source.type === 'upload') {
+    if (task.file_label) return task.file_label
     // An upload may have been started from an unrelated reader. Only
     // this tab's verified receipt identifies the user's local filename.
     if (file?.upload_id === task.source.upload_id && file?.sha256 === task.source_sha256)

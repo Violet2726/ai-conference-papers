@@ -29,6 +29,7 @@ import {
   getText,
   fetchTask,
   cancelJob,
+  keepJob,
   remove,
 } from './client.ts'
 import { ongoing } from './contract.ts'
@@ -210,6 +211,11 @@ watch(
   },
   { immediate: true },
 )
+function keep() {
+  void command(async () => {
+    task.value = await keepJob(id)
+  })
+}
 function act() {
   void command(async () => {
     const action = ask.value
@@ -408,9 +414,26 @@ function downloadText() {
         </p>
       </template>
       <p v-else-if="task.artifact_state === 'available'" class="hint">
-        {{ t('文件保留至', 'Available until') }} {{ new Date(task.expires_at).toLocaleString(language) }}
+        <template v-if="task.expires_at">
+          {{ t('文件保留至', 'Available until') }}
+          {{ new Date(task.expires_at).toLocaleString(language) }}
+          <button class="link" v-if="connection?.cloud" :disabled="working" @click="keep">
+            {{ t('长期保存', 'Keep files') }}
+          </button>
+        </template>
+        <span v-else>
+          {{ t('已保存到账号，删除前可随时访问。', 'Saved to your account until deleted.') }}
+        </span>
       </p>
     </section>
+    <p v-if="ongoing(task) && task.saved_responses" class="hint">
+      {{ t('已保存进度，可复用 ', 'Progress saved · ') }}{{ count(task.saved_responses)
+      }}{{ t(' 条回复', ' reusable responses') }}
+    </p>
+    <p v-if="task.segments && task.segments > 1" class="hint">
+      {{ t('已接续执行 ', 'Continued across ') }}{{ task.segments
+      }}{{ t(' 个计算会话', ' compute sessions') }}
+    </p>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <section v-if="task.error" class="job-problem">
       <p class="error" role="alert">
@@ -675,7 +698,9 @@ function downloadText() {
                 ? t('未知', 'Unknown')
                 : count(task.usage.model_requests)
             }}
-            / {{ count(task.limits.requests) }}
+            <template v-if="task.limits.requests !== 2147483647">
+              / {{ count(task.limits.requests) }}
+            </template>
           </dd>
           <template v-if="task.usage.reused">
             <dt>{{ t('复用回复', 'Reused responses') }}</dt>
@@ -692,7 +717,9 @@ function downloadText() {
                 ? t('未报告', 'Not reported')
                 : count(task.usage.prompt_tokens)
             }}
-            / {{ count(task.limits.input_tokens) }}
+            <template v-if="task.limits.input_tokens !== 2147483647">
+              / {{ count(task.limits.input_tokens) }}
+            </template>
           </dd>
           <dt>{{ t('输出 Token', 'Output tokens') }}</dt>
           <dd>
@@ -701,7 +728,9 @@ function downloadText() {
                 ? t('未报告', 'Not reported')
                 : count(task.usage.completion_tokens)
             }}
-            / {{ count(task.limits.output_tokens) }}
+            <template v-if="task.limits.output_tokens !== 2147483647">
+              / {{ count(task.limits.output_tokens) }}
+            </template>
           </dd>
           <template v-if="connection?.cloud && task.usage_state === 'unknown' && !ongoing(task)">
             <dt>{{ t('用量', 'Usage') }}</dt>
@@ -765,7 +794,7 @@ function downloadText() {
         {{
           ask === 'delete'
             ? t(
-                '将删除服务中的任务和产物，已下载的文件和本机译文不受影响。',
+                '将删除服务中的任务和产物，已下载的文件和书库译文不受影响。',
                 'Remove the server job and artifacts. Copies on this device stay intact.',
               )
             : t(

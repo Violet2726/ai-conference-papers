@@ -1,10 +1,19 @@
-import { shallowRef, ref } from 'vue'
+import { owner as accountId, expired } from '../account/session.ts'
+import { shallowRef, ref, watch } from 'vue'
 import { isObject, fail, isPin, CatalogFailure } from '../data/types.ts'
 import { digest, readLimited } from '../data/snapshot.ts'
 import { change, storageMode, getAll } from '../library/database.ts'
 import { capabilities, session, history, uuidOf, upload, task, translated } from './contract.ts'
 import type { Capabilities, Session, Order, Output, Task, Upload } from './contract.ts'
-import { profiles, credential, loadProfiles, resetProfiles, cloudProviders } from './profiles.ts'
+import {
+  profiles,
+  credential,
+  consumeKey,
+  loadProfiles,
+  resetProfiles,
+  cloudProviders,
+  type Profile,
+} from './profiles.ts'
 import type { CloudModel } from './endpoint.ts'
 import { t, issue } from '../ui/preferences.ts'
 
@@ -19,6 +28,7 @@ export type Receipt = {
   id: string
   key: string
   owner: string
+  remote?: boolean
   kind: 'translation' | 'upload'
   when: number
 }
@@ -42,9 +52,9 @@ function rememberJobs(items: Task[]) {
       continue
     known.set(j.id, j)
   }
-  cloudJobs.value = Array.from(known.values())
-    .filter((j) => Date.parse(j.expires_at) > Date.now())
-    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
+  cloudJobs.value = Array.from(known.values()).sort(
+    (a, b) => Date.parse(b.created_at) - Date.parse(a.created_at),
+  )
 }
 export function jobFor(id: string, kind: Task['kind']) {
   return cloudJobs.value.find(
@@ -52,7 +62,7 @@ export function jobFor(id: string, kind: Task['kind']) {
       paperOf(j) === id &&
       j.kind === kind &&
       j.artifact_state === 'available' &&
-      Date.parse(j.expires_at) > Date.now(),
+      (!j.expires_at || Date.parse(j.expires_at) > Date.now()),
   )
 }
 
@@ -95,13 +105,11 @@ class ServiceFailure extends Error {
 }
 export function serviceMessage(code: string) {
   switch (code) {
-    case 'INVALID_INVITE':
-      return t('邀请码不正确，或已被撤销。', 'Invalid or revoked invitation.')
     case 'CLOUD_SIGN_IN':
-    case 'READER_CHANGED':
+    case 'ACCOUNT_CHANGED':
       return t(
         '登录已过期或其他标签页已切换身份，请重新连接。',
-        'The session expired or another tab changed reader. Reconnect.',
+        'The session expired or another tab changed account. Reconnect.',
       )
     case 'CLOUD_UNAVAILABLE':
     case 'CLOUD_START_FAILED':
@@ -112,12 +120,7 @@ export function serviceMessage(code: string) {
     case 'CLOUD_QUOTA':
       return t('云端计算额度已用完。', 'The cloud compute quota has been reached.')
     case 'CLOUD_BUSY':
-      return t(
-        '并发任务已满，请先查看正在运行的任务，稍后再提交。',
-        'All translation slots are in use. Check your jobs and submit when one finishes.',
-      )
-    case 'CHECK_BUSY':
-      return t('另一次校验正在进行，请稍后再试。', 'Another check is running. Try again shortly.')
+      return t('相关任务正在运行，请先完成或取消该任务。', 'Finish or cancel the related job first.')
     case 'CLOUD_CAPACITY':
       return t(
         '云端计算资源暂时已满，请稍后再试。未调用模型。',
@@ -138,7 +141,6 @@ export function serviceMessage(code: string) {
         '未能完整保存译稿。请核对用量，优先使用已保存的翻译片段。',
         'Saving the files failed. Check usage and reuse saved responses if available.',
       )
-    case 'CLOUD_STORAGE_FULL':
     case 'UPLOAD_QUOTA_EXCEEDED':
       return t(
         '文件空间不足，请先删除不再需要的原件或译稿。',
@@ -149,15 +151,22 @@ export function serviceMessage(code: string) {
         '文件上传中断。请先查回执，核实原件是否已送达。',
         'Upload interrupted. Check the receipt first.',
       )
-    case 'MODEL_STORAGE':
+    case 'MODEL_IN_USE':
       return t(
-        '本机无法保存模型设置，请检查网站存储权限。',
-        'Could not store model settings. Check site storage permissions.',
+        '此模型有排队或运行中的任务，请在任务结束或取消后修改。',
+        'Finish or cancel active jobs before changing this model.',
+      )
+    case 'KEY_UNAVAILABLE':
+      return t('密钥服务暂不可用。', 'The key service is unavailable.')
+    case 'MODEL_RESULT_UNKNOWN':
+      return t(
+        '上次模型调用结果未知，未自动重发。继续可能重复计费。',
+        'A model request may have been billed. It was not resent automatically. Resuming may incur another charge.',
       )
     case 'MODEL_CHANGED':
       return t(
-        '配置已在其他标签页更改，请刷新后重试。',
-        'Settings changed in another tab. Reload before continuing.',
+        '模型配置已在其他设备或标签页更改，请刷新后重试。',
+        'Model settings changed on another device or tab. Reload before continuing.',
       )
     case 'INVALID_PROVIDER_KEY':
       return t('请核对 API Key，避免空格或换行。', 'Check the API key for spaces or newlines.')
@@ -350,12 +359,21 @@ export function serviceMessage(code: string) {
         '译稿未通过页面完整性或文本覆盖检查。请缩小页段后再试。',
         'Page integrity or coverage checks failed. Try a shorter range.',
       )
-    case 'ENGINE_WORKER_FAILED':
     case 'MODEL_CHANNEL_INVALID':
+      return t(
+        '渲染进程与模型通道的连接已中断。已发送的请求可能计费，继续前请核对用量。',
+        'The renderer lost its model connection. Check usage before resuming because submitted calls may be billed.',
+      )
+    case 'ENGINE_WORKER_FAILED':
     case 'TRANSLATION_FAILED':
       return t(
         '未能完成翻译。请先核对任务阶段和用量。若尚未取得原文，可改为上传 PDF。',
         'Translation did not finish. Check the stage and usage. Upload the PDF if retrieval failed.',
+      )
+    case 'INVALID_PDF_URL':
+      return t(
+        '需要公开 HTTPS 论文链接，请移除访问令牌、身份和片段。',
+        'Use a public HTTPS paper link without credentials, fragments or access tokens.',
       )
     case 'INVALID_PDF':
       return t(
@@ -412,6 +430,7 @@ export function serviceIssue(e: unknown) {
     )
   }
   if (e instanceof CatalogFailure) return serviceMessage(e.code) || issue(e)
+  if (e instanceof Error && serviceMessage(e.message)) return serviceMessage(e.message)
   if (connection.value?.cloud)
     return t(
       '与云端的连接中断。可在任务记录中核对进度，请勿重复提交。',
@@ -453,7 +472,7 @@ async function request(
   const cloud = origin === cloudOrigin
   if (cloud) {
     headers.set('X-ACP-Client', '1')
-    if (connection.value?.cloud) headers.set('X-ACP-Reader', connection.value.identity.client_id)
+    if (accountId) headers.set('X-ACP-Account', accountId)
   } else if (bearer) headers.set('Authorization', 'Bearer ' + bearer)
   if (options.key) headers.set('Idempotency-Key', options.key)
   if (!cloud && options.modelKey) headers.set('X-Provider-Key', options.modelKey)
@@ -527,6 +546,7 @@ async function request(
         isObject(result) && typeof result.code === 'string' && /^[A-Z][A-Z0-9_]{0,95}$/.test(result.code)
           ? result.code
           : 'HTTP ' + res.status
+      if (cloud && ['ACCOUNT_CHANGED', 'CLOUD_SIGN_IN'].includes(code)) expired.value = true
       throw new ServiceFailure(res.status, code)
     }
     return result
@@ -606,6 +626,7 @@ export async function recover(r: Receipt): Promise<Upload | Task> {
   if (('id' in record ? record.id : record.upload_id) !== res.id) fail('INVALID_SERVICE_RESPONSE')
   if (
     'upload_id' in record &&
+    !r.remote &&
     (await digest(JSON.stringify([r.owner, 'upload', record.sha256]))) !== r.id
   )
     fail('INTEGRITY_FAILED')
@@ -616,7 +637,12 @@ export async function recover(r: Receipt): Promise<Upload | Task> {
 }
 // The exact same operation in another tab must be resolved before resubmission.
 // The ledger contains no filename, paper text, service token or model key.
-async function submit<T>(kind: Receipt['kind'], fingerprint: string, run: (key: string) => Promise<T>) {
+async function submit<T>(
+  kind: Receipt['kind'],
+  fingerprint: string,
+  run: (key: string) => Promise<T>,
+  remote = false,
+) {
   const owner = connection.value?.owner
   if (!owner || sending.value) fail('PENDING_OPERATION')
   sending.value = true
@@ -624,7 +650,7 @@ async function submit<T>(kind: Receipt['kind'], fingerprint: string, run: (key: 
     if (storageMode.value !== 'persistent' || receiptProblem.value) fail('STORAGE_UNAVAILABLE')
     const key = crypto.randomUUID()
     const id = await digest(JSON.stringify([owner, kind, fingerprint]))
-    const r: Receipt = { owner, kind, id, key, when: Date.now() }
+    const r: Receipt = { owner, kind, id, key, when: Date.now(), remote }
     try {
       await change<Receipt>('operations', id, (previous) => {
         if (previous) fail('PENDING_OPERATION')
@@ -643,7 +669,10 @@ async function submit<T>(kind: Receipt['kind'], fingerprint: string, run: (key: 
       await forget(r)
       return response
     } catch (e) {
-      if (e instanceof ServiceFailure && [400, 401, 403, 404, 413, 415, 422, 429].includes(e.status))
+      if (
+        e instanceof ServiceFailure &&
+        [400, 401, 403, 404, 409, 413, 415, 422, 429].includes(e.status)
+      )
         await forget(r)
       else await receipts()
       throw e
@@ -651,6 +680,24 @@ async function submit<T>(kind: Receipt['kind'], fingerprint: string, run: (key: 
   } finally {
     sending.value = false
   }
+}
+export async function sendUrl(url: string) {
+  if (!connection.value?.cloud) return fail('CLOUD_SIGN_IN')
+  return submit(
+    'upload',
+    await digest(url),
+    async (key) =>
+      rememberUpload(
+        upload(
+          await call('imports', {
+            method: 'POST',
+            key,
+            body: JSON.stringify({ url, rights_confirmed: true }),
+          }),
+        ),
+      ),
+    true,
+  )
 }
 export async function sendUpload(file: File, hash: string) {
   return submit('upload', hash, async (key) => {
@@ -661,29 +708,38 @@ export async function sendUpload(file: File, hash: string) {
     return item
   })
 }
-export function sendOrder(order: Order, modelKey: string, resumeFrom?: string) {
+export function sendOrder(order: Order, modelKey: string, resumeFrom?: string, file_label?: string) {
   const body = JSON.stringify(order)
   const c = connection.value
   let data = body
   if (c?.cloud) {
     const p = profiles.value.find((m) => m.id === order.provider_id && m.model === order.model)
     if (!p) return fail('MODEL_CHANGED')
-    const { id, model, base_url, reasoning, legacy_max_tokens, json_mode } = p
-    const key = credential(p) || modelKey
-    if (!key) return fail('INVALID_PROVIDER_KEY')
+    const key = modelKey || credential(p)
+    if (!key && !p.has_key) return fail('INVALID_PROVIDER_KEY')
     data = JSON.stringify({
       order,
-      profile: { id, model, base_url, reasoning, legacy_max_tokens, json_mode },
-      key,
+      model_id: p.id,
+      version: p.version,
+      ...(key ? { key } : {}),
       resume_from: resumeFrom,
+      file_label,
     })
   }
   return submit('translation', body, async (key) => {
-    if (connection.value !== c) return fail('READER_CHANGED')
+    if (connection.value !== c) return fail('ACCOUNT_CHANGED')
     const created = task(
       await call('translations', { method: 'POST', key, body: data, ...(c?.cloud ? {} : { modelKey }) }),
     )
-    if (connection.value === c) rememberJobs([created])
+    if (connection.value === c) {
+      rememberJobs([created])
+      if (created.file_label && created.source.upload_id) {
+        const u = uploads.value.find((v) => v.upload_id === created.source.upload_id)
+        if (u) rememberUpload({ ...u, label: created.file_label })
+      }
+      const p = profiles.value.find((m) => m.id === order.provider_id)
+      if (c?.cloud && p) consumeKey(p)
+    }
     return created
   })
 }
@@ -715,6 +771,14 @@ export async function remove(kind: 'translations' | 'uploads', id: string) {
     uploads.value = uploads.value.filter((u) => u.upload_id !== id)
     if (uploadInfo.value?.upload_id === id) uploadInfo.value = undefined
   }
+}
+export async function keepJob(id: string) {
+  const result = task(await call('translations/' + uuidOf(id) + '/keep', { method: 'POST' }))
+  rememberJobs([result])
+  return result
+}
+export async function keepUpload(id: string) {
+  rememberUpload(upload(await call('uploads/' + uuidOf(id) + '/keep', { method: 'POST' })))
 }
 export async function cancelJob(id: string) {
   const result = task(await call('translations/' + uuidOf(id) + '/cancel', { method: 'POST' }))
@@ -788,40 +852,27 @@ export function syncProviders() {
   const c = connection.value
   if (c?.cloud) c.identity.providers = cloudProviders()
 }
-export async function openCloud(signal: AbortSignal, invite?: string) {
-  let x: unknown
-  try {
-    x = await request(
-      cloudOrigin,
-      'session',
-      '',
-      invite ? { method: 'POST', body: JSON.stringify({ invite }), signal } : { signal },
-    )
-  } catch (e) {
-    if (!invite && e instanceof ServiceFailure && e.status === 401) return
-    throw e
-  }
+watch(profiles, syncProviders, { flush: 'sync' })
+export async function openCloud(signal: AbortSignal) {
+  if (!accountId || expired.value) return
+  const x = await request(cloudOrigin, 'session', '', { signal })
   if (
     !isObject(x) ||
-    typeof x.client_id !== 'string' ||
-    !/^[0-9a-f]{32}$/.test(x.client_id) ||
-    !Array.isArray(x.uploads)
+    x.client_id !== accountId ||
+    !Array.isArray(x.models) ||
+    !Array.isArray(x.uploads) ||
+    !Array.isArray(x.active) ||
+    !Array.isArray(x.recent)
   )
     return fail('INVALID_SERVICE_RESPONSE')
   const features = capabilities(x.features)
-  const owner = await digest(JSON.stringify([location.origin, features.instance_id, x.client_id]))
-  if (
-    !Array.isArray(x.active) ||
-    !Number.isSafeInteger(x.retention_hours) ||
-    !Number.isSafeInteger(x.receipt_hours)
-  )
-    return fail('INVALID_SERVICE_RESPONSE')
-  const active = x.active.map(task)
-  const recent = Array.isArray(x.recent) ? x.recent.map(task) : []
-  const files = x.uploads.map(upload)
+  const owner = await digest(JSON.stringify([location.origin, features.instance_id, accountId]))
+  const active = x.active.map(task),
+    recent = x.recent.map(task),
+    files = x.uploads.map(upload)
   signal.throwIfAborted()
   disconnect()
-  loadProfiles(x.client_id)
+  loadProfiles(x.models as Profile[])
   uploads.value = files
   connection.value = {
     cloud: true,
@@ -829,69 +880,44 @@ export async function openCloud(signal: AbortSignal, invite?: string) {
     owner,
     features,
     identity: {
-      client_id: x.client_id,
+      client_id: accountId,
       label: t('云端翻译', 'Cloud translation'),
       providers: cloudProviders(),
       limits: features.limits,
-      retention_hours: Number(x.retention_hours),
-      receipt_hours: Number(x.receipt_hours),
+      retention_hours: 0,
+      receipt_hours: 0,
     },
   }
   rememberJobs([...recent, ...active])
-  try {
-    localStorage.setItem('papers.cloud-connected', '1')
-  } catch {
-    /* Current tab only. */
-  }
   await receipts()
   return active
 }
 let restoring: Promise<void> | undefined
 export function restoreCloud() {
-  // Only a browser that has already used this service asks to restore it.
-  // Never include a paper ID or trigger compute while browsing the catalog.
   if (restoring) return restoring
+  if (!accountId || expired.value || connection.value || !navigator.onLine) return
   try {
-    if (
-      connection.value ||
-      localStorage.getItem('papers.cloud-connected') !== '1' ||
-      localStorage.getItem('papers.translation-mode') === 'self'
-    )
-      return
+    if (localStorage.getItem('papers.translation-mode') === 'self') return
   } catch {
     return
   }
   restoring = openCloud(new AbortController().signal)
-    .then((active) => {
-      if (!active) localStorage.removeItem('papers.cloud-connected')
-    })
+    .then(() => {})
     .catch(() => {})
     .finally(() => {
       restoring = undefined
     })
   return restoring
 }
-export async function signOut() {
-  if (connection.value?.cloud) {
-    try {
-      await call('session', { method: 'DELETE' })
-    } catch (e) {
-      // A different login in another tab must keep its own cookie.
-      if (!(e instanceof ServiceFailure && e.status === 401)) throw e
-    }
-    try {
-      localStorage.removeItem('papers.cloud-connected')
-    } catch {
-      /* Cookie is revoked. */
-    }
-  }
-  disconnect()
-}
 export async function testProfile(profile: CloudModel, key: string, list: boolean, signal: AbortSignal) {
   if (!connection.value?.cloud) return fail('CLOUD_SIGN_IN')
   const x = await call(list ? 'models' : 'test', {
     method: 'POST',
-    body: JSON.stringify({ profile, key }),
+    body: JSON.stringify({
+      profile,
+      key,
+      version: profiles.value.find((m) => m.id === profile.id)?.version,
+    }),
     signal,
   })
   if (!isObject(x)) return fail('INVALID_SERVICE_RESPONSE')
@@ -925,7 +951,7 @@ async function cloudUpload(file: File, sha256: string, key: string) {
     signal: AbortSignal.any([signal, AbortSignal.timeout(600000)]),
   })
   if (!response.ok) throw new ServiceFailure(502, 'UPLOAD_FAILED')
-  if (connection.value !== c) return fail('READER_CHANGED')
+  if (connection.value !== c) return fail('ACCOUNT_CHANGED')
   const item = upload(await call('uploads/' + id, { method: 'POST' }))
   if (item.upload_id !== id) return fail('INTEGRITY_FAILED')
   return rememberUpload(item)

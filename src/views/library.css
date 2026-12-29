@@ -1152,3 +1152,10 @@
   font-size: var(--label);
   margin-top: 0.5rem;
 }
+
+.list-tags {
+  grid-column: 1/-1;
+  color: var(--key);
+  font-size: var(--small);
+  overflow-wrap: anywhere;
+}

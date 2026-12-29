@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { owner } from '../account/session.ts'
 import { computed, ref, shallowRef, shallowReactive, watch } from 'vue'
 import { ChevronDown, Columns2 } from '@lucide/vue'
 import { getAll } from '../library/database.ts'
@@ -110,18 +111,28 @@ watch(
   <template v-else>
     <div class="within-list" v-if="archive.length || term">
       <div class="library-summary" v-if="!split">
-        <h2>{{ t('本机译文', 'Translations') }}</h2>
+        <h2>{{ owner ? t('已存译文', 'Translations') : t('本机译文', 'Translations') }}</h2>
         <span>{{ papers(matches.length) }}</span>
       </div>
       <LocalSearch
         v-model="term"
-        :label="t('在本机译文中查找', 'Search saved translations')"
+        :label="
+          owner
+            ? t('在已存译文中查找', 'Search saved translations')
+            : t('在本机译文中查找', 'Search saved translations')
+        "
         :placeholder="t('查找题名、译文或模型', 'Search translations')"
       />
     </div>
     <div class="blank" v-if="!matches.length">
       <h2>
-        {{ term ? t('没有匹配的记录', 'No matches') : t('暂无本机译文', 'No saved translations') }}
+        {{
+          term
+            ? t('没有匹配的记录', 'No matches')
+            : owner
+              ? t('暂无已存译文', 'No saved translations')
+              : t('暂无本机译文', 'No saved translations')
+        }}
       </h2>
       <button class="button" v-if="term" @click="term = ''">{{ t('清除查询', 'Clear search') }}</button>
     </div>

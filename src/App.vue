@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
-import { Search, Library as VenueIcon, Bookmark, Scale } from '@lucide/vue'
+import Account from './account/Account.vue'
+import { accountsEnabled, owner } from './account/session.ts'
+import { startSync } from './library/sync.ts'
+import { Search, Library as VenueIcon, Bookmark, Scale, UserRound } from '@lucide/vue'
 import {
   info,
   searchTab,
@@ -79,6 +82,7 @@ function skip() {
 }
 onMounted(() => {
   bootstrap()
+  startSync()
   window.addEventListener('keydown', keyboard)
 })
 onBeforeUnmount(() => window.removeEventListener('keydown', keyboard))
@@ -200,12 +204,17 @@ onBeforeUnmount(() => window.removeEventListener('keydown', keyboard))
         <Scale />
         {{ t('比较', 'Compare') }} {{ comparing.length }}
       </button>
+      <button v-if="accountsEnabled && info" @click="sheet = 'account'">
+        <UserRound />
+        {{ owner ? t('我的', 'Account') : t('登录', 'Sign in') }}
+      </button>
     </nav>
   </div>
   <template v-if="info">
     <Modal v-if="sheet === 'filters'" :title="t('筛选', 'Filter results')" @close="sheet = ''">
       <Filters draft />
     </Modal>
+    <Account v-else-if="sheet === 'account'" />
     <Translator v-else-if="sheet === 'translate' || sheet === 'translate-pdf'" />
     <Settings v-else-if="sheet === 'settings' || sheet === 'backup' || sheet === 'offline'" />
     <Compare v-else-if="sheet === 'compare'" />

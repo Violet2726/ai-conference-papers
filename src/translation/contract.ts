@@ -41,11 +41,12 @@ export type Session = {
   retention_hours: number
 }
 export type Upload = {
+  label?: string
   upload_id: string
   sha256: string
   bytes: number
   pages: number
-  expires_at: string
+  expires_at: string | null
 }
 export type Range = 'all' | { first: number; last: number }
 export type Output = 'text' | 'monolingual' | 'bilingual'
@@ -75,11 +76,13 @@ export type Reason = {
   unverified_source_char_share?: number | null
 }
 export type Task = {
+  file_label?: string
   id: string
   kind: 'summary' | 'pdf'
   provider_id: string
   model: string
   target_language: string
+  segments?: number
   saved_responses?: number
   resumed_from?: string
   status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelling' | 'cancelled'
@@ -90,7 +93,7 @@ export type Task = {
   pages: Range | null
   created_at: string
   updated_at: string
-  expires_at: string
+  expires_at: string | null
   limits: ModelLimits
   progress: { stage?: string; percent: number; page?: number; page_count?: number }
   outputs: Output[]
@@ -194,11 +197,12 @@ export function session(x: unknown) {
 export function upload(x: unknown) {
   check(
     isObject(x) &&
+      (x.label === undefined || string(x.label)) &&
       isPin(x.sha256) &&
       number(x.bytes) &&
       Number.isSafeInteger(x.pages) &&
       Number(x.pages) > 0 &&
-      string(x.expires_at),
+      (x.expires_at === null || string(x.expires_at)),
   )
   uuidOf(x.upload_id)
   return x as Upload
@@ -291,7 +295,7 @@ export function task(x: unknown) {
       (x.usage.completion_tokens == null || nonnegativeInteger(x.usage.completion_tokens)) &&
       (x.usage.estimated_cost_usd == null || number(x.usage.estimated_cost_usd)) &&
       string(x.created_at) &&
-      string(x.expires_at),
+      (x.expires_at === null || string(x.expires_at)),
   )
   uuidOf(x.id)
   check(
@@ -319,6 +323,7 @@ export function task(x: unknown) {
   check(
     ['text', 'paper', 'upload'].includes(String(x.source.type)) && Object.values(x.source).every(string),
   )
+  check(x.file_label === undefined || string(x.file_label))
   check(x.saved_responses == null || nonnegativeInteger(x.saved_responses))
   if (x.resumed_from != null) uuidOf(x.resumed_from)
   check(x.usage.reused == null || nonnegativeInteger(x.usage.reused))

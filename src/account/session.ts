@@ -1,0 +1,72 @@
+import { ref, shallowRef } from 'vue'
+import { isObject } from '../data/types.ts'
+
+export type Account = { id: string; email: string; name: string }
+export const accountsEnabled =
+  import.meta.env?.VITE_ACCOUNTS === '1' &&
+  (location.protocol === 'https:' ||
+    location.hostname === '127.0.0.1' ||
+    location.hostname === 'localhost')
+const pointer = 'papers.account-id'
+function cachedOwner() {
+  if (!accountsEnabled) return
+  try {
+    const id = localStorage.getItem(pointer)
+    if (id && /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/.test(id)) return id
+  } catch {
+    /* Storage is optional for the public catalog. */
+  }
+}
+// A document has one fixed cache namespace throughout its lifetime. Neither a
+// delayed edit nor a response from another tab can write to a new account.
+export const owner = cachedOwner()
+export const account = shallowRef<Account>()
+export const expired = ref(false)
+export async function accountCall<T>(
+  path: string,
+  body?: unknown,
+  method = body === undefined ? 'GET' : 'POST',
+  signal?: AbortSignal,
+): Promise<T> {
+  const response = await fetch('/api/account?path=' + path, {
+    method,
+    credentials: 'same-origin',
+    redirect: 'error',
+    cache: 'no-store',
+    headers: {
+      'X-ACP-Client': '1',
+      ...(owner ? { 'X-ACP-Account': owner } : {}),
+      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+    },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    signal: signal ?? AbortSignal.timeout(30000),
+  })
+  if (response.status === 204) return undefined as T
+  const data: unknown = await response.json()
+  if (!response.ok) {
+    const code = isObject(data) && typeof data.code === 'string' ? data.code : 'ACCOUNT_UNAVAILABLE'
+    if (code === 'CLOUD_SIGN_IN' || code === 'ACCOUNT_CHANGED') expired.value = true
+    throw new Error(code)
+  }
+  return data as T
+}
+export async function restoreAccount() {
+  if (!owner) return
+  const user = await accountCall<Account>('session')
+  if (owner !== user.id) {
+    expired.value = true
+    throw new Error('ACCOUNT_CHANGED')
+  }
+  account.value = user
+  expired.value = false
+}
+export function switchOwner(id?: string, backTo = '') {
+  if (id) localStorage.setItem(pointer, id)
+  else localStorage.removeItem(pointer)
+  if (backTo) sessionStorage.setItem('papers.after-login', backTo)
+  location.reload()
+}
+if (accountsEnabled)
+  window.addEventListener('storage', (e) => {
+    if ((e.key === pointer || e.key === null) && cachedOwner() !== owner) location.reload()
+  })

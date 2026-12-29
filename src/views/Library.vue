@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { owner } from '../account/session.ts'
+import { offline, syncing } from '../library/sync.ts'
 import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import {
   Bookmark,
@@ -73,7 +75,7 @@ const groups = computed(
             {
               key: 'translations' as const,
               icon: Languages,
-              name: t('本机译文', 'Translations'),
+              name: owner ? t('已存译文', 'Translations') : t('本机译文', 'Translations'),
               entries: [] as const,
             },
           ]
@@ -108,7 +110,14 @@ const records = computed(() => {
   return list.filter(
     (c) =>
       (!unread.value || !items.get(c.id)?.read) &&
-      (!filter || inList(c, filter, reviewing.value ? undefined : items.get(c.id)?.note)),
+      (!filter ||
+        inList(
+          c,
+          filter,
+          reviewing.value
+            ? undefined
+            : [items.get(c.id)?.note, ...(items.get(c.id)?.tags ?? [])].join(' '),
+        )),
   )
 })
 const exporting = ref(false)
@@ -304,7 +313,16 @@ const issues = computed(() =>
               <span>{{ t('备份与恢复', 'Backup and restore') }}</span>
               <span>{{ t('备份', 'Backup') }}</span>
             </button>
-            <small>
+            <button class="text" v-if="owner" @click="sheet = 'account'">
+              {{
+                offline
+                  ? t('等待同步', 'Sync pending')
+                  : syncing
+                    ? t('同步中', 'Syncing')
+                    : t('账号书库', 'Account library')
+              }}
+            </button>
+            <small v-else>
               <HardDrive />
               {{ t('仅保存在当前浏览器', 'Stored in this browser') }}
             </small>
@@ -336,7 +354,7 @@ const issues = computed(() =>
               :placeholder="
                 reviewing
                   ? t('查找题名、作者或会议', 'Find a title, author or conference')
-                  : t('查找题名、作者或笔记', 'Find a title, author or note')
+                  : t('查找题名、作者、标签或笔记', 'Find a title, author, tag or note')
               "
             />
             <div v-if="!reviewing" class="library-actions">

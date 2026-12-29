@@ -1,38 +1,18 @@
 import { strict as assert } from 'node:assert'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { randomUUID, randomBytes } from 'node:crypto'
 import { test } from 'node:test'
 import api from '../api/translation.ts'
 import { apiBase } from '../src/translation/endpoint.ts'
 import { capabilities, task } from '../src/translation/contract.ts'
-import {
-  login,
-  hash,
-  authenticate,
-  completion,
-  callback,
-  features,
-  initial,
-  orderFor,
-  profile,
-  MiB,
-  limits,
-  storageBytes,
-} from '../server/policy.ts'
-import { admit, findJob, findUpload, receipt, root, type Store } from '../server/storage.ts'
-import { completed } from '../server/runner.ts'
-
-const secret = () => randomBytes(32).toString('base64url')
-const primary = secret(),
-  other = secret()
-process.env.ACP_INVITES = [hash(primary), hash(other)].join(',')
-process.env.ACP_SANDBOX = 'test'
-process.env.VERCEL_URL = 'example.org'
-process.env.BLOB_STORE_ID = 'test'
-const identity = login(primary)
-const alternate = login(other)
-const url = 'https://example.org/api/translation?path='
-const cookie = identity.cookie.split(';')[0]!
-const reader = identity.reader
+import { features, initial, orderFor, pdfUrl } from '../server/policy.ts'
+import { modelProfile, updateModel } from '../server/models.ts'
+import { hash } from '../server/http.ts'
+import { remaining, totalUsage, stopped, advance } from '../server/runner.ts'
+import { verifyBytes } from '../server/storage.ts'
+import { database } from '../server/db.ts'
+import { artifact, cancel, history, operation, removeJob, submit, taskFor } from '../server/jobs.ts'
+import type { Wake } from '../server/queue.ts'
+import { reconcile } from '../src/library/merge.ts'
 const p = {
   id: 'm' + randomUUID().replaceAll('-', ''),
   base_url: 'https://api.example.org/v1',
@@ -55,82 +35,36 @@ const example = {
   limits: { requests: 3, input_tokens: 12000, output_tokens: 4096, seconds: 90 },
 }
 const order = orderFor(example, p)
-const job = () => ({
-  task: initial(randomUUID(), order, Date.now()),
-  files: {},
-  deadline: Date.now() + 1000,
-  reserve: MiB,
-})
-const store = (): Store => ({ jobs: [], uploads: [], receipts: [] })
 
-test('cloud session and queued jobs implement the shared reader contract without retaining text', () => {
+test('public projection has no provider URL, source content or expiration on the history record', () => {
   assert.equal(capabilities(features).pdf, true)
-  const t = task(job().task)
+  const t = task(initial(randomUUID(), order, Date.now()))
   assert.equal(
     t.source_sha256,
     hash(JSON.stringify({ abstract: example.source.abstract, title: example.source.title })),
   )
-  const state = JSON.stringify(t)
-  for (const value of [
-    example.source.title,
-    example.source.abstract,
-    p.base_url,
-    primary,
-    reader.secret,
-  ])
-    assert(!state.includes(value))
+  assert.equal(t.expires_at, null)
+  for (const value of [example.source.title, example.source.abstract, p.base_url])
+    assert(!JSON.stringify(t).includes(value))
 })
-
-test('an invite, cookie, callback, reader ID and model credential are not interchangeable', () => {
-  assert.match(identity.cookie, /Secure; SameSite=Strict; HttpOnly/)
-  assert(!identity.cookie.includes(primary))
-  const req = (id: string, value = cookie) =>
-    new Request(url + 'translations', { headers: { cookie: value, 'x-acp-reader': id } })
-  assert.deepEqual(authenticate(req(reader.id)), reader)
-  assert.throws(() => authenticate(req(alternate.reader.id)), /READER_CHANGED/)
-  assert.throws(() => authenticate(req(reader.id, cookie + '1')), /CLOUD_SIGN_IN/)
-  assert.throws(() => login(hash(primary)), /INVALID_INVITE/)
-  assert.throws(() => profile({ profile: p, key: primary }), /INVALID_PROVIDER_KEY/)
-  const signed = completion(reader, randomUUID())
-  assert.equal(callback(signed).reader.id, reader.id)
-  assert.throws(() => callback({ ...signed, id: randomUUID() }), /FORBIDDEN/)
-  assert.throws(() => callback({ ...signed, owner: alternate.reader.id }), /FORBIDDEN/)
-  assert.notEqual(root(reader), root(alternate.reader))
-})
-
-test('rejected callers cannot reserve compute, obtain uploads or fetch private jobs', async () => {
-  for (const path of ['translations', 'uploads', 'models', 'test', 'operations/' + randomUUID()]) {
-    const result = await api.fetch(
-      new Request(url + path, {
-        method: 'POST',
-        headers: { 'x-acp-client': '1', authorization: 'Bearer ' + secret() },
+test('unauthenticated requests cannot invoke checks, compute or file grants', async () => {
+  for (const path of [
+    'session',
+    'translations',
+    'uploads',
+    'test',
+    'imports',
+    'models',
+    'operations/' + randomUUID(),
+  ]) {
+    const response = await api.fetch(
+      new Request('https://example.org/api/translation?path=' + path, {
+        headers: { 'x-acp-client': '1' },
       }),
     )
-    assert.equal(result.status, 401)
-    assert.match(result.headers.get('cache-control')!, /no-store/)
+    assert.equal(response.status, 401)
+    assert.match(response.headers.get('cache-control')!, /no-store/)
   }
-  const forged = await api.fetch(
-    new Request(url + 'translations', {
-      method: 'POST',
-      headers: { cookie, 'x-acp-client': '1', origin: 'https://bad.example', 'x-acp-reader': reader.id },
-    }),
-  )
-  assert.equal(forged.status, 403)
-  const token = secret()
-  const invalid = await api.fetch(
-    new Request(url + 'test', {
-      method: 'POST',
-      headers: {
-        cookie,
-        'x-acp-client': '1',
-        'x-acp-reader': reader.id,
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify({ key: token, profile: { ...p, base_url: 'https://localhost' } }),
-    }),
-  )
-  assert.equal(invalid.status, 403)
-  assert(!(await invalid.text()).includes(token))
 })
 test('only canonical compatible HTTPS endpoints and selected models can be submitted', () => {
   assert.equal(apiBase('https://API.example.org:443/v1/'), p.base_url)
@@ -151,11 +85,11 @@ test('only canonical compatible HTTPS endpoints and selected models can be submi
     'https://a.org\\@b.org',
   ]) {
     assert.equal(apiBase(base_url), undefined)
-    assert.throws(() => profile({ profile: { ...p, base_url }, key: secret() }))
+    assert.throws(() => modelProfile({ ...p, base_url }))
   }
   assert.throws(() => orderFor({ ...example, rights_confirmed: false }, p))
   assert.throws(() => orderFor({ ...example, model: 'another' }, p))
-  assert.throws(() => orderFor({ ...example, limits: { ...example.limits, seconds: 9999 } }, p))
+  assert.throws(() => orderFor({ ...example, limits: { ...example.limits, seconds: -1 } }, p))
   const source = {
     type: 'paper',
     snapshot: features.snapshot,
@@ -172,96 +106,140 @@ test('only canonical compatible HTTPS endpoints and selected models can be submi
   )
 })
 
-test('conditional ledger admission and operation fingerprints bound reuse and resource consumption', () => {
-  const d = store()
-  for (let i = 0; i < limits.max_active_jobs; i++) d.jobs.push(job())
-  assert.throws(() => admit(d, 'summary'), /CLOUD_BUSY/)
-  assert.throws(() => findJob(store(), d.jobs[0]!.task.id), /NOT_FOUND/)
-  assert.throws(() => findUpload(d, randomUUID()), /NOT_FOUND/)
-  const op = {
-    id: randomUUID(),
-    key: hash(randomUUID()),
-    fingerprint: hash('first'),
-    kind: 'translation' as const,
-    until: Date.now() + 3600,
-  }
-  d.receipts.push(op)
-  assert.equal(receipt(d, op.key, op.kind, op.fingerprint), op)
-  assert.throws(() => receipt(d, op.key, 'upload', op.fingerprint), /IDEMPOTENCY_CONFLICT/)
-  assert.throws(() => receipt(d, op.key, op.kind, hash('second')), /IDEMPOTENCY_CONFLICT/)
-  const empty = store()
-  assert.throws(() => admit(empty, 'pdf', storageBytes + 1), /CLOUD_STORAGE_FULL/)
-  for (let i = 0; i < 80; i++)
-    for (const k of ['pdf', 'summary', 'check', 'upload'] as const) admit(empty, k)
-  assert.throws(() => admit(d, 'upload', storageBytes), /CLOUD_STORAGE_FULL/)
+test('public PDF links have a constrained destination and no credentials', () => {
+  assert.equal(pdfUrl('https://arxiv.org/abs/2101.12345').pathname, '/pdf/2101.12345')
+  assert.equal(pdfUrl('https://openreview.net/forum?id=a').pathname, '/pdf')
+  for (const url of [
+    'http://example.org/p',
+    'https://x@a.example.org',
+    'https://127.1/p',
+    'https://name.local/p',
+    'https://x.example.org/?token=abcd',
+    'https://x.example.org/p#q',
+  ])
+    assert.throws(() => pdfUrl(url))
 })
-
-test('worker loss is visible, cancellation wins over IPC shutdown and no partial set is published', () => {
-  const j = job()
-  assert.equal(completed(j, null).task.error?.code, 'WORKER_SHUTDOWN')
-  assert.equal(completed(j, null).task.usage_state, 'unknown')
-  assert.equal(completed({ ...j, deadline: 0 }, null).task.error?.code, 'TASK_TIMEOUT')
-  const done = {
-    ...j.task,
-    status: 'succeeded',
-    available_outputs: ['text'],
-    artifact_state: 'available',
+test('accounting spans slices, distinguishes reused replies and preserves unknown usage', () => {
+  const before = initial(randomUUID(), order, Date.now())
+  const usage = {
+    ...before.usage,
+    model_requests: 1,
+    prompt_tokens: 41,
+    completion_tokens: 9,
+    total_tokens: 50,
   }
-  assert.throws(() => completed(j, { task: done, files: {} }), /INVALID_RESULT/)
-  const files = { text: { bytes: 20, sha256: hash('example') } }
-  assert.deepEqual(completed(j, { task: done, files }).files, files)
-  j.task.status = 'cancelling'
-  for (const data of [
-    null,
-    { code: 'SERVICE_NOT_READY' },
-    { task: { ...j.task, status: 'failed' }, files: {} },
-    { task: done, files },
-  ]) {
-    const result = completed(j, data)
-    assert.equal(result.task.status, 'cancelled')
-    assert.equal(result.task.error?.code, 'TASK_CANCELLED')
-    assert.deepEqual(result.files, {})
-  }
+  const next = totalUsage({ ...usage, reused: 1 }, usage)
+  assert.equal(next.total_tokens, 100)
+  assert.equal(next.model_requests, 2)
+  assert.equal(next.reused, 1)
+  assert.equal(remaining(order, { reserved: [41, 9], elapsed: 10 }, 1)?.limits.requests, 2)
+  assert.equal(remaining(order, { reserved: [41, 9], elapsed: 10 }, 3), undefined)
+  assert.equal(stopped(before, 'MODEL_RESULT_UNKNOWN', true).usage_state, 'unknown')
 })
-
-test('browser keys are opt-in, reader and endpoint scoped, and cleared with the profile', async () => {
-  const { loadProfiles, resetProfiles, credential, saveProfile, profiles } =
-    await import('../src/translation/profiles.ts')
-  const memory = new Map<string, string>()
-  const local = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
-  Object.defineProperty(globalThis, 'localStorage', {
-    configurable: true,
-    value: {
-      getItem: (k: string) => memory.get(k) ?? null,
-      setItem: (k: string, v: string) => memory.set(k, v),
-      removeItem: (k: string) => memory.delete(k),
-    },
+test('three-way merge preserves notes, labels, reading and tombstones', () => {
+  const base = { note: 'base', version: 1, saved: 0, read: false, opened: 0, tags: ['n'] }
+  const local = { ...base, read: true, tags: ['n', 'a'] }
+  const remote = { ...base, version: 2, note: 'new', tags: ['n', 'b'] }
+  assert.deepEqual(reconcile('papers', base, local, remote), {
+    value: { ...remote, read: true, tags: ['n', 'b', 'a'] },
+    conflict: false,
   })
-  const key = secret()
-  try {
-    loadProfiles(reader.id)
-    saveProfile('', { ...p, label: 'title', remember: false }, key)
-    assert.equal(credential(p), key)
-    assert(![...memory.values()].join('').includes(key))
-    loadProfiles(reader.id)
-    assert.equal(credential(p), '')
-    assert.equal(profiles.value[0]?.model, p.model)
-    saveProfile(p.id, { ...p, label: 'research', remember: true }, key)
-    loadProfiles(alternate.reader.id)
-    assert.equal(profiles.value.length, 0)
-    assert.equal(credential(p), '')
-    loadProfiles(reader.id)
-    assert.equal(credential(p), key)
-    assert.equal(credential({ ...p, base_url: 'https://else.example/v1' }), '')
-    assert.equal(credential({ ...p, id: 'm' + hash('unrelated').slice(0, 32) }), '')
-    saveProfile(p.id)
-    assert.equal(memory.size, 0)
-    assert.equal(credential(p), '')
-    memory.set('papers.models.' + reader.id, '[]')
-    assert.throws(() => credential(p), /MODEL_CHANGED/)
-  } finally {
-    resetProfiles()
-    if (local) Object.defineProperty(globalThis, 'localStorage', local)
-    else Reflect.deleteProperty(globalThis, 'localStorage')
-  }
+  assert.equal(reconcile('papers', base, { ...local, note: 'different' }, remote).conflict, true)
+  assert.equal(reconcile('papers', base, local, null).value, null)
+})
+test(
+  'transactional queue, owner isolation, cancellation, version locks and late delivery',
+  { skip: !process.env.ACP_TEST_DATABASE_URL },
+  async () => {
+    process.env.DATABASE_URL = process.env.ACP_TEST_DATABASE_URL
+    process.env.ACP_KEY_VERSION = '1'
+    process.env.ACP_KEY_V1 = randomBytes(32).toString('base64')
+    const sql = database()
+    const [a, b] =
+      await sql`insert into accounts(subject,email) values(${randomUUID()},'a@example.org'),(${randomUUID()},'b@example.org') returning id`
+    const owner = a!.id,
+      other = b!.id
+    const secret = randomBytes(26).toString('base64url')
+    const wake: Wake[] = []
+    const enqueue = async (m: Wake) => {
+      wake.push(m)
+    }
+    try {
+      await updateModel(owner, {
+        action: 'save',
+        id: p.id,
+        version: 0,
+        label: 'demo',
+        profile: p,
+        store: true,
+        key: secret,
+      })
+      const body = { order, version: 1, model_id: p.id }
+      const key = randomUUID()
+      await assert.rejects(
+        submit(owner, key, body, async () => {
+          throw Error('QUEUE_DOWN')
+        }),
+        /QUEUE_DOWN/,
+      )
+      await assert.rejects(operation(owner, key), /NOT_FOUND/)
+      const [one, two, three] = await Promise.all(
+        [key, key, randomUUID()].map((k) => submit(owner, k, body, enqueue)),
+      )
+      assert.equal(one!.id, two!.id)
+      assert.equal(one!.id, three!.id)
+      assert.equal(wake.length, 1)
+      assert.deepEqual(Object.keys(wake[0]!).sort(), ['id', 'tick'])
+      await assert.rejects(submit(owner, key, { ...body, version: 2 }, enqueue), /IDEMPOTENCY_CONFLICT/)
+      await assert.rejects(
+        updateModel(owner, { action: 'delete', id: p.id, version: 1 }),
+        /MODEL_IN_USE/,
+      )
+      const id = one!.id
+      await Promise.all(
+        [
+          taskFor(other, id),
+          operation(other, key),
+          cancel(other, id, enqueue),
+          removeJob(other, id),
+          artifact(other, id, 'text'),
+        ].map((attempt) => assert.rejects(attempt, /NOT_FOUND/)),
+      )
+      assert.equal((await history(other, new URL('https://example.org'))).items.length, 0)
+      await cancel(owner, id, enqueue)
+      await advance(wake[0]!, 1, enqueue)
+      await advance(wake[1]!, 1, enqueue)
+      await advance(wake[1]!, 2, enqueue)
+      assert.equal((await taskFor(owner, id)).status, 'cancelled')
+      const once = await submit(owner, randomUUID(), { ...body, key: secret }, enqueue)
+      const row = async () => (await sql`select * from jobs where id=${once.id}`)[0]!
+      assert(!JSON.stringify(await row()).includes(secret))
+      assert((await row()).one_time_key)
+      await cancel(owner, once.id, enqueue)
+      await advance(wake.at(-1)!, 1, enqueue)
+      assert.equal((await row()).one_time_key, null)
+      await removeJob(owner, id)
+      await assert.rejects(submit(owner, key, body, enqueue), /NOT_FOUND/)
+    } finally {
+      await sql`delete from accounts where id in (${owner},${other})`
+      await sql.end()
+    }
+  },
+)
+
+test('streamed private results authenticate the decoded bytes without Content-Length', async () => {
+  const content = Buffer.from('{"label":"翻译片段"}')
+  const info = { sha256: hash(content), bytes: content.length }
+  const stream = () =>
+    new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(content.slice(0, 4))
+        c.enqueue(content.slice(4))
+        c.close()
+      },
+    })
+  await verifyBytes(stream(), info)
+  await assert.rejects(verifyBytes(stream(), { ...info, bytes: info.bytes - 1 }), /INVALID_RESULT/)
+  await assert.rejects(verifyBytes(stream(), { ...info, bytes: info.bytes + 1 }), /INVALID_RESULT/)
+  await assert.rejects(verifyBytes(stream(), { ...info, sha256: hash('other') }), /INVALID_RESULT/)
 })

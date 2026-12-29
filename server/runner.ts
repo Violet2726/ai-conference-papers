@@ -1,541 +1,478 @@
 import { randomUUID } from 'node:crypto'
-import { APIError, Sandbox } from '@vercel/sandbox'
-import { del, head } from '@vercel/blob'
-import { task, ongoing, type Task, type Order } from '../src/translation/contract.ts'
+import { APIError, type Sandbox } from '@vercel/sandbox'
+import { del } from '@vercel/blob'
 import { isObject, isPin } from '../src/data/types.ts'
+import { task, ongoing, type Task, type Order } from '../src/translation/contract.ts'
+import { database, type Tx } from './db.ts'
+import { Problem, requireThat, uuid } from './http.ts'
+import { capacity, limits, maxOutput, maxCheckpoint, MiB, publishers } from './policy.ts'
+import { publish, type Wake, type Publish } from './queue.ts'
+import { jobKey } from './models.ts'
+import type { Job } from './jobs.ts'
+import { boot, command, lookup, progress } from './sandbox.ts'
 import {
-  Problem,
-  requireThat,
-  hash,
-  completion,
-  publishers,
-  initial,
-  limits,
-  MiB,
-  day,
-  receiptDays,
-  retentionDays,
-  maxOutput,
-  type Reader,
-  type profile,
-} from './policy.ts'
-import { cwd, python } from './runtime.ts'
-import {
-  read,
-  change,
-  readJSON,
-  filePath,
-  deleteFiles,
-  findJob,
+  filesFor,
   findUpload,
-  receipt,
-  admit,
-  inputFor,
   grant,
-  type Job,
-  type Checkpoint,
-  type Files,
+  jobPath,
+  manifest,
+  signedFile,
+  verifyFile,
+  saveProgress,
+  persistFile,
+  fileExpiry,
+  type StoredFile,
+  type FileInfo,
   type Kind,
-  type Store,
 } from './storage.ts'
 
-type Credentials = ReturnType<typeof profile>
-const name = (id: string) => 'acp-' + id
-const state = '/tmp/translation-state.json'
-const startGrace = 120_000
-const blocked = [
-  '0.0.0.0/8',
-  '10.0.0.0/8',
-  '100.64.0.0/10',
-  '127.0.0.0/8',
-  '169.254.0.0/16',
-  '172.16.0.0/12',
-  '192.168.0.0/16',
-  '198.18.0.0/15',
-  '224.0.0.0/4',
-  '240.0.0.0/4',
-]
-async function boot(id: string, hosts: string[], timeout: number, large: boolean) {
-  return Sandbox.create({
-    name: name(id),
-    region: 'iad1',
-    source: { type: 'snapshot', snapshotId: process.env.ACP_SANDBOX! },
-    resources: { vcpus: large ? 2 : 1 },
-    persistent: false,
-    timeout,
-    networkPolicy: { allow: [...new Set(hosts)], subnets: { deny: blocked } },
-  })
-}
+// The supervisor leaves time for an in-flight completion, checkpoint and
+// publication before the 45 minute Hobby deadline. No extra VM stays alive.
+const sessionMs = 2_690_000
+const softSeconds = Math.min(
+  2110,
+  Math.max(10, Math.floor(Number(process.env.ACP_SLICE_SECONDS) || 2110)),
+)
+type Step = { delay?: number; start?: () => Promise<void>; box?: Sandbox; discard?: string[] }
 
-async function command(box: Sandbox) {
-  return box.runCommand({
-    cmd: '/usr/bin/unshare',
-    args: [...python, '.venv/bin/python', '-IB', '-m', 'scisvc.cloud'],
-    cwd,
-    sudo: true,
-    stdin: true,
-    detached: true,
-  })
-}
-async function run(box: Sandbox, input: unknown, before?: (id: string) => Promise<void>) {
-  const cmd = await command(box)
-  // Commit the command ID before a single credential byte can be consumed.
-  if (before) await before(cmd.cmdId)
-  await cmd.writeStdin(JSON.stringify(input) + '\n')
-  await cmd.closeStdin().catch(() => {})
-  return cmd
-}
-async function progress(box: Sandbox) {
-  const data = await box.readFileToBuffer({ path: state })
-  if (!data) return
-  const row: unknown = JSON.parse(data.toString('utf8'))
-  requireThat(isObject(row), 'WORKER_SHUTDOWN', 503)
-  return row
-}
-export async function check(
-  reader: Reader,
-  action: 'test' | 'models' | 'inspect',
-  value: Credentials | string,
-) {
-  const id = randomUUID()
-  const timeout = action === 'models' ? 45_000 : 155_000
-  const upload = await change(reader, (d) => {
-    admit(d, 'check')
-    const upload = typeof value === 'string' ? findUpload(d, value) : undefined
-    d.check = { id, until: Date.now() + timeout + 30_000 }
-    return upload
-  })
-  let box: Sandbox | undefined
-  try {
-    const data = typeof value === 'string' ? { input: await inputFor(reader, upload!) } : value
-    const host = new URL('input' in data ? data.input.url : data.profile.base_url).hostname
-    box = await boot(id, [host], timeout, action === 'inspect')
-    const cmd = await run(box, { action, ...data })
-    const done = await cmd.wait()
-    requireThat(done.exitCode === 0, 'WORKER_SHUTDOWN', 503)
-    const result = await progress(box)
-    requireThat(result, 'WORKER_SHUTDOWN', 503)
-    if (typeof result.code === 'string') throw new Problem(422, result.code)
-    if (upload) {
-      requireThat(
-        result.sha256 === upload.sha256 &&
-          result.bytes === upload.bytes &&
-          typeof result.pages === 'number' &&
-          Number.isSafeInteger(result.pages) &&
-          result.pages > 0 &&
-          result.pages <= limits.max_pdf_pages,
-        'INVALID_PDF',
-      )
-      const pages = result.pages
-      return await change(reader, (d) => {
-        const item = findUpload(d, upload.upload_id)
-        item.pages = pages
-        // Access never outlives the original object's TTL, even across UTC midnight.
-        item.expires_at = new Date(
-          Date.parse(item.expires_at) - 15 * 60_000 + retentionDays * day,
-        ).toISOString()
-        if (d.check?.id === id) delete d.check
-        return item
-      })
-    }
-    return result
-  } finally {
-    await box?.stop().catch(() => {})
-    await change(reader, (d) => {
-      if (d.check?.id === id) delete d.check
-    })
+export function totalUsage(current: Task['usage'], prior: Task['usage'] | null): Task['usage'] {
+  if (!prior) return current
+  const add = (a: number | null, b: number | null) =>
+    a === null && b === null ? null : (a ?? 0) + (b ?? 0)
+  return {
+    model_requests: prior.model_requests + current.model_requests,
+    total_tokens: add(prior.total_tokens, current.total_tokens),
+    prompt_tokens: add(prior.prompt_tokens, current.prompt_tokens),
+    completion_tokens: add(prior.completion_tokens, current.completion_tokens),
+    unreported_requests: prior.unreported_requests + current.unreported_requests,
+    retries: (prior.retries ?? 0) + (current.retries ?? 0),
+    // A replay of an earlier replay doesn't represent a new saved completion.
+    reused: Math.max(prior.reused ?? 0, current.reused ?? 0),
+    estimated_cost_usd: null,
   }
 }
-
-function interrupted(t: Task, code: string, diagnostic?: Record<string, unknown>): Task {
+function observed(job: Job, item: Task): Task {
+  const before = job.task
+  requireThat(
+    item.id === job.id &&
+      item.kind === before.kind &&
+      item.provider_id === job.profile.id &&
+      item.model === job.profile.model &&
+      item.target_language === before.target_language &&
+      item.outputs.length === before.outputs.length &&
+      before.outputs.every((k) => item.outputs.includes(k)) &&
+      (before.source_sha256 === '0'.repeat(64) || before.source_sha256 === item.source_sha256),
+    'INVALID_RESULT',
+    503,
+  )
+  const usage = totalUsage(item.usage, job.previous_usage)
+  const state = usage.unreported_requests
+    ? usage.model_requests > usage.unreported_requests
+      ? 'partial'
+      : 'unknown'
+    : item.usage_state
+  return {
+    ...item,
+    source: before.source,
+    ...(before.file_label ? { file_label: before.file_label } : {}),
+    pages: before.pages,
+    limits: before.limits,
+    created_at: before.created_at,
+    expires_at: null,
+    usage,
+    usage_state: state,
+    progress: { ...item.progress, percent: Math.max(item.progress.percent, before.progress.percent) },
+    segments: before.segments ?? 1,
+    ...(before.saved_responses ? { saved_responses: before.saved_responses } : {}),
+    ...(before.resumed_from ? { resumed_from: before.resumed_from } : {}),
+  }
+}
+export function stopped(t: Task, code: string, unknown = false): Task {
   const status = code === 'TASK_CANCELLED' ? 'cancelled' : 'failed'
   return {
     ...t,
     status,
-    artifact_state: 'none',
     available_outputs: [],
     quality: null,
-    usage_state: diagnostic?.before_model === true && !t.usage.model_requests ? 'known' : 'unknown',
+    artifact_state: 'none',
     progress: { stage: status, percent: t.progress.percent },
-    updated_at: new Date().toISOString(),
+    usage_state: unknown ? 'unknown' : t.usage_state,
     error: {
       code,
-      message: 'Review the task before starting another request.',
-      stage:
-        typeof diagnostic?.stage === 'string' &&
-        ['startup', 'source', 'fetch', 'restore', 'preflight', 'publish'].includes(diagnostic.stage)
-          ? diagnostic.stage
-          : (t.progress.stage ?? null),
-      http_status:
-        typeof diagnostic?.http_status === 'number' &&
-        Number.isSafeInteger(diagnostic.http_status) &&
-        diagnostic.http_status >= 100 &&
-        diagnostic.http_status <= 599
-          ? diagnostic.http_status
-          : null,
-      attempts:
-        typeof diagnostic?.attempts === 'number' &&
-        Number.isSafeInteger(diagnostic.attempts) &&
-        diagnostic.attempts >= 1 &&
-        diagnostic.attempts <= 3
-          ? diagnostic.attempts
-          : null,
+      message: 'Review task details before submitting another request.',
+      stage: t.progress.stage ?? null,
     },
   }
 }
-async function lookup(id: string) {
-  try {
-    return await Sandbox.get({ name: name(id), resume: false })
-  } catch (e) {
-    if (e instanceof APIError && e.response.status === 404) return
-    throw e
-  }
+function spec(value: unknown, max: number): FileInfo {
+  requireThat(
+    isObject(value) &&
+      isPin(value.sha256) &&
+      typeof value.bytes === 'number' &&
+      Number.isSafeInteger(value.bytes) &&
+      value.bytes > 0 &&
+      value.bytes <= max,
+    'INVALID_RESULT',
+    503,
+  )
+  return { sha256: value.sha256, bytes: value.bytes }
 }
-async function stop(id: string) {
-  const box = await lookup(id)
-  if (box && ['running', 'pending'].includes(box.status)) await box.stop()
-}
-export function completed(
-  job: Job,
-  record: unknown,
-): { task: Task; files: Files; checkpoint?: Checkpoint } {
-  // The conditional write that first commits completion or cancellation wins.
-  // A process disappearing during shutdown can report a secondary IPC failure.
-  if (job.task.status === 'cancelling') {
-    return { task: interrupted(job.task, 'TASK_CANCELLED'), files: {} }
-  }
-  if (isObject(record)) {
-    if (typeof record.code === 'string' && /^[A-Z_]+$/.test(record.code))
-      return { task: interrupted(job.task, record.code, record), files: {} }
-    const item = task(record.task)
-    requireThat(
-      item.id === job.task.id && !ongoing(item) && isObject(record.files),
-      'INVALID_RESULT',
-      503,
-    )
-    const files: Files = {}
-    if (item.status === 'succeeded') {
-      const kinds: Kind[] = [...job.task.outputs]
-      if (job.task.source.type === 'paper') kinds.push('original')
-      for (const kind of kinds) {
-        const spec = record.files[kind]
-        requireThat(
-          isObject(spec) &&
-            isPin(spec.sha256) &&
-            typeof spec.bytes === 'number' &&
-            spec.bytes > 0 &&
-            Number.isSafeInteger(spec.bytes) &&
-            spec.bytes <= maxOutput,
-          'INVALID_RESULT',
-          503,
-        )
-        if (kind === 'original' && spec.sha256 !== item.source_sha256) {
-          return { task: interrupted(item, 'ARTIFACT_UNAVAILABLE'), files: {} }
-        }
-        files[kind] = { bytes: spec.bytes, sha256: spec.sha256 }
-      }
-    }
-    const result: Task = { ...item, created_at: job.task.created_at, expires_at: job.task.expires_at }
-    if (job.task.resumed_from) result.resumed_from = job.task.resumed_from
-    const cp = record.checkpoint
-    if (
-      item.kind === 'pdf' &&
-      item.status === 'failed' &&
-      isObject(cp) &&
-      isPin(cp.sha256) &&
-      typeof cp.bytes === 'number' &&
-      Number.isSafeInteger(cp.bytes) &&
-      cp.bytes > 0 &&
-      cp.bytes <= 4 * MiB &&
-      typeof cp.count === 'number' &&
-      Number.isSafeInteger(cp.count) &&
-      cp.count > 0
-    ) {
-      result.saved_responses = cp.count
-      return { task: result, files, checkpoint: { sha256: cp.sha256, bytes: cp.bytes, count: cp.count } }
-    }
-    return { task: result, files }
-  }
-  const code = Date.now() > job.deadline ? 'TASK_TIMEOUT' : 'WORKER_SHUTDOWN'
-  return { task: interrupted(job.task, code), files: {} }
-}
-// The manifest is written last. Losing the callback, the tab or the entire VM after
-// that commit does not lose the translation. Nothing here ever resubmits a job.
-async function settle(reader: Reader, job: Job, notified = false, backup?: unknown) {
-  const id = job.task.id
-  const path = filePath(reader, id, 'result')
-  const final = await readJSON<unknown>(path)
-  let record = final?.data ?? backup
-  if (!record && notified) {
-    const box = await lookup(id)
-    if (box?.status === 'running') record = (await progress(box))?.terminal
-    requireThat(record, 'PUBLISH_PENDING', 503)
-  }
-  const outcome = completed(job, record)
-  // PUTs and the terminal manifest are independent. Verify the byte count
-  // in storage before declaring success. The browser verifies the SHA-256.
-  if (outcome.task.status === 'succeeded') {
-    await Promise.all(
-      Object.entries(outcome.files).map(async ([kind, spec]) => {
-        const file = await head(filePath(reader, id, kind as Kind))
-        requireThat(file.size === spec.bytes, 'INVALID_RESULT', 503)
-      }),
-    )
-  }
-  const item = await change(reader, (d) => {
-    const saved = findJob(d, id)
-    if (ongoing(saved.task)) {
-      const winner = saved.task.status === 'cancelling' ? completed(saved, record) : outcome
-      Object.assign(saved, winner, { reserve: 0 })
-      delete saved.command
-    }
-    return saved.task
-  })
-  if (item.status !== 'succeeded') await deleteFiles(reader, id, !!item.saved_responses).catch(() => {})
-  else if (final) await del(path).catch(() => {})
-  await stop(id).catch(() => {})
-  return item
-}
-export async function notify(reader: Reader, id: string) {
-  const { data } = await read(reader)
-  const job = findJob(data, id)
-  if (ongoing(job.task)) await settle(reader, job, true)
-}
-export async function refresh(reader: Reader, job: Job): Promise<Task> {
-  const t = job.task
-  if (!ongoing(t)) return t
-  const starting = !job.command && Date.now() - Date.parse(t.created_at) < startGrace
-  if (starting && t.status !== 'cancelling') return t
-  const box = await lookup(t.id)
-  if (box?.status === 'pending') return t
-  if (box?.status === 'running') {
-    if (t.status === 'cancelling' || Date.now() > job.deadline || !job.command) {
-      if (job.command) {
-        // Terminate the complete process tree before tearing down its channels.
-        await box
-          .getCommand(job.command)
-          .then((cmd) => cmd.kill('SIGKILL'))
-          .catch(() => {})
-      }
-      await box.stop()
-    } else {
-      try {
-        const row = await progress(box)
-        if (row?.finished === true) return await settle(reader, job, true)
-        const cmd = await box.getCommand(job.command)
-        if (cmd.exitCode === null) {
-          if (!row?.task) {
-            if (
-              typeof row?.stage === 'string' &&
-              ['startup', 'source', 'fetch', 'restore', 'preflight'].includes(row.stage)
-            ) {
-              return {
-                ...t,
-                status: 'running',
-                progress: { stage: row.stage, percent: 0 },
-                usage_state: 'known',
-              }
-            }
-            return t
-          }
-          const item = task(row.task)
-          requireThat(item.id === t.id && ongoing(item), 'INVALID_RESULT', 503)
-          const live = { ...item, created_at: t.created_at, expires_at: t.expires_at }
-          if (t.resumed_from) live.resumed_from = t.resumed_from
-          // One durable observation of model work for long PDFs. No write per poll.
-          if (t.kind === 'pdf' && !t.usage.model_requests && item.usage.model_requests) {
-            return change(reader, (d) => {
-              const stored = findJob(d, t.id)
-              if (stored.task.status === 'cancelling' || !ongoing(stored.task)) return stored.task
-              if (!stored.task.usage.model_requests) stored.task = live
-              return live
-            })
-          }
-          return live
-        }
-        if (row?.terminal) return settle(reader, job, true, row.terminal)
-      } catch (e) {
-        if (!(e instanceof APIError && e.response.status === 404)) throw e
-        if ((await lookup(t.id))?.status === 'running') throw e
-      }
-    }
-  }
-  return settle(reader, job)
-}
-export async function cancel(reader: Reader, id: string) {
-  const prior = findJob((await read(reader)).data, id)
-  if (!ongoing(prior.task)) return prior.task
-  const observed = await refresh(reader, prior).catch(() => prior.task)
-  if (!ongoing(observed)) return observed
-  const job = await change(reader, (d) => {
-    const j = findJob(d, id)
-    if (ongoing(j.task)) j.task = { ...observed, status: 'cancelling', usage_state: 'unknown' }
-    return j
-  })
-  return refresh(reader, job)
+function checkpointSpec(raw: unknown) {
+  const saved = spec(raw, maxCheckpoint)
+  requireThat(
+    isObject(raw) && typeof raw.count === 'number' && Number.isSafeInteger(raw.count) && raw.count > 0,
+    'INVALID_RESULT',
+    503,
+  )
+  return { ...saved, count: raw.count }
 }
 
-async function prepare(
-  reader: Reader,
-  id: string,
-  order: Order,
-  auth: Credentials,
-  upload: Store['uploads'][number] | undefined,
-  timeout: number,
-  previous?: Job,
-) {
-  const notify = 'https://' + process.env.VERCEL_URL + '/api/translation?path=complete'
-  const output: Partial<Record<Kind, string>> = {}
-  const kinds: Kind[] = [...order.outputs]
-  const sources = order.source.type === 'paper' ? publishers : []
-  if (sources.length) kinds.push('original')
-  await Promise.all(
-    kinds.map(async (k) => {
-      const max = k === 'text' ? MiB : k === 'original' ? limits.max_pdf_bytes : maxOutput
-      output[k] = await grant(filePath(reader, id, k), 'put', timeout + startGrace, max)
-    }),
-  )
-  const finish = await grant(filePath(reader, id, 'result'), 'put', timeout + startGrace, 2 * MiB)
-  const input = upload ? await inputFor(reader, upload) : undefined
-  const checkpoint =
-    order.kind === 'pdf'
-      ? await grant(filePath(reader, id, 'checkpoint'), 'put', timeout + startGrace, 4 * MiB)
-      : undefined
-  const resume = previous?.checkpoint
+async function prepare(tx: Tx, job: Job, attempt: string) {
+  const { owner, id, request, profile } = job
+  const pdf = request.kind === 'pdf'
+  const own = await filesFor(tx, owner, id)
+  const previous = job.task.resumed_from ? await filesFor(tx, owner, job.task.resumed_from) : []
+  const checkpoint = [...own, ...previous].find((f) => f.kind === 'checkpoint')
+  const stored = own.find((f) => f.kind === 'original')
+  const input =
+    request.source.type === 'upload' ? await findUpload(tx, owner, request.source.upload_id) : stored
+  requireThat(!(job.task.resumed_from || job.previous_usage) || checkpoint, 'RESUME_UNAVAILABLE', 410)
+  const lifetime = pdf ? sessionMs : 295000
+  const sign = (kind: Kind | 'result', max: number) =>
+    grant(jobPath(owner, id, attempt, kind), 'put', lifetime + 60000, max)
+  const output: Record<string, string> = {}
+  for (const k of request.outputs) output[k] = await sign(k, k === 'text' ? MiB : maxOutput)
+  const fetchOriginal = request.source.type === 'paper' && !input
+  if (fetchOriginal) output.original = await sign('original', limits.max_pdf_bytes)
+  const resume = checkpoint
     ? {
-        ...previous.checkpoint,
-        source_sha256: previous.task.source_sha256,
-        url: await grant(filePath(reader, previous.task.id, 'checkpoint'), 'get', 5 * 60_000),
+        ...(await signedFile(checkpoint, 300000)),
+        count: checkpoint.responses,
+        source_sha256: job.task.source_sha256,
       }
     : undefined
+  const source = input ? await signedFile(input, 300000) : undefined
+  const finish = await sign('result', 2 * MiB)
+  const save = pdf ? await sign('checkpoint', maxCheckpoint) : undefined
   const hosts = [
-    auth.profile.base_url,
-    notify,
+    profile.base_url,
     finish,
     ...Object.values(output),
-    ...(input ? [input.url] : []),
-    ...(resume ? [resume.url] : []),
-  ].map((u) => new URL(u).hostname)
-  return {
-    hosts: hosts.concat(sources),
-    input: {
-      id,
-      action: 'translate',
-      order,
-      ...auth,
-      input,
-      publishers: sources,
-      checkpoint,
-      resume,
-      output,
-      finish,
-      notify,
-      receipt: completion(reader, id),
-    },
+    source?.url,
+    resume?.url,
+    save,
+  ].flatMap((url) => (url ? [new URL(url).hostname] : []))
+  const order = {
+    ...request,
+    limits: { ...request.limits, seconds: Math.min(request.limits.seconds, pdf ? 2400 : 225) },
   }
+  const data = {
+    action: 'translate',
+    id,
+    profile,
+    order,
+    output,
+    finish,
+    input: source,
+    publishers: fetchOriginal ? publishers : [],
+    checkpoint: save,
+    resume,
+    slice_seconds: pdf ? softSeconds : undefined,
+  }
+  return { data, lifetime, hosts: fetchOriginal ? [...hosts, ...publishers] : hosts }
 }
-export function continuationSignature(order: Order, credentials: Credentials) {
-  return hash(JSON.stringify([order.source, order.pages, order.target_language, credentials.profile]))
-}
-export async function submit(
-  reader: Reader,
-  key: string,
-  order: Order,
-  auth: Credentials,
-  resumeFrom?: string,
-) {
-  const fingerprint = hash(JSON.stringify([order, auth.profile, resumeFrom]))
-  const signature = continuationSignature(order, auth)
-  const id = randomUUID(),
-    now = Date.now()
-  const timeout = (order.limits.seconds + (order.kind === 'pdf' ? 295 : 75)) * 1000
-  const prior = await change(reader, (d) => {
-    const existing = receipt(d, key, 'translation', fingerprint)
-    if (existing) return { task: findJob(d, existing.id).task }
-    // A second tab should open the already running task even under a new receipt.
-    const duplicate = d.jobs.find(
-      (j) =>
-        ongoing(j.task) &&
-        j.signature === signature &&
-        j.task.outputs.length === order.outputs.length &&
-        order.outputs.every((k) => j.task.outputs.includes(k)),
-    )
-    if (duplicate) {
-      d.receipts.push({
-        key,
-        fingerprint,
-        id: duplicate.task.id,
-        kind: 'translation',
-        until: now + receiptDays * day,
-      })
-      return { task: duplicate.task }
-    }
-    const previous = resumeFrom ? findJob(d, resumeFrom) : undefined
-    if (previous) {
-      requireThat(previous.task.status === 'failed' && previous.checkpoint, 'RESUME_UNAVAILABLE')
-      requireThat(previous.signature === signature, 'RESUME_MISMATCH')
-    }
-    let upload
-    if (order.source.type === 'upload') {
-      upload = findUpload(d, order.source.upload_id)
-      requireThat(upload.pages > 0, 'INVALID_PDF')
-      if (order.pages !== 'all' && order.pages)
-        requireThat(order.pages.last <= upload.pages, 'PAGE_RANGE_OUT_OF_BOUNDS')
-    }
-    const reserve =
-      order.kind === 'summary'
-        ? MiB
-        : maxOutput + (order.source.type === 'paper' ? limits.max_pdf_bytes : 0)
-    admit(d, order.kind, reserve)
-    const task = initial(id, order, now)
-    if (previous) task.resumed_from = previous.task.id
-    if (upload) {
-      task.source_pages = upload.pages
-      task.source_sha256 = upload.sha256
-    }
-    d.receipts.push({ key, fingerprint, id, kind: 'translation', until: now + receiptDays * day })
-    d.jobs.unshift({ task, signature, reserve, files: {}, deadline: now + timeout + startGrace })
-    return { task, upload, previous }
-  })
-  if (prior.task.id !== id) return prior.task
+async function dispatch(tx: Tx, job: Job): Promise<Step> {
+  // Allocate the final available slot exactly once across concurrent functions.
+  await tx`select pg_advisory_xact_lock(917437)`
+  const [slots] =
+    await tx`select count(*)::int as used from jobs where attempt is not null and status in ('running','cancelling')`
+  if (slots!.used >= capacity) return { delay: 20 }
+  const attempt = randomUUID()
   let box: Sandbox | undefined
-  let dispatching = false
   try {
-    const plan = await prepare(reader, id, order, auth, prior.upload, timeout, prior.previous)
-    box = await boot(id, plan.hosts, timeout, order.kind === 'pdf')
-    await run(box, plan.input, async (cmd) => {
-      await change(reader, (d) => {
-        const j = findJob(d, id)
-        requireThat(
-          j.task.status === 'queued' && !j.command && Date.now() - now < startGrace,
-          'DISPATCH_EXPIRED',
-          409,
-        )
-        j.command = cmd
-      })
-      dispatching = true
-    })
-    return prior.task
+    const plan = await prepare(tx, job, attempt)
+    box = await boot(attempt, plan.hosts, plan.lifetime, job.task.kind === 'pdf')
+    const cmd = await command(box)
+    const key = await jobKey(tx, job)
+    job.attempt = attempt
+    job.command = cmd.cmdId
+    job.deadline = new Date(Date.now() + plan.lifetime)
+    job.task = {
+      ...job.task,
+      status: 'running',
+      segments: (job.task.segments ?? 0) + 1,
+      progress: { stage: plan.data.resume ? 'restore' : 'startup', percent: job.task.progress.percent },
+    }
+    // This closure runs only after the row AND its next observation are
+    // committed. A lost stdin acknowledgment never authorizes another POST.
+    return {
+      delay: job.task.kind === 'pdf' ? 10 : 5,
+      box,
+      async start() {
+        await cmd.writeStdin(JSON.stringify({ ...plan.data, key }) + '\n')
+        await cmd.closeStdin().catch(() => {})
+      },
+    }
   } catch (e) {
-    // The last write may already have reached the worker. Recover with the receipt.
-    if (dispatching) throw new Problem(503, 'CHECK_RECEIPT')
     await box?.stop().catch(() => {})
-    const code =
-      e instanceof APIError && e.response.status === 402
-        ? 'CLOUD_QUOTA'
-        : e instanceof APIError && [409, 429].includes(e.response.status)
-          ? 'CLOUD_CAPACITY'
-          : 'CLOUD_START_FAILED'
-    return change(reader, (d) => {
-      const j = findJob(d, id)
-      if (ongoing(j.task)) {
-        j.task = interrupted(j.task, j.task.status === 'cancelling' ? 'TASK_CANCELLED' : code, {
-          stage: 'startup',
-          before_model: true,
-        })
-        j.reserve = 0
-      }
-      return j.task
-    })
+    if (e instanceof APIError && [409, 429].includes(e.response.status)) return { delay: 25 }
+    if (e instanceof APIError && e.response.status === 402) job.task = stopped(job.task, 'CLOUD_QUOTA')
+    else if (e instanceof Problem) job.task = stopped(job.task, e.message)
+    else if (job.tick < 3) return { delay: 5 * (job.tick + 1) }
+    else job.task = stopped(job.task, 'CLOUD_START_FAILED')
+    return {}
   }
+}
+
+export function remaining(order: Order, row: Record<string, unknown>, count: number): Order | undefined {
+  const { reserved, elapsed } = row
+  requireThat(
+    Array.isArray(reserved) &&
+      reserved.length === 2 &&
+      reserved.every((v) => Number.isSafeInteger(v) && v >= 0) &&
+      typeof elapsed === 'number' &&
+      Number.isSafeInteger(elapsed) &&
+      elapsed > 0,
+    'INVALID_RESULT',
+    503,
+  )
+  const l = order.limits
+  const next = {
+    requests: l.requests - count,
+    input_tokens: l.input_tokens - reserved[0],
+    output_tokens: l.output_tokens - reserved[1],
+    seconds: l.seconds - elapsed,
+  }
+  if (next.requests < 1 || next.input_tokens < 128 || next.output_tokens < 128 || next.seconds < 1)
+    return
+  return { ...order, limits: next }
+}
+
+async function collectOriginal(tx: Tx, job: Job, original: unknown, existing: StoredFile[]) {
+  if (!original || job.request.source.type !== 'paper' || existing.some((f) => f.kind === 'original'))
+    return
+  const info = spec(original, limits.max_pdf_bytes)
+  requireThat(info.sha256 === job.task.source_sha256, 'INVALID_RESULT', 503)
+  const path = jobPath(job.owner, job.id, job.attempt!, 'original')
+  await verifyFile(path, info)
+  await persistFile(tx, job.owner, job.id, 'original', path, info, fileExpiry())
+}
+
+async function checkpointLive(
+  tx: Tx,
+  job: Job,
+  box: Sandbox,
+  row: Record<string, unknown>,
+  files: StoredFile[],
+) {
+  if (!row.checkpoint || job.task.kind !== 'pdf') return []
+  const cp = checkpointSpec(row.checkpoint)
+  const prior = files.find((f) => f.kind === 'checkpoint')
+  if (prior?.sha256 === cp.sha256 || (prior && cp.count < (prior.responses ?? 0) + 5)) return []
+  // Read a single atomically replaced file. A mismatched digest means another
+  // response arrived between observations. Wait for the next coherent pair.
+  const data = await box.readFileToBuffer({ path: '/tmp/translation-checkpoint.json' })
+  if (!data) return []
+  const path = await saveProgress(job.owner, job.id, job.attempt!, data, cp)
+  if (!path) return []
+  await persistFile(tx, job.owner, job.id, 'checkpoint', path, cp, fileExpiry(), cp.count)
+  job.task.saved_responses = cp.count
+  return prior ? [prior.path] : []
+}
+
+async function settle(tx: Tx, job: Job, record: unknown, box?: Sandbox): Promise<Step> {
+  const { owner, id } = job
+  const path = (kind: Kind | 'result') => jobPath(owner, id, job.attempt!, kind)
+  const files = await filesFor(tx, owner, id)
+  let checkpoint = files.find((f) => f.kind === 'checkpoint')
+  const discard = [path('result')]
+  if (!isObject(record)) {
+    job.task = stopped(job.task, 'MODEL_RESULT_UNKNOWN', true)
+  } else if (typeof record.code === 'string' && /^[A-Z_]+$/.test(record.code)) {
+    job.task = stopped(job.task, record.code, record.before_model !== true)
+    const error = job.task.error!
+    if (
+      typeof record.stage === 'string' &&
+      ['source', 'fetch', 'preflight', 'restore', 'startup', 'publish'].includes(record.stage)
+    )
+      error.stage = record.stage
+    if (typeof record.http_status === 'number' && record.http_status >= 100 && record.http_status <= 599)
+      error.http_status = record.http_status
+    if (typeof record.attempts === 'number' && record.attempts >= 1 && record.attempts <= 3)
+      error.attempts = record.attempts
+  } else {
+    const part = task(record.task)
+    requireThat(!ongoing(part) && isObject(record.files), 'INVALID_RESULT', 503)
+    job.task = observed(job, part)
+    await collectOriginal(tx, job, record.original, files)
+    if (part.status === 'succeeded') {
+      requireThat(
+        part.artifact_state === 'available' &&
+          part.available_outputs.length === job.task.outputs.length &&
+          job.task.outputs.every((k) => part.available_outputs.includes(k)),
+        'INVALID_RESULT',
+        503,
+      )
+      requireThat(
+        job.request.source.type !== 'paper' ||
+          record.original ||
+          files.some((f) => f.kind === 'original'),
+        'INVALID_RESULT',
+        503,
+      )
+      const expiry = part.kind === 'pdf' ? fileExpiry() : null
+      const expected = record.files
+      // No output row is published until all files pass byte and digest checks.
+      const verified = await Promise.all(
+        job.task.outputs.map(async (kind) => {
+          const info = spec(expected[kind], kind === 'text' ? MiB : maxOutput)
+          await verifyFile(path(kind), info)
+          return { kind, info }
+        }),
+      )
+      for (const { kind, info } of verified)
+        await persistFile(tx, owner, id, kind, path(kind), info, expiry)
+      if (checkpoint) {
+        await tx`delete from files where owner=${owner} and id=${checkpoint.id}`
+        discard.push(checkpoint.path)
+        checkpoint = undefined
+      }
+      job.task.expires_at = expiry?.toISOString() ?? null
+      delete job.task.saved_responses
+    } else if (record.checkpoint && part.kind === 'pdf') {
+      const cp = checkpointSpec(record.checkpoint)
+      await verifyFile(path('checkpoint'), cp)
+      await persistFile(tx, owner, id, 'checkpoint', path('checkpoint'), cp, fileExpiry(), cp.count)
+      if (checkpoint) discard.push(checkpoint.path)
+      checkpoint = undefined
+      job.task.saved_responses = cp.count
+      job.task.expires_at = fileExpiry().toISOString()
+      if (
+        record.continue === true &&
+        part.error?.code === 'CHECKPOINT_READY' &&
+        part.usage.model_requests > 0
+      ) {
+        const next = remaining(job.request, record, part.usage.model_requests)
+        if (next) {
+          job.request = next
+          job.previous_usage = job.task.usage
+          job.task = {
+            ...job.task,
+            status: 'queued',
+            error: null,
+            expires_at: null,
+            progress: { stage: 'restore', percent: job.task.progress.percent },
+          }
+        } else job.task = stopped(job.task, 'MODEL_BUDGET_EXCEEDED')
+      }
+    }
+  }
+  if (checkpoint) {
+    job.task.saved_responses = checkpoint.responses!
+    job.task.expires_at = checkpoint.expires_at?.toISOString() ?? null
+  }
+  job.command = job.attempt = job.deadline = null
+  return { discard, ...(box ? { box } : {}), ...(job.task.status === 'queued' ? { delay: 1 } : {}) }
+}
+async function observe(tx: Tx, job: Job): Promise<Step> {
+  const box = await lookup(job.attempt!)
+  let row: Record<string, unknown> | undefined
+  if (box?.status === 'pending') return { delay: 5 }
+  if (box?.status === 'running') {
+    row = await progress(box)
+    if (row?.terminal) return settle(tx, job, row.terminal, box)
+    if (!row?.finished && job.deadline && job.deadline.getTime() > Date.now()) {
+      const cmd = await box.getCommand(job.command!)
+      if (cmd.exitCode === null) {
+        if (row?.task) {
+          const item = task(row.task)
+          requireThat(ongoing(item), 'INVALID_RESULT', 503)
+          job.task = observed(job, item)
+          const files = await filesFor(tx, job.owner, job.id)
+          await collectOriginal(tx, job, row.original, files)
+          const discard = await checkpointLive(tx, job, box, row, files)
+          return {
+            discard,
+            delay: job.task.kind === 'summary' ? 4 : item.progress.stage === 'publish' ? 5 : 14,
+          }
+        }
+        if (
+          typeof row?.stage === 'string' &&
+          ['startup', 'source', 'fetch', 'restore', 'preflight'].includes(row.stage)
+        )
+          job.task.progress.stage = row.stage
+        return { delay: 5 }
+      }
+    }
+  }
+  const final = await manifest(jobPath(job.owner, job.id, job.attempt!, 'result'))
+  if (!final && box?.status === 'running') row = await progress(box)
+  return settle(tx, job, final ?? row?.terminal, box)
+}
+
+async function abort(tx: Tx, job: Job): Promise<Step> {
+  const box = job.attempt ? await lookup(job.attempt) : undefined
+  if (box?.status === 'running') {
+    const row = await progress(box).catch(() => undefined)
+    if (row?.task) job.task = observed(job, task(row.task))
+    if (job.command)
+      await box
+        .getCommand(job.command)
+        .then((cmd) => cmd.kill('SIGKILL'))
+        .catch(() => {})
+  }
+  if (box && ['pending', 'running'].includes(box.status)) await box.stop()
+  const files = await filesFor(tx, job.owner, job.id)
+  const discard = files.map((f) => f.path)
+  if (job.attempt) {
+    for (const kind of [...job.task.outputs, 'checkpoint', 'result', 'original'] as const)
+      discard.push(jobPath(job.owner, job.id, job.attempt, kind))
+  }
+  await tx`delete from files where owner=${job.owner} and job=${job.id}`
+  job.task = stopped(job.task, 'TASK_CANCELLED', !!job.command)
+  delete job.task.saved_responses
+  job.command = job.attempt = job.deadline = null
+  return { discard }
+}
+export async function advance(message: Wake, delivery = 1, enqueue: Publish = publish) {
+  requireThat(uuid(message.id) && Number.isInteger(message.tick), 'INVALID_OPERATION')
+  let stage: Step | undefined
+  try {
+    await database().begin(async (tx) => {
+      const [job] = await tx<Job[]>`select * from jobs where id=${message.id} for update`
+      if (!job) {
+        if (delivery < 3 && message.tick === 0) throw new Problem(503, 'WAITING_FOR_COMMIT')
+        return
+      }
+      if (!ongoing(job.task) || job.tick > message.tick) return
+      requireThat(job.tick === message.tick, 'WAITING_FOR_COMMIT', 503)
+      try {
+        if (job.task.status === 'cancelling') stage = await abort(tx, job)
+        else if (job.attempt) stage = await observe(tx, job)
+        else stage = await dispatch(tx, job)
+      } catch (e) {
+        // Lost observations are safe to retry. Never feed the command twice.
+        if (delivery < 5 || job.task.status === 'cancelling') throw e
+        const box = job.attempt ? await lookup(job.attempt) : undefined
+        if (box?.status === 'running') await box.stop()
+        job.task = stopped(job.task, e instanceof Problem ? e.message : 'MODEL_RESULT_UNKNOWN', true)
+        job.command = job.attempt = job.deadline = null
+        stage = {}
+      }
+      job.task.updated_at = new Date().toISOString()
+      const next = job.tick + 1
+      await tx`update jobs set task=${tx.json(job.task)},request=${tx.json(job.request)},attempt=${job.attempt},
+        command=${job.command},deadline=${job.deadline},tick=${next},updated_at=now(),
+        previous_usage=${job.previous_usage ? tx.json(job.previous_usage) : null},
+        one_time_key=case when ${ongoing(job.task)} then one_time_key else null end where id=${job.id}`
+      if (stage.delay !== undefined) await enqueue({ id: job.id, tick: next }, stage.delay)
+    })
+  } catch (e) {
+    if (stage?.start) await stage.box?.stop().catch(() => {})
+    throw e
+  }
+  if (!stage) return
+  if (stage.start) await stage.start().catch(() => {})
+  else if (stage.box) await stage.box.stop().catch(() => {})
+  if (stage.discard?.length) await del([...new Set(stage.discard)]).catch(() => {})
 }

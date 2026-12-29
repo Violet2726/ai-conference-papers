@@ -27,7 +27,7 @@ import {
   inspect,
   connect,
   openCloud,
-  signOut,
+  disconnect,
   serviceIssue,
   listJobs,
   fetchTask,
@@ -40,6 +40,7 @@ import {
   uploadInfo,
   uploads,
   getUpload,
+  keepUpload,
   remove,
 } from './client.ts'
 import type { Receipt } from './client.ts'
@@ -49,7 +50,8 @@ import { ongoing, type Task, type Upload } from './contract.ts'
 import { rangeOf, briefStatus, pdfName, documentName } from './status.ts'
 import Prepare from './Prepare.vue'
 import Models from './Models.vue'
-import { serviceCommit } from './endpoint.ts'
+import Login from '../account/Login.vue'
+import { owner, expired } from '../account/session.ts'
 import { cloudEnabled, profiles } from './profiles.ts'
 import TaskInfo from './TaskInfo.vue'
 import { fail, isId } from '../data/types.ts'
@@ -143,7 +145,7 @@ const jobs = computed(() =>
     const upload = source.type === 'upload'
     let name = documentName(item, uploadInfo.value, entry)
     let range = rangeOf(item)
-    if (connection.value?.cloud && entry && !scoped) name = entry.title
+    if (connection.value?.cloud && entry && !scoped && !item.file_label) name = entry.title
     if (scoped && (!upload || connection.value?.cloud)) {
       if (item.kind === 'summary') {
         name = range
@@ -220,21 +222,16 @@ async function reopen() {
 }
 if (previous) void reopen()
 
-async function join(invite?: string) {
+async function join() {
+  if (!owner || expired.value) return
   await action(async () => {
-    try {
-      if (!invite) await restoreCloud()
-      if (controller.signal.aborted) return
-      const active = connection.value?.cloud
-        ? cloudJobs.value.filter(ongoing)
-        : await openCloud(controller.signal, invite)
-      const same = active?.find(
-        (item) => !paper || paper.id === (item.source.paper_id ?? item.source.reader_paper_id),
-      )
-      if (same) show(same)
-    } finally {
-      if (invite !== undefined) token.value = ''
-    }
+    await restoreCloud()
+    if (controller.signal.aborted) return
+    const active = connection.value?.cloud
+      ? cloudJobs.value.filter(ongoing)
+      : await openCloud(controller.signal)
+    const same = active?.find((item) => !paper || paper.id === paperOf(item))
+    if (same) show(same)
   })
   if (!controller.signal.aborted) top()
 }
@@ -262,7 +259,7 @@ async function login() {
   top()
 }
 async function reset() {
-  await action(signOut)
+  disconnect()
   if (connection.value) return
   editing.value = undefined
   target.value = undefined
@@ -465,51 +462,15 @@ function changeAddress() {
           {{ t('自托管', 'Self-hosted') }}
         </button>
       </div>
-      <form v-if="!connection && cloud" class="form-flow" @submit.prevent="join(token.trim())">
-        <p>
-          {{
-            t(
-              '使用个人邀请码连接云端，随后配置自己的模型。无需运行本地服务。',
-              'Use your invitation to connect, then set up your model. No local service required.',
-            )
-          }}
-        </p>
-        <label class="stack">
-          {{ t('云端邀请码', 'Cloud invitation') }}
-          <input
-            type="password"
-            v-model="token"
-            data-first
-            required
-            :disabled="busy"
-            maxlength="64"
-            autocomplete="off"
-            spellcheck="false"
-            :placeholder="t('这里不填 API Key', 'Separate from your API key')"
-          />
-        </label>
-        <p class="hint">
-          {{
-            t(
-              '此浏览器可保持登录 30 天。共享设备请在使用后退出。',
-              'Stay signed in for 30 days. Sign out on shared devices.',
-            )
-          }}
-        </p>
-        <button class="button primary" :disabled="busy || !token.trim()">
-          {{ busy ? t('正在连接…', 'Connecting…') : t('连接云端', 'Connect to cloud') }}
-        </button>
-        <p v-if="error" class="error" role="alert">{{ error }}</p>
-        <a
-          class="setup-guide align-left"
-          :href="repositoryUrl + '/tree/' + serviceCommit"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          {{ t('翻译服务源码', 'Translation service source') }}
-          <ArrowUpRight aria-hidden="true" />
-        </a>
-      </form>
+      <div v-if="!connection && cloud" class="form-flow">
+        <Login v-if="!owner || expired" :back-to="sheet" />
+        <template v-else>
+          <p v-if="error" class="error" role="alert">{{ error }}</p>
+          <button class="button primary" :disabled="busy" @click="join">
+            {{ busy ? t('正在连接…', 'Connecting…') : t('连接云端', 'Connect to cloud') }}
+          </button>
+        </template>
+      </div>
       <form v-else-if="!connection" class="form-flow" @submit.prevent="login">
         <p>
           {{
@@ -678,11 +639,22 @@ function changeAddress() {
             </p>
             <div v-for="item in uploads" :key="item.upload_id" class="row cloud-file">
               <span class="flex">
+                <bdi v-if="item.label">{{ item.label }} ·</bdi>
                 {{ item.pages }} {{ t('页', 'pages') }} · {{ fileSize(item.bytes) }} ·
                 {{ item.sha256.slice(0, 12) }}
                 <small>
-                  {{ t('可用至', 'Available until') }}
-                  {{ new Date(item.expires_at).toLocaleString(language) }}
+                  <template v-if="item.expires_at">
+                    {{ t('可用至', 'Available until') }}
+                    {{ new Date(item.expires_at).toLocaleString(language) }}
+                    <button
+                      class="link"
+                      :disabled="locked"
+                      @click="action(() => keepUpload(item.upload_id))"
+                    >
+                      {{ t('长期保存', 'Keep file') }}
+                    </button>
+                  </template>
+                  <span v-else>{{ t('长期保存中', 'Kept until deleted') }}</span>
                 </small>
               </span>
               <template v-if="deletingUpload === item.upload_id">
@@ -788,8 +760,16 @@ function changeAddress() {
           </span>
           <button
             class="icon mini grow"
-            :title="connection.cloud ? t('退出云端', 'Sign out') : t('断开连接', 'Disconnect')"
-            :aria-label="connection.cloud ? t('退出云端', 'Sign out') : t('断开连接', 'Disconnect')"
+            :title="
+              connection.cloud
+                ? t('切换翻译服务', 'Switch translation service')
+                : t('断开连接', 'Disconnect')
+            "
+            :aria-label="
+              connection.cloud
+                ? t('切换翻译服务', 'Switch translation service')
+                : t('断开连接', 'Disconnect')
+            "
             :disabled="locked"
             @click="reset"
           >

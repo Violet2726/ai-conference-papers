@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { owner } from '../account/session.ts'
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import {
   ArrowUpRight,
@@ -173,7 +174,7 @@ const views = computed(() => [
   ...(hasTranslations.value
     ? [{ id: 'translation', name: t('机器译文', small.value ? 'Translated' : 'Machine translation') }]
     : []),
-  { id: 'notes', name: t('本机笔记', 'Local notes') },
+  { id: 'notes', name: owner ? t('我的笔记', 'My notes') : t('本机笔记', 'Local notes') },
 ])
 const pending = ref(false),
   error = ref(''),
@@ -365,7 +366,13 @@ function read(id: string) {
             v-for="v in views"
             :key="v.id"
             :aria-pressed="aspect === v.id"
-            :aria-label="v.id === 'notes' ? t('显示本机笔记', 'Show local notes') : undefined"
+            :aria-label="
+              v.id === 'notes'
+                ? owner
+                  ? t('显示我的笔记', 'Show my notes')
+                  : t('显示本机笔记', 'Show local notes')
+                : undefined
+            "
             @click="aspect = v.id"
           >
             {{ v.name }}
