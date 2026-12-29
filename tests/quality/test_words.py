@@ -328,3 +328,22 @@ def test_retained_proper_name_counts_toward_heading_completeness():
         )
     assert error.value.code == "MODEL_OUTPUT_INCOMPLETE"
     assert error.value.details["retained_name_credit"] == 2
+
+
+def test_retained_operators_do_not_turn_a_complete_translation_into_an_echo():
+    from scisvc.quality.language import retained_name_credit
+
+    source = (
+        "The lower the ECE, the more reliable the output softmax probabilities are; "
+        "the SGD solution has been often found to be overconfident in its predictive "
+        "softmax probabilities."
+    )
+    zh = "ECE 越低，输出的 softmax 概率就越可靠；人们常发现，SGD 解的预测 softmax 概率过度自信。"
+    validate_paragraph(source, zh, required=True)
+    assert retained_name_credit(source, zh, 27) == 2
+    assert retained_name_credit(source, zh + " softmax softmax", 27) == 2
+    assert retained_name_credit(source, "solution probabilities", 27) == 0
+    with pytest.raises(ServiceError):
+        validate_paragraph(source, "ECE 越低，softmax 越可靠。", required=True)
+    with pytest.raises(ServiceError):
+        validate_paragraph(source, "译文：" + source, required=True)

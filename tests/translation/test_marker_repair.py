@@ -276,9 +276,9 @@ def test_marker_repair_preserves_mathematical_relations_and_literal_placement(
 
 
 def test_marker_repair_accepts_original_protected_text_from_the_model(monkeypatch):
-    source_request, markers = protect("(a) IMDB improves this Bayesian method.")
+    source_request, markers = protect("(a) ResNet-50 improves this Bayesian method.")
     marker = next(iter(markers))
-    candidate = "(a) IMDB 改进了这种贝叶斯方法."
+    candidate = "(a) ResNet-50 改进了这种贝叶斯方法."
 
     def completion(_messages, *, json_mode=False):
         assert json_mode is True
@@ -287,7 +287,7 @@ def test_marker_repair_accepts_original_protected_text_from_the_model(monkeypatc
     translator = _translator_with_completion(monkeypatch, completion)
     translated, _candidate = restore_model_text(translator, candidate, source_request, markers)
 
-    assert translated == "（a）IMDB 改进了这种贝叶斯方法。"
+    assert translated == "（a）ResNet-50 改进了这种贝叶斯方法。"
 
 
 def test_single_paragraph_fallback_uses_the_same_bounded_repair(monkeypatch):
@@ -389,3 +389,22 @@ def test_extra_marker_must_be_retranslated_with_its_clause(monkeypatch):
         "不使用 CNN 的模型优于使用 CNN 的模型。"
     )
     assert calls == ["paragraph_repair"]
+
+
+def test_spelled_acronym_is_rebound_without_a_repair_or_punctuation_change(monkeypatch):
+    from scisvc.translation.markers import restore_spelled_acronyms
+
+    source, markers = protect("(a) IMDB improves this Bayesian method.")
+    candidate = "(a) IMDB 改进了这种贝叶斯方法."
+
+    def completion(*a, **kw):
+        pytest.fail("No request is necessary to reproduce an exact source acronym.")
+
+    session = _translator_with_completion(monkeypatch, completion)
+    assert restore_model_text(session, candidate, source, markers)[0] == candidate
+    for bad in ("IMDB IMDB", "IMDB2", "aIMDB", "[[IMDB]]", "imdb"):
+        assert restore_spelled_acronyms(bad, source, markers, markers) is None
+    assert restore_spelled_acronyms(candidate, source + " IMDB", markers, markers) is None
+    assert (
+        restore_spelled_acronyms(candidate, source, markers, {**markers, "[[V2]]": "IMDB"}) is None
+    )

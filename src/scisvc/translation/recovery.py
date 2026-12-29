@@ -17,6 +17,7 @@ from scisvc.translation.markers import (
     _space_glued_markers,
     preserves_marker_positions,
     restore_boundary_styles,
+    restore_spelled_acronyms,
 )
 from scisvc.translation.prompts import (
     _MARKER_CONTRACT,
@@ -44,6 +45,10 @@ def restore_model_text(
             raise
 
     missing = {token: value for token, value in markers.items() if token not in present}
+    spelled = restore_spelled_acronyms(candidate, source_request, missing, markers)
+    if spelled is not None:
+        spelled = _space_glued_markers(spelled, source_request, markers)
+        return restore(spelled, markers), spelled
     framed = restore_boundary_styles(candidate, source_request, missing)
     if framed is not None:
         return restore(framed, markers), framed
@@ -94,6 +99,9 @@ def restore_model_text(
             "The marker repair changed translated text or moved an existing marker.",
             422,
         )
+    # A repair may place a missing slot directly beside the original
+    # acronym. Apply the same adjacency proof as for an initial reply.
+    output = _drop_literal_marker_duplicates(output, markers, source_request)
     output = _space_glued_markers(output, source_request, markers)
     return restore(output, markers), output
 

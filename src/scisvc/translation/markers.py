@@ -165,6 +165,25 @@ def _space_glued_markers(candidate: str, protected_source: str, markers: dict[st
     return "".join(rebuilt)
 
 
+def restore_spelled_acronyms(
+    candidate: str, source: str, missing: dict[str, str], markers: dict[str, str]
+) -> str | None:
+    """Rebind literal acronyms in place without changing any translated words."""
+    for token, word in missing.items():
+        if (
+            not re.fullmatch(r"[A-Z]{2,}", word)
+            or word in source
+            or sum(word in value for value in markers.values()) != 1
+        ):
+            return None
+        # No partial match inside a different ID, literal or marker.
+        pattern = rf"(?<![A-Za-z0-9_\[]){word}(?![A-Za-z0-9_\]])"
+        candidate, count = re.subn(pattern, token, candidate)
+        if count != 1:
+            return None
+    return candidate
+
+
 def restore_boundary_styles(candidate: str, source: str, missing: dict[str, str]) -> str | None:
     """Only pure layout at a known endpoint has a predetermined position."""
     if not candidate.strip():

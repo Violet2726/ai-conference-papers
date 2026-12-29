@@ -193,6 +193,23 @@ def required_han_count(source: str, *, field: str = "paragraph", layout_label: s
     return max(4, ceil(letters * 0.2))
 
 
+# Lower-case mathematical operator names can remain literal in a Chinese
+# explanation. Do not extend the credit to ordinary lower-case vocabulary.
+_OPERATORS = frozenset(
+    {
+        "argmin",
+        "argmax",
+        "softmax",
+        "logsoftmax",
+        "logsumexp",
+        "tanh",
+        "sigmoid",
+        "softplus",
+        "softsign",
+    }
+)
+
+
 def retained_name_credit(source: str, translated: str, minimum_han: int) -> int:
     """Han-equivalent credit for proper names kept in the translation.
 
@@ -205,7 +222,7 @@ def retained_name_credit(source: str, translated: str, minimum_han: int) -> int:
     A source word reappearing in the candidate in proper-name form
     (titlecase or internal capital) is rendered content, not
     untranslated prose; the same word left in capital-typeset or
-    lowercase prose form earns nothing, and the echo gate still
+    lowercase prose form earns nothing. The echo gate still
     rejects wholesale retention. Credit is capped so retained
     names can never substitute for translating the prose itself.
     """
@@ -230,4 +247,12 @@ def retained_name_credit(source: str, translated: str, minimum_han: int) -> int:
         and word.casefold() in source_words
     )
     matched = sum(min(count, source_words[word]) for word, count in retained.items())
-    return min(2 * matched, 6, minimum_han // 2)
+    # Count only known operators still visible in the
+    # translation. The contribution cannot exceed its original letter weight.
+    operators = Counter(w for w in re.findall(r"[A-Za-z][A-Za-z-]*", translated) if w in _OPERATORS)
+    kept_letters = sum(
+        len(w) * min(count, source_words[w] - retained[w])
+        for w, count in operators.items()
+        if source_words[w] > retained[w]
+    )
+    return min(2 * matched + kept_letters // 5, 6, minimum_han // 2)
