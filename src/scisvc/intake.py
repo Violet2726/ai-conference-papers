@@ -147,11 +147,11 @@ class Intake:
         limits = request.pages.model_dump() if isinstance(request.pages, PageRange) else {}
         reference = {}
         info = source.model_dump(mode="json", exclude_none=True)
-        if (
-            not isinstance(source, PaperSource)
-            and source.reader_paper_id
-            and self.settings.catalog_dir
-        ):
+        # reader_paper_id alone is a navigation hint. The tuple with a
+        # verified snapshot explicitly requests publication identity checking.
+        if not isinstance(source, PaperSource) and source.snapshot:
+            if not source.reader_paper_id or source.snapshot != self.settings.snapshot:
+                raise failure("SNAPSHOT_MISMATCH")
             if not catalog:
                 raise failure("CATALOG_INTEGRITY_FAILED")
             row = await asyncio.to_thread(catalog.publication, source.reader_paper_id)

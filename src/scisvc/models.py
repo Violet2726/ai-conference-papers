@@ -134,6 +134,7 @@ class TextSource(ApiModel):
 
 class UploadSource(ApiModel):
     type: Literal["upload"]
+    snapshot: str | None = Field(None, pattern="^[a-f0-9]{64}$")
     upload_id: UUID
     reader_paper_id: str | None = Field(None, pattern=PAPER_ID_PATTERN, max_length=160)
 

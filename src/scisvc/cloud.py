@@ -367,7 +367,12 @@ async def execute(data: dict, client: httpx.AsyncClient, key: str) -> dict:
         elif isinstance(order.source, UploadSource):
             mark("preflight")
             item = await receive(client, manager, owner, data["input"])
-            order.source = order.source.model_copy(update={"upload_id": item["upload_id"]})
+            order.source = order.source.model_copy(
+                update={
+                    "upload_id": item["upload_id"],
+                    "snapshot": settings.snapshot if linked else None,
+                }
+            )
         rid = (await manager.submit(owner, str(uuid4()), order, key, memory=memory))["id"]
         data["_admitted"] = True
         del key

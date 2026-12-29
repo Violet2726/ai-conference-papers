@@ -271,6 +271,36 @@ def test_approved_paper_by_id_does_not_block_text_and_replay_never_refetches(tmp
             retry = client.post("/v1/translations", headers=headers(user, key), json=req)
             assert retry.json()["id"] == rid
             assert calls == [PUBLISHED]
+            # A navigation hint alone does not assert the identity of the
+            # upload. An explicit catalog binding must pass before spending.
+            uploaded = client.post(
+                "/v1/uploads",
+                headers={
+                    **headers(user),
+                    "Content-Type": "application/pdf",
+                    "X-Rights-Confirmed": "true",
+                },
+                content=data,
+            )
+            assert uploaded.status_code == 201
+            upload_id = uploaded.json()["upload_id"]
+            before = len(model.requests)
+            check = client.post(
+                "/v1/translations",
+                headers=headers(user),
+                json=pdf(
+                    upload_id,
+                    source={
+                        "type": "upload",
+                        "upload_id": upload_id,
+                        "reader_paper_id": PAPER,
+                        "snapshot": pin,
+                    },
+                ),
+            )
+            assert check.status_code == 422
+            assert check.json()["code"] == "PAPER_FILE_MISMATCH"
+            assert len(model.requests) == before
             assert not list(settings.intake_root.iterdir())
     finally:
         release.set()

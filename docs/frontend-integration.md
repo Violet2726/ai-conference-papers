@@ -61,7 +61,7 @@ PY
 
 Use the four request budget fields shown above and an optional `max_cost_usd`. The capabilities object also includes service limits that are invalid in a translation request. The service rejects malformed budgets with `INVALID_LIMITS` and invalid page selections with `INVALID_PAGE_RANGE`, both HTTP 422. These errors create no job. A page outside an actual PDF has a separate `PAGE_RANGE_OUT_OF_BOUNDS` error.
 
-An empty abstract is valid. The service does not invent text for it. An optional `reader_paper_id` on a text or upload source links history to a reading context. It says nothing about the provenance of the submitted bytes.
+An empty abstract is valid. The service does not invent text for it. An optional `reader_paper_id` on a text or upload source links history to a reading context. On an uploaded PDF, add a catalog `snapshot` alongside `reader_paper_id` to request an explicit match. The parser checks the first page against the catalog title before applying the page range. A mismatch returns `PAPER_FILE_MISMATCH` before a model request. Use the full SHA-256 to establish byte identity across runs.
 
 ### Using an explicit hosted provider
 
