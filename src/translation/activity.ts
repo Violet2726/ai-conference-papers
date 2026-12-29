@@ -93,14 +93,12 @@ watch(
 )
 
 watch(cloudJobs, (items) => {
+  if (!connection.value?.cloud) return
   const current = activity.value
-  if (current && ongoing(current)) {
-    const latest = items.find((j) => j.id === current.id)
-    if (!latest && connection.value?.cloud) follow(items.find(ongoing))
-    else if (latest && !ongoing(latest)) follow(latest)
-    return
-  }
-  const next = items.find(ongoing)
-  if (next) follow(next)
-  else if (current && connection.value?.cloud && !items.some((j) => j.id === current.id)) follow()
+  const latest = current && items.find((j) => j.id === current.id)
+  // Completion can be followed by a keep, expiry or deletion on another
+  // device before this tab opens the notification. Use the same revision
+  // as the history list even when the progress timer has stopped.
+  const next = current && ongoing(current) && latest ? latest : (items.find(ongoing) ?? latest)
+  if (next !== current) follow(next)
 })

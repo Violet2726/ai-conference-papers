@@ -278,6 +278,85 @@ test('an uncertain POST resolves once, and an absent submission never blocks ano
   expect({ posts, checked }).toEqual({ posts: 2, checked: 2 })
 })
 
+test('a completed shortcut reads the newest file retention after another device saves', async ({
+  page,
+}) => {
+  const user = { id: randomUUID(), email: 'reader@example.org', name: '' }
+  const job = initial(
+    randomUUID(),
+    {
+      kind: 'pdf',
+      source: { type: 'paper', paper_id: 'icml-2024-35052', snapshot: features.snapshot },
+      provider_id: 'm' + randomUUID().replaceAll('-', ''),
+      model: 'example',
+      target_language: 'zh-CN',
+      outputs: ['monolingual'],
+      pages: 'all',
+      rights_confirmed: true,
+      limits: features.limits,
+    },
+    Date.now(),
+  )
+  const finishedAt = Date.now() + 1000
+  const kept = new Date(finishedAt + 1000).toISOString()
+  let readKept = false
+  await page.addInitScript((id) => localStorage.setItem('papers.account-id', id), user.id)
+  await page.route('**/api/**', async (route) => {
+    const req = route.request()
+    const url = new URL(req.url()),
+      path = url.searchParams.get('path')
+    if (url.pathname === '/api/account')
+      return route.fulfill({
+        json:
+          path === 'library'
+            ? { cursor: 0, accepted: [], changes: [], conflicts: [], more: false }
+            : user,
+      })
+    if (path === 'session') {
+      const watch = req.postDataJSON()?.watch ?? {}
+      const fresh = watch[job.id] !== job.updated_at + '/' + job.artifact_state
+      if (!fresh && job.updated_at === kept) readKept = true
+      return route.fulfill({
+        json: {
+          features,
+          client_id: user.id,
+          models: [],
+          uploads: [],
+          active: fresh && job.status === 'queued' ? [job] : [],
+          recent: fresh && job.status === 'succeeded' ? [job] : [],
+        },
+      })
+    }
+    if (path === 'translations/' + job.id) return route.fulfill({ json: job })
+    return route.fulfill({ status: 404, json: { code: 'NOT_FOUND' } })
+  })
+  await page.setViewportSize({ width: 375, height: 785 })
+  await page.goto('/')
+  const shortcut = page.locator('.job-link')
+  await expect(shortcut).toHaveAccessibleDescription('等待处理')
+  const refresh = () => page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  job.status = 'succeeded'
+  job.progress = { stage: 'done', percent: 100 }
+  job.available_outputs = ['monolingual']
+  job.artifact_state = 'available'
+  job.updated_at = new Date(finishedAt).toISOString()
+  job.expires_at = new Date(finishedAt + 604800000).toISOString()
+  await refresh()
+  await expect(shortcut).toHaveAccessibleDescription('翻译完成')
+  job.expires_at = null
+  job.updated_at = kept
+  // Confirm the new revision has reached this tab before opening a detail.
+  await expect
+    .poll(async () => {
+      await refresh()
+      return readKept
+    })
+    .toBeTruthy()
+  await shortcut.click()
+  await expect(page.getByText(/已保存到账号，删除前/)).toBeVisible()
+  await expect(button(page, '长期保存')).toHaveCount(0)
+})
+
 test('retention shows the pending choice and restores the last confirmed setting on failure', async ({
   page,
 }) => {
