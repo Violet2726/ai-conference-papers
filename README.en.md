@@ -1,4 +1,4 @@
-# AI Conference Papers · Self-hosted translation
+# AI Conference Papers · Paper translation service
 
 [Search papers](https://ai-conference-papers-web.vercel.app/) · [SDK and catalog](https://github.com/Violet2726/ai-conference-papers/tree/sdk) · [Web source](https://github.com/Violet2726/ai-conference-papers/tree/frontend)
 
@@ -7,6 +7,10 @@
 Translate English titles, abstracts and selected PDF pages into Simplified Chinese on a personal installation. Compare a one- or two-page preview with the original before starting a full translation. Search, citation exports and public review files work independently of this service.
 
 The code is free under the [GNU AGPL v3](LICENSE). A local OpenAI-compatible model can run without a hosted API key. No provider is enabled by default. A remote provider may charge for requests and retain submitted material. **Automated checks do not certify semantic accuracy.** Verify important claims against the source.
+
+## Cloud reader
+
+Invited readers can select **Translate → Cloud** on the website without a local service. The one-shot `scisvc.cloud` entry point reuses the same manager, model gateway, preflight, isolated rendering and quality checks. It opens no HTTP listener. See [cloud operations](https://github.com/Violet2726/ai-conference-papers/blob/frontend/docs/cloud.md) for deployment and retention.
 
 ## Try the service without a model
 

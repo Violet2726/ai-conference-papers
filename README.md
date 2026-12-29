@@ -1,4 +1,4 @@
-# AI Conference Papers · 自托管翻译
+# AI Conference Papers · 论文翻译服务
 
 [在线检索](https://ai-conference-papers-web.vercel.app/) · [SDK 和目录](https://github.com/Violet2726/ai-conference-papers/tree/sdk) · [网页源码](https://github.com/Violet2726/ai-conference-papers/tree/frontend)
 
@@ -7,6 +7,10 @@
 在自己的机器上把英文论文题名、摘要或指定 PDF 页面译成简体中文。可以从一页预览开始，核对原文后再决定是否处理全文。检索、引用和公开复核文件独立于这项服务。
 
 服务以 [AGPL-3.0](LICENSE) 开源。无需注册、订阅或购买额度。允许部署者接入已有的本机模型，默认没有模型提供方。使用第三方服务时，数据处理和费用由所选提供方决定。**自动检查只覆盖部分结构和用词风险，不能证明语义准确。** 重要结论请对照原文。
+
+## 网页云端翻译
+
+在线站点的受邀用户可直接选择“翻译 → 云端翻译”，无需在本机运行下文的服务。云端使用同一套任务管理、模型网关、预检、隔离排版和质量检查。`scisvc.cloud` 每个进程只接受一个受控操作，不开放 HTTP 监听。部署、凭据和保留期见[云端运行与发布](https://github.com/Violet2726/ai-conference-papers/blob/frontend/docs/cloud.md)。
 
 ## 先试一次，无需模型
 
