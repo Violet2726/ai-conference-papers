@@ -108,6 +108,15 @@ def test_url_protection_and_validation_leave_chinese_sentence_punctuation_outsid
     }
 
 
+def test_wrapped_url_before_a_closing_style_tag_keeps_the_last_path_component():
+    source = "<style id='9'>https://example.org/Group/ NCO</style>"
+    padded = source.replace("NCO", "NCO ")
+    _validate_preserved_numbers(source, padded)
+    with pytest.raises(ServiceError) as changed:
+        _validate_preserved_numbers(source, padded.replace("NCO", "NOT"))
+    assert changed.value.details == {"missing_url_count": 1, "unexpected_url_count": 1}
+
+
 def test_email_addresses_are_protected_markers():
     source = "Contact llion@google.com or aidan@cs.toronto.edu for details."
     protected, markers = protect(source)

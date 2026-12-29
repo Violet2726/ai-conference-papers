@@ -265,7 +265,8 @@ URL_PATTERN = re.compile(
     # After a dot require a continuation with an internal separator.
     # A bare word after a period can start the next sentence.
     r"(?:(?<=[/._-])\s[a-z0-9][\w.-]*[-./][\w][\w./?=&%-]*"
-    r"|(?<=[/_-])\s[a-z0-9][\w.-]*(?=<|$|[).,;:\uff09\u3011\u300d\u300f\u300b\u3009]))*"
+    # The renderer can add padding just before closing a styled URL run.
+    r"|(?<=[/_-])\s[a-z0-9][\w.-]*(?=\s+</style>|<|$|[).,;:\uff09\u3011\u300d\u300f\u300b\u3009]))*"
     r"(?<![.,;:])",
     re.IGNORECASE,
 )

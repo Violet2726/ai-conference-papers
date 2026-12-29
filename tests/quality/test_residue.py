@@ -310,6 +310,15 @@ def test_residual_checker_folds_diacritic_split_retained_names():
     assert comparison_surface("arkk ¨ ainen") == "arkk  ainen"
 
 
+def test_figure_spacing_does_not_join_prose_or_split_accented_names():
+    gap = " " * 37 + "\n "
+    labels = f"N Customers{gap}D Depots M Agents\nθ"
+    assert comparison_surface(labels) == labels
+    assert comparison_surface(f"K{gap}¨arkk¨{gap}ainen") == "Karkkainen"
+    assert comparison_surface(f"K</style>{gap}<style>¨arkkainen") == "Karkkainen"
+    assert comparison_surface(f"the{gap}{{v1}} model") == f"the{gap}{{v1}} model"
+
+
 def test_residual_checker_allows_a_retained_entity_fragment_but_not_a_partial_paper_title():
     source = "The New York Times Annotated Corpus is used."
     translated = "实验中使用了 The New York Times 注释语料库。"

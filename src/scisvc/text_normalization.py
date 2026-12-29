@@ -57,14 +57,18 @@ _APPARATUS = (
 # artifact that split the glyph, not a word boundary. A mark spaced
 # on both sides is standalone apparatus and only drops, never glues
 # two words.
+# A figure can separate neighboring labels with a long run of layout
+# spaces. Consume the first space once instead of repartitioning the run
+# for each possible combination of intervening style tags.
+_LAYOUT_GAP = rf"(?:{_APPARATUS})*\s(?:\s|{_APPARATUS})*"
 _DETACHED_MARK_AFTER = re.compile(
     rf"(?<={_DIACRITIC_LETTER})(?:{_APPARATUS})*(?:{_DIACRITIC_MARK})+"
-    rf"(?:(?:{_APPARATUS})*\s+)+(?:{_APPARATUS})*(?={_DIACRITIC_LETTER})"
+    rf"{_LAYOUT_GAP}(?={_DIACRITIC_LETTER})"
 )
 
 
 _DETACHED_MARK_BEFORE = re.compile(
-    rf"(?<={_DIACRITIC_LETTER})(?:(?:{_APPARATUS})*\s+)+(?:{_APPARATUS})*"
+    rf"(?<={_DIACRITIC_LETTER}){_LAYOUT_GAP}"
     rf"(?:{_DIACRITIC_MARK})+(?:{_APPARATUS})*(?={_DIACRITIC_LETTER})"
 )
 

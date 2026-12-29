@@ -6,6 +6,17 @@ from scisvc.translation.translator import BoundedOpenAITranslator
 from tests.translation.support import _batch_context, _batch_texts, _translator_with_completion
 
 
+def test_units_do_not_split_optimization_terms():
+    source = "Min-max costs and max-min fairness, min-sum VRP and min–max loss."
+    exposed, terms = protect(source)
+    assert exposed == "Min-max costs and max-min fairness, min-sum [[V1]] and min–max loss."
+    assert restore(exposed, terms) == source
+    for text in ("20 min", "2.5-min intervals", "4 min/run", "min(x, y)"):
+        protected, marked = protect(text)
+        assert "min" not in protected
+        assert restore(protected, marked) == text
+
+
 def test_engine_protects_signed_decimals_across_rich_style_runs():
     source = (
         "N(<style id='0'>0</style><style id='1'>.</style><style id='2'>5</style>, "

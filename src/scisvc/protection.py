@@ -325,6 +325,18 @@ def _protected_spans(
                     uppercase_prose or any(start < b and end > a for a, b in styled_raw)
                 ):
                     continue
+                # A compound such as min-max or min-sum is not a duration.
+                # Freezing only one half hides the glossary phrase from the model.
+                if (
+                    pattern is _UNIT
+                    and match[0].casefold() == "min"
+                    and not re.search(r"\d\s*$", surface[: match.start()])
+                    and (
+                        re.match(r"\s*[-‐‑–−/]\s*[A-Za-z]", surface[match.end() :])
+                        or re.search(r"[A-Za-z]\s*[-‐‑–−/]\s*$", surface[: match.start()])
+                    )
+                ):
+                    continue
                 if (
                     pattern is _UNIT
                     and len(match[0]) == 1
