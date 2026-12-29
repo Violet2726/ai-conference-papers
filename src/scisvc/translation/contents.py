@@ -2,6 +2,8 @@
 
 import re
 import unicodedata
+from itertools import groupby, pairwise
+from statistics import median
 
 from scisvc.classification.rows import (
     normalize_text,
@@ -10,6 +12,51 @@ from scisvc.classification.surface import (
     plain_text,
 )
 from scisvc.text_shape import DOTTED_LEADERS_PATTERN, LAYOUT_TOKEN_PATTERN, PAIRED_TAG_PATTERN
+
+
+def contents_rows(words):
+    """Find a column of single-line entries anchored to printed page numbers.
+
+    A section label and a separately set folio must share one baseline with
+    the title. Require several aligned leaders before including nearby
+    top-level entries without leaders. Neither a decimal table nor a
+    mathematical ellipsis alone establishes a contents column.
+    """
+    if sum(w[4] == "." for w in words) < 9 or any(len(w) < 6 for w in words):
+        return
+    rows = []
+    for _, group in groupby(words, key=lambda w: w[5]):
+        row = list(group)
+        if len(row) < 3 or not re.fullmatch(r"(?:[A-Z]|\d+)(?:\.\d+)*\.?", row[0][4]):
+            continue
+        label, *title, page = row
+        if not re.fullmatch("[0-9]{1,4}", page[4]) or not any(c.isalpha() for c in title[0][4]):
+            continue
+        height = page[3] - page[1]
+        if not height or any(abs(w[1] + w[3] - page[1] - page[3]) > height * 0.6 for w in row):
+            continue
+        end = len(title)
+        while end and title[end - 1][4] == ".":
+            end -= 1
+        if (
+            title[0][0] - label[2] < 2
+            or page[0] - title[end - 1][2] < height
+            or len(title) != end
+            and title[end][0] - title[end - 1][2] < 2
+        ):
+            continue
+        rows.append((label, title[:end], page, len(title) - end >= 3))
+    if sum(dotted for *_, dotted in rows) < 3:
+        return
+    right = median(page[2] for _, _, page, dotted in rows if dotted)
+    column = sorted((r for r in rows if abs(r[2][2] - right) < 1), key=lambda r: r[2][1])
+    if sum(dotted for *_, dotted in column) < 3 or any(
+        int(a[4]) > int(b[4]) or not 0 < b[1] - a[3] < 2.5 * (a[3] - a[1])
+        for (_, _, a, _), (_, _, b, _) in pairwise(column)
+    ):
+        return
+    for label, title, page, _ in column:
+        yield label, title, page
 
 
 def _em_width(text: str) -> float:

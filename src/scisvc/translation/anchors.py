@@ -10,6 +10,7 @@ from os.path import commonprefix
 import pymupdf
 
 from scisvc.text_shape import CITATION_YEAR
+from scisvc.translation.contents import contents_rows
 from scisvc.translation.line_edges import raised_number
 
 
@@ -515,6 +516,47 @@ class PageSearch:
             hits[tuple(boxes)] = colors, edges
         self.cache[cache_key] = hits
         return hits
+
+    @cached_property
+    def _words(self):
+        return self.page.get_text("words", clip=self.clip)
+
+    @cached_property
+    def _contents(self):
+        if sum(text.count(".") for text, *_ in self.lines) < 9:
+            return []
+        return list(contents_rows(self._words))
+
+    def contents_link(self, target, rect, original: "PageSearch") -> Anchor | None:
+        """An internal link on a translated title needs both fixed ends of its row."""
+        for label, title, page in original._contents:
+            if (
+                abs(rect.x0 - label[0]) > 2
+                or abs(rect.x1 - title[-1][2]) > (page[3] - page[1]) / 2
+                or not rect.y0 < (page[1] + page[3]) / 2 < rect.y1
+            ):
+                continue
+            dx = self.clip.x0
+            row = [
+                w
+                for w in self._words
+                if page[1] < (w[1] + w[3]) / 2 < page[3]
+                and label[0] <= (w[0] + w[2]) / 2 - dx <= page[2]
+                and w[4] != "."
+            ]
+            row.sort(key=lambda w: w[0])
+            if (
+                len(row) < 3
+                or row[0][4] != label[4]
+                or row[-1][4] != page[4]
+                or abs(row[0][0] - dx - label[0]) > 1
+                or abs(row[-1][2] - dx - page[2]) > 1
+                or not any(c.isalpha() for w in row[1:-1] for c in w[4])
+            ):
+                break
+            box = (row[0][0], page[1], row[-2][2], page[3])
+            return Anchor(target, rect, {(box,)}, False, len(title))
+        return None
 
     def note(self, target, rect, original: "PageSearch") -> Anchor | None:
         """A footnote marker cannot be reassigned to an ordinary number."""

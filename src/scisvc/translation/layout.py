@@ -42,7 +42,12 @@ from scisvc.translation.grids import (
     split_caption_numbers,
 )
 from scisvc.translation.line_edges import expand_prose, prose_lines, raised_number
-from scisvc.translation.structure import assign_steps, reserve_inline_images, split_structured_rows
+from scisvc.translation.structure import (
+    assign_steps,
+    reserve_inline_images,
+    split_contents,
+    split_structured_rows,
+)
 
 
 def keep_byline(result, blocks):
@@ -511,6 +516,7 @@ class TextBoxLayoutModel:
                 )
             if lines and hasattr(source_page, "get_drawings"):
                 reserve_annotated_tables(result, source_page, source_words, source_blocks, rules)
+            split_contents(result, source_words)
             if self._display_breaks is not None:
                 self._display_breaks.update(display_boundaries(result, source_words))
             yield page, result

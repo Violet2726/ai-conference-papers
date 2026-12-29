@@ -14,6 +14,7 @@ import pymupdf
 from scisvc.classification.annotations import _is_pseudocode_instruction_line, is_code_fragment
 from scisvc.classification.figures import is_sentence_shaped_row
 from scisvc.text_shape import ENUMERATED_ROW
+from scisvc.translation.contents import contents_rows
 from scisvc.translation.formula_boxes import accent_groups, glyph_lines
 from scisvc.translation.geometry import layout_class, overlap_area, subtract_box
 from scisvc.translation.grids import GRID_LAYOUT
@@ -547,6 +548,31 @@ def assign_steps(result, words, rules, lines):
             token.cls = layout_class(result, "formula")
             token.xyxy = rect
             result.boxes.append(token)
+
+
+def split_contents(result, words):
+    """Translate each title independently, keeping labels, leaders and numbers in place."""
+    if not result.boxes:
+        return
+    rows = list(contents_rows(words))
+    if not rows:
+        return
+    left = min(label[0] for label, _, _ in rows)
+    right = max(page[2] for _, _, page in rows)
+    bounds = [left, rows[0][2][1], right, rows[-1][2][3]]
+    # Do not mask intervening prose if some source lines failed to parse.
+    known = {label[5] for label, _, _ in rows}
+    if any(
+        left < (w[0] + w[2]) / 2 < right
+        and bounds[1] < (w[1] + w[3]) / 2 < bounds[3]
+        and w[5] not in known
+        for w in words
+    ):
+        return
+    layers = [(GRID_LAYOUT, bounds)]
+    for _, title, page in rows:
+        layers.append(("title", [title[0][0], page[1], title[-1][2], page[3]]))
+    _replace_region(result, layers, words)
 
 
 def reserve_inline_images(result, words, images):

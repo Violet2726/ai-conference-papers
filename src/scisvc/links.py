@@ -235,8 +235,11 @@ def _restore_page(source, output, offset: int, count: int, bilingual: bool, metr
         if i in wrapped:
             entries.append(search.literal_url(destination, rect))
             continue
-        if "uri" not in destination and (note := search.note(destination, rect, printed)):
-            entries.append(note)
+        if "uri" not in destination and (
+            internal := search.contents_link(destination, rect, printed)
+            or search.note(destination, rect, printed)
+        ):
+            entries.append(internal)
             continue
         visible, colors, context = printed.source_anchor(rect)
         if "uri" in destination:
