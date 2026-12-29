@@ -389,10 +389,39 @@ onBeforeUnmount(() => {
         </div>
         <h2 v-else>
           {{ pdfName(kind) }}
-          <small v-if="pages && sourcePage !== page">
+          <small v-if="pages > 1 && sourcePage !== page">
             {{ t('原文第 ', 'Source p. ') }}{{ sourcePage }}{{ t(' 页', '') }}
           </small>
         </h2>
+        <div class="pdf-context">
+          <button
+            v-if="back.length"
+            class="link"
+            type="button"
+            @click="returnToLink"
+            :aria-label="t('返回跳转前的位置', 'Back to previous location')"
+          >
+            <ArrowLeft />
+            {{ t('返回', 'Back') }}
+          </button>
+          <label v-if="chapters.length" class="pdf-outline">
+            <List />
+            {{ t('目录', 'Outline') }}
+            <select :aria-label="t('文档目录', 'Document outline')" @change="chapter">
+              <option value="" disabled selected>{{ t('跳至章节', 'Jump to section') }}</option>
+              <option v-for="(entry, i) in chapters" :key="i" :value="i">
+                {{ '　'.repeat(Math.min(entry.depth, 5)) + entry.title }}
+              </option>
+            </select>
+          </label>
+          <span :title="modelLabel(task)">
+            {{ editionRange(task) }}
+            <template v-if="!small">· {{ modelLabel(task) }}</template>
+            <template v-if="small && pages > 1 && sourcePage !== page">
+              · {{ t('原文第 ', 'Source p. ') }}{{ sourcePage }}{{ t(' 页', '') }}
+            </template>
+          </span>
+        </div>
         <a
           class="icon"
           :href="url + '#page=' + page"
@@ -407,35 +436,6 @@ onBeforeUnmount(() => {
           <Download />
         </button>
       </header>
-      <div class="pdf-context">
-        <button
-          v-if="back.length"
-          class="link"
-          type="button"
-          @click="returnToLink"
-          :aria-label="t('返回跳转前的位置', 'Back to previous location')"
-        >
-          <ArrowLeft />
-          {{ t('返回', 'Back') }}
-        </button>
-        <label v-if="chapters.length" class="pdf-outline">
-          <List />
-          {{ t('目录', 'Outline') }}
-          <select :aria-label="t('文档目录', 'Document outline')" @change="chapter">
-            <option value="" disabled selected>{{ t('跳至章节', 'Jump to section') }}</option>
-            <option v-for="(entry, i) in chapters" :key="i" :value="i">
-              {{ '　'.repeat(Math.min(entry.depth, 5)) + entry.title }}
-            </option>
-          </select>
-        </label>
-        <span :title="modelLabel(task)">
-          {{ editionRange(task) }}
-          <template v-if="!small">· {{ modelLabel(task) }}</template>
-          <template v-if="small && pages && sourcePage !== page">
-            · {{ t('原文第 ', 'Source p. ') }}{{ sourcePage }}{{ t(' 页', '') }}
-          </template>
-        </span>
-      </div>
       <div
         class="pdf-viewport"
         ref="viewport"
@@ -535,7 +535,7 @@ onBeforeUnmount(() => {
 }
 .pdf-reader[open] {
   display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr) auto;
 }
 .pdf-reader header,
 .pdf-reader footer {
@@ -546,12 +546,13 @@ onBeforeUnmount(() => {
 }
 .pdf-reader header {
   padding-top: max(6px, env(safe-area-inset-top));
+  border-bottom: 1px solid var(--line);
 }
 .pdf-reader h2 {
   display: flex;
   align-items: baseline;
   gap: 8px;
-  flex: 1;
+  flex: none;
   font-size: 1rem;
 }
 .pdf-reader h2 small {
@@ -617,12 +618,27 @@ onBeforeUnmount(() => {
   color: var(--dim);
   font-size: 0.8rem;
   line-height: 1.4;
-  padding: 0 max(14px, env(safe-area-inset-right)) 7px max(14px, env(safe-area-inset-left));
-  border-bottom: 1px solid var(--line);
+  padding-inline: 10px;
+  flex: 1;
+  min-width: 0;
 }
 .pdf-context span {
   min-width: 0;
   overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+@media (max-width: 49rem) {
+  .pdf-reader header {
+    flex-wrap: wrap;
+  }
+  .pdf-context {
+    order: 1;
+    flex-basis: 100%;
+    gap: 9px;
+  }
 }
 .pdf-context .link,
 .pdf-outline {

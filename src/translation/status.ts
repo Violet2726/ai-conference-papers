@@ -1,4 +1,4 @@
-import { editionOf, fullText } from './matching.ts'
+import { editionOf } from './matching.ts'
 import { serviceCommit } from './endpoint.ts'
 import { t } from '../ui/preferences.ts'
 import type { Task, Reason, Upload, Output } from './contract.ts'
@@ -42,7 +42,9 @@ export function outputName(task: Task, file: ReceiptFile, kind: Output) {
   if (kind === 'text') return stem + '-zh-CN.txt'
   const pages = task.pages
   const range = pages && pages !== 'all' ? pages.first + '-' + pages.last : 'all'
-  return stem + '-' + range + '-' + kind + '.pdf'
+  const version = task.preprint_id ?? task.source.arxiv_id
+  const edition = version && /^\d{4}\.\d{4,5}v\d+$/.test(version) ? 'arXiv-' + version : undefined
+  return [stem, edition, task.repair_from && 'revision', range, kind].filter(Boolean).join('-') + '.pdf'
 }
 
 export function pdfName(kind: Exclude<Output, 'text'>) {
@@ -123,7 +125,7 @@ export function wholeDocument(pages?: number | null) {
 }
 export function rangeOf(task: Task) {
   if (task.kind === 'summary') return t('题名与摘要', 'Title and abstract')
-  if (task.pages === 'all' || !task.pages || fullText(task)) return wholeDocument(task.source_pages)
+  if (task.pages === 'all' || !task.pages) return wholeDocument(task.source_pages)
   const { first, last } = task.pages
   const map = task.quality?.page_mapping
   if (first > 1 && map?.length) {
@@ -182,8 +184,9 @@ export function editionLabel(item: Task) {
       return t('目录原文', 'Catalog source')
   }
 }
-export function editionRange(item: Task) {
-  return [editionLabel(item), item.repair_from && t('局部重译', 'Page revision'), rangeOf(item)]
+export function editionRange(item: Task, includeName = true) {
+  const label = includeName && item.source.type === 'upload' && !item.preprint_id && item.file_label
+  return [editionLabel(item), label, item.repair_from && t('局部重译', 'Page revision'), rangeOf(item)]
     .filter(Boolean)
     .join(' · ')
 }

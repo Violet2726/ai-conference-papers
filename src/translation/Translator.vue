@@ -149,7 +149,7 @@ const jobs = computed(() => {
     const upload = source.type === 'upload'
     let name = documentName(item, uploadInfo.value, entry)
     let range = rangeOf(item)
-    if (connection.value?.cloud && entry && !scoped && !item.file_label) name = entry.title
+    if (connection.value?.cloud && entry && !scoped) name = entry.title
     if (scoped && (!upload || connection.value?.cloud)) {
       if (item.kind === 'summary') {
         name = range
@@ -165,7 +165,7 @@ const jobs = computed(() => {
       item,
       name,
       detail: [
-        item.kind === 'pdf' ? editionRange(item) : range,
+        item.kind === 'pdf' ? editionRange(item, name !== item.file_label) : range,
         modelLabel(item),
         item.kind === 'pdf' &&
           item.artifact_state === 'available' &&
