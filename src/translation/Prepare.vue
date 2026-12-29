@@ -11,11 +11,13 @@ import {
   pending,
   sending,
   uploadInfo,
+  uploads,
   remove,
   serviceIssue,
   sendOrder,
   sendUpload,
 } from './client.ts'
+import { hasKey } from './profiles.ts'
 import type { Order, Task, Output, ModelLimits, Source } from './contract.ts'
 import { dollars, pageLabel, wholeDocument } from './status.ts'
 const props = defineProps<{
@@ -24,7 +26,7 @@ const props = defineProps<{
   preferPdf?: boolean
   repeat?: Task | undefined
 }>()
-const emit = defineEmits<{ created: [task: Task] }>()
+const emit = defineEmits<{ created: [task: Task]; edit: [id: string] }>()
 const conn = connection.value!
 const { features, identity } = conn
 const caps = identity.limits
@@ -39,7 +41,7 @@ const kind = ref<'summary' | 'pdf'>(
     ? 'pdf'
     : 'summary',
 )
-const fromCatalog = ref(canFetch && history?.source.type === 'paper')
+const fromCatalog = ref(canFetch && (history ? history.source.type === 'paper' : !!conn.cloud))
 const file = shallowRef<File>()
 const receiptLabel = ref<HTMLElement>()
 const enabled = ref(false),
@@ -82,6 +84,9 @@ const providerId = ref(
 const provider = computed(() => identity.providers.find((p) => p.id === providerId.value)!)
 const model = ref(
   history && provider.value.models.includes(history.model) ? history.model : provider.value.models[0]!,
+)
+const missingKey = computed(
+  () => provider.value.requires_key && (!conn.cloud || !hasKey.value.has(provider.value.id)),
 )
 const priced = computed(
   () =>
@@ -481,6 +486,24 @@ async function submit() {
             </div>
           </template>
           <template v-else>
+            <label v-if="conn.cloud && uploads.length" class="stack">
+              {{ t('已上传的原件', 'Recent uploads') }}
+              <select
+                @change="
+                  uploadInfo = uploads.find(
+                    (u) => u.upload_id === ($event.target as HTMLSelectElement).value,
+                  )
+                "
+              >
+                <option value="">
+                  {{ t('选择原件或上传新文件', 'Choose an existing file or upload') }}
+                </option>
+                <option v-for="u in uploads" :key="u.upload_id" :value="u.upload_id">
+                  {{ u.pages }} {{ t('页', 'pages') }} · {{ fileSize(u.bytes) }} ·
+                  {{ u.sha256.slice(0, 12) }}
+                </option>
+              </select>
+            </label>
             <FilePicker
               :label="t('选择 PDF', 'Choose PDF')"
               accept="application/pdf,.pdf"
@@ -562,7 +585,23 @@ async function submit() {
       </section>
       <section v-if="canSubmit" class="setting-group model-choice">
         <h3>{{ t('模型与费用', 'Model and cost') }}</h3>
-        <p class="provider-name" v-if="identity.providers.length === 1 && provider.models.length === 1">
+        <div class="model-input" v-if="conn.cloud">
+          <label class="stack">
+            {{ t('常用配置', 'Model profile') }}
+            <select v-model="providerId">
+              <option v-for="p in identity.providers" :key="p.id" :value="p.id">
+                {{ p.label }} · {{ p.models[0] }}
+              </option>
+            </select>
+          </label>
+          <button type="button" class="link" @click="emit('edit', providerId)">
+            {{ t('编辑', 'Edit') }}
+          </button>
+        </div>
+        <p
+          class="provider-name"
+          v-else-if="identity.providers.length === 1 && provider.models.length === 1"
+        >
           {{ provider.label }} ·
           <bdi>{{ model }}</bdi>
         </p>
@@ -597,9 +636,9 @@ async function submit() {
           {{ t('任务保留', 'Job retention') }} {{ identity.retention_hours }} {{ t('小时', 'hours') }} ·
           {{ t('回执保留', 'Receipt retention') }} {{ identity.receipt_hours }} {{ t('小时', 'hours') }}
         </p>
-        <label v-if="provider.requires_key" class="stack">
+        <label v-if="missingKey" class="stack">
           {{ t('此模型的密钥，仅用于本次提交', 'Provider key for this submission') }}
-          <input type="password" autocomplete="off" required v-model="password" />
+          <input type="password" autocomplete="off" spellcheck="false" required v-model="password" />
         </label>
         <details class="budget" :open="previousLimit">
           <summary>
@@ -712,7 +751,7 @@ async function submit() {
             !!pageError ||
             needsOutput ||
             !!pending.length ||
-            (provider.requires_key && !password.trim())
+            (missingKey && !password.trim())
           "
         >
           {{ locked ? t('正在提交…', 'Submitting…') : t('确认并开始翻译', 'Confirm and translate') }}

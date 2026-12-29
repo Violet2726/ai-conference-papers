@@ -7,6 +7,7 @@ import {
   ArrowUpRight,
   Check,
   Languages,
+  SlidersHorizontal,
   History,
   Plus,
 } from '@lucide/vue'
@@ -19,7 +20,8 @@ import {
   connection,
   inspect,
   connect,
-  disconnect,
+  openCloud,
+  signOut,
   serviceIssue,
   listJobs,
   fetchTask,
@@ -36,6 +38,8 @@ import type { Paper } from '../data/types.ts'
 import { ongoing, type Task } from './contract.ts'
 import { rangeOf, briefStatus, pdfName, documentName } from './status.ts'
 import Prepare from './Prepare.vue'
+import Models from './Models.vue'
+import { cloudEnabled, profiles } from './profiles.ts'
 import TaskInfo from './TaskInfo.vue'
 import { fail } from '../data/types.ts'
 import { activityFor, openedPdfs, pdfPaperId, forgetPdf } from './activity.ts'
@@ -46,7 +50,37 @@ const previous =
   !resume && paper && sheet.value === 'translate-pdf' ? openedPdfs.get(paper.id) : undefined
 const mode = ref<'new' | 'history' | 'task'>(resume || previous ? 'task' : 'new')
 const target = shallowRef<Awaited<ReturnType<typeof inspect>>>()
-const origin = ref('http://127.0.0.1:8000')
+function pref(key: string) {
+  try {
+    return localStorage.getItem('papers.' + key)
+  } catch {
+    return null
+  }
+}
+function remember(key: string, value: string) {
+  try {
+    localStorage.setItem('papers.' + key, value)
+  } catch {
+    /* Current tab only. */
+  }
+}
+const cloud = ref(cloudEnabled && (connection.value?.cloud ?? pref('translation-mode') !== 'self'))
+const origin = ref(pref('service-address') || 'http://127.0.0.1:8000')
+const editing = ref<string>()
+const configuring = computed(
+  () =>
+    connection.value?.cloud &&
+    mode.value === 'new' &&
+    (editing.value !== undefined || !profiles.value.length),
+)
+function editModel(id: string) {
+  editing.value = id
+  top()
+}
+function finishEditing() {
+  editing.value = undefined
+  top()
+}
 const token = ref(''),
   error = ref(''),
   busy = ref(false)
@@ -119,11 +153,13 @@ onBeforeUnmount(() => {
 const title = computed(() =>
   !connection.value
     ? t('连接翻译服务', 'Connect translation service')
-    : mode.value === 'task'
-      ? t('翻译任务', 'Translation job')
-      : mode.value === 'history'
-        ? t('任务记录', small.value ? 'History' : 'Job history')
-        : t('新建翻译', small.value ? 'Translate' : 'New translation'),
+    : configuring.value
+      ? t('个人模型', 'Personal models')
+      : mode.value === 'task'
+        ? t('翻译任务', 'Translation job')
+        : mode.value === 'history'
+          ? t('任务记录', small.value ? 'History' : 'Job history')
+          : t('新建翻译', small.value ? 'Translate' : 'New translation'),
 )
 const locked = computed(() => busy.value || sending.value)
 async function action(fn: () => Promise<void>) {
@@ -150,6 +186,25 @@ async function reopen() {
 }
 if (previous) void reopen()
 
+async function join(invite?: string) {
+  await action(async () => {
+    try {
+      const active = await openCloud(controller.signal, invite)
+      if (active) show(active)
+    } finally {
+      token.value = ''
+    }
+  })
+  if (!controller.signal.aborted) top()
+}
+if (cloud.value && !connection.value) void join()
+function switchMode(useCloud: boolean) {
+  if (cloud.value === useCloud || locked.value) return
+  cloud.value = useCloud
+  remember('translation-mode', useCloud ? 'cloud' : 'self')
+  changeAddress()
+  if (useCloud) void join()
+}
 async function login() {
   await action(async () => {
     if (!target.value) {
@@ -158,14 +213,17 @@ async function login() {
     }
     try {
       await connect(target.value, token.value.trim(), controller.signal)
+      remember('service-address', target.value.origin)
     } finally {
       token.value = ''
     }
   })
   top()
 }
-function reset() {
-  disconnect()
+async function reset() {
+  await action(signOut)
+  if (connection.value) return
+  editing.value = undefined
   target.value = undefined
   error.value = ''
   history.value = []
@@ -197,6 +255,7 @@ function show(item: Task) {
   top()
 }
 function create(again?: Task, original?: Paper) {
+  editing.value = undefined
   repeat.value = again ? { task: again, paper: original } : undefined
   mode.value = 'new'
   current.value = undefined
@@ -338,7 +397,55 @@ function changeAddress() {
       </div>
     </template>
     <div class="translation-sheet" ref="body" :class="{ connected: connection }">
-      <form v-if="!connection" class="form-flow" @submit.prevent="login">
+      <div
+        v-if="!connection && cloudEnabled"
+        class="tabs control-pair mode-switch"
+        role="group"
+        :aria-label="t('翻译方式', 'Translation mode')"
+      >
+        <button :aria-pressed="cloud" :disabled="busy" @click="switchMode(true)">
+          {{ t('云端翻译', 'Cloud') }}
+        </button>
+        <button :aria-pressed="!cloud" :disabled="busy" @click="switchMode(false)">
+          {{ t('自托管', 'Self-hosted') }}
+        </button>
+      </div>
+      <form v-if="!connection && cloud" class="form-flow" @submit.prevent="join(token.trim())">
+        <p>
+          {{
+            t(
+              '使用个人邀请码连接云端，随后配置自己的模型。无需运行本地服务。',
+              'Use your invitation to connect, then set up your model. No local service required.',
+            )
+          }}
+        </p>
+        <label class="stack">
+          {{ t('云端邀请码', 'Cloud invitation') }}
+          <input
+            type="password"
+            v-model="token"
+            data-first
+            required
+            maxlength="64"
+            autocomplete="off"
+            spellcheck="false"
+            :placeholder="t('这里不填 API Key', 'Separate from your API key')"
+          />
+        </label>
+        <p class="hint">
+          {{
+            t(
+              '此浏览器可保持登录 30 天。共享设备请在使用后退出。',
+              'Stay signed in for 30 days. Sign out on shared devices.',
+            )
+          }}
+        </p>
+        <button class="button primary" :disabled="busy || !token.trim()">
+          {{ busy ? t('正在连接…', 'Connecting…') : t('连接云端', 'Connect to cloud') }}
+        </button>
+        <p v-if="error" class="error" role="alert">{{ error }}</p>
+      </form>
+      <form v-else-if="!connection" class="form-flow" @submit.prevent="login">
         <p>
           {{
             target
@@ -548,14 +655,27 @@ function changeAddress() {
         </div>
         <div class="service-address service-active">
           <Languages />
-          <span>
+          <template v-if="connection.cloud">
+            <span>{{ t('云端翻译', 'Cloud translation') }}</span>
+            <button
+              v-if="mode === 'new' && profiles.length"
+              type="button"
+              class="text cloud-edit"
+              :disabled="locked"
+              @click="configuring ? finishEditing() : editModel(profiles[0]!.id)"
+            >
+              <SlidersHorizontal />
+              {{ configuring ? t('返回翻译', 'Back') : t('管理模型', 'Manage models') }}
+            </button>
+          </template>
+          <span v-else>
             {{ connection.origin }}
             <small class="service-label">{{ connection.identity.label }}</small>
           </span>
           <button
             class="icon mini grow"
-            :title="t('断开连接', 'Disconnect')"
-            :aria-label="t('断开连接', 'Disconnect')"
+            :title="connection.cloud ? t('退出云端', 'Sign out') : t('断开连接', 'Disconnect')"
+            :aria-label="connection.cloud ? t('退出云端', 'Sign out') : t('断开连接', 'Disconnect')"
             :disabled="locked"
             @click="reset"
           >
@@ -579,8 +699,9 @@ function changeAddress() {
           }}
           <button class="link" @click="action(retryReceipts)">{{ t('重试同步', 'Retry sync') }}</button>
         </p>
+        <Models v-if="configuring" :initial="editing ?? ''" @done="finishEditing" />
         <Prepare
-          v-if="mode === 'new'"
+          v-else-if="mode === 'new'"
           v-show="durable && !receiptProblem"
           :key="repeat?.task.id ?? 'new'"
           :paper="repeat ? repeat.paper : paper"
@@ -588,6 +709,7 @@ function changeAddress() {
           :repeat="repeat?.task"
           :prefer-pdf="sheet === 'translate-pdf'"
           @created="show"
+          @edit="editModel"
         />
       </template>
     </div>

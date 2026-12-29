@@ -19,6 +19,7 @@ import {
 import { t, count, download, language, fileSize } from '../ui/preferences.ts'
 import {
   uploadInfo,
+  connection,
   canResumeProgress,
   serviceMessage,
   serviceIssue,
@@ -290,6 +291,13 @@ function read() {
   sheet.value = ''
   void returnToPaper(paper.id)
 }
+function downloadSource() {
+  void command(async () => {
+    const file = await getPDF(id, 'original', life.signal)
+    if (life.signal.aborted) return
+    download(file, 'original-' + task.value.source_sha256.slice(0, 12) + '.pdf')
+  })
+}
 function downloadText() {
   if (text.value)
     download(
@@ -375,10 +383,15 @@ function downloadText() {
         ></progress>
         <p class="hint">
           {{
-            t(
-              '可关闭窗口继续阅读，任务会继续运行。',
-              'You can close this dialog and keep reading while the job runs.',
-            )
+            connection?.cloud
+              ? t(
+                  '可关闭网页，稍后在任务记录查看进度和文件。',
+                  'You can close this tab. Return to job history for progress and files.',
+                )
+              : t(
+                  '可关闭窗口继续阅读，任务会继续运行。',
+                  'You can close this dialog and keep reading while the job runs.',
+                )
           }}
         </p>
       </template>
@@ -452,6 +465,15 @@ function downloadText() {
           </button>
         </div>
       </template>
+      <button
+        v-if="connection?.cloud && task.kind === 'pdf'"
+        class="text"
+        :disabled="working"
+        @click="downloadSource"
+      >
+        <Download />
+        {{ t('下载原文 PDF', 'Download original PDF') }}
+      </button>
     </div>
     <div
       v-if="task.status === 'succeeded' && task.artifact_state === 'available'"
@@ -560,7 +582,10 @@ function downloadText() {
         </summary>
         <dl class="facts">
           <dt>{{ t('模型', 'Model') }}</dt>
-          <dd>{{ task.provider_id }} / {{ task.model }}</dd>
+          <dd>
+            {{ connection?.cloud ? t('个人模型', 'Personal model') : task.provider_id }} /
+            {{ task.model }}
+          </dd>
           <dt>{{ t('模型请求', 'Requests') }}</dt>
           <dd>{{ count(task.usage.model_requests) }} / {{ count(task.limits.requests) }}</dd>
           <dt>{{ t('输入 Token', 'Input tokens') }}</dt>

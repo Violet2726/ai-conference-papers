@@ -59,7 +59,7 @@ export function follow(item?: Task) {
   stop()
   activity.value = item
   interrupted.value = undefined
-  delay = interval
+  delay = connection.value?.cloud && item?.kind === 'pdf' ? 8000 : interval
   if (item && ongoing(item)) schedule()
 }
 export async function checkProgress() {

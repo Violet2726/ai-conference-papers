@@ -4,9 +4,17 @@ import { digest, readLimited } from '../data/snapshot.ts'
 import { change, storageMode, getAll } from '../library/database.ts'
 import { capabilities, session, history, uuidOf, upload, task, translated } from './contract.ts'
 import type { Capabilities, Session, Order, Output, Task, Upload } from './contract.ts'
+import { profiles, credential, loadProfiles, resetProfiles, cloudProviders } from './profiles.ts'
+import type { CloudModel } from './endpoint.ts'
 import { t, issue } from '../ui/preferences.ts'
 
-type Connection = { origin: string; features: Capabilities; identity: Session; owner: string }
+type Connection = {
+  cloud?: boolean
+  origin: string
+  features: Capabilities
+  identity: Session
+  owner: string
+}
 export type Receipt = {
   id: string
   key: string
@@ -54,6 +62,88 @@ class ServiceFailure extends Error {
 }
 export function serviceMessage(code: string) {
   switch (code) {
+    case 'INVALID_INVITE':
+      return t('邀请码不正确，或已被撤销。', 'Invalid or revoked invitation.')
+    case 'CLOUD_SIGN_IN':
+    case 'READER_CHANGED':
+      return t(
+        '登录已过期或其他标签页已切换身份，请重新连接。',
+        'The session expired or another tab changed reader. Reconnect.',
+      )
+    case 'CLOUD_UNAVAILABLE':
+    case 'CLOUD_START_FAILED':
+      return t(
+        '云端翻译暂不可用。若已提交，请先核对任务记录。',
+        'Cloud translation is unavailable. Check history before resubmitting.',
+      )
+    case 'CLOUD_QUOTA':
+      return t('云端计算额度已用完。', 'The cloud compute quota has been reached.')
+    case 'CLOUD_BUSY':
+      return t(
+        '已有任务或检查正在运行。请稍后查看任务记录。',
+        'A job or check is active. Check history before trying again.',
+      )
+    case 'DAILY_LIMIT':
+      return t('已达到近 24 小时的使用上限。', 'Usage limit reached for the last 24 hours.')
+    case 'CLOUD_STORAGE_FULL':
+    case 'UPLOAD_QUOTA_EXCEEDED':
+      return t(
+        '文件空间不足，请先删除不再需要的原件或译稿。',
+        'Delete unneeded uploads or jobs to make space.',
+      )
+    case 'UPLOAD_FAILED':
+      return t(
+        '文件上传中断。请先查回执，核实原件是否已送达。',
+        'Upload interrupted. Check the receipt first.',
+      )
+    case 'MODEL_STORAGE':
+      return t(
+        '本机无法保存模型设置，请检查网站存储权限。',
+        'Could not store model settings. Check site storage permissions.',
+      )
+    case 'MODEL_CHANGED':
+      return t(
+        '配置已在其他标签页更改，请刷新后重试。',
+        'Settings changed in another tab. Reload before continuing.',
+      )
+    case 'TOO_MANY_PROFILES':
+      return t('最多保存 12 个模型配置。', 'You can save up to 12 profiles.')
+    case 'INVALID_PROVIDER_KEY':
+      return t('请核对 API Key，避免空格或换行。', 'Check the API key for spaces or newlines.')
+    case 'PROVIDER_REQUEST_REJECTED':
+    case 'INVALID_MODEL':
+      return t(
+        '提供方拒绝了请求。请核对接口地址、模型名、权限和参数。',
+        'Request rejected. Check the endpoint, model ID, access and parameters.',
+      )
+    case 'PROVIDER_RATE_LIMITED':
+      return t('提供方已限流。未自动重试。', 'Provider rate limit reached. No automatic retry.')
+    case 'EGRESS_DENIED':
+      return t(
+        '请使用可公开解析的 HTTPS 模型接口。禁止本地、内网地址和重定向。',
+        'Use a public HTTPS endpoint. Local or private addresses and redirects are blocked.',
+      )
+    case 'PAPER_SOURCE_UNAVAILABLE':
+      return t(
+        '未能从出版方取得原文。请上传有权处理的 PDF。',
+        'Publisher copy unavailable. Upload an authorized PDF.',
+      )
+    case 'CHECK_RECEIPT':
+      return t('提交结果尚未确认，请查回执。', 'Submission not confirmed. Check the receipt.')
+    case 'WORKER_SHUTDOWN':
+    case 'WORKER_RESTARTED':
+    case 'TASK_TIMEOUT':
+      return t(
+        '任务中断或超时，临时密钥已失效。未自动重试，重译前请核对用量。',
+        'Job interrupted or timed out. The temporary key is gone. Check usage before retrying.',
+      )
+    case 'PROVIDER_ERROR':
+    case 'PROVIDER_TIMEOUT':
+    case 'PROVIDER_UNREACHABLE':
+      return t(
+        '模型连接中断或超时。未自动重试，请核对提供方用量。',
+        'Model connection failed or timed out. Check provider usage before retrying.',
+      )
     case 'SERVICE_ORIGIN':
       return t(
         '请输入 HTTPS 服务根地址。本机可用 http://127.0.0.1:8000。',
@@ -162,6 +252,8 @@ export function disconnect() {
   lifetime.abort()
   lifetime = new AbortController()
   authorization = ''
+  resetProfiles()
+  uploads.value = []
   connection.value = undefined
   pending.value = []
   receiptProblem.value = undefined
@@ -183,9 +275,13 @@ async function request(
   options: Options = {},
 ): Promise<unknown> {
   const headers = new Headers()
-  if (bearer) headers.set('Authorization', 'Bearer ' + bearer)
+  const cloud = origin === cloudOrigin
+  if (cloud) {
+    headers.set('X-ACP-Client', '1')
+    if (connection.value?.cloud) headers.set('X-ACP-Reader', connection.value.identity.client_id)
+  } else if (bearer) headers.set('Authorization', 'Bearer ' + bearer)
   if (options.key) headers.set('Idempotency-Key', options.key)
-  if (options.modelKey) headers.set('X-Provider-Key', options.modelKey)
+  if (!cloud && options.modelKey) headers.set('X-Provider-Key', options.modelKey)
   if (options.body) headers.set('Content-Type', options.file ? 'application/pdf' : 'application/json')
   if (options.file) headers.set('X-Rights-Confirmed', 'true')
   const timer = new AbortController()
@@ -195,21 +291,38 @@ async function request(
     s.throwIfAborted()
     s.addEventListener('abort', end, { once: true })
   }
-  const after = setTimeout(end, options.body ? 137000 : options.pdf ? 120000 : 18000)
+  const after = setTimeout(
+    end,
+    cloud && (options.method === 'POST' || options.pdf)
+      ? 205000
+      : options.body
+        ? 137000
+        : options.pdf
+          ? 120000
+          : 18000,
+  )
   try {
-    const res = await fetch(origin + '/v1/' + path, {
+    const target = cloud ? origin + '?path=' + path.replace('?', '&') : origin + '/v1/' + path
+    const res = await fetch(target, {
       method: options.method ?? 'GET',
       headers,
       ...(options.body ? { body: options.body } : {}),
       mode: 'cors',
       redirect: 'error',
-      credentials: 'omit',
+      credentials: cloud ? 'same-origin' : 'omit',
       cache: 'no-store',
       referrerPolicy: 'no-referrer',
       signal: timer.signal,
     })
     if (res.status === 204) return
     if (!res.body) fail('INVALID_SERVICE_RESPONSE')
+    if (cloud && res.ok && (options.pdf || path.endsWith('/artifacts/text'))) {
+      return await signedFile(
+        JSON.parse(new TextDecoder().decode(await readLimited(res.body, 32 * 1024))),
+        !!options.pdf,
+        timer.signal,
+      )
+    }
     if (res.ok && options.pdf) {
       const bytes = await readLimited(res.body, 256 * 1024 * 1024)
       const checksum = res.headers.get('X-Content-SHA256')
@@ -269,7 +382,7 @@ export async function connect(
   await receipts()
 }
 function call(path: string, options?: Options) {
-  if (!connection.value || !authorization) fail('SERVICE_NOT_READY')
+  if (!connection.value || (!connection.value.cloud && !authorization)) fail('SERVICE_NOT_READY')
   return request(connection.value.origin, path, authorization, options)
 }
 async function receipts() {
@@ -307,7 +420,14 @@ export async function recover(r: Receipt): Promise<Upload | Task> {
   if (connection.value?.owner !== r.owner) fail('SERVICE_NOT_READY')
   const res = await call('operations/' + uuidOf(r.key))
   if (!isObject(res) || r.kind !== res.kind) fail('INVALID_SERVICE_RESPONSE')
-  const record = r.kind === 'upload' ? upload(res.upload) : task(res.task)
+  const record =
+    r.kind === 'upload' && connection.value?.cloud
+      ? rememberUpload(
+          upload(res.upload ?? (await call('uploads/' + uuidOf(res.id), { method: 'POST' }))),
+        )
+      : r.kind === 'upload'
+        ? upload(res.upload)
+        : task(res.task)
   if (('id' in record ? record.id : record.upload_id) !== res.id) fail('INVALID_SERVICE_RESPONSE')
   if (
     'upload_id' in record &&
@@ -358,16 +478,31 @@ async function submit<T>(kind: Receipt['kind'], fingerprint: string, run: (key: 
 }
 export async function sendUpload(file: File, hash: string) {
   return submit('upload', hash, async (key) => {
-    const item = upload(await call('uploads', { method: 'POST', key, body: file, file: true }))
+    const item = connection.value?.cloud
+      ? await cloudUpload(file, hash, key)
+      : upload(await call('uploads', { method: 'POST', key, body: file, file: true }))
     if (item.sha256 !== hash || item.bytes !== file.size) fail('INTEGRITY_FAILED')
     return item
   })
 }
 export function sendOrder(order: Order, modelKey: string) {
   const body = JSON.stringify(order)
-  return submit('translation', body, async (key) =>
-    task(await call('translations', { method: 'POST', key, body, modelKey })),
-  )
+  const c = connection.value
+  let data = body
+  if (c?.cloud) {
+    const p = profiles.value.find((m) => m.id === order.provider_id && m.model === order.model)
+    if (!p) return fail('MODEL_CHANGED')
+    const { id, model, base_url, reasoning } = p
+    const key = credential(p) || modelKey
+    if (!key) return fail('INVALID_PROVIDER_KEY')
+    data = JSON.stringify({ order, profile: { id, model, base_url, reasoning }, key })
+  }
+  return submit('translation', body, async (key) => {
+    if (connection.value !== c) return fail('READER_CHANGED')
+    return task(
+      await call('translations', { method: 'POST', key, body: data, ...(c?.cloud ? {} : { modelKey }) }),
+    )
+  })
 }
 export async function fetchTask(id: string, signal: AbortSignal) {
   const result = task(await call('translations/' + uuidOf(id), { signal }))
@@ -382,6 +517,10 @@ export async function listJobs(signal: AbortSignal, paperId?: string, cursor?: s
 }
 export async function remove(kind: 'translations' | 'uploads', id: string) {
   await call(kind + '/' + uuidOf(id), { method: 'DELETE' })
+  if (kind === 'uploads') {
+    uploads.value = uploads.value.filter((u) => u.upload_id !== id)
+    if (uploadInfo.value?.upload_id === id) uploadInfo.value = undefined
+  }
 }
 export async function cancelJob(id: string) {
   const result = task(await call('translations/' + uuidOf(id) + '/cancel', { method: 'POST' }))
@@ -391,8 +530,152 @@ export async function cancelJob(id: string) {
 export async function getText(id: string, signal: AbortSignal) {
   return translated(await call('translations/' + uuidOf(id) + '/artifacts/text', { signal }))
 }
-export async function getPDF(id: string, kind: Exclude<Output, 'text'>, signal: AbortSignal) {
+export async function getPDF(
+  id: string,
+  kind: Exclude<Output, 'text'> | 'original',
+  signal: AbortSignal,
+) {
   const file = await call('translations/' + uuidOf(id) + '/artifacts/' + kind, { pdf: true, signal })
   if (!(file instanceof Blob)) fail('INVALID_SERVICE_RESPONSE')
   return file
+}
+const cloudOrigin = '/api/translation'
+export const uploads = shallowRef<Upload[]>([])
+
+function transferUrl(value: unknown, uploading = false) {
+  if (typeof value !== 'string') return fail('INVALID_SERVICE_RESPONSE')
+  const u = new URL(value)
+  if (
+    u.protocol !== 'https:' ||
+    u.username ||
+    u.password ||
+    u.port ||
+    (uploading
+      ? u.hostname !== 'vercel.com'
+      : !/^[a-z0-9]+\.private\.blob\.vercel-storage\.com$/.test(u.hostname))
+  )
+    fail('INVALID_SERVICE_RESPONSE')
+  return u
+}
+const transfer = {
+  redirect: 'error',
+  cache: 'no-store',
+  credentials: 'omit',
+  referrerPolicy: 'no-referrer',
+} as const
+async function signedFile(spec: unknown, pdf: boolean, signal: AbortSignal) {
+  const limit = pdf ? 256 * 1024 * 1024 : 4 * 1024 * 1024
+  if (
+    !isObject(spec) ||
+    !isPin(spec.sha256) ||
+    typeof spec.bytes !== 'number' ||
+    spec.bytes <= 0 ||
+    spec.bytes > limit
+  )
+    return fail('INVALID_SERVICE_RESPONSE')
+  const response = await fetch(transferUrl(spec.url), { ...transfer, signal })
+  if (!response.ok || !response.body) throw new ServiceFailure(410, 'ARTIFACT_UNAVAILABLE')
+  const bytes = await readLimited(response.body, spec.bytes)
+  if (bytes.length !== spec.bytes || (await digest(bytes)) !== spec.sha256) fail('INTEGRITY_FAILED')
+  if (pdf) {
+    if (new TextDecoder().decode(bytes.slice(0, 5)) !== '%PDF-') fail('INTEGRITY_FAILED')
+    return new Blob([bytes], { type: 'application/pdf' })
+  }
+  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+}
+export function syncProviders() {
+  const c = connection.value
+  if (c?.cloud) c.identity.providers = cloudProviders()
+}
+export async function openCloud(signal: AbortSignal, invite?: string) {
+  let x: unknown
+  try {
+    x = await request(
+      cloudOrigin,
+      'session',
+      '',
+      invite ? { method: 'POST', body: JSON.stringify({ invite }), signal } : { signal },
+    )
+  } catch (e) {
+    if (!invite && e instanceof ServiceFailure && e.status === 401) return
+    throw e
+  }
+  if (
+    !isObject(x) ||
+    typeof x.client_id !== 'string' ||
+    !/^[0-9a-f]{32}$/.test(x.client_id) ||
+    !Array.isArray(x.uploads)
+  )
+    return fail('INVALID_SERVICE_RESPONSE')
+  const features = capabilities(x.features)
+  const owner = await digest(JSON.stringify([location.origin, features.instance_id, x.client_id]))
+  const active = x.active ? task(x.active) : undefined
+  const files = x.uploads.map(upload)
+  signal.throwIfAborted()
+  disconnect()
+  loadProfiles(x.client_id)
+  uploads.value = files
+  connection.value = {
+    cloud: true,
+    origin: cloudOrigin,
+    owner,
+    features,
+    identity: {
+      client_id: x.client_id,
+      label: t('云端翻译', 'Cloud translation'),
+      providers: cloudProviders(),
+      limits: features.limits,
+      retention_hours: 24,
+      receipt_hours: 48,
+    },
+  }
+  await receipts()
+  return active
+}
+export async function signOut() {
+  if (connection.value?.cloud) await call('session', { method: 'DELETE' })
+  disconnect()
+}
+export async function testProfile(profile: CloudModel, key: string, list: boolean, signal: AbortSignal) {
+  if (!connection.value?.cloud) return fail('CLOUD_SIGN_IN')
+  const x = await call(list ? 'models' : 'test', {
+    method: 'POST',
+    body: JSON.stringify({ profile, key }),
+    signal,
+  })
+  if (!isObject(x)) return fail('INVALID_SERVICE_RESPONSE')
+  if (list) {
+    if (!Array.isArray(x.models) || !x.models.every((m) => typeof m === 'string'))
+      return fail('INVALID_SERVICE_RESPONSE')
+    return x.models as string[]
+  }
+  if (x.ok !== true) return fail('INVALID_SERVICE_RESPONSE')
+}
+function rememberUpload(item: Upload) {
+  uploads.value = [item, ...uploads.value.filter((u) => u.upload_id !== item.upload_id)]
+  return item
+}
+async function cloudUpload(file: File, sha256: string, key: string) {
+  const c = connection.value
+  const signal = lifetime.signal
+  const reservation = await call('uploads', {
+    method: 'POST',
+    key,
+    body: JSON.stringify({ bytes: file.size, sha256, rights_confirmed: true }),
+  })
+  if (!isObject(reservation)) return fail('INVALID_SERVICE_RESPONSE')
+  if (reservation.upload) return rememberUpload(upload(reservation.upload))
+  const id = uuidOf(reservation.id)
+  const response = await fetch(transferUrl(reservation.url, true), {
+    ...transfer,
+    method: 'PUT',
+    body: file,
+    headers: { 'Content-Type': 'application/pdf' },
+    signal: AbortSignal.any([signal, AbortSignal.timeout(600000)]),
+  })
+  if (!response.ok) throw new ServiceFailure(502, 'UPLOAD_FAILED')
+  if (connection.value !== c) return fail('READER_CHANGED')
+  const item = upload(await call('uploads/' + id, { method: 'POST' }))
+  if (item.upload_id !== id) return fail('INTEGRITY_FAILED')
+  return rememberUpload(item)
 }

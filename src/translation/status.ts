@@ -73,6 +73,8 @@ export function statusOf(v: Task) {
         return t('正在检查 PDF', 'Checking PDF')
       case 'render':
         return t('翻译与排版中', 'Translating and typesetting')
+      case 'publish':
+        return t('正在保存译稿', 'Saving files')
       case 'verify':
         return t('正在校验文件', 'Verifying files')
     }

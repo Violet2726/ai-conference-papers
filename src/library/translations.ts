@@ -22,7 +22,8 @@ export async function storeTranslation(paper: Paper, task: Task, text: TextArtif
     task.source_sha256 !== (await sourceHash(paper))
   )
     fail('INTEGRITY_FAILED')
-  const model = task.provider_id + ' / ' + task.model
+  const model =
+    (/^m[a-f0-9]{32}$/.test(task.provider_id) ? 'BYOK' : task.provider_id) + ' / ' + task.model
   const key = await translationKey(paper.id, task.source_sha256, task.target_language, model)
   const item: Translation = {
     signals: task.quality?.reasons.map(({ code, fields }) => ({ code, fields: fields ?? [] })) ?? [],
