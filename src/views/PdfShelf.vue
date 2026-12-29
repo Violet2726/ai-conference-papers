@@ -49,7 +49,8 @@ const files = computed(() => {
       return []
     const page =
       card && recordVisits.value === 'enabled' ? pdfStart(job, items.get(card.id)?.pdfPosition) : 1
-    return [{ job, card, title, detail, model, page }]
+    const sourcePage = page + (job.pages && job.pages !== 'all' ? job.pages.first - 1 : 0)
+    return [{ job, card, title, detail, model, page, sourcePage }]
   })
 })
 // A catalog title can replace a one-line ID with four lines on phones.
@@ -186,7 +187,11 @@ function date(value: string) {
       {{ t('翻译与任务', 'Translation and jobs') }}
     </button>
   </div>
-  <article v-for="{ job, title, detail, model, card, page } in rows" :key="job.id" class="pdf-entry">
+  <article
+    v-for="{ job, title, detail, model, card, page, sourcePage } in rows"
+    :key="job.id"
+    class="pdf-entry"
+  >
     <h2>
       <button @click="inspect(job)" :title="t('查看任务详情', 'View job details')">
         <PaperText :text="title" :hits="localMarks(title, localFilter)" math />
@@ -194,8 +199,11 @@ function date(value: string) {
       </button>
     </h2>
     <p class="pdf-details">
-      <b v-if="card">{{ card.venue }} {{ card.year }} ·</b>
-      {{ detail }} · {{ model }}
+      <span>
+        <b v-if="card">{{ card.venue }} {{ card.year }} ·</b>
+        {{ detail }}
+      </span>
+      <span>{{ model }}</span>
     </p>
     <div class="pdf-entry-actions">
       <PdfLinks :task="job" :card="card" />
@@ -209,13 +217,18 @@ function date(value: string) {
       </span>
     </div>
     <p class="pdf-stamp">
-      <template v-if="page > 1">
-        {{ t('上次读到第 ' + page + ' 页', 'Last read p. ' + page) }} ·
-      </template>
-      {{ date(job.created_at) }}
-      <template v-if="job.expires_at">
-        · {{ t('有效期至 ', 'Available until ') + date(job.expires_at) }}
-      </template>
+      <span v-if="page > 1">
+        {{
+          sourcePage === page
+            ? t('上次读到第 ' + page + ' 页', 'Last read p. ' + page)
+            : t('上次读到原文第 ' + sourcePage + ' 页', 'Last read source p. ' + sourcePage)
+        }}
+      </span>
+      <time :datetime="job.created_at">{{ date(job.created_at) }}</time>
+      <span v-if="job.expires_at">
+        {{ t('有效期至 ', 'Available until ') }}
+        <time :datetime="job.expires_at">{{ date(job.expires_at) }}</time>
+      </span>
     </p>
   </article>
   <p v-if="loading || pending.size" class="hint" role="status">
@@ -291,6 +304,12 @@ function date(value: string) {
   margin-top: 0.4rem;
   color: var(--dim);
 }
+.pdf-details > span {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
 .pdf-details b {
   color: var(--body);
   font-weight: 530;
@@ -318,10 +337,30 @@ function date(value: string) {
   width: 1rem;
   height: 1rem;
 }
+.pdf-details,
+.pdf-stamp {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 1em;
+  overflow: clip;
+}
 .pdf-stamp {
   color: var(--dim);
   font-size: var(--small);
   font-variant-numeric: tabular-nums;
+}
+.pdf-stamp > * {
+  display: inline-block;
+  text-wrap: balance;
+  max-width: 100%;
+}
+.pdf-details > * + *::before,
+.pdf-stamp > * + *::before {
+  content: '·';
+  position: relative;
+  display: inline-block;
+  inset-inline-start: -0.65em;
+  width: 0;
 }
 @container library (min-width:65rem) {
   .pdf-entry {
@@ -332,7 +371,7 @@ function date(value: string) {
   .pdf-stamp {
     grid-column: 2;
     grid-row: 1;
-    text-align: right;
+    justify-content: flex-end;
     align-self: start;
     padding-top: 0.2rem;
     text-wrap: balance;

@@ -185,7 +185,13 @@ export function editionLabel(item: Task) {
   switch (edition) {
     case 'preprint': {
       const version = item.preprint_id ?? item.source.arxiv_id
-      return [t('预印本', 'Preprint'), version && 'arXiv ' + version].filter(Boolean).join(' ')
+      if (version) return t('预印本', 'Preprint') + ' arXiv ' + version
+      // During intake the chosen URL is known before the file's version
+      // stamp has been read. Never label the URL as a verified file.
+      const requested = item.source_origin?.match(/^arxiv\.org\/pdf\/(\d{4}\.\d{4,5}v\d+)$/)?.[1]
+      return requested
+        ? t('预印本链接', 'Preprint URL') + ' arXiv ' + requested
+        : t('预印本', 'Preprint')
     }
     case 'review':
       return t('OpenReview 公开稿', 'OpenReview copy')
