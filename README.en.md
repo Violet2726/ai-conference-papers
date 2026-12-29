@@ -38,6 +38,8 @@ Search your reading list by title, author, conference, year or note. Choose See 
 
 **Account library** is available from the account icon or **Sign in** on the mobile navigation bar. The first verified email code creates an account. Bookmarks, notes, tags, reading state, searches and saved abstracts sync across devices. Offline edits queue locally. Reconnect, return to the page or use **Sync now**. Compare conflicting notes before choosing which version to keep. **Import guest records** copies missing records without replacing account data.
 
+**Export and account controls** in My account offers data export, sign-out across devices, and permanent app data removal after email verification. The export includes model settings and a job and file inventory. Download PDFs separately. Keys stay private. Descope keeps the email sign-in identity.
+
 Before changing browsers or clearing data, export an unencrypted private backup from **Settings → Data & backup**. Include translations only if you want them in the file. Large backups split into independently restorable parts. Check the paper, search and translation counts before restoring. Only missing records are added. Download unsaved drafts separately. A temporary session ends when you close the tab.
 
 The complete site can be served from a local machine without internet access. In a production build, Settings also offers a verified offline installation for use when the server is unavailable. Keep the tab open during installation. You can close Settings and use the download icon to check progress or pause. Use Check site version to compare the installed app and catalog with the serving site without replacing them. To switch versions, keep the server available, remove the pinned installation and reload. Removing the offline copy preserves personal data. Browsers may reclaim storage.
@@ -46,7 +48,7 @@ Translation is optional. Check the service, operator, provider, model, price, re
 
 Close the translation dialog to keep reading. This tab follows the last running job you opened. Return via the header or **More** on small screens. Status checks pause while the tab is hidden and resume after a temporary connection loss. Only progress is requested again. Find other jobs in **Job history**.
 
-The browser verifies each PDF before opening or downloading it. If your browser supports PDF viewing, you can go straight to a flagged page, initially in the bilingual copy when available. Page navigation depends on the browser. For a page selection, check the source and output ranges. **Related paper** takes you back to the catalog entry you were reading. An uploaded file may be a different version.
+The built-in reader opens verified cloud PDFs. Use whole-page, left and right views, zoom, jump to flagged pages or open the native viewer. With reading history enabled, the source hash and original page number link reading positions across devices and selected ranges. Unverified alignment indicates a limit of automatic matching. Review the page before choosing **Retranslate pages**, which creates a separate result.
 
 Choose **Read side by side** for the source and machine-translated abstracts. In a narrower column, switch between the two at approximately the same reading position. Sentences are not individually aligned. Translated excerpts are labeled in your notes. Printing keeps the original only.
 
@@ -58,9 +60,9 @@ Find saved title and abstract translations offline in **Reading list → Transla
 
 1. Check the provider’s public HTTPS base URL. Supply the corresponding API key and a Chat Completions model ID. Pick a listed model or enter its ID. Testing uses the provider and may incur charges. Saving a profile makes no model call.
 2. The account stores encrypted keys by default. Choose a default model, replace or clear a key, or supply a key for just one job. A one-job key is encrypted for execution and removed on termination. Changing the base URL requires a new key.
-3. Translate the title and abstract, a selected page range or a complete paper. Use the catalog publisher, a public PDF link or an authorized upload. Publisher login credentials and cookies stay outside this application.
-4. Confirm the material, model and charges. After acceptance, close the browser if desired. Return to **Job history** for progress, usage, quality signals and downloads. Check receipts and provider billing before manually resuming an uncertain request.
-5. Account data, profiles, saved abstracts and job history persist. PDFs expire after seven days unless you choose **Keep files**. Download or delete files as needed. Independent uploads are managed under **All jobs**.
+3. Translate the title and abstract, selected pages or the entire paper. The publisher copy is preferred. If access is restricted, open the paper normally, download it and choose **Continue with upload**. A linked PDF is checked against the catalog title. A versioned arXiv preprint requires an explicit choice and may have different pagination.
+4. Confirm the model, material and charges. Check the receipt if the response is lost. After acceptance you may close the browser. **Job history** shows page ranges, blocks processed, model usage and downloads. Review provider billing before resuming an uncertain request.
+5. Account data and history persist. PDF files expire after seven days unless you keep them. Set the default in **My account** or choose per translation. Manage independent uploads under **All jobs**.
 
 **Self-hosted** remains available with a service address and client token. For the optional cloud deployment see [the operator guide](docs/cloud.md).
 

@@ -104,10 +104,10 @@ watch(
 
 <template>
   <p role="alert" v-if="error" class="notice">
-    {{ t('无法读取本机译文。', 'Unable to read local translations.') }}
+    {{ t('无法读取已存译文。', 'Unable to read saved translations.') }}
     <button class="link" @click="retry++">{{ t('重试', 'Retry') }}</button>
   </p>
-  <p v-else-if="!archive" role="status">{{ t('正在读取本机译文…', 'Loading local translations…') }}</p>
+  <p v-else-if="!archive" role="status">{{ t('正在读取已存译文…', 'Loading saved translations…') }}</p>
   <template v-else>
     <div class="within-list" v-if="archive.length || term">
       <div class="library-summary" v-if="!split">

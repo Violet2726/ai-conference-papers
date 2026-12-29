@@ -30,11 +30,18 @@ import Modal from '../ui/Modal.vue'
 import Login from './Login.vue'
 const confirming = ref<'everywhere' | 'erase' | ''>('')
 const erasureCode = ref('')
+const importing = ref(false)
 const busy = ref(false),
   note = ref(''),
   error = ref(''),
   name = ref(account.value?.name ?? ''),
   confirmImport = ref(false)
+watch(lastSync, () => {
+  if (!importing.value || pendingCount.value || conflicts.value.length) return
+  importing.value = false
+  error.value = ''
+  note.value = t('导入资料已同步到账号。', 'The imported records are now synced.')
+})
 watch(account, (user, old) => {
   if (user && (!old || name.value === old.name)) name.value = user.name
 })
@@ -54,6 +61,8 @@ async function run(action: () => Promise<void>) {
       return
     }
     if (e instanceof Error && e.message === 'IMPORT_PENDING') {
+      confirmImport.value = false
+      importing.value = true
       error.value = t(
         '资料已写入本机，账号同步尚未完成。联网后会继续，请检查同步状态。',
         'Saved on this device. Account import is pending. Check sync and any conflicts.',

@@ -396,7 +396,12 @@ function downloadText() {
         </bdi>
       </h3>
       <button
-        v-if="related && (related.id !== readerId || !related.card)"
+        v-if="
+          related &&
+          (related.id !== readerId ||
+            !related.card ||
+            (!connection?.cloud && task.source.type === 'upload'))
+        "
         class="job-context"
         :disabled="working"
         @click="toReader"
@@ -407,7 +412,10 @@ function downloadText() {
             task.source.type === 'paper' ? t('打开论文', 'Open paper') : t('关联论文', 'Related paper')
           }}
         </span>
-        <bdi v-if="related.card && task.file_label && task.source.type === 'upload'" lang="en">
+        <bdi
+          v-if="related.card && (!connection?.cloud || task.file_label) && task.source.type === 'upload'"
+          lang="en"
+        >
           <PaperText :text="related.card.title" math />
         </bdi>
         <ChevronRight />

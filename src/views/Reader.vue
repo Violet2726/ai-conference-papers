@@ -496,7 +496,7 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
               </span>
             </p>
             <p v-if="translationProblem === 'storage'" role="status" class="hint translation-mismatch">
-              {{ t('本机译文暂时无法读取。', 'Saved translations unavailable.') }}
+              {{ t('暂时无法读取已存译文。', 'Saved translations unavailable.') }}
               <button class="link" @click="translationRevision++">{{ t('重试', 'Retry') }}</button>
             </p>
             <p
@@ -506,7 +506,7 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
             >
               {{
                 t(
-                  '这份本机译文与当前原文不匹配，仅显示原文。',
+                  '这份译文与当前原文不匹配，仅显示原文。',
                   'The saved translation does not match this version. Showing the original.',
                 )
               }}

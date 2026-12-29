@@ -53,10 +53,9 @@ export async function grant(
           addRandomSuffix: false,
           allowOverwrite: false,
           cacheControlMaxAge: 60,
-          // The DB owns visibility. Give cleanup one day of grace. Summary text is retained.
-          ...(pathname.endsWith('/text.json')
-            ? {}
-            : { ttlDays: pathname.endsWith('/result.json') ? 1 : 8 }),
+          // Every staging object has a deadline, including unfinished summaries.
+          // Retained results are made permanent after digest verification.
+          ttlDays: pathname.endsWith('/result.json') ? 1 : 8,
           ...constraints,
         },
   )

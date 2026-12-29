@@ -411,7 +411,7 @@ function read(id: string) {
     </div>
     <template v-else>
       <p v-if="translationError" role="status" class="hint">
-        {{ t('部分本机译文暂时无法读取。', 'Some saved translations are unavailable.') }}
+        {{ t('部分已存译文暂时无法读取。', 'Some saved translations are unavailable.') }}
         <button class="link" @click="translationRevision++">{{ t('重试', 'Retry') }}</button>
       </p>
       <p v-if="papers.length === 1" class="hint">

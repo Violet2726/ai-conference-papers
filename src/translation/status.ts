@@ -1,3 +1,4 @@
+import { serviceCommit } from './endpoint.ts'
 import { t } from '../ui/preferences.ts'
 import type { Task, Reason, Upload, Output } from './contract.ts'
 import type { Card } from '../data/types.ts'
@@ -107,7 +108,10 @@ export function statusOf(v: Task) {
   if (v.status === 'succeeded' && v.quality?.level === 'review') return t('译文待核对', 'Needs review')
   if (v.status === 'running' || v.status === 'queued')
     return phaseName(v.progress.stage) || names[v.status]
-  if (v.saved_responses && v.status === 'failed') return t('可继续翻译', 'Can resume')
+  if (v.saved_responses && v.status === 'failed')
+    return v.engine && v.engine !== serviceCommit
+      ? t('需重新翻译', 'New translation needed')
+      : t('可继续翻译', 'Can resume')
   if (acceptsUpload(v)) return t('需要上传原文', 'Upload PDF')
   return names[v.status]
 }

@@ -185,11 +185,6 @@ export function serviceMessage(code: string) {
         '文件上传中断。请先查回执，核实原件是否已送达。',
         'Upload interrupted. Check the receipt first.',
       )
-    case 'CHECKPOINT_STALLED':
-      return t(
-        '本轮没有推进到新的翻译块，已暂停。继续前请核对原文、模型及用量。',
-        'No new blocks were reached. Review the source, model and usage before continuing.',
-      )
     case 'MODEL_IN_USE':
       return t(
         '此模型有排队或运行中的任务，请在任务结束或取消后修改。',
@@ -224,8 +219,8 @@ export function serviceMessage(code: string) {
       )
     case 'PUBLISHER_ACCESS_REQUIRED':
       return t(
-        '出版方要求登录或浏览器验证，云端无法直接下载。请打开原文，下载后在这里上传。',
-        'The publisher requires browser access or sign-in. Open the paper, download the PDF and upload it here.',
+        '出版方未允许云端直接下载。请在浏览器中打开原文，下载后在这里上传。',
+        'The publisher declined the cloud download. Open the paper in your browser, download the PDF and upload it here.',
       )
     case 'PUBLISHER_NOT_FOUND':
       return t(
@@ -852,6 +847,7 @@ export async function sendOrder(
     }
     const p = profiles.value.find((m) => m.id === order.provider_id)
     if (c?.cloud && p) consumeKey(p)
+    if (c?.cloud && order.kind === 'pdf') void refreshCloud()
   }
   return accepted
 }
@@ -1025,6 +1021,7 @@ export function refreshCloud() {
   if (!c) return restoreCloud()
   if (!c.cloud) return
   const generation = lastChange
+  const beforeProfiles = profiles.value
   const watch = Object.fromEntries(
     cloudJobs.value
       .filter((job, i) => i < 100 || job.id === viewing.value)
@@ -1046,7 +1043,7 @@ export function refreshCloud() {
       !Array.isArray(x.uploads)
     )
       return
-    if (lastChange !== generation) {
+    if (lastChange !== generation || beforeProfiles !== profiles.value) {
       queuedRefresh = true
       return
     }

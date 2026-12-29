@@ -5,6 +5,7 @@ AI Conference Papers ships under the MIT license. The production build writes th
 - [Vue](https://vuejs.org/) and its runtime packages provide rendering and reactivity under the MIT license.
 - [Lucide](https://lucide.dev/) provides interface icons. The distribution includes the ISC license and the notices for inherited icons.
 - [Inter](https://rsms.me/inter/) is self-hosted from [Fontsource](https://fontsource.org/fonts/inter). The font is available under the SIL Open Font License 1.1. The interface uses system fonts for Chinese.
+- [PDF.js](https://mozilla.github.io/pdf.js/) renders verified translations in the browser under Apache License 2.0. Its worker runs locally.
 - [KaTeX](https://katex.org/) provides optional local math rendering under the MIT license. The KaTeX font notice from Khan Academy is included with the fonts.
 
 ## Research material

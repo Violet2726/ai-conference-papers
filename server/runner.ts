@@ -385,7 +385,8 @@ async function settle(tx: Tx, job: Job, record: unknown, box?: Sandbox): Promise
         'INVALID_RESULT',
         503,
       )
-      const expiry = part.kind === 'pdf' ? fileExpiry() : null
+      const expiry = fileExpiry()
+      const permanent = part.kind === 'summary' || job.task.retain
       const expected = record.files
       // No output row is published until all files pass byte and digest checks.
       const verified = await Promise.all(
@@ -402,14 +403,14 @@ async function settle(tx: Tx, job: Job, record: unknown, box?: Sandbox): Promise
         discard.push(checkpoint.path)
         checkpoint = undefined
       }
-      if (expiry && job.task.retain) {
+      if (permanent) {
         await keepFiles(
           tx,
           owner,
           (await filesFor(tx, owner, id)).filter((f) => f.kind !== 'checkpoint'),
         )
       }
-      job.task.expires_at = job.task.retain ? null : (expiry?.toISOString() ?? null)
+      job.task.expires_at = permanent ? null : expiry.toISOString()
       delete job.task.saved_responses
     } else if (record.checkpoint && part.kind === 'pdf') {
       const cp = checkpointSpec(record.checkpoint)

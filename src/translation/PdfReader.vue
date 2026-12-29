@@ -31,7 +31,7 @@ const pages = ref(0),
 const sourcePage = computed(
   () => page.value + (task.pages && task.pages !== 'all' ? task.pages.first - 1 : 0),
 )
-const scales = [1, 1.4, kind === 'bilingual' ? 2 : 2.26, 2.8, 3.6, 5]
+const scales = [1, 1.4, kind === 'bilingual' ? 2 : 2.38, 2.8, 3.6, 5]
 const side = ref<'left' | 'right'>()
 const center = () =>
   side.value === 'left'
@@ -114,8 +114,8 @@ async function draw(x = center(), y = 0) {
         .getPage(previous)
         .then((p) => p.cleanup())
         .catch(() => {})
+    if (previous !== number) recordPage(task, number)
     previous = number
-    recordPage(task, number)
     busy.value = false
     const { TextLayer } = await import('pdfjs-dist')
     if (turn !== ticket) return
@@ -133,7 +133,7 @@ async function draw(x = center(), y = 0) {
   }
 }
 function jump(n: number) {
-  if (!pages.value || !Number.isInteger(n)) return
+  if (!pages.value || !Number.isInteger(n) || n === page.value) return
   if (side.value && kind === 'monolingual') side.value = 'left'
   page.value = Math.min(pages.value, Math.max(1, n))
   void draw()
