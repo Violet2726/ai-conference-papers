@@ -60,10 +60,10 @@ export async function restoreAccount() {
   account.value = user
   expired.value = false
 }
-export function switchOwner(id?: string, backTo = '') {
+export function switchOwner(id?: string, backTo = '', paperId?: string) {
   if (id) localStorage.setItem(pointer, id)
   else localStorage.removeItem(pointer)
-  if (backTo) sessionStorage.setItem('papers.after-login', backTo)
+  if (backTo) sessionStorage.setItem('papers.after-login', JSON.stringify({ backTo, paperId }))
   location.reload()
 }
 if (accountsEnabled)

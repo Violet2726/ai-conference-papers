@@ -3,7 +3,7 @@ import { listFilter, searchInput } from './ui/search.ts'
 import { catalog } from './data/client.ts'
 import { parseSearch, searchPath } from './data/exchange.ts'
 import { queryFrom, emptyQuery } from './data/query.ts'
-import { CatalogFailure, fail, isId } from './data/types.ts'
+import { CatalogFailure, fail, isId, isObject } from './data/types.ts'
 import type {
   CatalogInfo,
   Query,
@@ -739,11 +739,31 @@ export async function launch() {
     info.value = await catalog.open()
     await locationChanged('replace')
     try {
-      const backTo = sessionStorage.getItem('papers.after-login')
+      const saved = sessionStorage.getItem('papers.after-login')
+      if (!saved) return
       sessionStorage.removeItem('papers.after-login')
+      const resume: unknown = JSON.parse(saved)
+      if (!isObject(resume) || sheet.value) return
+      const { backTo, paperId } = resume
       if (backTo === 'account') sheet.value = 'account'
       if (backTo === 'translate' || backTo === 'translate-pdf') {
-        selected.value = current.value?.paper
+        // The result list can finish before its reader request. Preserve the
+        // explicit selection, including launches from a row outside the reader.
+        if (paperId !== undefined) {
+          if (!isId(paperId)) return
+          const here = location.href
+          try {
+            const paper =
+              current.value?.paper.id === paperId
+                ? current.value.paper
+                : (await catalog.call('detail', { id: paperId })).paper
+            if (sheet.value || location.href !== here || paper.id !== paperId) return
+            selected.value = paper
+          } catch (e) {
+            notify(issue(e))
+            return
+          }
+        } else selected.value = undefined
         sheet.value = backTo
       }
     } catch {

@@ -130,3 +130,54 @@ test('independent devices sync notes, recover offline edits and share a masked m
     await sql.end()
   }
 })
+
+test('sign-in from the reader restores the selected paper before mounting the order', async ({
+  page,
+}) => {
+  const identity = { id: randomUUID(), name: '', email: 'reader@example.org' }
+  const models = [
+    {
+      id: 'm' + randomUUID().replaceAll('-', ''),
+      version: 1,
+      label: 'Sample',
+      model: 'sample',
+      base_url: 'https://model.example.org/v1',
+      reasoning: false,
+      has_key: true,
+      is_default: true,
+    },
+  ]
+  await page.route('**/api/**', async (route) => {
+    const url = new URL(route.request().url())
+    const path = url.searchParams.get('path')
+    const data =
+      path === 'library'
+        ? { cursor: 0, accepted: [], changes: [], conflicts: [], more: false }
+        : url.pathname === '/api/translation'
+          ? { client_id: identity.id, features, models, active: [], recent: [], uploads: [] }
+          : identity
+    if (path === 'library') {
+      const req = route.request().postDataJSON()
+      await route.fulfill({
+        json: {
+          ...data,
+          accepted: req.edits.map((e: { mutation: string }, i: number) => ({
+            mutation: e.mutation,
+            revision: i + 1,
+          })),
+        },
+      })
+      return
+    }
+    await route.fulfill({ json: data })
+  })
+  await openPaper(page)
+  await page.locator('.paper-actions').getByRole('button', { name: '翻译', exact: true }).click()
+  await page.getByLabel('邮箱地址').fill(identity.email)
+  await button(page, '发送验证码').click()
+  await page.locator('input[autocomplete=one-time-code]').fill('123456')
+  await button(page, '验证并登录').click()
+  await expect(page.getByRole('dialog').locator('.service-title')).toContainText('Bayesian')
+  await expect(page.getByText('核对原文摘要', { exact: true })).toBeVisible()
+  await expect(button(page, '确认并开始翻译')).toBeDisabled()
+})

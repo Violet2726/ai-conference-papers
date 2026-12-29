@@ -463,7 +463,7 @@ function changeAddress() {
         </button>
       </div>
       <div v-if="!connection && cloud" class="form-flow">
-        <Login v-if="!owner || expired" :back-to="sheet" />
+        <Login v-if="!owner || expired" :back-to="sheet" :paper-id="paper?.id" />
         <template v-else>
           <p v-if="error" class="error" role="alert">{{ error }}</p>
           <button class="button primary" :disabled="busy" @click="join">

@@ -4,7 +4,7 @@ import { ArrowRight, Mail, LoaderCircle } from '@lucide/vue'
 import { t } from '../ui/preferences.ts'
 import { pending } from '../library/notes.ts'
 import { accountCall, switchOwner, type Account } from './session.ts'
-const props = defineProps<{ backTo?: string }>()
+const props = defineProps<{ backTo?: string; paperId?: string | undefined }>()
 const email = ref(''),
   code = ref(''),
   sent = ref(false),
@@ -36,7 +36,7 @@ async function submit(resend = false) {
         AbortSignal.any([life.signal, AbortSignal.timeout(30000)]),
       )
       code.value = ''
-      if (!life.signal.aborted) switchOwner(user.id, props.backTo ?? 'account')
+      if (!life.signal.aborted) switchOwner(user.id, props.backTo ?? 'account', props.paperId)
     }
   } catch (e) {
     const reason = e instanceof Error ? e.message : ''
