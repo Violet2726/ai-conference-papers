@@ -661,3 +661,23 @@ def test_wrapped_operator_recognizes_a_roman_letter_with_a_subscript():
             assert 30 < prose[0][3] == prose[1][1] < 45
         else:
             assert len(prose) == 1
+
+
+def test_hanging_footnote_labels_and_url_keep_distinct_bands():
+    from scisvc.translation.formula_boxes import glyph_lines
+    from scisvc.translation.layout import split_footnotes
+
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        for row, label in enumerate(("*", "1", "2")):
+            page.insert_text((20, 72 + 12 * row), label, fontsize=6)
+            page.insert_text((33, 75 + 12 * row), "A separate description.", fontsize=9)
+        page.insert_text((24, 111), "https://example.org/notes", fontsize=9)
+        lines = list(glyph_lines(page, ink=True))
+    result = SimpleNamespace(
+        names={0: "abandon"}, boxes=[SimpleNamespace(cls=0, xyxy=[18, 65, 175, 115])]
+    )
+    split_footnotes(result, lines)
+    assert len(result.boxes) == 4
+    for i, box in enumerate(result.boxes):
+        assert (34, 72 + i * 12) in pymupdf.Rect(box.xyxy)

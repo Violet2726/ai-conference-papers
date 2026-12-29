@@ -200,3 +200,36 @@ def test_quality_review_names_low_adherence_terminology():
         {"glossary_adherence": None},
     ):
         assert quality_review_from_metrics(metrics).level == "checked"
+
+
+def test_math_separator_check_requires_the_otherwise_matching_operands():
+    from scisvc.inspection.fidelity import math_delimiter_pages
+    from scisvc.renderer import quality
+
+    original = [
+        "A(ζ(i), δ²\nk(i)) and A(ζ(i), δ²\nk(i)).",
+        "A(t,u)",
+        "B(a; b)",
+        "(1,000) (Smith, 2025)",
+    ]
+    mono = ["两次 A(ζ(i),δ2k(i)) A(ζ(i)δ2k(i))", "重排后无法定位", "B(a; b)", "(1000) (Smith 2025)"]
+    dual = [original[0], "A(t，u)", "B(a,b)", original[-1]]
+    assert math_delimiter_pages(original, {"monolingual": mono}) == [1]
+    assert math_delimiter_pages(original, {"bilingual": dual}) == [3]
+    pages = math_delimiter_pages(original, {"monolingual": mono, "bilingual": dual})
+    review = quality(
+        {
+            "page_mapping": [{"output_page": i, "source_page": i} for i in range(1, 5)],
+            "pdf_math_delimiter_pages": pages,
+            "required_rows": 5,
+            "verified_rows": 5,
+            "tracked_pages": 4,
+        },
+        17,
+        4,
+    )
+    assert review.level == "review"
+    (r,) = review.reasons
+    assert (
+        r.code == "pdf_math_delimiters" and r.output_pages == [1, 3] and r.source_pages == [18, 20]
+    )

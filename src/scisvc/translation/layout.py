@@ -112,18 +112,41 @@ def _wrapped_urls(page, blocks):
 
 def split_footnotes(result, lines):
     """Give each raised label and each stand-alone URL its own text band."""
+    symbols = {"*", "†", "‡"}
     markers = []
     addresses = []
-    for line in lines:
+    for index, line in enumerate(lines):
         if not line:
             continue
         c, lead = line[0]
         x, y = c["origin"]
-        if c["c"].isdecimal():
+        if c["c"].isdecimal() or c["c"] in symbols:
+            end = line[-1][0]["bbox"][2]
             body = next((f for ch, f in line if f is not lead and ch["c"].strip()), None)
+            # A hanging indent can detach the label entirely. Only attach it
+            # to a lower baseline at the expected indent.
+            if (
+                not body
+                and len(line) <= 3
+                and index + 1 < len(lines)
+                and (after := lines[index + 1])
+            ):
+                next_char, font = after[0]
+                dx, dy = next_char["origin"][0] - end, next_char["origin"][1] - y
+                if 0 <= dx <= 1.6 * font["size"] and 0 < dy < 0.7 * font["size"]:
+                    body = font
+                    end = after[-1][0]["bbox"][2]
+            if not body:
+                continue
             number = raised_number(lead, body, leading=True)
             if number and len(number) <= 3:
-                markers.append((y, x, lead["bbox"][1], int(number), line[-1][0]["bbox"][2]))
+                markers.append((y, x, lead["bbox"][1], int(number), end))
+            elif (
+                c["c"] in symbols
+                and lead["size"] < body["size"]
+                and body["origin"][1] - y > 0.2 * body["size"]
+            ):
+                markers.append((y, x, lead["bbox"][1], None, end))
         elif c["c"] in "hH" and URL_PATTERN.fullmatch("".join(ch["c"] for ch, _ in line).strip()):
             addresses.append((x, lead["bbox"][1]))
     if not markers:
@@ -134,9 +157,12 @@ def split_footnotes(result, lines):
             x, y, r, z = box.xyxy
             # A footnote detector can sit entirely inside the line, cutting
             # words at both ends. A raised label owns its printed line.
-            marks = sorted(m for m in markers if x <= (m[1] + m[4]) / 2 < r and y <= m[0] < z)
+            marks = sorted(
+                (m for m in markers if x <= (m[1] + m[4]) / 2 < r and y <= m[0] < z),
+                key=lambda m: m[0],
+            )
             if marks and all(
-                b == a + 1 and abs(u - v) <= 2 and cut > previous + 1
+                (a is None or b is None or b == a + 1) and abs(u - v) <= 2 and cut > previous + 1
                 for (previous, u, _, a, _), (_, v, cut, b, _) in pairwise(marks)
             ):
                 x = min(x, min(m[1] for m in marks))

@@ -10,7 +10,7 @@ from pathlib import Path
 from scisvc.classification.figures import is_sentence_shaped_row
 from scisvc.inspection.annotations import _has_retained_english_annotation
 from scisvc.inspection.english import _unchanged_english_run
-from scisvc.inspection.fidelity import identifier_fidelity_records
+from scisvc.inspection.fidelity import identifier_fidelity_records, math_delimiter_pages
 from scisvc.inspection.pages import OutputPages, SourcePages, invalid
 from scisvc.inspection.tracking import inspect_translation_tracking
 from scisvc.quality.report import alignment_record_needs_review
@@ -174,6 +174,7 @@ def evaluate_coverage(
     residual = []
     alignments = []
     ids = []
+    delimiters = []
     if translator is not None:
         progress["stage"] = "tracking_inspection"
         started = time.perf_counter()
@@ -209,6 +210,7 @@ def evaluate_coverage(
         )
         residual = sorted(set(visible).union(tracking["uncertain_pages"]))
         ids = identifier_fidelity_records(source.texts, final_text)
+        delimiters = math_delimiter_pages(source.texts, final_text)
     unsearchable = sorted({i for doc in outputs.values() for i in doc.unsearchable})
     collisions = sorted({i for doc in outputs.values() for i in doc.collisions})
     accents = sorted({i for doc in outputs.values() for i in doc.unverified_accents})
@@ -225,6 +227,7 @@ def evaluate_coverage(
         (unsearchable, "pdf_text_not_fully_searchable"),
         (collisions, "pdf_rule_collision"),
         (accents, "pdf_variable_accents"),
+        (delimiters, "pdf_math_delimiters"),
     ):
         if present:
             flags.add(flag)
@@ -246,6 +249,7 @@ def evaluate_coverage(
         "pdf_unsearchable_pages": unsearchable,
         "pdf_rule_collision_pages": collisions,
         "pdf_variable_accent_pages": accents,
+        "pdf_math_delimiter_pages": delimiters,
         "incomplete_link_pages": incomplete_link_pages,
         "quality_flags": sorted(flags),
         "output_pages": page_count,

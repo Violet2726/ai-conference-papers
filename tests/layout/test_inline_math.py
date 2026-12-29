@@ -658,3 +658,43 @@ def test_wide_accents_follow_complete_reordered_runs_without_guessing():
     assert not _accent_moves(old, new + [glyph("(", 310), *group("LQ123", 315)], pairs, None, True)
     broken = [*new[:-1], glyph("1", 246)]
     assert not _accent_moves(old, broken, pairs, None, True)
+
+
+def test_fenced_math_keeps_its_separators_across_script_lines():
+    from scisvc.translation.formula_boxes import argument_groups
+
+    # The last subscript is on a new extraction line, but on the same
+    # printed baseline. Text after the second argument must stay editable.
+    math = {"size": 10, "font": "STIXMath"}
+    roman = {"size": 10, "font": "Times"}
+    small = {"size": 7, "font": "STIXMath"}
+
+    def run(x, y, value, face):
+        return [
+            (
+                {
+                    "c": ch,
+                    "origin": (x + 5 * i, y),
+                    "bbox": (x + 5 * i, y - 7, x + 5 * i + 5, y + 1),
+                },
+                face,
+            )
+            for i, ch in enumerate(value)
+        ]
+
+    left = (
+        run(10, 20, "(", roman)
+        + run(15, 20, "f", math)
+        + run(20, 20, "(x)", math)
+        + run(35, 20, ",", roman)
+        + run(40, 20, "g", math)
+        + run(45, 17, "2", small)
+    )
+    right = run(45, 22, "k", small) + run(50, 20, ") which remains", roman)
+    inner, box = argument_groups([left, right])
+    assert (27, 18) in inner and (37, 18) not in inner
+    assert (37, 18) in box and (48, 19) in box and (57, 18) not in box
+    assert list(argument_groups([left, run(45, 33, "k)", math)])) == [inner]
+    assert not list(argument_groups([run(10, 20, "(training, testing)", roman)]))
+    assert not list(argument_groups([run(10, 20, "(A, 2025)", roman)]))
+    assert list(argument_groups([left, run(120, 20, "k)", math)])) == [inner]

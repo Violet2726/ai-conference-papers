@@ -545,6 +545,76 @@ def reserve_matrices(result, lines, scripts):
             result.boxes.append(fixed)
 
 
+def argument_groups(lines):
+    """Keep fenced arguments together even when scripts split the extraction line.
+
+    A math-font separator between a closing fence and a variable can otherwise
+    disappear before the translation callback. Only own a single physical line
+    with a math variable in an argument list or an attached function call.
+    """
+    from babeldoc.format.pdf.document_il.utils.formular_helper import is_formulas_font
+
+    pairs = {"(": ")", "[": "]", "{": "}"}
+
+    def variable(style, char):
+        return char.isalpha() and (
+            is_formulas_font(style["font"], None)
+            or unicodedata.name(char, "").startswith(("MATHEMATICAL", "GREEK"))
+        )
+
+    stack = []
+    run = []
+    for line in lines:
+        for i, (char, style) in enumerate(line):
+            c = char["c"]
+            if c.isspace():
+                continue
+            if run:
+                prev = run[-1][0]
+                size = max(run[0][1]["size"], style["size"])
+                x, y = char["origin"]
+                if (
+                    abs(y - run[0][0]["origin"][1]) > size * 0.68
+                    or x < prev["origin"][0] - size * 0.65
+                    or x > prev["bbox"][2] + size
+                ):
+                    stack.clear()
+                    run.clear()
+            if c in pairs:
+                # A variable immediately before the opening fence is
+                # additional evidence even for a single-argument call.
+                call = False
+                if i and c == "(":
+                    before, face = line[i - 1]
+                    call = (
+                        variable(face, before["c"])
+                        and abs(char["origin"][0] - before["bbox"][2]) < style["size"] * 0.32
+                    )
+                stack.append((len(run), False, call))
+            if not stack:
+                continue
+            run.append((char, style))
+            start, has_arg, separated = stack[-1]
+            if c in ")]}":
+                stack.pop()
+                if pairs[run[start][0]["c"]] != c:
+                    stack.clear()
+                elif separated and has_arg:
+                    rect = pymupdf.Rect()
+                    for glyph, _ in run[start:]:
+                        rect.include_rect(glyph["bbox"])
+                    yield pymupdf.Rect(rect.x0 + 1, rect.y0 + 1, rect.x1 - 1, rect.y1 - 1)
+            elif c in ",;|":
+                stack[-1] = start, False, has_arg
+            elif c.isalpha():
+                if variable(style, c):
+                    stack[-1] = start, True, separated
+                elif len(run) > 1 and run[-2][0]["c"].isalpha() and run[-2][1] is style:
+                    stack.clear()
+            if not stack:
+                run.clear()
+
+
 def _wide_formulas(lines):
     """Keep operators and arguments with a wide TeX accent, even across extraction lines."""
 
@@ -642,6 +712,7 @@ def protect_variable_groups(result, lines, stacked, urls=(), tokens=()) -> None:
     boxes.extend(urls)
     boxes.extend(tokens)
     boxes.extend(_wide_formulas(lines))
+    boxes.extend(argument_groups(lines))
     boxes.extend(scripts)
     for chars in lines:
         boxes.extend(rect for _, rect in accent_groups(chars))

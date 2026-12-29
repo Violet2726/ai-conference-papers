@@ -69,6 +69,7 @@ class QualityReviewReason(ApiModel):
         "pdf_text_not_fully_searchable",
         "pdf_rule_collision",
         "pdf_variable_accents",
+        "pdf_math_delimiters",
         "terminology_inconsistent",
     ]
     # One-based pages in the source paper and in the output PDF. Both are

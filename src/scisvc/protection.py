@@ -445,7 +445,10 @@ def _protected_spans(
     return merged
 
 
-_NOTATION_GLUE_CHARS = frozenset(",;:×·/@^_+-–—=<>)]}%° ")
+# Brackets belong to their own pairs. Joining a closing parenthesis to a
+# following value can hide just half a pair, e.g. "(ID) (Author, 2025)".
+# _split_delimiters already handles a fence owned by an opaque token.
+_NOTATION_GLUE_CHARS = frozenset(",;:×·/@^_+-–—=<>%° ")
 
 
 def _is_notation_glue(gap: str) -> bool:

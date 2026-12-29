@@ -117,6 +117,28 @@ def _retained_source_text(text: str) -> str:
     return text
 
 
+def _prose_punctuation(source: str, translated: str) -> str:
+    """Resolve doubled stops and mixed pairs across layout tags in Chinese prose."""
+    if "。" in translated and "。。" not in source and ".." not in source:
+        translated = re.sub(rf"。((?:\s|{RICH_TAG_PATTERN.pattern})*)。", r"。\1", translated)
+    if "（" not in translated and "）" not in translated:
+        return translated
+    chars = list(translated)
+    stack = []
+    for i, char in enumerate(chars):
+        if char in "(（":
+            stack.append(i)
+        elif char in ")）" and stack:
+            start = stack.pop()
+            if chars[start] + char not in ("（)", "(）"):
+                continue
+            # Mixed half/full-width punctuation in prose. Mathematical
+            # ink and literals have their own spelling in the source.
+            if translated[start : i + 1] not in source:
+                chars[start], chars[i] = "（", "）"
+    return "".join(chars)
+
+
 def _restore_source_surface(source: str, translated: str, document_text: str = "") -> str:
     """Restore source surface forms the model routinely mangles.
 
@@ -204,6 +226,7 @@ def _restore_source_surface(source: str, translated: str, document_text: str = "
     # runs (citations, names) and exact source literals are indivisible.
     # Long prose stays breakable and an echoed row remains unchanged.
     if plain_text(translated) != plain:
+        translated = _prose_punctuation(source, translated)
         literals = set(literal_source_values(source)) if "<style" in translated else set()
 
         def keep_run_separation(match: re.Match[str]) -> str:

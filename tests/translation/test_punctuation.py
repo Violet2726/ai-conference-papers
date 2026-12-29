@@ -107,3 +107,27 @@ def test_one_row_callback_retains_the_source_expression(monkeypatch):
     with pytest.raises(ServiceError, match="Missing row"):
         translator.do_llm_translate(_batch_prompt([row]), {"request_json_mode": True})
     assert translator.do_translate(source) == "我们比较了报告的结果 {v3}并重复测量。"
+
+
+def test_parentheses_never_join_an_acronym_to_an_unrelated_value():
+    from scisvc.protection import protect, restore
+
+    for value in ("(Smith et al., 2024)", "{v1}", "25%"):
+        raw = "This metric (ABC) " + value + " is often useful."
+        marked, units = protect(raw)
+        assert "([[V1]]) [[V2]]" in marked
+        assert list(units.values()) == ["ABC", value]
+        assert restore(marked, units) == raw
+
+
+def test_chinese_prose_stops_and_pairs_across_styles():
+    from scisvc.translation.source import _restore_source_surface
+
+    src = "The term (AB) uses a prior (Smith, 2023)."
+    translated = "该术语（AB) 使用先验 (Smith, 2023)。<style id='1'>。另见下文。</style>"
+    assert (
+        _restore_source_surface(src, translated)
+        == "该术语（AB） 使用先验 (Smith, 2023)。<style id='1'>另见下文。</style>"
+    )
+    unchanged = "区间 (0, 1] 与 {v1}({v2})，参见 (Jones et al., 2022)。"
+    assert _restore_source_surface(src, unchanged) == unchanged

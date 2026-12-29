@@ -177,3 +177,57 @@ def _duplicate_page_translation(
             ):
                 break
     return None
+
+
+def _fenced_terms(text: str) -> Counter[str]:
+    """Collect compact groups in a text layer, including repeated occurrences."""
+    text = "".join(unicodedata.normalize("NFKC", text).split())
+    stack = []
+    terms: Counter[str] = Counter()
+    pairs = {"(": ")", "[": "]", "{": "}"}
+    for pos, ch in enumerate(text):
+        if ch in pairs:
+            stack.append(pos)
+        elif ch in ")]}" and stack:
+            start = stack.pop()
+            if pairs[text[start]] != ch:
+                stack.clear()
+                continue
+            # Only short, inline groups have comparable text order. Ignore
+            # displays and long prose; never try to flatten an entire page.
+            if 2 < pos - start <= 96:
+                terms[text[start : pos + 1]] += 1
+    return terms
+
+
+def math_delimiter_pages(source: list[str], outputs: dict[str, list[str]]) -> list[int]:
+    """Require positive evidence of the same operands with different separators.
+
+    A missing match alone says nothing about an equation: superscripts can
+    change extraction order. Compare each translation layer independently,
+    after cancelling exact matches, so repeats and the facing original cannot
+    hide a changed tuple. Numerical thousands and prose lists are ambiguous.
+    """
+    separators = str.maketrans("", "", ",;、")
+    pages = []
+    for page, text in enumerate(source):
+        original = _fenced_terms(text)
+        expected = {
+            term: count
+            for term, count in original.items()
+            if ("," in term or ";" in term)
+            and any(ch.isalpha() for ch in term)
+            and not re.search(r"[A-Za-z]{3}|[\u3400-\u9fff]", term)
+            and not re.search(r"\d,\d{3}\b", term)
+        }
+        if not expected:
+            continue
+        for translated in outputs.values():
+            actual = _fenced_terms(translated[page])
+            missing = {
+                term.translate(separators) for term, n in expected.items() if actual[term] < n
+            }
+            if missing and any(term.translate(separators) in missing for term in actual - original):
+                pages.append(page + 1)
+                break
+    return pages
