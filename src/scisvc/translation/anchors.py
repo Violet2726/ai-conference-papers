@@ -62,7 +62,7 @@ def _following_year(text: str) -> str:
     return match[0] if match else ""
 
 
-def _referrer(label: str, before: str, after: str) -> str:
+def _referrer(label: str, before: str, after: str, *, colored: bool = False) -> str:
     """Identity printed outside an internal link, such as Section 3 vs Theorem 3."""
     if not re.fullmatch(_IDENTIFIER, label):
         return ""
@@ -87,7 +87,11 @@ def _referrer(label: str, before: str, after: str) -> str:
     suffix = _compact(after)
     for names in _REFERENCE_NAMES.values():
         if prefix.endswith(names):
-            if prefix in names and after.startswith((":", "。", ".")):
+            # A Chinese caption usually starts with a label and stop, but a
+            # sentence can wrap immediately before a colored cross-reference.
+            if prefix in names and (
+                after.startswith(":") or (not colored and after.startswith(("。", ".")))
+            ):
                 return ""
             return names[0]
     # A proof heading may put its numbered statement before the noun.
@@ -136,6 +140,9 @@ def _embedded(text: str, start: int, end: int) -> bool:
             continue
         outer = before[-1]
         if outer.isascii() and (outer.isalnum() or outer == "_"):
+            return True
+        # Appendix C and subsection C.1 have different destinations.
+        if after and inner.isupper() and outer == "." and before[0].isdigit():
             return True
         if inner.isdigit():
             if after and outer in "%‰":
@@ -408,6 +415,21 @@ class PageSearch:
             ]
             if len(selected) > len(best[0]):
                 first, end = selected[0], selected[-1] + 1
+                # A source font can expose a final ligature as two letters
+                # but give the second one the origin of the comma after it.
+                # Require the exact overprint, not a wider annotation box.
+                if end + 1 < len(positions):
+                    j, right, ink = positions[end]
+                    k, following, _ = positions[end + 1]
+                    if (
+                        ink
+                        and ink == positions[end - 1][2]
+                        and raw[j].isalpha()
+                        and raw[k] in ",;:.)"
+                        and abs(right[0] - following[0]) < 0.01
+                        and right[0] < rect.x1
+                    ):
+                        end += 1
                 colors = {c for _, _, c in positions[first:end] if c}
                 # Keep the printed spelling for literal URL checks. Only
                 # citation labels tolerate changes to spacing and punctuation.
@@ -476,6 +498,13 @@ class PageSearch:
                     if ink:
                         colors.add(ink)
                 boxes.append(tuple(box))
+            if reference and colors:
+                # A uniformly colored caption is not evidence that its number
+                # was a link. Only the identifier may provide the color cue.
+                if at:
+                    colors.discard(pos[at - 1][2])
+                if end < len(last_pos):
+                    colors.discard(last_pos[end][2])
             hits[tuple(boxes)] = colors, edges
         self.cache[cache_key] = hits
         return hits
@@ -512,7 +541,10 @@ class PageSearch:
                 if year and _following_year(edges[1]) != year:
                     continue
                 if kind or localized:
-                    if not kind or _referrer(reduced, *edges[:2]) == kind:
+                    if (
+                        not kind
+                        or _referrer(reduced, *edges[:2], colored=bool(colors & ink)) == kind
+                    ):
                         matches.add(box)
                     continue
                 shared = max(

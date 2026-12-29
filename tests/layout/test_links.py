@@ -822,3 +822,42 @@ def test_line_wrap_is_not_inferred_across_columns_or_inside_a_name():
         p.insert_text((40, 140), "See Ki")
         p.insert_text((40, 154), "m et al., 2023")
         assert not PageSearch(p, p.rect)._matches("Kim et al.")
+
+
+def test_caption_text_needs_a_distinct_identifier_color_for_a_wrapped_callout():
+    from scisvc.translation.anchors import PageSearch
+
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        blue = (0, 0, 1)
+        for y, label, color in [
+            (78, "表9。实验", None),
+            (119, "表9。结果", blue),
+            (155, "表9.3。结果", None),
+        ]:
+            page.insert_text((55, y), label, fontname="china-s", fontsize=11, color=color)
+        page.insert_text((55, 205), "表", fontname="china-s", fontsize=11)
+        page.insert_text((66, 205), "9", fontname="china-s", fontsize=11, color=blue)
+        page.insert_text((72.1, 205), "。正文继续", fontname="china-s", fontsize=11)
+        search = PageSearch(page, page.rect)
+        assert not search.anchor(
+            {"page": 0}, page.rect, "9", set(), ("as in Table ", ".", "")
+        ).matches
+        hit = search.anchor({"page": 0}, page.rect, "9", {255}, ("as in Table ", ".", ""))
+        assert len(hit.matches) == 1
+        assert next(iter(hit.matches))[0][1] > 180
+
+
+def test_annotation_ending_in_a_ligature_requires_an_overprinted_character():
+    from scisvc.translation.anchors import PageSearch
+
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        page.insert_text((32, 50), "Rafi", color=(0, 0, 1))
+        ends = page.search_for("i")[0]
+        page.insert_text((ends.x0, 50), ", 2021")
+        page.insert_text((32, 90), "Rafi, 2021", color=(0, 0, 1))
+        search = PageSearch(page, page.rect)
+        for i, word in enumerate(page.search_for("Rafi")):
+            word.x1 = ends.x0 + 0.4
+            assert search.source_anchor(word)[0] == ("Rafi" if i == 0 else "Raf")

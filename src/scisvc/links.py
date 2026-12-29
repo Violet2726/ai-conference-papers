@@ -179,7 +179,9 @@ def _wrapped_author(first, second, printed, search):
     right, more, b = printed.source_anchor(other)
     if not (left and right and a[1].strip().startswith(right) and b[0].rstrip().endswith(left)):
         return None
-    if re.fullmatch(r"[^\W\d_]+-", left) and re.fullmatch(r"[a-z][^\W\d_]*", right):
+    if re.fullmatch(r"[^\W\d_]+-", left) and re.fullmatch(
+        r"[a-z][^\W\d_]*(?:\s+&\s+[^\W\d_]+)?", right
+    ):
         name = left[:-1] + right
     elif re.fullmatch(r"et\s+al\.?", right) and left[-1].isalpha():
         name = left + " " + right

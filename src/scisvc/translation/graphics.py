@@ -338,7 +338,7 @@ def _same_glyphs(page, predicted):
     )
 
 
-def move_title_lines(page, dx, shifts, uses):
+def move_glyph_runs(page, dx, shifts, uses):
     """Move intact glyph runs, retaining the font, character codes and order."""
     positions = {}
     predicted = []
@@ -355,6 +355,7 @@ def move_title_lines(page, dx, shifts, uses):
         predicted.append(glyph)
     if not positions:
         return 0
+    original_text = "".join(page.get_text().split())
     matrix = re.compile(rb"\s*(1 0 0 1 ([-.\d]+) ([-.\d]+) Tm) <[A-Fa-f0-9]+> Tj\b")
     for xr in [*page.get_contents(), *(item[0] for item in page.get_xobjects())]:
         if uses[xr] != 1:
@@ -377,7 +378,7 @@ def move_title_lines(page, dx, shifts, uses):
         for a, b, edit in reversed(edits):
             updated[a:b] = edit
         page.parent.update_stream(xr, bytes(updated))
-        if _same_glyphs(page, predicted):
+        if _same_glyphs(page, predicted) and "".join(page.get_text().split()) == original_text:
             return 1
         page.parent.update_stream(xr, data)
     return 0

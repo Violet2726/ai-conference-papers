@@ -11,7 +11,8 @@ from pathlib import Path
 import pymupdf as pdf
 
 from scisvc.inspection.pages import SourcePages
-from scisvc.translation.graphics import move_title_lines, restore_accents, restore_labels, unpaint
+from scisvc.translation.citation_layout import joined_citations
+from scisvc.translation.graphics import move_glyph_runs, restore_accents, restore_labels, unpaint
 
 
 def _spans(page):
@@ -478,7 +479,10 @@ def _adjust(document, original, offset, context):
                 moves.append((drawing["rect"], y, drawing["width"]))
         accents = context.accents.get(page.number + 1)
         title = _framed_title(source, page, dx, paths, detached)
-        if not moves and not detached and not accents and not title:
+        shifts = joined_citations(source, page, dx, paths)
+        if title and not moves:
+            shifts.extend(title)
+        if not moves and not detached and not accents and not shifts:
             continue
         masks = [
             pdf.Rect(r.x0 - 1, pos - 1, r.x1 + 1, pos + 1) for r, y, _ in moves for pos in (r.y0, y)
@@ -491,8 +495,8 @@ def _adjust(document, original, offset, context):
                 for pg in document
                 for xr in [*pg.get_contents(), *(r[0] for r in pg.get_xobjects())]
             )
-        if title and not moves:
-            changes += move_title_lines(page, dx, title, uses)
+        if shifts:
+            changes += move_glyph_runs(page, dx, shifts, uses)
         if accents:
             changes += restore_accents(source, page, dx, accents, uses)
         if not moves and not detached:
