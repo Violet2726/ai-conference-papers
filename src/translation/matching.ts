@@ -13,7 +13,9 @@ export function fullText(job: Task) {
   return p === 'all' || (!!p && p.first === 1 && p.last === job.source_pages)
 }
 function order(job: Task) {
-  const origin = { proceedings: 0, catalog: 1, review: 2, preprint: 3, linked: 4, uploaded: 5 }[
+  // A preprint is an explicit alternative, including when an author-supplied
+  // copy was uploaded after the publisher refused the cloud download.
+  const origin = { proceedings: 0, catalog: 1, review: 2, linked: 3, uploaded: 3, preprint: 4 }[
     editionOf(job)
   ]
   return [Number(!!job.repair_from), Number(!fullText(job)), origin]
