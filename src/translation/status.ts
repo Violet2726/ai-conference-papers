@@ -168,8 +168,10 @@ function pageList(pages?: number[]) {
   return ranges.join(t('、', ', '))
 }
 export function evidenceLabel(x: Reason) {
-  if (x.code === 'upstream_fallback_used') return t('处理记录', 'Processing note')
-  if (x.code === 'alignment_unverified') return t('未能自动确认', 'Unverified')
+  if (['upstream_fallback_used', 'pdf_figure_overlay'].includes(x.code))
+    return t('处理记录', 'Processing note')
+  if (x.code === 'alignment_unverified' || x.code === 'pdf_listing_fidelity')
+    return t('未能自动确认', 'Unverified')
   if (
     [
       'pdf_links_not_fully_preserved',
@@ -284,6 +286,14 @@ export function reasonText(x: Reason) {
     pdf_links_not_fully_preserved: t('部分原文链接未完整保留', 'Some source links were not preserved'),
     pdf_text_not_fully_searchable: t('部分文字无法检索', 'Some text may not be searchable'),
     pdf_variable_accents: t('核对变量上方的符号', 'Check marks above variables'),
+    pdf_figure_overlay: t(
+      '插图内的文字按原文保留。',
+      'Text inside illustrations is preserved with the original artwork.',
+    ),
+    pdf_listing_fidelity: t(
+      '未能逐段确认代码或模板完整保留，请对照原文',
+      'Could not confirm code or template fidelity. Compare with the source.',
+    ),
     pdf_math_delimiters: t(
       '公式中的分隔符与原文文本层不同，请对照核验',
       'Check differing math separators against the original PDF',
