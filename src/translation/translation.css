@@ -814,3 +814,26 @@
   color: var(--dim);
   font-size: var(--small);
 }
+.job-problem,
+.reuse-panel {
+  display: grid;
+  gap: 0.55rem;
+  padding: 0.9rem 1rem;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
+}
+.job-problem .button,
+.reuse-panel .button {
+  justify-self: start;
+}
+.translation-sheet .job-problem .error {
+  margin: 0;
+}
+.job-problem small {
+  font-variant-numeric: tabular-nums;
+}
+.translation-sheet .reuse-panel strong {
+  font-size: var(--base);
+}

@@ -46,12 +46,49 @@ export function pdfName(kind: Exclude<Output, 'text'>) {
   return kind === 'bilingual' ? t('双语 PDF', 'Bilingual PDF') : t('译文 PDF', 'Translated PDF')
 }
 export function briefStatus(item: Task) {
-  if (item.status === 'queued') return t('等待翻译', 'Queued')
+  if (item.status === 'queued') return statusOf(item)
   if (item.status === 'running')
-    return t('翻译 ', 'Translating ') + Math.floor(item.progress.percent) + '%'
+    return statusOf(item) + (item.progress.percent ? ' ' + Math.floor(item.progress.percent) + '%' : '')
   return statusOf(item)
 }
 
+export function phaseName(stage?: string | null) {
+  switch (stage) {
+    case 'startup':
+      return t('正在启动', 'Starting')
+    case 'source':
+      return t('核对论文来源', 'Checking source')
+    case 'fetch':
+      return t('获取原文 PDF', 'Downloading PDF')
+    case 'restore':
+      return t('核对已译片段', 'Checking saved work')
+    case 'preflight':
+      return t('验证 PDF', 'Validating PDF')
+    case 'parse':
+      return t('解析页面结构', 'Parsing pages')
+    case 'translate':
+      return t('模型翻译', 'Translating')
+    case 'render':
+      return t('排版与渲染', 'Typesetting')
+    case 'publish':
+      return t('保存译稿', 'Saving files')
+    case 'verify':
+      return t('检查译稿', 'Checking output')
+    case 'queued':
+      return t('等待处理', 'Queued')
+    default:
+      return ''
+  }
+}
+export function acceptsUpload(v: Task) {
+  return (
+    v.kind === 'pdf' &&
+    v.status === 'failed' &&
+    v.source.type === 'paper' &&
+    (['fetch', 'source', 'preflight'].includes(v.error?.stage ?? '') ||
+      (!v.source_pages && v.error?.code === 'TRANSLATION_FAILED'))
+  )
+}
 export function statusOf(v: Task) {
   const names = {
     queued: t('等待处理', 'Queued'),
@@ -67,18 +104,10 @@ export function statusOf(v: Task) {
   if (v.status === 'succeeded' && v.quality?.level === 'retained_only')
     return t('仅保留原文', 'Original only')
   if (v.status === 'succeeded' && v.quality?.level === 'review') return t('译文待核对', 'Needs review')
-  if (v.status === 'running') {
-    switch (v.progress.stage) {
-      case 'preflight':
-        return t('正在检查 PDF', 'Checking PDF')
-      case 'render':
-        return t('翻译与排版中', 'Translating and typesetting')
-      case 'publish':
-        return t('正在保存译稿', 'Saving files')
-      case 'verify':
-        return t('正在校验文件', 'Verifying files')
-    }
-  }
+  if (v.status === 'running' || v.status === 'queued')
+    return phaseName(v.progress.stage) || names[v.status]
+  if (acceptsUpload(v) && v.error?.code === 'PUBLISHER_ACCESS_REQUIRED')
+    return t('需要上传原文', 'Upload PDF')
   return names[v.status]
 }
 export function wholeDocument(pages?: number | null) {

@@ -8,6 +8,8 @@ import type { Paper } from '../data/types.ts'
 import { t, count, language, fileSize } from '../ui/preferences.ts'
 import {
   connection,
+  cloudJobs,
+  paperOf,
   pending,
   sending,
   uploadInfo,
@@ -17,20 +19,38 @@ import {
   sendOrder,
   sendUpload,
 } from './client.ts'
-import { hasKey } from './profiles.ts'
+import { defaults, prefer, hasKey } from './profiles.ts'
 import type { Order, Task, Output, ModelLimits, Source } from './contract.ts'
-import { dollars, pageLabel, wholeDocument } from './status.ts'
+import { dollars, pageLabel, wholeDocument, rangeOf, acceptsUpload } from './status.ts'
 const props = defineProps<{
   paper?: Paper | undefined
   snapshot: string
   preferPdf?: boolean
   repeat?: Task | undefined
+  recovery?: 'upload' | 'resume' | undefined
 }>()
 const emit = defineEmits<{ created: [task: Task]; edit: [id: string] }>()
 const conn = connection.value!
 const { features, identity } = conn
 const caps = identity.limits
 const history = props.repeat
+const choice = conn.cloud ? defaults() : {}
+const continuing = props.recovery === 'resume' && !!history
+const blockedSource =
+  conn.cloud &&
+  props.paper &&
+  cloudJobs.value.find(
+    (j) => paperOf(j) === props.paper?.id && j.kind === 'pdf' && j.source.type === 'paper',
+  )
+const uploadFirst =
+  props.recovery === 'upload' || (!history && !!blockedSource && acceptsUpload(blockedSource))
+if (conn.cloud) {
+  // Never silently reuse a file selected on another paper.
+  uploadInfo.value =
+    history?.source.type === 'upload'
+      ? uploads.value.find((u) => u.upload_id === history.source.upload_id)
+      : undefined
+}
 const canFetch = Boolean(
   features.paper_source && props.paper?.pdf_url && features.snapshot === props.snapshot,
 )
@@ -41,7 +61,9 @@ const kind = ref<'summary' | 'pdf'>(
     ? 'pdf'
     : 'summary',
 )
-const fromCatalog = ref(canFetch && (history ? history.source.type === 'paper' : !!conn.cloud))
+const fromCatalog = ref(
+  canFetch && !uploadFirst && (history ? history.source.type === 'paper' : !!conn.cloud),
+)
 const file = shallowRef<File>()
 const receiptLabel = ref<HTMLElement>()
 const enabled = ref(false),
@@ -56,7 +78,7 @@ onBeforeUnmount(() => {
 })
 const removeAsk = ref(false),
   replaceAsk = ref(false)
-const acceptedUpload = ref('')
+const acceptedUpload = ref(continuing ? (uploadInfo.value?.upload_id ?? '') : '')
 const useUpload = computed(() =>
   Boolean(
     uploadInfo.value &&
@@ -71,15 +93,19 @@ function forgetRecent() {
   removeAsk.value = false
   replaceAsk.value = false
 }
-const preview = ref(history?.pages !== 'all')
-const first = ref(history?.pages && history.pages !== 'all' ? history.pages.first : 1)
-const last = ref(
-  history?.pages && history.pages !== 'all' ? history.pages.last : Math.min(2, caps.preview_pages),
+const selection = history?.pages ?? choice.pages
+const preview = ref(selection !== 'all')
+const first = ref(selection && selection !== 'all' ? selection.first : 1)
+const last = ref(selection && selection !== 'all' ? selection.last : Math.min(2, caps.preview_pages))
+const bilingual = ref(
+  history?.kind === 'pdf' ? history.outputs.includes('bilingual') : (choice.bilingual ?? true),
 )
-const bilingual = ref(!history || history.outputs.includes('bilingual') || history.kind === 'summary')
-const mono = ref(history?.outputs.includes('monolingual') ?? false)
+const mono = ref(
+  history?.kind === 'pdf' ? history.outputs.includes('monolingual') : (choice.mono ?? false),
+)
 const providerId = ref(
-  identity.providers.find((p) => p.id === history?.provider_id)?.id ?? identity.providers[0]!.id,
+  identity.providers.find((p) => p.id === (history?.provider_id ?? choice.provider))?.id ??
+    identity.providers[0]!.id,
 )
 const provider = computed(() => identity.providers.find((p) => p.id === providerId.value)!)
 const model = ref(
@@ -100,12 +126,17 @@ const money = ref<number | undefined>(
     : Math.min(previousCost, caps.max_cost_usd ?? previousCost),
 )
 const maxPages = computed(() =>
-  fromCatalog.value ? caps.max_pdf_pages : (uploadInfo.value?.pages ?? 1),
+  fromCatalog.value
+    ? caps.max_pdf_pages
+    : (uploadInfo.value?.pages ?? (conn.cloud ? caps.max_pdf_pages : 1)),
+)
+const withUpload = computed(
+  () => conn.cloud && kind.value === 'pdf' && !fromCatalog.value && !uploadInfo.value && !!file.value,
 )
 const canSubmit = computed(() =>
   kind.value === 'summary'
     ? !!props.paper && features.summary
-    : features.pdf && (fromCatalog.value ? canFetch : useUpload.value),
+    : features.pdf && (fromCatalog.value ? canFetch : useUpload.value || withUpload.value),
 )
 const pageError = computed(() => {
   if (kind.value !== 'pdf' || !preview.value) return ''
@@ -124,8 +155,8 @@ const pageError = computed(() => {
   if (z < a) return t('结束页不能早于起始页。', 'The last page must follow or match the first.')
   if (z - a + 1 > caps.preview_pages)
     return t(
-      '一次最多预览 ' + caps.preview_pages + ' 页。',
-      'Preview up to ' + caps.preview_pages + ' pages at a time.',
+      '此服务一次最多可选择 ' + caps.preview_pages + ' 页。',
+      'Select up to ' + caps.preview_pages + ' pages at a time.',
     )
   return ''
 })
@@ -150,7 +181,7 @@ function limitsFor(type: Order['kind']) {
   }
 }
 const budgets = ref({ summary: limitsFor('summary'), pdf: limitsFor('pdf') })
-if (history) {
+if (history && !continuing) {
   const previous = budgets.value[history.kind]
   for (const { key } of fields.value) previous[key] = Math.min(previous[key], history.limits[key])
 }
@@ -173,6 +204,43 @@ const estimate = computed(() =>
     : '',
 )
 const locked = computed(() => busy.value || sending.value)
+const waiting = computed(() => !conn.cloud && pending.value.length > 0)
+const sameResult = computed(() => {
+  if (!conn.cloud || !props.paper || history) return
+  return cloudJobs.value.find((j) => {
+    if (
+      paperOf(j) !== props.paper?.id ||
+      j.kind !== kind.value ||
+      j.artifact_state !== 'available' ||
+      Date.parse(j.expires_at) <= Date.now()
+    )
+      return false
+    if (j.kind === 'summary') return true
+    if (!fromCatalog.value && (!uploadInfo.value || j.source.upload_id !== uploadInfo.value.upload_id))
+      return false
+    const range = j.pages
+    return preview.value
+      ? range && range !== 'all' && range.first === first.value && range.last === last.value
+      : range === 'all'
+  })
+})
+const retranslate = ref(false)
+watch(sameResult, () => {
+  retranslate.value = false
+})
+const reuse = computed(() => sameResult.value && !retranslate.value)
+const resumeProblem = computed(
+  () =>
+    continuing &&
+    (!history?.saved_responses ||
+      history.provider_id !== providerId.value ||
+      history.model !== model.value ||
+      (history.source.type === 'upload' && history.source.upload_id !== uploadInfo.value?.upload_id) ||
+      (history.source.type === 'paper') !== fromCatalog.value ||
+      (history.pages === 'all'
+        ? preview.value
+        : !preview.value || history.pages?.first !== first.value || history.pages?.last !== last.value)),
+)
 watch(provider, (now) => {
   model.value = now.models[0]!
   password.value = ''
@@ -210,7 +278,7 @@ watch(
   (x) => {
     removeAsk.value = false
     replaceAsk.value = false
-    if (x) {
+    if (x && !conn.cloud) {
       first.value = Math.max(1, Math.min(first.value, x.pages))
       last.value = Math.min(
         x.pages,
@@ -230,9 +298,9 @@ function selectFile(chosen: File) {
     error.value = t('文件为空或超过服务大小上限。', 'Empty file or larger than the service limit.')
   }
 }
-async function uploadFile() {
+async function uploadFile(combined = false) {
   const chosen = file.value
-  if (!chosen || locked.value || !enabled.value) return
+  if (!chosen || locked.value || (!combined && !enabled.value)) return
   busy.value = true
   error.value = ''
   try {
@@ -250,7 +318,8 @@ async function uploadFile() {
     acceptedUpload.value = receipt.upload_id
     file.value = undefined
     await nextTick()
-    if (document.activeElement === document.body) receiptLabel.value?.focus()
+    if (!combined && document.activeElement === document.body) receiptLabel.value?.focus()
+    return receipt
   } catch (e) {
     error.value = serviceIssue(e)
   } finally {
@@ -279,7 +348,9 @@ async function submit() {
     needsOutput.value ||
     locked.value ||
     !consent.value ||
-    pending.value.length
+    reuse.value ||
+    resumeProblem.value ||
+    waiting.value
   )
     return
   const limits: ModelLimits = { ...budget.value }
@@ -295,6 +366,12 @@ async function submit() {
     return
   }
   if (priced.value && money.value) limits.max_cost_usd = money.value
+  if (withUpload.value) {
+    // A single authorization covers the selected file and exact translation.
+    // If the file is shorter, keep it for correction without sending a model request.
+    const checked = await uploadFile(true)
+    if (!active || connection.value !== conn || !checked || pageError.value || reuse.value) return
+  }
   const paper = props.paper
   const source: Source =
     kind.value === 'summary'
@@ -332,7 +409,13 @@ async function submit() {
   busy.value = true
   error.value = ''
   try {
-    emit('created', await sendOrder(order, provider.value.requires_key ? password.value.trim() : ''))
+    const item = await sendOrder(
+      order,
+      provider.value.requires_key ? password.value.trim() : '',
+      continuing ? history?.id : undefined,
+    )
+    if (conn.cloud && connection.value === conn) prefer(order.provider_id, order)
+    emit('created', item)
   } catch (e) {
     error.value = serviceIssue(e)
   } finally {
@@ -372,12 +455,38 @@ async function submit() {
         </div>
         <p v-if="history" class="hint">
           {{
-            t(
-              '重译会产生新任务。已按当前服务上限调整设置，请重新核对文件、模型和费用。',
-              'A new job will be created. Limits are capped by this service. Recheck the document, model and cost.',
-            )
+            continuing
+              ? t(
+                  '继续同一份原文和页段，匹配的翻译片段会复用，其余调用可能计费。',
+                  'Resume the same file and pages. Matching responses are reused. Other calls may incur charges.',
+                )
+              : props.recovery === 'upload'
+                ? t(
+                    '已沿用原任务的模型、页码和输出设置。请选择这篇论文的原文。',
+                    'Model, range and outputs restored. Choose the original PDF for this paper.',
+                  )
+                : t(
+                    '将按以下设置新建任务，模型调用可能再次计费。',
+                    'A new translation may incur additional charges.',
+                  )
           }}
         </p>
+        <div v-if="reuse && sameResult" class="reuse-panel">
+          <strong>{{ t('已有译稿', 'Translation available') }}</strong>
+          <p class="hint">{{ rangeOf(sameResult) }} · {{ sameResult.model }}</p>
+          <div class="row">
+            <button type="button" class="button primary" @click="emit('created', sameResult)">
+              {{
+                kind === 'summary'
+                  ? t('查看摘要对照', 'Review translation')
+                  : t('查看已有 PDF', 'View PDF')
+              }}
+            </button>
+            <button type="button" class="text" @click="retranslate = true">
+              {{ t('重新翻译', 'Translate again') }}
+            </button>
+          </div>
+        </div>
         <p v-if="!features.pdf && !paper">
           {{
             t(
@@ -401,7 +510,7 @@ async function submit() {
             }}
           </p>
           <p v-if="fromCatalog" class="hint">
-            {{ paper?.id }} ·
+            <span v-if="!conn.cloud">{{ paper?.id }} ·</span>
             {{
               t(
                 '提交后服务会取得完整 PDF。',
@@ -409,7 +518,18 @@ async function submit() {
               )
             }}
           </p>
-          <template v-else-if="uploadInfo">
+          <p v-if="!fromCatalog && conn.cloud && paper?.pdf_url" class="hint">
+            <a class="link" :href="paper.pdf_url" target="_blank" rel="noopener noreferrer">
+              {{ t('打开出版方 PDF', 'Open publisher PDF') }} ↗
+            </a>
+            {{
+              t(
+                '下载后选择本地文件。浏览器的登录信息不会发送给翻译服务。',
+                'Download it first, then choose the file. Publisher sign-in stays in the browser.',
+              )
+            }}
+          </p>
+          <template v-if="!fromCatalog && uploadInfo">
             <div class="row upload-info">
               <FileText />
               <span class="flex" role="status" ref="receiptLabel" tabindex="-1">
@@ -485,7 +605,7 @@ async function submit() {
               </button>
             </div>
           </template>
-          <template v-else>
+          <template v-else-if="!fromCatalog">
             <label v-if="conn.cloud && uploads.length" class="stack">
               {{ t('已上传的原件', 'Recent uploads') }}
               <select
@@ -515,7 +635,7 @@ async function submit() {
               {{ t('页', 'pages') }} · {{ t('服务保留', 'Retained for') }} {{ identity.retention_hours }}
               {{ t('小时', 'hours') }}
             </p>
-            <label class="choice">
+            <label v-if="!conn.cloud" class="choice">
               <input type="checkbox" v-model="enabled" :disabled="!file || locked" />
               {{
                 t(
@@ -529,7 +649,8 @@ async function submit() {
               class="button align-left"
               :class="{ primary: enabled && file && !pending.length }"
               :disabled="!enabled || !file || locked || !!pending.length"
-              @click="uploadFile"
+              v-if="!conn.cloud"
+              @click="uploadFile()"
             >
               <UploadIcon />
               {{ locked ? t('上传中…', 'Uploading…') : t('确认上传', 'Upload PDF') }}
@@ -561,7 +682,9 @@ async function submit() {
             </div>
             <p v-if="pageError" class="error" role="alert">{{ pageError }}</p>
             <small v-else-if="preview">
-              {{ t('最多预览 ', 'Preview up to ') + caps.preview_pages + t(' 页。', ' pages. ') }}
+              <template v-if="caps.preview_pages < caps.max_pdf_pages">
+                {{ t('最多选择 ', 'Select up to ') + caps.preview_pages + t(' 页。', ' pages. ') }}
+              </template>
               {{ t('仅保留所选页之间的文内跳转。', 'Internal links only work between selected pages.') }}
             </small>
           </div>
@@ -583,8 +706,10 @@ async function submit() {
           </div>
         </section>
       </section>
-      <section v-if="canSubmit" class="setting-group model-choice">
-        <h3>{{ t('模型与费用', 'Model and cost') }}</h3>
+      <section v-if="canSubmit && !reuse" class="setting-group model-choice">
+        <h3>
+          {{ conn.cloud ? t('翻译模型', 'Translation model') : t('模型与费用', 'Model and cost') }}
+        </h3>
         <div class="model-input" v-if="conn.cloud">
           <label class="stack">
             {{ t('常用配置', 'Model profile') }}
@@ -619,7 +744,8 @@ async function submit() {
             </select>
           </label>
         </div>
-        <p class="hint">
+        <p v-if="conn.cloud" class="hint">{{ provider.origin }}</p>
+        <p v-else class="hint">
           {{ provider.origin }} ·
           {{
             priced
@@ -632,7 +758,7 @@ async function submit() {
           {{ dollars(provider.input_usd_per_million_tokens) }} · {{ t('输出', 'Out') }}
           {{ dollars(provider.output_usd_per_million_tokens) }}
         </p>
-        <p class="hint">
+        <p v-if="!conn.cloud" class="hint">
           {{ t('任务保留', 'Job retention') }} {{ identity.retention_hours }} {{ t('小时', 'hours') }} ·
           {{ t('回执保留', 'Receipt retention') }} {{ identity.receipt_hours }} {{ t('小时', 'hours') }}
         </p>
@@ -641,7 +767,11 @@ async function submit() {
           <input type="password" autocomplete="off" spellcheck="false" required v-model="password" />
         </label>
         <details class="budget" :open="previousLimit">
-          <summary>
+          <summary v-if="conn.cloud">
+            {{ t('高级设置与用量上限', 'Advanced settings and usage limits') }}
+            <small v-if="changed">{{ t('已设置自选上限', 'Custom limits applied') }}</small>
+          </summary>
+          <summary v-else>
             {{ t('调用上限', 'Limits') }} · {{ count(budget.requests || 0) }} {{ t('次', 'requests') }} ·
             {{ count(budget.seconds || 0) }}&nbsp;s
             <small>
@@ -650,7 +780,20 @@ async function submit() {
               {{ t('Token', 'tokens') }}
             </small>
           </summary>
-          <p class="hint" v-if="previousLimit">
+          <p v-if="conn.cloud" class="hint">
+            {{
+              t(
+                '默认按服务处理能力执行，可按需调低。实际费用以模型提供方账单为准。',
+                'Leave defaults or optionally set lower limits. Your provider determines actual charges.',
+              )
+            }}
+            {{
+              t('任务和译稿保留 ', 'Jobs and translations are kept for ') +
+              identity.retention_hours / 24 +
+              t(' 天。', ' days.')
+            }}
+          </p>
+          <p class="hint" v-if="previousLimit && !continuing">
             {{
               t(
                 '上次任务因额度不足而停止。重译将重新计费，请先核对上限。',
@@ -696,7 +839,15 @@ async function submit() {
           />
         </label>
       </section>
-      <section v-if="canSubmit" class="setting-group job-confirm">
+      <section v-if="canSubmit && !reuse" class="setting-group job-confirm">
+        <p v-if="resumeProblem" class="error" role="alert">
+          {{
+            t(
+              '继续翻译须保持原模型、原文件和页码。若要更改，请另建任务。',
+              'Continuation requires the same model, file and pages. Start a new job to change them.',
+            )
+          }}
+        </p>
         <strong v-if="!pageError && !needsOutput">
           {{
             kind === 'summary'
@@ -731,7 +882,14 @@ async function submit() {
                   'Sends ' + summaryText.toLowerCase() + ' and paper ID.',
                 )
           }}
-          {{ t('不发送笔记或检索历史。', 'Notes and history stay on this device.') }}
+          {{
+            conn.cloud
+              ? t(
+                  '密钥仅在本次云端执行时使用，不会持久保存。',
+                  'The cloud uses your key only for this request and does not store it.',
+                )
+              : t('不发送笔记或检索历史。', 'Notes and history stay on this device.')
+          }}
         </p>
         <label class="choice">
           <input type="checkbox" v-model="consent" />
@@ -750,14 +908,25 @@ async function submit() {
             !consent ||
             !!pageError ||
             needsOutput ||
-            !!pending.length ||
+            waiting ||
+            resumeProblem ||
             (missingKey && !password.trim())
           "
         >
-          {{ locked ? t('正在提交…', 'Submitting…') : t('确认并开始翻译', 'Confirm and translate') }}
+          {{
+            locked
+              ? withUpload
+                ? t('上传并检查原文…', 'Checking PDF…')
+                : t('正在提交…', 'Submitting…')
+              : withUpload
+                ? t('上传并翻译', 'Upload and translate')
+                : continuing
+                  ? t('确认继续翻译', 'Confirm and resume')
+                  : t('确认并开始翻译', 'Confirm and translate')
+          }}
         </button>
       </section>
     </fieldset>
-    <p v-if="error && !pending.length" class="error" role="alert">{{ error }}</p>
+    <p v-if="error && !waiting" class="error" role="alert">{{ error }}</p>
   </form>
 </template>

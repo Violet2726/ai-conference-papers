@@ -3,7 +3,7 @@ import { computed, ref, onBeforeUnmount, watch } from 'vue'
 import { Check, LoaderCircle, Plus, Trash2 } from '@lucide/vue'
 import { t } from '../ui/preferences.ts'
 import { apiBase, type CloudModel } from './endpoint.ts'
-import { credential, hasKey, profiles, saveProfile } from './profiles.ts'
+import { credential, hasKey, profiles, saveProfile, prefer } from './profiles.ts'
 import { serviceIssue, syncProviders, testProfile } from './client.ts'
 
 const emit = defineEmits<{ done: [] }>()
@@ -19,6 +19,8 @@ const editing = ref(''),
   model = ref(''),
   key = ref(''),
   reasoning = ref(false),
+  legacy = ref(false),
+  plainJson = ref(false),
   remember = ref(false),
   remove = ref(false)
 const choices = ref<string[]>([])
@@ -48,7 +50,7 @@ watch(
   },
   { flush: 'sync' },
 )
-watch([base, model, key, reasoning], clear, { flush: 'sync' })
+watch([base, model, key, reasoning, legacy, plainJson], clear, { flush: 'sync' })
 watch(
   base,
   () => {
@@ -64,6 +66,8 @@ function load(id: string) {
   label.value = p?.label ?? ''
   model.value = p?.model ?? ''
   reasoning.value = p?.reasoning ?? false
+  legacy.value = p?.legacy_max_tokens ?? false
+  plainJson.value = p?.json_mode === false
   remember.value = p?.remember ?? false
   key.value = ''
   choices.value = []
@@ -75,6 +79,8 @@ function choose(url: string) {
   model.value = ''
   label.value = ''
   reasoning.value = false
+  legacy.value = false
+  plainJson.value = false
 }
 const canCheck = computed(() => !busy.value && endpoint.value && (existing.value || key.value.trim()))
 const fresh = 'm' + crypto.randomUUID().replaceAll('-', '')
@@ -93,7 +99,14 @@ function fields(list = false) {
     error.value = t('请输入提供方的模型 ID。', 'Enter a model ID.')
     return
   }
-  const p: CloudModel = { id, model: name, base_url: url, reasoning: reasoning.value }
+  const p: CloudModel = {
+    id,
+    model: name,
+    base_url: url,
+    reasoning: reasoning.value,
+    legacy_max_tokens: legacy.value,
+    json_mode: !plainJson.value,
+  }
   const secret = key.value.trim() || (existing.value && active.value ? credential(active.value) : '')
   if (!/^[!-~]{8,8192}$/.test(secret) || [name, url, label.value].some((v) => v.includes(secret))) {
     error.value = t('请将有效密钥单独填入 API Key。', 'Enter a valid key in the API Key field only.')
@@ -134,6 +147,7 @@ function save() {
     const { p, secret } = data
     const name = label.value.trim() || new URL(p.base_url).hostname
     saveProfile(editing.value, { ...p, label: name, remember: remember.value }, secret)
+    prefer(p.id)
     syncProviders()
     key.value = ''
     emit('done')
@@ -215,8 +229,8 @@ function forget(keyOnly = false) {
       <p class="hint">
         {{
           t(
-            '使用 Chat Completions 兼容接口。密钥只发往你确认的地址，修改地址后需重新输入。',
-            'Use a Chat Completions endpoint you trust. Changing the URL clears the key.',
+            '使用 Chat Completions 兼容接口。获取列表、测试或翻译时，密钥经 HTTPS 临时传到云端，仅用于访问该地址，云端不持久保存。更改地址后需重新输入。',
+            'Use a trusted Chat Completions endpoint. For listing, testing and translation, the key passes through the cloud over HTTPS for this endpoint only. The cloud does not store it. Changing the URL clears the key.',
           )
         }}
       </p>
@@ -284,6 +298,24 @@ function forget(keyOnly = false) {
         <label class="choice">
           <input type="checkbox" v-model="reasoning" />
           {{ t('模型支持按任务调整 reasoning_effort', 'Model supports per-task reasoning_effort') }}
+        </label>
+        <label class="choice">
+          <input type="checkbox" v-model="legacy" />
+          {{
+            t(
+              '使用 max_tokens 代替 max_completion_tokens',
+              'Use max_tokens instead of max_completion_tokens',
+            )
+          }}
+        </label>
+        <label class="choice">
+          <input type="checkbox" v-model="plainJson" />
+          {{
+            t(
+              '不发送 response_format，仍检查 JSON 结果',
+              'Omit response_format while validating JSON replies',
+            )
+          }}
         </label>
       </details>
       <p class="hint">

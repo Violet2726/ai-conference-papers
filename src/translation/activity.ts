@@ -1,5 +1,5 @@
 import { computed, shallowReactive, shallowRef, watch } from 'vue'
-import { connection, fetchTask, canResumeProgress } from './client.ts'
+import { connection, fetchTask, canResumeProgress, cloudJobs, paperOf, listJobs } from './client.ts'
 import { ongoing, type Task } from './contract.ts'
 import { briefStatus } from './status.ts'
 import { isId } from '../data/types.ts'
@@ -22,7 +22,8 @@ export const activityNotice = computed(() =>
 )
 export function activityFor(id?: string) {
   const item = activity.value
-  if (!id || id === (item?.source.reader_paper_id ?? item?.source.paper_id)) return item
+  if (item && (!id || id === paperOf(item))) return item
+  return cloudJobs.value.find((j) => ongoing(j) && (!id || id === paperOf(j)))
 }
 // Remember navigation only. Browsing papers never contacts the service.
 export const openedPdfs = shallowReactive(new Map<string, string>())
@@ -69,7 +70,9 @@ export async function checkProgress() {
   const request = new AbortController()
   pending = request
   try {
-    const item = await fetchTask(job.id, request.signal)
+    const others = cloudJobs.value.filter((j) => ongoing(j))
+    const latest = others.length > 1 ? await listJobs(request.signal) : undefined
+    const item = latest?.items.find((j) => j.id === job.id) ?? (await fetchTask(job.id, request.signal))
     if (!request.signal.aborted) follow(item)
   } catch (e) {
     if (request.signal.aborted) return
@@ -88,3 +91,14 @@ watch(
   },
   { flush: 'sync' },
 )
+
+watch(cloudJobs, (items) => {
+  const current = activity.value
+  if (current && ongoing(current)) {
+    const latest = items.find((j) => j.id === current.id)
+    if (latest && !ongoing(latest)) follow(latest)
+    return
+  }
+  const next = items.find(ongoing)
+  if (next) follow(next)
+})

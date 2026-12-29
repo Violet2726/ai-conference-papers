@@ -23,6 +23,39 @@ export type Receipt = {
   when: number
 }
 export const connection = shallowRef<Connection>()
+// Private results live only in the authenticated tab. No model profile or task
+// body is needed to recover the list and read an existing file after reload.
+export const cloudJobs = shallowRef<Task[]>([])
+export function paperOf(t: Task) {
+  return t.source.paper_id ?? t.source.reader_paper_id
+}
+function rememberJobs(items: Task[]) {
+  if (!connection.value?.cloud) return
+  const known = new Map(cloudJobs.value.map((j) => [j.id, j]))
+  for (const j of items) {
+    const old = known.get(j.id)
+    if (
+      old &&
+      ['failed', 'succeeded', 'cancelled'].includes(old.status) &&
+      ['queued', 'running'].includes(j.status)
+    )
+      continue
+    known.set(j.id, j)
+  }
+  cloudJobs.value = Array.from(known.values())
+    .filter((j) => Date.parse(j.expires_at) > Date.now())
+    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
+}
+export function jobFor(id: string, kind: Task['kind']) {
+  return cloudJobs.value.find(
+    (j) =>
+      paperOf(j) === id &&
+      j.kind === kind &&
+      j.artifact_state === 'available' &&
+      Date.parse(j.expires_at) > Date.now(),
+  )
+}
+
 export const receiptProblem = shallowRef<Receipt | 'read'>()
 export const pending = shallowRef<Receipt[]>([])
 // A recent receipt stays visible for deletion. Reusing it always requires
@@ -80,11 +113,31 @@ export function serviceMessage(code: string) {
       return t('云端计算额度已用完。', 'The cloud compute quota has been reached.')
     case 'CLOUD_BUSY':
       return t(
-        '已有任务或检查正在运行。请稍后查看任务记录。',
-        'A job or check is active. Check history before trying again.',
+        '并发任务已满，请先查看正在运行的任务，稍后再提交。',
+        'All translation slots are in use. Check your jobs and submit when one finishes.',
       )
-    case 'DAILY_LIMIT':
-      return t('已达到近 24 小时的使用上限。', 'Usage limit reached for the last 24 hours.')
+    case 'CHECK_BUSY':
+      return t('另一次校验正在进行，请稍后再试。', 'Another check is running. Try again shortly.')
+    case 'CLOUD_CAPACITY':
+      return t(
+        '云端计算资源暂时已满，请稍后再试。未调用模型。',
+        'Cloud capacity is temporarily full. No model request was sent.',
+      )
+    case 'RESUME_UNAVAILABLE':
+      return t(
+        '未能验证保存的翻译片段。请查看原任务，或自行选择从头翻译。',
+        'Saved work unavailable. Check the original task or start a new translation.',
+      )
+    case 'RESUME_MISMATCH':
+      return t(
+        '原文、范围或模型配置已变化。请使用原设置继续，或另行翻译。',
+        'The file, pages or model profile changed. Restore the original selection or translate again.',
+      )
+    case 'CLOUD_PUBLICATION_FAILED':
+      return t(
+        '未能完整保存译稿。请核对用量，优先使用已保存的翻译片段。',
+        'Saving the files failed. Check usage and reuse saved responses if available.',
+      )
     case 'CLOUD_STORAGE_FULL':
     case 'UPLOAD_QUOTA_EXCEEDED':
       return t(
@@ -106,8 +159,6 @@ export function serviceMessage(code: string) {
         '配置已在其他标签页更改，请刷新后重试。',
         'Settings changed in another tab. Reload before continuing.',
       )
-    case 'TOO_MANY_PROFILES':
-      return t('最多保存 12 个模型配置。', 'You can save up to 12 profiles.')
     case 'INVALID_PROVIDER_KEY':
       return t('请核对 API Key，避免空格或换行。', 'Check the API key for spaces or newlines.')
     case 'PROVIDER_REQUEST_REJECTED':
@@ -117,12 +168,52 @@ export function serviceMessage(code: string) {
         'Request rejected. Check the endpoint, model ID, access and parameters.',
       )
     case 'PROVIDER_RATE_LIMITED':
-      return t('提供方已限流。未自动重试。', 'Provider rate limit reached. No automatic retry.')
+      return t('模型提供方仍在限流，请稍后继续。', 'The provider is rate limiting requests. Try later.')
     case 'EGRESS_DENIED':
       return t(
         '请使用可公开解析的 HTTPS 模型接口。禁止本地、内网地址和重定向。',
         'Use a public HTTPS endpoint. Local or private addresses and redirects are blocked.',
       )
+    case 'PUBLISHER_ACCESS_REQUIRED':
+      return t(
+        '出版方要求登录或浏览器验证，云端无法直接下载。请打开原文，下载后在这里上传。',
+        'The publisher requires browser access or sign-in. Open the paper, download the PDF and upload it here.',
+      )
+    case 'PUBLISHER_NOT_FOUND':
+      return t(
+        '出版方未找到该文件。请从论文主页取得 PDF 并上传。',
+        'The publisher could not find the file. Upload a copy from the paper page.',
+      )
+    case 'PUBLISHER_REDIRECT_BLOCKED':
+      return t(
+        '出版方跳转到了不受支持的地址。请在浏览器中下载原文后上传。',
+        'Unsupported publisher redirect. Download the PDF in your browser and upload it.',
+      )
+    case 'PUBLISHER_NOT_PDF':
+      return t(
+        '出版方返回的不是可读取的 PDF。请下载原文后上传。',
+        'The publisher did not return a readable PDF. Download and upload it instead.',
+      )
+    case 'PUBLISHER_RATE_LIMITED':
+      return t(
+        '出版方暂时限制了下载频率。可稍后再试或上传原文。',
+        'The publisher is limiting downloads. Try later or upload the PDF.',
+      )
+    case 'PUBLISHER_INTERRUPTED':
+    case 'PUBLISHER_TIMEOUT':
+    case 'PUBLISHER_UNAVAILABLE':
+      return t(
+        '从出版方下载时超时或中断。可直接上传原文，或稍后重试。',
+        'The publisher download timed out or was interrupted. Upload the PDF or try later.',
+      )
+    case 'PUBLISHER_EGRESS_DENIED':
+      return t(
+        '云端网络无法安全连接到出版方，请自行下载并上传原文。',
+        'A safe connection to the publisher was unavailable. Upload the original PDF.',
+      )
+    case 'PAPER_NOT_FOUND':
+    case 'PAPER_SOURCE_DISABLED':
+    case 'CATALOG_INTEGRITY_FAILED':
     case 'PAPER_SOURCE_UNAVAILABLE':
       return t(
         '未能从出版方取得原文。请上传有权处理的 PDF。',
@@ -143,10 +234,14 @@ export function serviceMessage(code: string) {
         'Job interrupted or timed out. The temporary key is gone. Check usage before retrying.',
       )
     case 'PROVIDER_ERROR':
+      return t(
+        '模型服务暂时异常。请求可能已计费，请先核对用量。',
+        'The provider returned an error. Check usage before trying again.',
+      )
     case 'PROVIDER_TIMEOUT':
     case 'PROVIDER_UNREACHABLE':
       return t(
-        '模型连接中断或超时。未自动重试，请核对提供方用量。',
+        '模型连接中断或超时。未重发结果不确定的请求，请核对提供方用量。',
         'Model connection failed or timed out. Check provider usage before retrying.',
       )
     case 'SERVICE_ORIGIN':
@@ -183,8 +278,8 @@ export function serviceMessage(code: string) {
       )
     case 'INVALID_PAGE_RANGE':
       return t(
-        '请选择一页或连续两页预览，也可选择全文。',
-        'Preview one page or two adjacent pages, or choose the full paper.',
+        '请按顺序填写连续页码，也可选择全文。',
+        'Select consecutive pages in order or choose the full paper.',
       )
     case 'PAGE_RANGE_OUT_OF_BOUNDS':
       return t(
@@ -196,8 +291,77 @@ export function serviceMessage(code: string) {
         '请核对请求次数、输入输出词元和处理时长上限。',
         'Check the request, token and time limits.',
       )
+    case 'PDF_TOO_LARGE':
+      return t(
+        'PDF 超过单个文件的大小上限，请选择较小的文件。',
+        'This PDF is too large. Select a smaller file.',
+      )
+    case 'PDF_PAGE_LIMIT_EXCEEDED':
+      return t(
+        '原件总页数超过当前处理上限，请先按章节拆分文件。',
+        'The document has too many pages. Split it into smaller files.',
+      )
+    case 'PDF_INSPECTION_TIMEOUT':
+      return t(
+        '检查 PDF 超时。可将文件拆分后上传。',
+        'PDF validation timed out. Try uploading a smaller section.',
+      )
+    case 'UNSUPPORTED_SCANNED_PDF':
+      return t(
+        '所选页没有可提取的正文。请选择可复制文字的版本或其他页码。',
+        'No extractable text on these pages. Select other pages or a text-based PDF.',
+      )
+    case 'WORKER_RESOURCE_LIMIT':
+    case 'INSUFFICIENT_DISK_SPACE':
+    case 'OUTPUT_TOO_LARGE':
+      return t(
+        '这份文件超出可用处理空间。请缩小页段或只选一种输出。',
+        'This file exceeded available resources. Try fewer pages or one output format.',
+      )
+    case 'MODEL_OUTPUT_TRUNCATED':
+      return t(
+        '模型回复被截断。请选用支持更长输出的模型。',
+        'Model response truncated. Choose a model with longer output.',
+      )
+    case 'MODEL_REFUSED':
+      return t(
+        '模型拒绝处理所选内容，请检查内容和模型适用范围。',
+        'The model declined the request. Check the content and provider policy.',
+      )
+    case 'MODEL_OUTPUT_INVALID':
+    case 'MODEL_OUTPUT_INCOMPLETE':
+    case 'MODEL_LANGUAGE_MISMATCH':
+    case 'MODEL_OUTPUT_TOO_LARGE':
+      return t(
+        '模型未返回完整、符合格式的中文译文。请检查兼容性设置或更换模型。',
+        'Invalid or incomplete translation. Check compatibility settings or choose another model.',
+      )
+    case 'PROTECTED_CONTENT_MISMATCH':
+      return t(
+        '公式、数值或引文未通过一致性检查，未交付译稿。请尝试更换模型或缩小页段。',
+        'Formula, number or citation checks failed. Try a different model or page range.',
+      )
+    case 'TRANSLATION_COVERAGE_FAILED':
+    case 'OUTPUT_COVERAGE_FAILED':
+    case 'OUTPUT_TRANSLATION_MISSING':
+    case 'OUTPUT_INVALID':
+    case 'OUTPUT_MISSING':
+      return t(
+        '译稿未通过页面完整性或文本覆盖检查。请缩小页段后再试。',
+        'Page integrity or coverage checks failed. Try a shorter range.',
+      )
+    case 'ENGINE_WORKER_FAILED':
+    case 'MODEL_CHANNEL_INVALID':
+    case 'TRANSLATION_FAILED':
+      return t(
+        '未能完成翻译。请先核对任务阶段和用量。若尚未取得原文，可改为上传 PDF。',
+        'Translation did not finish. Check the stage and usage. Upload the PDF if retrieval failed.',
+      )
     case 'INVALID_PDF':
-      return t('请选择有效、未加密的 PDF。', 'Choose a readable, unencrypted PDF.')
+      return t(
+        '请选择完整且未加密的文字版 PDF，不含表单、附件或活动脚本。',
+        'Choose a readable, unencrypted PDF.',
+      )
     case 'ARTIFACT_UNAVAILABLE':
       return t('文件已删除、已到期或不可用。', 'Artifact deleted, expired or unavailable.')
     case 'PROVIDER_AUTHENTICATION_FAILED':
@@ -248,6 +412,11 @@ export function serviceIssue(e: unknown) {
     )
   }
   if (e instanceof CatalogFailure) return serviceMessage(e.code) || issue(e)
+  if (connection.value?.cloud)
+    return t(
+      '与云端的连接中断。可在任务记录中核对进度，请勿重复提交。',
+      'Connection lost. Check job history before submitting again.',
+    )
   return t(
     '连接中断。请检查服务地址、允许的网页来源与服务状态。',
     'Connection interrupted. Check the service address, allowed origin and availability.',
@@ -258,6 +427,7 @@ export function disconnect() {
   lifetime = new AbortController()
   authorization = ''
   resetProfiles()
+  cloudJobs.value = []
   uploads.value = []
   connection.value = undefined
   pending.value = []
@@ -441,6 +611,7 @@ export async function recover(r: Receipt): Promise<Upload | Task> {
     fail('INTEGRITY_FAILED')
   if (connection.value?.owner !== r.owner) fail('SERVICE_NOT_READY')
   await forget(r)
+  if ('id' in record) rememberJobs([record])
   return record
 }
 // The exact same operation in another tab must be resolved before resubmission.
@@ -509,14 +680,17 @@ export function sendOrder(order: Order, modelKey: string, resumeFrom?: string) {
   }
   return submit('translation', body, async (key) => {
     if (connection.value !== c) return fail('READER_CHANGED')
-    return task(
+    const created = task(
       await call('translations', { method: 'POST', key, body: data, ...(c?.cloud ? {} : { modelKey }) }),
     )
+    if (connection.value === c) rememberJobs([created])
+    return created
   })
 }
 export async function fetchTask(id: string, signal: AbortSignal) {
   const result = task(await call('translations/' + uuidOf(id), { signal }))
   if (result.id !== id) fail('INVALID_SERVICE_RESPONSE')
+  rememberJobs([result])
   return result
 }
 export async function listJobs(signal: AbortSignal, paperId?: string, cursor?: string) {
@@ -530,10 +704,13 @@ export async function listJobs(signal: AbortSignal, paperId?: string, cursor?: s
     if (uploadInfo.value && !uploads.value.some((u) => u.upload_id === uploadInfo.value?.upload_id))
       uploadInfo.value = undefined
   }
-  return history(result)
+  const page = history(result)
+  if (c === connection.value) rememberJobs(page.items)
+  return page
 }
 export async function remove(kind: 'translations' | 'uploads', id: string) {
   await call(kind + '/' + uuidOf(id), { method: 'DELETE' })
+  if (kind === 'translations') cloudJobs.value = cloudJobs.value.filter((j) => j.id !== id)
   if (kind === 'uploads') {
     uploads.value = uploads.value.filter((u) => u.upload_id !== id)
     if (uploadInfo.value?.upload_id === id) uploadInfo.value = undefined
@@ -542,6 +719,7 @@ export async function remove(kind: 'translations' | 'uploads', id: string) {
 export async function cancelJob(id: string) {
   const result = task(await call('translations/' + uuidOf(id) + '/cancel', { method: 'POST' }))
   if (result.id !== id) fail('INVALID_SERVICE_RESPONSE')
+  rememberJobs([result])
   return result
 }
 export async function getUpload(item: Upload, signal: AbortSignal) {
@@ -639,6 +817,7 @@ export async function openCloud(signal: AbortSignal, invite?: string) {
   )
     return fail('INVALID_SERVICE_RESPONSE')
   const active = x.active.map(task)
+  const recent = Array.isArray(x.recent) ? x.recent.map(task) : []
   const files = x.uploads.map(upload)
   signal.throwIfAborted()
   disconnect()
@@ -658,8 +837,39 @@ export async function openCloud(signal: AbortSignal, invite?: string) {
       receipt_hours: Number(x.receipt_hours),
     },
   }
+  rememberJobs([...recent, ...active])
+  try {
+    localStorage.setItem('papers.cloud-connected', '1')
+  } catch {
+    /* Current tab only. */
+  }
   await receipts()
   return active
+}
+let restoring: Promise<void> | undefined
+export function restoreCloud() {
+  // Only a browser that has already used this service asks to restore it.
+  // Never include a paper ID or trigger compute while browsing the catalog.
+  if (restoring) return restoring
+  try {
+    if (
+      connection.value ||
+      localStorage.getItem('papers.cloud-connected') !== '1' ||
+      localStorage.getItem('papers.translation-mode') === 'self'
+    )
+      return
+  } catch {
+    return
+  }
+  restoring = openCloud(new AbortController().signal)
+    .then((active) => {
+      if (!active) localStorage.removeItem('papers.cloud-connected')
+    })
+    .catch(() => {})
+    .finally(() => {
+      restoring = undefined
+    })
+  return restoring
 }
 export async function signOut() {
   if (connection.value?.cloud) {
@@ -668,6 +878,11 @@ export async function signOut() {
     } catch (e) {
       // A different login in another tab must keep its own cookie.
       if (!(e instanceof ServiceFailure && e.status === 401)) throw e
+    }
+    try {
+      localStorage.removeItem('papers.cloud-connected')
+    } catch {
+      /* Cookie is revoked. */
     }
   }
   disconnect()

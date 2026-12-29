@@ -1,6 +1,6 @@
 import { shallowRef } from 'vue'
 import { isObject, fail } from '../data/types.ts'
-import type { Provider } from './contract.ts'
+import type { Provider, Order, Range } from './contract.ts'
 import { apiBase, type CloudModel } from './endpoint.ts'
 
 export const cloudEnabled =
@@ -26,7 +26,7 @@ export function loadProfiles(reader: string) {
     revision = localStorage.getItem(namespace)
     const records: unknown = JSON.parse(revision ?? '[]')
     if (!Array.isArray(records)) return
-    for (const p of records.slice(0, 12)) {
+    for (const p of records) {
       if (
         !isObject(p) ||
         typeof p.id !== 'string' ||
@@ -43,7 +43,19 @@ export function loadProfiles(reader: string) {
         continue
       const remember = p.remember === true && typeof p.key === 'string' && p.key.length >= 8
       const { id, base_url, model, label, reasoning } = p
-      profiles.value = [...profiles.value, { id, base_url, model, label, reasoning, remember }]
+      profiles.value = [
+        ...profiles.value,
+        {
+          id,
+          base_url,
+          model,
+          label,
+          reasoning,
+          remember,
+          legacy_max_tokens: p.legacy_max_tokens === true,
+          json_mode: p.json_mode !== false,
+        },
+      ]
       if (remember) keys.set(id, String(p.key))
     }
     hasKey.value = new Set(keys.keys())
@@ -67,7 +79,6 @@ export function saveProfile(previous: string, p?: Profile, secret = '') {
   const pending = new Map(keys)
   pending.delete(previous)
   if (p) {
-    if (next.length >= 12) fail('TOO_MANY_PROFILES')
     if (secret) pending.set(p.id, secret)
     next.unshift(p)
   }
@@ -96,4 +107,50 @@ export function cloudProviders(): Provider[] {
     input_usd_per_million_tokens: null,
     output_usd_per_million_tokens: null,
   }))
+}
+
+export type Preferences = { provider?: string; pages?: Range; bilingual?: boolean; mono?: boolean }
+// One set of choices per signed-in reader. Never persist consent, keys, filenames,
+// service limits or paper identifiers in preferences.
+export function defaults(): Preferences {
+  if (!namespace) return {}
+  try {
+    const p: unknown = JSON.parse(localStorage.getItem(namespace + '.choices') ?? '{}')
+    if (!isObject(p)) return {}
+    const result: Preferences = {}
+    if (typeof p.provider === 'string' && profiles.value.some((m) => m.id === p.provider))
+      result.provider = p.provider
+    if (p.pages === 'all') result.pages = 'all'
+    else if (
+      isObject(p.pages) &&
+      Number.isSafeInteger(p.pages.first) &&
+      Number.isSafeInteger(p.pages.last) &&
+      Number(p.pages.first) >= 1 &&
+      Number(p.pages.last) >= Number(p.pages.first)
+    ) {
+      result.pages = { first: Number(p.pages.first), last: Number(p.pages.last) }
+    }
+    if (p.bilingual === true || p.mono === true) {
+      result.bilingual = p.bilingual === true
+      result.mono = p.mono === true
+    }
+    return result
+  } catch {
+    return {}
+  }
+}
+export function prefer(provider: string, order?: Order) {
+  if (!namespace) return
+  const prefs = defaults()
+  prefs.provider = provider
+  if (order?.kind === 'pdf' && order.pages) {
+    prefs.pages = order.pages
+    prefs.bilingual = order.outputs.includes('bilingual')
+    prefs.mono = order.outputs.includes('monolingual')
+  }
+  try {
+    localStorage.setItem(namespace + '.choices', JSON.stringify(prefs))
+  } catch {
+    /* Submission is already acknowledged. */
+  }
 }

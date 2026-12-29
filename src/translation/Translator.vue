@@ -20,6 +20,10 @@ import Modal from '../ui/Modal.vue'
 import PaperText from '../ui/PaperText.vue'
 import {
   connection,
+  cloudJobs,
+  jobFor,
+  paperOf,
+  restoreCloud,
   inspect,
   connect,
   openCloud,
@@ -39,6 +43,7 @@ import {
   remove,
 } from './client.ts'
 import type { Receipt } from './client.ts'
+import { catalog } from '../data/client.ts'
 import type { Paper } from '../data/types.ts'
 import { ongoing, type Task, type Upload } from './contract.ts'
 import { rangeOf, briefStatus, pdfName, documentName } from './status.ts'
@@ -47,13 +52,16 @@ import Models from './Models.vue'
 import { serviceCommit } from './endpoint.ts'
 import { cloudEnabled, profiles } from './profiles.ts'
 import TaskInfo from './TaskInfo.vue'
-import { fail } from '../data/types.ts'
+import { fail, isId } from '../data/types.ts'
 import { activityFor, openedPdfs, pdfPaperId, forgetPdf } from './activity.ts'
 import './translation.css'
 const paper = selected.value
-const resume = activityFor(paper?.id)
+const last = paper ? cloudJobs.value.find((j) => paperOf(j) === paper.id) : undefined
+const resume = activityFor(paper?.id) ?? (last?.status === 'failed' ? last : undefined)
 const previous =
-  !resume && paper && sheet.value === 'translate-pdf' ? openedPdfs.get(paper.id) : undefined
+  !resume && paper && sheet.value === 'translate-pdf'
+    ? (jobFor(paper.id, 'pdf')?.id ?? openedPdfs.get(paper.id))
+    : undefined
 const mode = ref<'new' | 'history' | 'task'>(resume || previous ? 'task' : 'new')
 const target = shallowRef<Awaited<ReturnType<typeof inspect>>>()
 function pref(key: string) {
@@ -91,7 +99,11 @@ const token = ref(''),
   error = ref(''),
   busy = ref(false)
 const current = shallowRef<Task | undefined>(resume),
-  repeat = shallowRef<{ task: Task; paper: Paper | undefined }>()
+  repeat = shallowRef<{
+    task: Task
+    paper: Paper | undefined
+    recovery?: 'upload' | 'resume' | undefined
+  }>()
 const history = shallowRef<Task[]>([])
 const filter = ref(!!paper)
 const year = new Date().getFullYear()
@@ -106,17 +118,33 @@ function jobDate(value: string) {
     hourCycle: 'h23',
   })
 }
-// Use only titles already in this workspace. Reading private history must
-// never issue catalog requests for each job on the service.
+// Resolve public IDs from the same verified SDK blocks as the reader.
+// Group lookups when viewing all jobs. No text or model data goes to the catalog.
+const relatedPapers = shallowRef(new Map<string, Paper>())
+async function titles(items: Task[]) {
+  if (!connection.value?.cloud) return
+  const ids = [...new Set(items.map(paperOf).filter(isId))].filter(
+    (id) => !visiblePaper(id) && !relatedPapers.value.has(id),
+  )
+  if (!ids.length) return
+  try {
+    const papers = await catalog.call('papers', { ids }, { signal: controller.signal })
+    relatedPapers.value = new Map([...relatedPapers.value, ...papers.map((p) => [p.id, p] as const)])
+  } catch {
+    /* Offline or removed papers keep their IDs. */
+  }
+}
 const jobs = computed(() =>
-  history.value.map((item) => {
+  history.value.map((listed) => {
+    const item = cloudJobs.value.find((j) => j.id === listed.id) ?? listed
     const { source } = item
-    const entry = visiblePaper(source.type === 'paper' ? source.paper_id : source.reader_paper_id)
+    const entry = visiblePaper(paperOf(item)) ?? relatedPapers.value.get(paperOf(item) ?? '')
     const scoped = filter.value && paper && entry?.id === paper.id
     const upload = source.type === 'upload'
     let name = documentName(item, uploadInfo.value, entry)
     let range = rangeOf(item)
-    if (scoped && !upload) {
+    if (connection.value?.cloud && entry && !scoped) name = entry.title
+    if (scoped && (!upload || connection.value?.cloud)) {
       if (item.kind === 'summary') {
         name = range
         range = ''
@@ -133,7 +161,7 @@ const jobs = computed(() =>
       detail: [scoped && upload && t('上传文件', 'Upload'), range, item.model]
         .filter(Boolean)
         .join(' · '),
-      related: upload && !scoped ? entry?.title : undefined,
+      related: upload && !scoped && !connection.value?.cloud ? entry?.title : undefined,
       date: jobDate(item.created_at),
     }
   }),
@@ -195,7 +223,11 @@ if (previous) void reopen()
 async function join(invite?: string) {
   await action(async () => {
     try {
-      const active = await openCloud(controller.signal, invite)
+      if (!invite) await restoreCloud()
+      if (controller.signal.aborted) return
+      const active = connection.value?.cloud
+        ? cloudJobs.value.filter(ongoing)
+        : await openCloud(controller.signal, invite)
       const same = active?.find(
         (item) => !paper || paper.id === (item.source.paper_id ?? item.source.reader_paper_id),
       )
@@ -263,9 +295,9 @@ function show(item: Task) {
   error.value = ''
   top()
 }
-function create(again?: Task, original?: Paper) {
+function create(again?: Task, original?: Paper, recovery?: 'upload' | 'resume') {
   editing.value = undefined
-  repeat.value = again ? { task: again, paper: original } : undefined
+  repeat.value = again ? { task: again, paper: original, recovery } : undefined
   mode.value = 'new'
   current.value = undefined
   error.value = ''
@@ -312,6 +344,7 @@ async function loadHistory(more = false, scope = filter.value) {
     for (const job of data.items) if (job.artifact_state !== 'available') forgetPdf(job)
     history.value = more ? [...history.value, ...data.items] : data.items
     cursor.value = data.next_cursor
+    void titles(data.items)
   })
   await nextTick()
   const root = body.value
@@ -788,6 +821,7 @@ function changeAddress() {
           :paper="repeat ? repeat.paper : paper"
           :snapshot="info!.snapshot"
           :repeat="repeat?.task"
+          :recovery="repeat?.recovery"
           :prefer-pdf="sheet === 'translate-pdf'"
           @created="show"
           @edit="editModel"

@@ -85,6 +85,10 @@ async function session(r: Reader, cookie?: string) {
       receipt_hours: receiptDays * 24,
       uploads: data.uploads.filter((u) => u.pages > 0),
       active: await Promise.all(active.map((j) => refresh(r, j))),
+      recent: data.jobs
+        .filter((j) => !ongoing(j.task))
+        .slice(0, 60)
+        .map((j) => j.task),
     },
     200,
     cookie,

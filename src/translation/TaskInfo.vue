@@ -20,6 +20,7 @@ import { t, count, download, language, fileSize } from '../ui/preferences.ts'
 import {
   uploadInfo,
   connection,
+  paperOf,
   uploads,
   canResumeProgress,
   serviceMessage,
@@ -45,6 +46,8 @@ import { isId } from '../data/types.ts'
 import type { Task, TextArtifact, Output } from './contract.ts'
 import {
   statusOf,
+  phaseName,
+  acceptsUpload,
   reasonText,
   alignmentText,
   reviewPages,
@@ -63,7 +66,7 @@ const props = defineProps<{ initial: Task; paper?: Paper | undefined }>()
 const emit = defineEmits<{
   history: [item?: Task]
   create: []
-  again: [task: Task, paper: Paper | undefined]
+  again: [task: Task, paper: Paper | undefined, recovery?: 'upload' | 'resume']
 }>()
 const task = shallowRef(props.initial),
   text = shallowRef<TextArtifact>()
@@ -83,9 +86,9 @@ type PdfKind = Exclude<Output, 'text'>
 const canOpen = navigator.pdfViewerEnabled
 // A file keeps its own identity. A reading association is only navigation.
 const related = computed(() => {
-  const id = pdfPaperId(task.value)
+  const id = connection.value?.cloud ? paperOf(task.value) : pdfPaperId(task.value)
   if (!id) return
-  return { id, card: visiblePaper(id) }
+  return { id, card: attached.value ?? visiblePaper(id) }
 })
 function toReader() {
   if (!related.value) return
@@ -130,7 +133,7 @@ async function originalPaper() {
   const { source, source_sha256 } = task.value
   // An upload identifies a file. Reusing its settings must not associate
   // a new file with whichever paper happened to open the job history.
-  if (source.type === 'upload')
+  if (source.type === 'upload' && (!connection.value?.cloud || !source.reader_paper_id))
     return source.reader_paper_id === props.paper?.id ? props.paper : undefined
   const id = source.type === 'paper' ? source.paper_id : source.reader_paper_id
   if (!isId(id)) {
@@ -155,10 +158,15 @@ async function originalPaper() {
     )
   }
 }
-function again() {
+if (connection.value?.cloud && task.value.kind === 'pdf' && related.value && !related.value.card) {
+  void originalPaper().then((p) => {
+    if (!life.signal.aborted) attached.value = p
+  })
+}
+function again(recovery?: 'upload' | 'resume') {
   void command(async () => {
     const paper = attached.value ?? (await originalPaper())
-    if (!life.signal.aborted && !lookupProblem.value) emit('again', task.value, paper)
+    if (!life.signal.aborted && !lookupProblem.value) emit('again', task.value, paper, recovery)
   })
 }
 async function getSummary() {
@@ -336,7 +344,10 @@ function downloadText() {
       <h3 data-first class="job-heading" tabindex="-1">
         <bdi>
           <PaperText
-            :text="documentName(task, uploadInfo, attached ?? related?.card ?? paper)"
+            :text="
+              (connection?.cloud && related?.card?.title) ||
+              documentName(task, uploadInfo, attached ?? related?.card ?? paper)
+            "
             :math="task.source.type !== 'upload'"
           />
         </bdi>
@@ -379,7 +390,7 @@ function downloadText() {
       <template v-else-if="ongoing(task)">
         <progress
           :max="100"
-          :value="task.progress.percent"
+          :value="task.progress.percent || undefined"
           :aria-label="t('翻译进度', 'Translation progress')"
         ></progress>
         <p class="hint">
@@ -401,11 +412,74 @@ function downloadText() {
       </p>
     </section>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
-    <p v-if="task.error" class="error" role="alert">
-      {{ serviceMessage(task.error.code) || task.error.message }} ({{ task.error.code }})
-    </p>
+    <section v-if="task.error" class="job-problem">
+      <p class="error" role="alert">
+        <strong v-if="phaseName(task.error.stage)">{{ phaseName(task.error.stage) }} ·</strong>
+        {{
+          serviceMessage(task.error.code) ||
+          t(
+            '任务未完成。请核对用量和任务详情后再决定是否重试。',
+            'Check the usage and job details before trying again.',
+          )
+        }}
+      </p>
+      <p
+        v-if="task.status === 'failed' && task.usage_state === 'known' && !task.usage.model_requests"
+        class="hint"
+      >
+        {{ t('本次未调用模型。', 'No model requests were made.') }}
+      </p>
+      <p class="hint" v-else-if="task.status === 'failed' && task.usage_state !== 'known'">
+        {{
+          t(
+            '部分请求结果不明，请先向模型提供方核对用量。',
+            'Some requests have unknown outcomes. Check usage with your provider first.',
+          )
+        }}
+      </p>
+      <div v-if="acceptsUpload(task)" class="row">
+        <a
+          v-if="(attached ?? paper)?.id === task.source.paper_id && (attached ?? paper)?.pdf_url"
+          class="button"
+          target="_blank"
+          rel="noopener noreferrer"
+          :href="(attached ?? paper)?.pdf_url ?? undefined"
+        >
+          {{ t('打开原文', 'Open original') }}
+          <ArrowUpRight />
+        </a>
+        <button class="button primary" type="button" :disabled="working" @click="again('upload')">
+          {{ t('上传原文继续', 'Continue with upload') }}
+        </button>
+      </div>
+      <template v-if="task.saved_responses">
+        <p class="hint">
+          {{
+            t(
+              '已保存 ' +
+                task.saved_responses +
+                ' 条模型回复。继续时会复用匹配的内容，其余调用可能计费。',
+              'Saved ' +
+                task.saved_responses +
+                ' responses. Matching results will be reused. Other calls may incur charges.',
+            )
+          }}
+        </p>
+        <button type="button" class="button primary" :disabled="working" @click="again('resume')">
+          {{ t('继续翻译', 'Resume translation') }}
+        </button>
+      </template>
+      <small v-if="connection?.cloud" class="hint">
+        {{ task.error.code }}
+        <template v-if="task.error.http_status">· HTTP {{ task.error.http_status }}</template>
+        <template v-if="task.error.attempts && task.error.attempts > 1">
+          · {{ t('共尝试 ', 'Attempts ') }}{{ task.error.attempts }}{{ t(' 次', '') }}
+        </template>
+      </small>
+      <span v-else class="hint">{{ task.error.code }}</span>
+    </section>
     <div v-if="task.artifact_state === 'available'" class="row job-files">
-      <button v-if="attached" class="button primary" @click="read">
+      <button v-if="attached && task.kind === 'summary'" class="button primary" @click="read">
         <BookOpen />
         {{ t('对照阅读', 'Read side by side') }}
       </button>
@@ -603,6 +677,14 @@ function downloadText() {
             }}
             / {{ count(task.limits.requests) }}
           </dd>
+          <template v-if="task.usage.reused">
+            <dt>{{ t('复用回复', 'Reused responses') }}</dt>
+            <dd>{{ count(task.usage.reused) }}</dd>
+          </template>
+          <template v-if="task.usage.retries">
+            <dt>{{ t('连接或限流重试', 'Safe retries') }}</dt>
+            <dd>{{ count(task.usage.retries) }}</dd>
+          </template>
           <dt>{{ t('输入 Token', 'Input tokens') }}</dt>
           <dd>
             {{
@@ -658,8 +740,14 @@ function downloadText() {
           {{ t('取消任务', 'Cancel job') }}
         </button>
         <template v-else>
-          <button class="text grow" :disabled="working" @click="again">
-            {{ t('按原设置重译', 'Translate again') }}
+          <button class="text grow" :disabled="working" @click="again()">
+            {{
+              task.status === 'failed'
+                ? task.saved_responses
+                  ? t('从头翻译', 'Start over')
+                  : t('调整设置后重试', 'Review and retry')
+                : t('按原设置重译', 'Translate again')
+            }}
           </button>
           <button
             class="icon danger"

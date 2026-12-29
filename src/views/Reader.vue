@@ -1,7 +1,17 @@
 <script setup lang="ts">
-import { connection } from '../translation/client.ts'
-import { activityFor, activityLabel, openedPdfs } from '../translation/activity.ts'
-import { reasonText } from '../translation/status.ts'
+import {
+  connection,
+  jobFor,
+  restoreCloud,
+  getPDF,
+  getText,
+  serviceIssue,
+  cloudJobs,
+  paperOf,
+} from '../translation/client.ts'
+import { activity, activityFor, activityLabel, openedPdfs } from '../translation/activity.ts'
+import { cloudEnabled } from '../translation/profiles.ts'
+import { reasonText, briefStatus, pdfName, rangeOf } from '../translation/status.ts'
 import { computed, ref, nextTick, watch, onBeforeUnmount, onMounted } from 'vue'
 import {
   ChevronLeft,
@@ -62,6 +72,7 @@ import {
   wide,
   copy,
   notify,
+  download,
   topicLabel,
   statusLabel,
 } from '../ui/preferences.ts'
@@ -69,7 +80,12 @@ import PaperText from '../ui/PaperText.vue'
 import AbstractSource from './AbstractSource.vue'
 import { rememberPosition } from '../library/position.ts'
 import NotePad from './NotePad.vue'
-import { latestFor, translationRevision, showTranslation } from '../library/translations.ts'
+import {
+  latestFor,
+  translationRevision,
+  showTranslation,
+  storeTranslation,
+} from '../library/translations.ts'
 import type { Translation } from '../library/library.ts'
 import { texSelection } from '../ui/snippet.ts'
 import { listMarks, localMarks } from '../ui/search.ts'
@@ -83,7 +99,45 @@ const canPair = computed(
   () => !!translation.value?.abstract && !translation.value.retainedOnly && !!p.value?.abstract,
 )
 const task = computed(() => activityFor(p.value?.id))
-const previousPdf = computed(() => p.value && openedPdfs.has(p.value.id))
+if (cloudEnabled) void restoreCloud()
+const recentPdf = computed(() => p.value && jobFor(p.value.id, 'pdf'))
+const recentText = computed(() => p.value && !translation.value && jobFor(p.value.id, 'summary'))
+const previousPdf = computed(() => p.value && (recentPdf.value || openedPdfs.has(p.value.id)))
+const trouble = computed(
+  () => p.value && cloudJobs.value.find((j) => paperOf(j) === p.value?.id)?.status === 'failed',
+)
+const fetchingTranslation = ref('')
+async function openTranslation(kind: 'text' | 'bilingual' | 'monolingual') {
+  const item = kind === 'text' ? recentText.value : recentPdf.value
+  const paper = p.value
+  if (!item || !paper || fetchingTranslation.value) return
+  const viewer =
+    kind !== 'text' && navigator.pdfViewerEnabled ? window.open('about:blank', '_blank') : null
+  if (viewer) {
+    viewer.opener = null
+    viewer.document.body.textContent = t('正在取回并校验 PDF…', 'Retrieving and verifying PDF…')
+  }
+  fetchingTranslation.value = kind
+  try {
+    const signal = new AbortController().signal
+    if (kind === 'text') {
+      await storeTranslation(paper, item, await getText(item.id, signal))
+      if (p.value === paper) showTranslation.value = paper.id
+    } else {
+      const file = await getPDF(item.id, kind, signal)
+      if (viewer) {
+        const url = URL.createObjectURL(file)
+        viewer.location.replace(url)
+        setTimeout(() => URL.revokeObjectURL(url), 120000)
+      } else download(file, paper.id + '-' + kind + '.pdf')
+    }
+  } catch (e) {
+    viewer?.close()
+    notify(serviceIssue(e))
+  } finally {
+    fetchingTranslation.value = ''
+  }
+}
 const pdfFirst = computed(
   () =>
     !task.value &&
@@ -91,7 +145,9 @@ const pdfFirst = computed(
     connection.value?.features.pdf !== false,
 )
 const translationAction = computed(() => {
-  if (task.value) return activityLabel.value
+  if (task.value)
+    return task.value.id === activity.value?.id ? activityLabel.value : briefStatus(task.value)
+  if (trouble.value) return t('查看失败任务', 'Review failure')
   if (previousPdf.value) return t('翻译任务', 'PDF job')
   return pdfFirst.value && connection.value ? t('翻译 PDF', 'Translate PDF') : t('翻译', 'Translate')
 })
@@ -516,6 +572,31 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
                   {{ translationAction }}
                 </button>
               </div>
+            </div>
+            <div v-if="recentPdf || recentText" class="row ready-translations">
+              <button
+                v-if="recentText"
+                class="link"
+                :disabled="!!fetchingTranslation"
+                @click="openTranslation('text')"
+              >
+                {{ t('摘要对照', 'Compare abstract') }}
+              </button>
+              <template v-if="recentPdf">
+                <span class="hint">{{ rangeOf(recentPdf) }}</span>
+                <template v-for="kind in recentPdf.available_outputs" :key="kind">
+                  <button
+                    v-if="kind !== 'text'"
+                    class="link"
+                    :disabled="!!fetchingTranslation"
+                    @click="openTranslation(kind)"
+                  >
+                    {{ pdfName(kind) }}
+                    <ArrowUpRight />
+                  </button>
+                </template>
+              </template>
+              <LoaderCircle v-if="fetchingTranslation" class="activity-indicator" />
             </div>
             <section class="abstract-block" :class="{ 'has-translation': canPair }">
               <div v-if="p.abstract" class="abstract-head" :class="{ searchable: matchCount }">
