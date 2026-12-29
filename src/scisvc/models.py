@@ -70,6 +70,8 @@ class QualityReviewReason(ApiModel):
         "pdf_rule_collision",
         "pdf_variable_accents",
         "pdf_math_delimiters",
+        "pdf_listing_fidelity",
+        "pdf_figure_overlay",
         "terminology_inconsistent",
     ]
     # One-based pages in the source paper and in the output PDF. Both are

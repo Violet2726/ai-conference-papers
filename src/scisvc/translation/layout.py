@@ -37,15 +37,18 @@ from scisvc.translation.geometry import (
     overlap_area,
     snap_edges,
 )
+from scisvc.translation.graphics import printed_caption, unpainted
 from scisvc.translation.grids import (
     GRID_LAYOUT,
     align_tables,
     reserve_annotated_tables,
+    ruled_cells,
     split_caption_numbers,
 )
 from scisvc.translation.line_edges import NOTE_SYMBOLS, expand_prose, prose_lines, raised_label
 from scisvc.translation.structure import (
     assign_steps,
+    replace_region,
     reserve_inline_images,
     split_contents,
     split_structured_rows,
@@ -78,7 +81,9 @@ def keep_byline(result, blocks):
         if is_author_line(" ".join(lines)) or (
             any(address_line(line) or is_affiliation_line(line) for line in lines)
             and not any(
-                is_sentence_shaped_row(line) and not is_affiliation_line(line) for line in lines
+                is_sentence_shaped_row(line)
+                and not (is_affiliation_line(line) or address_line(line))
+                for line in lines
             )
         ):
             box.cls = layout_class(result, GRID_LAYOUT)
@@ -234,6 +239,33 @@ def compact_artwork(blocks, figures, fonts):
     return fixed
 
 
+def overlay_figures(blocks, figures):
+    """An OCR layer inside an illustration is not a second painted paragraph.
+
+    The graphic may be vector outlines or an image. Keep the source object
+    when it has only invisible text and the page has a printed caption.
+    A scanned body page lacking a caption is not a figure on this evidence.
+    """
+    spans = [
+        s for b in blocks for line in b.get("lines", ()) for s in line["spans"] if s["text"].strip()
+    ]
+    if not any(s.get("alpha") == 0 for s in spans):
+        return set()
+    if not printed_caption(blocks):
+        return set()
+    fixed = set()
+    for x, y, r, b in figures:
+        inside = [
+            s
+            for s in spans
+            if x <= (s["bbox"][0] + s["bbox"][2]) / 2 <= r
+            and y <= (s["bbox"][1] + s["bbox"][3]) / 2 <= b
+        ]
+        if inside and all(map(unpainted, inside)):
+            fixed.add((x, y, r, b))
+    return fixed
+
+
 def register_figures(
     figure_rows: FigureTextProvenance, source_page, page_number: int, result
 ) -> None:
@@ -266,7 +298,9 @@ def register_figures(
             and any(overlap_area(b.xyxy, rect) for rect in figure_bounds)
         ]
         fonts = _artwork_fonts(source_page) if hasattr(source_page, "get_images") else set()
-        fixed = compact_artwork(blocks, figure_bounds, fonts)
+        fixed = compact_artwork(blocks, figure_bounds, fonts) | overlay_figures(
+            blocks, figure_bounds
+        )
         for rect in fixed:
             figure_bounds[rect].cls = layout_class(result, GRID_LAYOUT)
         if titles and fonts:
@@ -548,6 +582,8 @@ class TextBoxLayoutModel:
                     else []
                 )
                 reserve_quoted_fields(result, tokens, lines, rules, source_words, source_blocks)
+                for cells in ruled_cells(result, source_words, rules, drawings):
+                    replace_region(result, cells, source_words)
                 assign_steps(result, source_words, rules, lines, short_rules)
                 split_display_leads(result, source_words, stacked)
                 protect_variable_groups(

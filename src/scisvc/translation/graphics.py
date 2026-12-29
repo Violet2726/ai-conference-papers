@@ -8,8 +8,22 @@ from math import dist, hypot
 import pymupdf as pdf
 from pymupdf import mupdf
 
+from scisvc.text_shape import CAPTION_PREFIX
 from scisvc.translation.accents import glyphs, reattachments, wide_accents
 from scisvc.translation.formula_boxes import variable_accents
+
+
+def unpainted(span):
+    return span.get("alpha") == 0 and not span.get("char_flags", 0) & 24
+
+
+def printed_caption(blocks):
+    # The name, number and punctuation can have independent PDF styles.
+    return any(
+        CAPTION_PREFIX.match("".join(s["text"] for s in line["spans"] if s.get("alpha")).strip())
+        for b in blocks
+        for line in b.get("lines", ())
+    )
 
 
 def _tokens(data):

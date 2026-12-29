@@ -273,7 +273,14 @@ def test_pure_fragment_batch_from_venue_name_is_retained(monkeypatch):
         rows = _batch_texts(messages[-1]["content"])
         sent_rows.extend(rows.values())
         return json.dumps(
-            {row_id: "条件" for row_id in rows},
+            {
+                row_id: text.replace("Table", "表").replace(
+                    ": Conditional results.", "：条件结果。"
+                )
+                if text.startswith("Table ")
+                else "条件"
+                for row_id, text in rows.items()
+            },
             ensure_ascii=False,
         )
 
@@ -354,6 +361,7 @@ def test_pure_fragment_batch_from_venue_name_is_retained(monkeypatch):
                 {"request_json_mode": True},
             )
         )
+        assert table[0]["output"] == "表 1：条件结果。"
         assert table[1]["output"] == "条件"
     finally:
         document.close()

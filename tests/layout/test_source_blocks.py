@@ -243,3 +243,40 @@ def test_byline_needs_a_title_and_abstract_and_excludes_explanations():
     keep_byline(result, [*blocks, (60, 141, 150, 152, "Abstract")])
     assert result.names[names.cls] == GRID_LAYOUT
     assert intro.cls == 1
+
+
+def test_separate_diacritics_do_not_make_the_author_block_reflow():
+    result = SimpleNamespace(
+        names={0: "title", 1: "plain text"},
+        boxes=[
+            SimpleNamespace(cls=0, xyxy=[20, 15, 340, 33]),
+            SimpleNamespace(cls=1, xyxy=[25, 42, 310, 88]),
+        ],
+    )
+    blocks = [
+        (30, 43, 299, 61, "Alison Doe1,2\nBoris Kovaˇci´c2\n"),
+        (30, 62, 298, 84, "Tian Wu1\nJosé Paz2\n"),
+        (125, 120, 207, 134, "Abstract"),
+    ]
+    keep_byline(result, blocks)
+    assert result.names[result.boxes[1].cls] == GRID_LAYOUT
+
+
+def test_address_field_preserves_the_printed_order_without_exempting_prose():
+    names = SimpleNamespace(cls=1, xyxy=[50, 49, 350, 101])
+    header = SimpleNamespace(cls=0, xyxy=[56, 24, 295, 42])
+    layout = SimpleNamespace(names={0: "title", 1: "plain text"}, boxes=[header, names])
+    common = [
+        (74, 53, 251, 65, "Liu Yu1\nMara Bose2"),
+        (62, 67, 281, 80, "1School of Computer Science\n2Research Institute"),
+        (165, 118, 245, 129, "Abstract"),
+    ]
+    keep_byline(
+        layout,
+        [*common, (74, 82, 289, 97, "Materials: Obtain the latest version from help@example.org.")],
+    )
+    assert names.cls == 1
+    keep_byline(
+        layout, [*common, (74, 82, 289, 97, "Contact: {mara,liu}@example.org, info@example.net")]
+    )
+    assert layout.names[names.cls] == GRID_LAYOUT

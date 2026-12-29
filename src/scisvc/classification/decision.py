@@ -40,7 +40,12 @@ from scisvc.classification.surface import (
     plain_text,
 )
 from scisvc.json_input import strict_json
-from scisvc.text_shape import ENGINE_PLACEHOLDER_PATTERN, RICH_TAG_PATTERN, is_uppercase_heading
+from scisvc.text_shape import (
+    CAPTION_PREFIX,
+    ENGINE_PLACEHOLDER_PATTERN,
+    RICH_TAG_PATTERN,
+    is_uppercase_heading,
+)
 from scisvc.vocabulary import COMMON_HEADINGS, HEADING_WORDS, RESIDUAL_ENGLISH_WORDS
 
 _CITED_METHOD_TABLE_LABEL = re.compile(
@@ -204,6 +209,7 @@ def classify_row(text: str, layout_label: str = "") -> RowClassification:
         return RowClassification(evidence)
     if (
         evidence == "name_sequence"
+        or CAPTION_PREFIX.match(plain)
         or layout_label in TITLE_LABELS
         or layout_label in {"abstract", "summary"}
         or upper

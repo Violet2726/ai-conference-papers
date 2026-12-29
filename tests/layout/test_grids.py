@@ -252,3 +252,31 @@ def test_multicolor_quoted_evidence_stays_attached_to_its_source_spans():
     assert region() == "form_or_table_hybrid"
     for missing in ({"wide": True}, {"same": True}, {"framed": False}, {"captioned": False}):
         assert region(**missing) == "plain text"
+
+
+def test_a_ruled_table_separates_calls_and_their_wrapped_descriptions():
+    from scisvc.translation.grids import GRID_LAYOUT, ruled_cells
+
+    result = SimpleNamespace(names={0: "table"}, boxes=[SimpleNamespace(cls=0, xyxy=BOUNDS.copy())])
+    horizontal = [(0, 210, edge) for edge in (0, 20, 60)]
+    dividers = [
+        ("stroke-path", (x, y, x + 0.4, b)) for x in (0, 96, 210) for y, b in [(20, 60), (0, 20)]
+    ]
+    words = [
+        (15, 2, 67, 15, "Procedure"),
+        (110, 2, 189, 15, "Descriptions"),
+        (6, 32, 91, 44, "obj.merge_paths(a,b)"),
+        (117, 24, 172, 34, "Return"),
+        (113, 40, 195, 52, "the merged path."),
+    ]
+    [regions] = list(ruled_cells(result, words, horizontal, dividers))
+    assert regions[0] == (GRID_LAYOUT, BOUNDS)
+    assert regions[-1] == ("table_cell", [113, 21, 195, 59])
+    assert len(regions) == 4
+    # A merged header, a separator gap, or text across a boundary
+    # invalidates the inferred grid. Leave the whole detector untouched.
+    for i in range(len(dividers)):
+        assert not list(ruled_cells(result, words, horizontal, dividers[:i] + dividers[i + 1 :]))
+    assert not list(
+        ruled_cells(result, [*words, (85, 25, 120, 34, "Across")], horizontal, dividers)
+    )

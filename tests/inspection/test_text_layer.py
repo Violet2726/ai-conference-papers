@@ -683,3 +683,47 @@ def test_bilingual_review_only_counts_new_rules_in_the_translated_half():
             page.insert_text((45 + dx, 97), "A crossed sentence.", fontsize=14)
         assert rule_collision_pages(doc) == [1, 2]
         assert rule_collision_pages(doc, bilingual=True) == [2]
+
+
+def test_wrapped_instruction_needs_a_numbered_row_and_free_space_before_the_rule():
+    import pymupdf as pdf
+
+    from scisvc.translation.rules import _wrapped_labels
+
+    with pdf.open() as doc:
+        for _ in range(3):
+            doc.new_page()
+        source, output, plain = doc[0], doc[1], doc[2]
+        source.insert_text((20, 98), "7: final step", fontsize=10)
+        output.insert_text((34, 98), "另一个", fontsize=8, fontname="china-s")
+        output.insert_text((34, 110), "字", fontsize=8, fontname="china-s")
+        output.draw_line((18, 106), (251, 106))
+        assert not list(_wrapped_labels(plain, output, 0, output.get_drawings()))
+        [(box, right, dy)] = _wrapped_labels(source, output, 0, output.get_drawings())
+        assert right > 20 and dy == -12 and (35, 106) in box
+        output.draw_rect((61, 93, 65, 96), fill=(0, 0, 0))
+        assert not list(_wrapped_labels(source, output, 0, output.get_drawings()))
+
+
+def test_ocr_overlay_requires_the_same_unpainted_text_in_the_output(tmp_path):
+    import pymupdf
+
+    from scisvc.inspection.pages import OutputPages
+    from scisvc.translation.document import DocumentContext
+
+    path = tmp_path / "overlay.pdf"
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        page.insert_text((48, 55), "One hidden line", render_mode=3)
+        page.insert_text((48, 90), "A second line", render_mode=3)
+        page.insert_text((48, 130), "Figure ", fontname="helv")
+        page.insert_text((80, 130), "8: A figure with a search layer", fontname="hebo")
+        source = DocumentContext.read(doc).source
+        assert len(source.overlays[1]) == 2
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        page.insert_text((48, 55), "One hidden line", render_mode=3)
+        page.insert_text((48, 90), "A second line")
+        doc.save(path)
+    output = OutputPages.read(path, source, "monolingual", False)
+    assert output.retained_overlays == {1: {0}}

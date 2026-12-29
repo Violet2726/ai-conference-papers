@@ -112,3 +112,26 @@ def test_tiny_side_by_side_embedded_labels_do_not_become_prose():
     for label in labels:
         label["size"] = 9
     assert not compact_artwork(blocks, [bounds], {"Art"})
+
+
+def test_unpainted_ocr_is_not_a_second_captioned_figure_surface():
+    import pymupdf
+
+    from scisvc.translation.layout import overlay_figures
+
+    frame = (28, 38, 330, 120)
+    with pymupdf.open() as document:
+        page = document.new_page()
+
+        def classify():
+            blocks = page.get_text("dict", flags=pymupdf.TEXTFLAGS_TEXT)["blocks"]
+            return overlay_figures(blocks, [frame])
+
+        # No caption means this might be a scanned page body.
+        page.insert_text((50, 72), "These words belong to the picture.", render_mode=3)
+        assert not classify()
+        page.insert_text((45, 135), "Figure 4: Training examples.")
+        assert classify() == {frame}
+        # A real, printable explanatory paragraph is still translatable.
+        page.insert_text((50, 94), "We applied this transformation to all records.")
+        assert not classify()

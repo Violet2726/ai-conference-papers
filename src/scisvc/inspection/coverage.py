@@ -34,7 +34,7 @@ def _scan_alignment(
     tracking_retained_texts: dict[int, list[tuple[str, ...]]],
     vocabulary=None,
     literals: dict[int, list[str]] | None = None,
-) -> tuple[list[int], list[dict]]:
+) -> tuple[list[int], list[dict], list[int]]:
     source_geometry_blocks_by_page = source.geometry
     if vocabulary:
         source_geometry_blocks_by_page = [
@@ -47,6 +47,7 @@ def _scan_alignment(
     bilingual_page_widths = outputs["bilingual"].widths if "bilingual" in outputs else []
     source_text_blocks_by_page = source.blocks
     untranslated_pages: set[int] = set()
+    changed_listings: set[int] = set()
     alignment_unverified_records = []
     for kind, output_pages in final_text_blocks.items():
         for local_index, output_blocks in enumerate(output_pages):
@@ -59,18 +60,18 @@ def _scan_alignment(
             )
             alignment_status = {}
             retained = list(tracking_retained_texts.get(local_index + 1, ()))
-            if templates := source.templates.get(local_index + 1):
+            if listings := source.listings.get(local_index + 1):
                 # The bilingual text is already restricted to the translated half.
-                # A template is accounted for only if its complete field sequence
+                # A listing is accounted for only if its complete token sequence
                 # survived, including duplicates. Never exempt neighbouring prose.
                 content = " ".join(outputs[kind].texts[local_index].split())
-                for lines in templates:
+                for lines in listings:
                     expected = " ".join(" ".join(lines).split())
                     if expected in content:
                         retained.extend((line,) for line in lines)
                         content = content.replace(expected, " ", 1)
                     else:
-                        untranslated_pages.add(local_index + 1)
+                        changed_listings.add(local_index + 1)
 
             number = local_index + 1
             # Inline specimens need their source style. Script names require
@@ -83,7 +84,8 @@ def _scan_alignment(
                 output_geometry_blocks,
                 retained_texts=retained,
                 verbatim=verbatim,
-                reference_blocks=reference_blocks_by_page[local_index],
+                reference_blocks=reference_blocks_by_page[local_index]
+                | outputs[kind].retained_overlays.get(number, set()),
                 output_x_offset=output_x_offset,
                 alignment_status=alignment_status,
             )
@@ -149,11 +151,18 @@ def _scan_alignment(
 
     for local_index, source_blocks in enumerate(source_text_blocks_by_page):
         if any(
-            _has_retained_english_annotation(source_blocks, output_pages[local_index])
-            for output_pages in final_text_blocks.values()
+            _has_retained_english_annotation(
+                [
+                    text
+                    for i, text in enumerate(source_blocks)
+                    if i not in output.retained_overlays.get(local_index + 1, ())
+                ],
+                output.blocks[local_index],
+            )
+            for output in outputs.values()
         ):
             untranslated_pages.add(local_index + 1)
-    return sorted(untranslated_pages), alignment_unverified_records
+    return sorted(untranslated_pages), alignment_unverified_records, sorted(changed_listings)
 
 
 def evaluate_coverage(
@@ -175,6 +184,7 @@ def evaluate_coverage(
     alignments = []
     ids = []
     delimiters = []
+    listings = []
     if translator is not None:
         progress["stage"] = "tracking_inspection"
         started = time.perf_counter()
@@ -205,12 +215,18 @@ def evaluate_coverage(
                         (line,) for line in lines if not is_sentence_shaped_row(line)
                     )
         progress["stage"] = "final_validation"
-        visible, alignments = _scan_alignment(
+        visible, alignments, listings = _scan_alignment(
             source, outputs, retained, translator.document_vocabulary, literals
         )
         residual = sorted(set(visible).union(tracking["uncertain_pages"]))
         ids = identifier_fidelity_records(source.texts, final_text)
         delimiters = math_delimiter_pages(source.texts, final_text)
+    overlays = [
+        i
+        for i, blocks in source.overlays.items()
+        if blocks
+        and all(set(blocks) == output.retained_overlays.get(i) for output in outputs.values())
+    ]
     unsearchable = sorted({i for doc in outputs.values() for i in doc.unsearchable})
     collisions = sorted({i for doc in outputs.values() for i in doc.collisions})
     accents = sorted({i for doc in outputs.values() for i in doc.unverified_accents})
@@ -228,6 +244,7 @@ def evaluate_coverage(
         (collisions, "pdf_rule_collision"),
         (accents, "pdf_variable_accents"),
         (delimiters, "pdf_math_delimiters"),
+        (listings, "pdf_listing_fidelity"),
     ):
         if present:
             flags.add(flag)
@@ -250,6 +267,8 @@ def evaluate_coverage(
         "pdf_rule_collision_pages": collisions,
         "pdf_variable_accent_pages": accents,
         "pdf_math_delimiter_pages": delimiters,
+        "pdf_listing_pages": listings,
+        "pdf_figure_overlay_pages": overlays,
         "incomplete_link_pages": incomplete_link_pages,
         "quality_flags": sorted(flags),
         "output_pages": page_count,

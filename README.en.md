@@ -68,6 +68,10 @@ The check creates one temporary page and renders it without model calls. Preflig
 
 The bilingual document places the source on the left and the translation on the right. Check the one-based page map and any review reasons before using a claim. Figures, code, equations and references may stay in the source language. Dense measurement grids and examples with colored highlights or boxed tokens can retain their wording and positions so readers can verify the evidence. In a printed contents list, titles with verifiable section labels and page numbers are translated one row at a time. The engine matches citation links to the visible text after reflow. A wrapped citation can have several clickable regions. Review links whose new positions could not be verified.
 
+The worker checks each translation layer independently. It flags altered separators between matching operands, unattached accents and code listings whose token sequence could not be verified. Check the cited page in the original before relying on a formula.
+
+Some illustrations consist of vector outlines with a hidden text layer. The illustration stays intact and the caption is translated. The `pdf_figure_overlay` note identifies pages where the hidden text was matched in every translation layer. The worker checks the surrounding prose separately.
+
 A result marked `review` is available to download. For local gaps in the translation, suspected changes to values, or text absent after rendering, each requested PDF must show a verifiable majority of the source prose. The service weights rows by English words and measures visible Chinese text. Missing pages, damaged files, leaked markup and insufficient evidence of a translated majority prevent delivery. Counts of verified rows do not measure semantic accuracy. A selection with no translatable prose is marked `retained_only`.
 
 ## Storage and recovery

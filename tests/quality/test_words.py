@@ -347,3 +347,44 @@ def test_retained_operators_do_not_turn_a_complete_translation_into_an_echo():
         validate_paragraph(source, "ECE 越低，softmax 越可靠。", required=True)
     with pytest.raises(ServiceError):
         validate_paragraph(source, "译文：" + source, required=True)
+
+
+def test_numbered_caption_has_one_locator_and_a_continuous_content_threshold():
+    pairs = [
+        (
+            "Figure 8: Interface for independent validation of predictions.",
+            "图 8：预测结果的独立验证界面。",
+        ),
+        (
+            "Fig. 8: Interface for independent validation of predictions.",
+            "图 8：预测结果的独立验证界面。",
+        ),
+        (
+            "Table 11: Independent assessment of proposed interventions.",
+            "表 11：所提干预措施的独立评估。",
+        ),
+    ]
+    for source, translation in pairs:
+        label = "table_caption" if source.startswith("Table") else "figure_caption"
+        validate_paragraph(source, translation, layout_label=label, required=True)
+        with pytest.raises(ServiceError):
+            validate_paragraph(
+                source, translation[:5] + "概况。", layout_label=label, required=True
+            )
+    a, b = (required_han_count(s, layout_label="figure_caption") for s, _ in pairs[:2])
+    assert a == b
+    assert (
+        required_han_count(
+            "Table 1: Human evaluations of annotated examples.", layout_label="table_caption"
+        )
+        >= 7
+    )
+
+
+def test_numbered_caption_with_prose_is_not_an_optional_short_fragment():
+    from scisvc.classification.decision import classify_row
+
+    row = "Table 3: Common operators"
+    assert classify_row(row, "table_caption").should_translate
+    with pytest.raises(ServiceError):
+        validate_paragraph(row, row, layout_label="table_caption", required=True)

@@ -19,7 +19,7 @@ from scisvc.inspection.rendered import (
 from scisvc.inspection.words import _token_coverage
 from scisvc.translation.accents import wide_accents
 from scisvc.translation.formula_boxes import accent_groups, glyph_lines, script_groups
-from scisvc.translation.graphics import Label, labels
+from scisvc.translation.graphics import Label, labels, unpainted
 
 type TextBlock = tuple[str, float, float, float, float]
 
@@ -31,6 +31,14 @@ def _pdf_text_block_with_geometry(block) -> TextBlock:
 def _unrotated_page_width(page) -> float:
     """Text blocks use the unrotated crop-box frame, even when the page has a rotation."""
     return float(page.cropbox.width)
+
+
+def hidden_blocks(blocks):
+    """Exact text of wholly unpainted blocks, independent of inferred word spaces."""
+    for block in blocks:
+        spans = [s for line in block.get("lines", ()) for s in line["spans"] if s["text"].strip()]
+        if spans and all(map(unpainted, spans)):
+            yield block["number"], "".join("".join(s["text"] for s in spans).split())
 
 
 def within(parent: Path, child: Path) -> bool:
@@ -75,14 +83,16 @@ class PageText:
 
 @dataclass(slots=True)
 class SourcePages(PageText):
+    overlays: dict[int, dict[int, str]] = field(default_factory=dict)
     references: list[set[int]] = field(default_factory=list)
-    templates: dict[int, list[tuple[str, ...]]] = field(default_factory=dict)
+    listings: dict[int, list[tuple[str, ...]]] = field(default_factory=dict)
     oblique: dict[int, Counter[Label]] = field(default_factory=dict)
     accents: dict[int, Counter[tuple[str, str]]] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
 class OutputPages(PageText):
+    retained_overlays: dict[int, set[int]] = field(default_factory=dict)
     original_coverage: list[float] = field(default_factory=list)
     width_ratios: list[float] = field(default_factory=list)
     embedded_fonts: list[str] = field(default_factory=list)
@@ -141,11 +151,21 @@ class OutputPages(PageText):
                         rendered = pages.read_marks(page, clip.x0 if clip is not None else 0.0)
                         if (expected := source.accents.get(index + 1)) and expected - rendered:
                             pages.unverified_accents.append(index + 1)
-                    if not parse_only and (angles := source.oblique.get(index + 1)):
+                    number = index + 1
+                    if not parse_only and (number in source.oblique or number in source.overlays):
                         blocks = page.get_text("dict", flags=pymupdf.TEXTFLAGS_TEXT, clip=clip)[
                             "blocks"
                         ]
-                        if angles - labels(blocks, clip.x0 if clip else 0):
+                        if overlays := source.overlays.get(number):
+                            # Match only nonprinting blocks in this half, spending each once.
+                            actual = Counter(t for _, t in hidden_blocks(blocks))
+                            for position, key in overlays.items():
+                                if actual[key]:
+                                    pages.retained_overlays.setdefault(number, set()).add(position)
+                                    actual[key] -= 1
+                        if (angles := source.oblique.get(number)) and angles - labels(
+                            blocks, clip.x0 if clip else 0
+                        ):
                             pages.unsearchable.append(index + 1)
                     # A bilingual source may itself contain Han characters. Test the
                     # translated region, not a match in the original half alone.

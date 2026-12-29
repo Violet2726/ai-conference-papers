@@ -512,6 +512,8 @@
               "pdf_rule_collision",
               "pdf_variable_accents",
               "pdf_math_delimiters",
+              "pdf_listing_fidelity",
+              "pdf_figure_overlay",
               "terminology_inconsistent"
             ],
             "title": "Code",

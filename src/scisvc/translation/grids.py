@@ -10,6 +10,7 @@ from statistics import median
 
 from scisvc.classification.decision import classify_row
 from scisvc.protection import MEASUREMENT
+from scisvc.text_shape import CAPTION_PREFIX
 from scisvc.translation.geometry import background_rects, layout_class
 
 # In the engine a figure still accepts fallback lines. A form/table region
@@ -18,7 +19,6 @@ GRID_LAYOUT = "form_or_table_hybrid"
 
 _NUMBER = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
 _VALUE = re.compile(rf"[+−-]?{_NUMBER}(?:[+−±-]{_NUMBER})?[%‰KMGTBx×]?[*†‡]?")
-_CAPTION = re.compile(r"^(?:table|figure|fig\.)\s+(?:[A-Z]?\d+[A-Za-z]?|[IVX]+)\s*[:.]", re.I)
 
 
 def numeric_grid(bounds, words, stacked=()) -> bool:
@@ -115,7 +115,7 @@ def caption_bounds(bounds, blocks):
     left, top, right, bottom = bounds
     hits = []
     for x0, y0, x1, y1, text, *_ in blocks:
-        if not _CAPTION.match(text.strip()):
+        if not CAPTION_PREFIX.match(text.strip()):
             continue
         overlap = min(right, x1) - max(left, x0)
         height = min(bottom, y1) - max(top, y0)
@@ -133,7 +133,7 @@ def _unassigned_captions(result, blocks) -> None:
     # a bibliography. Never claim text already assigned to another box.
     labels = {value: key for key, value in result.names.items()}
     for left, top, right, bottom, text, *_ in blocks:
-        if not _CAPTION.match(text.strip()):
+        if not CAPTION_PREFIX.match(text.strip()):
             continue
         kind = "table_caption" if text.lstrip().lower().startswith("table") else "figure_caption"
         if kind not in labels:
@@ -308,6 +308,76 @@ def align_tables(result, words, blocks, stacked=()) -> None:
     _unassigned_captions(result, blocks)
 
 
+def _closed(parts, start, end):
+    for top, bottom in sorted(parts):
+        if top > start + 1:
+            return False
+        start = max(start, bottom)
+        if start >= end - 1:
+            return True
+    return False
+
+
+def ruled_cells(result, words, rules, drawings):
+    """A closed grid, unlike PDF block order, supplies exact cell boundaries.
+
+    A description can wrap in the next PDF block, while that block's
+    next line belongs to a completely different row. Require the same
+    vertical separators from top to bottom. Merged cells stay with the
+    regular layout detector.
+    """
+    for table in list(result.boxes):
+        if result.names[int(table.cls)] != "table":
+            continue
+        left, top, right, bottom = table.xyxy
+        edges = sorted(
+            {
+                y
+                for x, r, y in rules
+                if abs(x - left) < 5 and abs(r - right) < 5 and top - 4 < y < bottom + 4
+            }
+        )
+        if len(edges) < 3 or edges[0] > top + 4 or edges[-1] < bottom - 4:
+            continue
+        vertical: dict[float, list[tuple[float, float]]] = {}
+        for op, (x, y, r, b) in drawings:
+            if (
+                op in {"fill-path", "stroke-path", "fill-imgmask"}
+                and r - x <= 1
+                and left - 4 < x < right + 4
+                and top - 4 < y < b < bottom + 4
+                and b - y >= 4
+            ):
+                vertical.setdefault(round((x + r) / 2, 1), []).append((y, b))
+        cuts = sorted(vertical)
+        if len(cuts) < 3 or cuts[0] > left + 4 or cuts[-1] < right - 4:
+            continue
+        if any(b - a < 5 for axis in (cuts, edges) for a, b in pairwise(axis)):
+            continue
+        if not all(_closed(parts, edges[0], edges[-1]) for parts in vertical.values()):
+            continue
+        cells = {}
+        for x, y, r, b, value, *_ in words:
+            u, v = (x + r) / 2, (y + b) / 2
+            if not (cuts[0] < u < cuts[-1] and edges[0] < v < edges[-1]):
+                continue
+            col, row = bisect_left(cuts, u), bisect_left(edges, v)
+            if x < cuts[col - 1] - 1 or r > cuts[col] + 1:
+                break
+            cells.setdefault((col, row), []).append((x, r, value))
+        else:
+            regions = []
+            for (_, row), spans in cells.items():
+                text = " ".join(w for _, _, w in spans)
+                if classify_row(text, "table_cell").evidence in {"code", "no_prose"}:
+                    continue
+                a = min(x for x, _, _ in spans)
+                c = max(r for _, r, _ in spans)
+                regions.append(("table_cell", [a, edges[row - 1] + 1, c, edges[row] - 1]))
+            if regions:
+                yield [(GRID_LAYOUT, [left, top, right, bottom]), *regions]
+
+
 def _tinted_words(page, words):
     ordered = sorted((w for w in words if len(w[4]) >= 2), key=lambda w: w[0])
     xs = [w[0] for w in ordered]
@@ -338,7 +408,7 @@ def reserve_annotated_tables(result, page, words, blocks, rules):
     captions = [
         b
         for b in blocks
-        if b[4].lstrip().lower().startswith("table ") and _CAPTION.match(b[4].lstrip())
+        if b[4].lstrip().lower().startswith("table ") and CAPTION_PREFIX.match(b[4].lstrip())
     ]
     if not captions:
         return

@@ -136,6 +136,20 @@ def is_author_line(text: str, *, allow_single: bool = False) -> bool:
         return True
     plain = RICH_TAG_PATTERN.sub(" ", text)
     plain = MARKER_PATTERN.sub(" ", plain)
+    # TeX can draw a spacing accent between two letters of a name.
+    # Ignore it for classification only. The byline stays in the PDF
+    # with the original ink, spelling, superscripts and line breaks.
+    if not plain.isascii():
+        plain = "".join(
+            c
+            for i, c in enumerate(plain)
+            if not (
+                unicodedata.category(c) in {"Lm", "Sk", "Mn"}
+                and 0 < i < len(plain) - 1
+                and plain[i - 1].isalpha()
+                and plain[i + 1].isalpha()
+            )
+        )
     # BabelDOC placeholders ({v1} for a superscript affiliation marker,
     # {f1} for a formula) are not name words; a {vN} placeholder counts
     # as the affiliation marker it stands for.
@@ -235,7 +249,13 @@ def address_line(text: str) -> set[str]:
     if "@" not in text:
         return set()
     addresses, other = _contact_parts(text)
-    return set() if other.strip(" ,;") else addresses
+    # A short field label can precede an address list. Any prose after
+    # it must still be translated, even on the first page.
+    if not other.strip(" ,;") or re.fullmatch(
+        r"\s*[A-Za-z-]+(?:\s+[A-Za-z-]+)?\s*:\s*[,;\s]*", other
+    ):
+        return addresses
+    return set()
 
 
 def is_contact_block(plain: str, labels: set[str]) -> bool:

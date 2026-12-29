@@ -9,6 +9,7 @@ from scisvc.protection import protect
 from scisvc.quality.phrases import _is_natural_title_case_prose
 from scisvc.text_normalization import comparison_surface
 from scisvc.text_shape import (
+    CAPTION_PREFIX,
     CODE_PATTERN,
     LAYOUT_TOKEN_PATTERN,
     MARKER_PATTERN,
@@ -182,6 +183,17 @@ def required_han_count(source: str, *, field: str = "paragraph", layout_label: s
         # A two- or three-word title may be complete in three or four Han.
         # Longer titles keep both the prose floor and the length check.
         return max(min(5, len(words) + 1), ceil(letters * 0.15))
+    if layout_label in {
+        "figure_caption",
+        "table_caption",
+        "fallback_line",
+    } and CAPTION_PREFIX.match(RICH_TAG_PATTERN.sub("", source).strip()):
+        # A numbered caption renders its locator in one Han character.
+        # Count the prose independently of that fixed label. A boundary
+        # at 50 Latin letters would turn a two-character floor into eleven
+        # merely by changing the spelling of a single word.
+        body = sum(map(len, words[1:]))
+        return 1 + ceil(body / 5)
     if layout_label in {"figure_caption", "fallback_line"}:
         return 2 if letters <= 50 else max(4, ceil(letters * 0.2))
     if layout_label == "title":

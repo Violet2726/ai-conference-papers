@@ -27,10 +27,10 @@ from scisvc.classification.surface import (
     DocumentVocabulary,
     plain_text,
 )
-from scisvc.inspection.pages import SourcePages
-from scisvc.translation.graphics import labels
+from scisvc.inspection.pages import SourcePages, hidden_blocks
+from scisvc.translation.graphics import labels, printed_caption
 from scisvc.translation.source import punctuation_text
-from scisvc.translation.structure import template_rows
+from scisvc.translation.structure import listing_rows
 
 
 def _document_labels(layouts) -> tuple[set[str], set[str]]:
@@ -193,12 +193,16 @@ class DocumentContext:
             layer = page.get_textpage(flags=pymupdf.TEXTFLAGS_TEXT)
             blocks = layer.extractBLOCKS()
             pages.add(page, layer.extractText(), blocks)
-            if templates := template_rows(page, pages.texts[-1]):
-                pages.templates[number] = templates
+            if listings := listing_rows(page, pages.texts[-1]):
+                pages.listings[number] = listings
             if marks := pages.read_marks(page):
                 pages.accents[number] = marks
             layouts.append((float(page.cropbox.height), blocks))
             text_blocks = layer.extractDICT()["blocks"]
+            if (invisible := dict(hidden_blocks(text_blocks))) and printed_caption(text_blocks):
+                pages.overlays[number] = {
+                    i: invisible[b[5]] for i, b in enumerate(blocks) if b[5] in invisible
+                }
             if angled := labels(text_blocks):
                 pages.oblique[number] = angled
             for block_number, line in _text_lines(number, text_blocks):

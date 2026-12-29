@@ -392,7 +392,7 @@ def test_template_evidence_is_consumed_separately_in_each_translation():
         blocks=[[text]],
         geometry=[[(text, 0, 0, 100, 50)]],
         references=[set()],
-        templates={1: [rows]},
+        listings={1: [rows]},
     )
 
     def rendered(content, origin):
@@ -405,8 +405,9 @@ def test_template_evidence_is_consumed_separately_in_each_translation():
 
     outputs = {"monolingual": rendered(text, 0), "bilingual": rendered(text, 100)}
     assert not _scan_alignment(source, outputs, {})[0]
+    assert not _scan_alignment(source, outputs, {})[2]
     outputs["bilingual"] = rendered(rows[1], 100)
-    assert _scan_alignment(source, outputs, {})[0] == [1]
+    assert _scan_alignment(source, outputs, {})[2] == [1]
     outputs["bilingual"] = rendered(text, 100)
-    source.templates[1].append(rows)
-    assert _scan_alignment(source, outputs, {})[0] == [1]
+    source.listings[1].append(rows)
+    assert _scan_alignment(source, outputs, {})[2] == [1]

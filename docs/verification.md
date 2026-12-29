@@ -80,6 +80,10 @@ Stage start times are observed by polling. Short stages can go unobserved. Timin
 
 The two-page study is separate. Generating it makes no translation request. For an authorized model trial, verify the target, set a budget and record the model, prompt revision, selection, measured usage, errors and any unanswered dispatches. Never substitute automated checks for an independent bilingual assessment. Have two readers review aligned source and target passages, record errors and their severity separately, and adjudicate disagreements before reporting a quality rate.
 
+## Comparing model runs
+
+Hold the original SHA-256, page range, requested files, model profile, reasoning settings and caller limits fixed. Alternate engine versions over several fresh runs. Count rejected attempts separately and report the median and spread of successful runs, requested and reused responses, repairs and actual provider usage. A checkpoint replay measures recovery. Keep it outside the fresh-run timing series. Account exports can be compared locally with the [frontend comparison tool](https://github.com/Violet2726/ai-conference-papers/blob/frontend/tools/compare-translations.ts). Keep exports private.
+
 ## Visual checks on translated pages
 
 Compare the source, translated page and both halves of the bilingual output at reading size. Check an algorithm's identifiers, aligned comments and line numbers together. In a measurement grid, compare row and column order, metric names, units, decimal points and emphasised scores. The renderer can preserve the numeric grid while translating its caption. A retained label can still require interpretation.
