@@ -295,8 +295,8 @@ export function reasonText(x: Reason) {
       'Could not confirm code or template fidelity. Compare with the source.',
     ),
     pdf_math_delimiters: t(
-      '公式中的分隔符与原文文本层不同，请对照核验',
-      'Check differing math separators against the original PDF',
+      '公式或下标的分隔符与原文不一致，请对照核验',
+      'Compare formula and index separators with the original PDF.',
     ),
     pdf_rule_collision: t('核对横线与文字是否重叠', 'Check text and rule overlaps'),
     terminology_inconsistent: t('术语译法可能不一致', 'Check terminology consistency'),
