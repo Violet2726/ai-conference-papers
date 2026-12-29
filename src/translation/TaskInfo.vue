@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import QualityReview from './QualityReview.vue'
 import PaperText from '../ui/PaperText.vue'
 import { onBeforeUnmount, ref, shallowRef, computed, watch } from 'vue'
 import {
@@ -10,7 +11,6 @@ import {
   Columns2,
   ChevronRight,
   LoaderCircle,
-  TriangleAlert,
   ArrowLeft,
   Plus,
   ArrowUpRight,
@@ -52,12 +52,8 @@ import {
   statusOf,
   phaseName,
   acceptsUpload,
-  reasonText,
   sourceLabel,
   modelLabel,
-  evidenceLabel,
-  alignmentText,
-  reviewPages,
   pageLabel,
   rangeOf,
   dollars,
@@ -262,13 +258,6 @@ function act() {
     }
     ask.value = ''
   })
-}
-function reviewTitle(kind: PdfKind, page: number) {
-  const source = task.value.quality?.page_mapping[page - 1]?.source_page
-  const target = pdfName(kind) + ' · ' + pageLabel(page, page)
-  return source && source !== page
-    ? t('原文第 ' + source + ' 页', 'Source page ' + source) + ' → ' + target
-    : target
 }
 const reviewKind = computed<PdfKind>(
   () =>
@@ -680,100 +669,17 @@ function downloadText() {
         {{ t('局部重译', 'Retranslate pages') }}
       </button>
     </div>
-    <div
-      v-if="task.status === 'succeeded' && task.artifact_state === 'available'"
-      class="quality-report"
-    >
-      <p v-if="task.quality?.level === 'retained_only'" class="error">
-        {{
-          t(
-            '文件仅包含原始内容，未生成译文。',
-            'The file contains only original content. No translation was produced.',
-          )
-        }}
-      </p>
-      <p v-else-if="task.quality?.level === 'review'" class="review-flag">
-        <TriangleAlert />
-        {{
-          task.kind === 'pdf' && canOpen && task.quality?.reasons.some((r) => r.output_pages?.length)
-            ? t('对照原文核对', 'Check against the original') + ' · ' + pdfName(reviewKind)
-            : t('请对照原文核对以下内容', 'Check these items against the original')
-        }}
-      </p>
-      <p v-else class="hint">
-        {{
-          t(
-            '机器译文未经人工核对，请参照原文。',
-            'Machine translation, not reviewed by a person. Check the original.',
-          )
-        }}
-      </p>
-      <section v-if="task.quality?.reasons.length" class="job-review">
-        <div v-for="(item, i) in task.quality?.reasons" :key="i" class="quality-signal">
-          <div class="quality-text">
-            <p>
-              <strong>{{ evidenceLabel(item) }}</strong>
-              · {{ reasonText(item) }}
-            </p>
-            <p v-if="item.unverified_block_count != null || item.unverified_source_char_share">
-              {{ alignmentText(item) }}
-            </p>
-            <p v-for="(term, index) in item.terminology_terms" :key="index">
-              <bdi>{{ term.src }}</bdi>
-              →
-              <bdi>{{ term.tgt }}</bdi>
-              · {{ t('译文采用', 'Rendered') }} {{ term.rendered_rows }} / {{ term.source_rows }}
-            </p>
-          </div>
-          <component
-            v-if="
-              canOpen &&
-              task.kind === 'pdf' &&
-              task.available_outputs.length &&
-              item.output_pages?.length
-            "
-            :is="item.output_pages.length > 6 ? 'details' : 'div'"
-            class="review-pages"
-          >
-            <summary v-if="item.output_pages.length > 6">
-              {{
-                t(
-                  '涉及 ' + item.output_pages.length + ' 页',
-                  item.output_pages.length + ' pages to check',
-                )
-              }}
-            </summary>
-            <div class="review-targets">
-              <span>
-                {{
-                  t(
-                    task.pages && task.pages !== 'all' && task.pages.first > 1 ? 'PDF 页码' : '页码',
-                    item.output_pages.length === 1 ? 'Page' : 'Pages',
-                  )
-                }}
-              </span>
-              <component
-                v-for="page in item.output_pages"
-                :is="pdfURL(reviewKind) ? 'a' : 'button'"
-                :key="page"
-                :aria-label="reviewTitle(reviewKind, page)"
-                :title="reviewTitle(reviewKind, page)"
-                v-bind="pdfLink(reviewKind, page)"
-                class="review-jump"
-              >
-                {{ page }}
-              </component>
-            </div>
-          </component>
-          <span
-            v-else-if="item.source_pages?.length || item.output_pages?.length"
-            class="review-location"
-          >
-            {{ reviewPages(item) }}
-          </span>
-        </div>
-      </section>
-    </div>
+    <QualityReview :task="task" :can-open="canOpen" :review-kind="reviewKind" v-slot="{ page, label }">
+      <component
+        :is="pdfURL(reviewKind) ? 'a' : 'button'"
+        :aria-label="label"
+        :title="label"
+        v-bind="pdfLink(reviewKind, page)"
+        class="review-jump"
+      >
+        {{ page }}
+      </component>
+    </QualityReview>
     <div v-if="text" class="translated">
       <h3 lang="zh-CN"><PaperText :text="text.title" math /></h3>
       <p lang="zh-CN" v-if="text.abstract"><PaperText :text="text.abstract" math /></p>

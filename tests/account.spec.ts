@@ -458,6 +458,23 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
     source_version: 'preprint',
     source_sha256: 'b'.repeat(64),
     preprint_id: '2401.12345v2',
+    quality: {
+      level: 'review',
+      semantic_review: 'not_performed',
+      page_mapping: [
+        { output_page: 1, source_page: 2 },
+        { output_page: 2, source_page: 3 },
+      ],
+      reasons: [
+        {
+          code: 'alignment_unverified',
+          source_pages: [3],
+          output_pages: [2],
+          unverified_block_count: 1,
+          unverified_source_char_share: 0.032,
+        },
+      ],
+    },
     outputs: ['bilingual', 'monolingual'],
     available_outputs: ['bilingual', 'monolingual'],
     repair_from: undefined,
@@ -557,6 +574,19 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
   await expect(reader.locator('canvas[aria-label]')).toBeVisible()
   await expect(reader.locator('.pdf-context')).toContainText('2401.12345v2')
   await expect(reader.locator('.pdf-context')).toContainText('配置 v2')
+  const transfers = fetched.length
+  await button(page, '译稿核对').click()
+  const quality = page.getByRole('dialog', { name: '译稿核对' })
+  await expect(quality).toContainText('未能自动确认')
+  await expect(quality).toContainText('3.2%')
+  await quality.getByRole('button', { name: /原文第 3 页.*译文 PDF.*2/ }).click()
+  await expect(reader.locator('canvas[aria-label]')).toHaveAttribute('aria-label', '译文 PDF · 2')
+  await button(page, '译稿核对').click()
+  await expect(quality.locator('.review-jump')).toHaveAttribute('aria-current', 'page')
+  await page.keyboard.press('Escape')
+  await button(page, '返回跳转前的位置').click()
+  await expect(reader.locator('canvas[aria-label]')).toHaveAttribute('aria-label', '译文 PDF · 1')
+  expect(fetched).toHaveLength(transfers)
   await page.keyboard.press('Control+f')
   const field = reader.getByRole('searchbox', { name: '在 PDF 中查找' })
   await expect(field).toBeFocused()

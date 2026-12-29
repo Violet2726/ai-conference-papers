@@ -7,6 +7,7 @@ import {
   ArrowUpRight,
   ArrowLeft,
   List,
+  ListChecks,
   ChevronLeft,
   ChevronRight,
   Download,
@@ -24,6 +25,8 @@ import type {
   TextLayer,
 } from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import Modal from '../ui/Modal.vue'
+import QualityReview from './QualityReview.vue'
 import PdfFind from './PdfFind.vue'
 import PdfNotes from './PdfNotes.vue'
 import { connection, getPDF, serviceIssue } from './client.ts'
@@ -149,10 +152,23 @@ async function followLink(dest: Destination, fromOutline = false) {
 function returnToLink() {
   const spot = back.value.pop()
   if (!spot) return
+  // The last Back control is removed. Keep keyboard shortcuts in the dialog.
+  if (!back.value.length) dialog.value?.focus({ preventScroll: true })
   page.value = spot.page
   side.value = spot.side
   zoom.value = spot.zoom
   void draw(spot.x, spot.y)
+}
+const reviewing = ref(false)
+const reviewHere = computed(() =>
+  task.quality?.reasons.some((r) => r.output_pages?.includes(page.value)),
+)
+function checkPage(target: number) {
+  reviewing.value = false
+  if (target === page.value || !Number.isInteger(target) || target < 1 || target > pages.value) return
+  if (finding.value) toggleSearch()
+  back.value.push(currentView())
+  jump(target)
 }
 function chapter(e: Event) {
   const input = e.target as HTMLSelectElement
@@ -248,6 +264,7 @@ async function draw(x = center(), y = 0, destination = false) {
     text.className = 'pdf-selection'
     text.style.setProperty('--total-scale-factor', String(scale * sheet.userUnit))
     const lastCanvas = root.querySelector('canvas')
+    if (root.contains(document.activeElement)) dialog.value?.focus({ preventScroll: true })
     root.replaceChildren(canvas, text)
     if (lastCanvas) lastCanvas.width = lastCanvas.height = 0
     root.style.width = area.width + 'px'
@@ -597,6 +614,21 @@ onBeforeUnmount(() => {
               <ArrowLeftRight v-else />
               {{ alternate === 'monolingual' ? t('译文版', 'Translation') : t('双语版', 'Bilingual') }}
             </button>
+            <button
+              class="link quality-open"
+              v-if="task.quality?.reasons.length && pages"
+              aria-haspopup="dialog"
+              :title="t('译稿核对', 'Translation review')"
+              :aria-label="t('译稿核对', 'Translation review')"
+              :aria-description="
+                reviewHere ? t('本页有核对提示', 'This page has items to check') : undefined
+              "
+              :class="{ here: reviewHere }"
+              @click="reviewing = true"
+            >
+              <ListChecks />
+              {{ t('核对', 'Review') }}
+            </button>
             <span :title="modelLabel(task)">
               {{ editionRange(task) }}
               <template v-if="!small">· {{ modelLabel(task) }}</template>
@@ -729,284 +761,31 @@ onBeforeUnmount(() => {
       </footer>
     </dialog>
   </Teleport>
+  <Modal v-if="reviewing" :title="t('译稿核对', 'Translation review')" @close="reviewing = false">
+    <div class="pdf-review">
+      <p class="hint">
+        {{ editionRange(task) }} ·
+        <bdi>{{ modelLabel(task) }}</bdi>
+      </p>
+      <QualityReview
+        :task="task"
+        :can-open="true"
+        :review-kind="kind"
+        :current="page"
+        v-slot="{ page: target, label }"
+      >
+        <button
+          type="button"
+          :aria-label="label"
+          :title="label"
+          class="review-jump"
+          :aria-current="target === page ? 'page' : undefined"
+          @click="checkPage(target)"
+        >
+          {{ target }}
+        </button>
+      </QualityReview>
+    </div>
+  </Modal>
 </template>
-<style>
-.pdf-reader {
-  position: fixed;
-  inset: 0;
-  margin: auto;
-  padding: 0;
-  border: 0;
-  background: var(--paper);
-  color: var(--ink);
-  max-width: none;
-  max-height: none;
-  width: 100%;
-  height: 100dvh;
-  overscroll-behavior: contain;
-}
-.pdf-reader[open] {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
-}
-.pdf-reader header,
-.pdf-reader footer {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  padding: 6px max(7px, env(safe-area-inset-right)) 6px max(7px, env(safe-area-inset-left));
-}
-.pdf-top {
-  min-width: 0;
-}
-.pdf-reader header {
-  padding-top: max(6px, env(safe-area-inset-top));
-  border-bottom: 1px solid var(--line);
-}
-.pdf-reader h2 {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  flex: none;
-  font-size: 1rem;
-}
-.pdf-reader h2 small {
-  font-size: 12px;
-  font-weight: 400;
-  color: var(--dim);
-}
-.pdf-crop {
-  display: flex;
-  align-items: stretch;
-  margin-inline: auto;
-  padding: 3px;
-  background: var(--tint);
-  border-radius: 10px;
-}
-.pdf-crop button {
-  color: var(--dim);
-  font-size: 13px;
-  font-weight: 600;
-  background: none;
-  min-width: 42px;
-  min-height: 33px;
-  border: 0;
-  padding: 0 6px;
-  border-radius: 8px;
-}
-.pdf-crop button[aria-pressed='true'] {
-  color: var(--key);
-  background: var(--paper);
-  box-shadow: 0 1px 5px #1d35591a;
-}
-.pdf-reader footer {
-  padding-bottom: max(6px, env(safe-area-inset-bottom));
-  font-variant-numeric: tabular-nums;
-}
-.pdf-reader .icon {
-  min-width: 0;
-  width: 42px;
-  height: 42px;
-  flex: none;
-}
-.pdf-reader .grow {
-  margin-left: auto;
-}
-.pdf-page-number {
-  white-space: nowrap;
-  font-size: 14px;
-}
-.pdf-page-number input {
-  width: 52px;
-  padding: 4px;
-  min-height: 32px;
-  text-align: center;
-  font-size: 16px;
-  appearance: textfield;
-}
-.pdf-page-number input::-webkit-inner-spin-button {
-  appearance: none;
-}
-.pdf-context {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  color: var(--dim);
-  font-size: 0.8rem;
-  line-height: 1.4;
-  padding-inline: 10px;
-  flex: 1;
-  min-width: 0;
-}
-.pdf-context span {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-}
-@media (max-width: 49rem) {
-  .pdf-reader header {
-    flex-wrap: wrap;
-  }
-  .pdf-context {
-    order: 1;
-    flex-basis: 100%;
-    gap: 9px;
-  }
-}
-.pdf-context .link,
-.pdf-outline {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex: none;
-  color: var(--key);
-  min-height: 32px;
-  font-weight: 550;
-  position: relative;
-  font-size: inherit;
-}
-.pdf-context .change-copy {
-  white-space: nowrap;
-}
-@media (max-width: 28rem) {
-  .pdf-context .change-copy {
-    order: 2;
-  }
-  .pdf-context:has(.change-copy) span {
-    flex: 1;
-  }
-  .pdf-context:has(.change-copy):has(.return-link) {
-    flex-wrap: wrap;
-    row-gap: 0;
-  }
-  .pdf-context span {
-    font-size: 0.8rem;
-  }
-  .pdf-context:has(.change-copy):has(.return-link) span {
-    order: 3;
-    flex: 1 0 100%;
-  }
-}
-.pdf-outline select {
-  position: absolute;
-  opacity: 0;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  cursor: pointer;
-  font-size: 1rem;
-}
-.pdf-outline:focus-within {
-  outline: 2px solid var(--key);
-  border-radius: 5px;
-}
-.pdf-context svg {
-  width: 16px;
-  height: 16px;
-}
-.pdf-viewport {
-  touch-action: pan-x pan-y;
-  align-content: start;
-  background: color-mix(in srgb, var(--bg) 86%, #4a566b);
-  overflow: auto;
-  overscroll-behavior: contain;
-  min-width: 0;
-  position: relative;
-  padding: 6px;
-}
-.pdf-surface {
-  margin: 0 auto;
-  background: white;
-  box-shadow: 0 2px 10px #0002;
-  position: relative;
-  line-height: 0;
-}
-.pdf-selection {
-  position: absolute;
-  inset: 0;
-  overflow: clip;
-  line-height: 1;
-  text-align: left;
-  text-size-adjust: none;
-  letter-spacing: normal;
-  word-spacing: normal;
-  transform-origin: 0 0;
-  --min-font-size: 1;
-}
-.pdf-selection :is(span, br) {
-  color: transparent;
-  position: absolute;
-  white-space: pre;
-  cursor: text;
-  user-select: text;
-  transform-origin: 0 0;
-  font-size: calc(var(--total-scale-factor) * var(--min-font-size) * var(--font-height, 0px));
-  transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1)) scale(calc(1 / var(--min-font-size)));
-}
-.pdf-links {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-.pdf-links :is(button, a) {
-  display: block;
-  position: absolute;
-  pointer-events: auto;
-  border: none;
-  padding: 0;
-  margin: 0;
-  min-height: 0;
-  min-width: 0;
-  cursor: pointer;
-  background: transparent;
-  border-radius: 1px;
-  box-shadow: inset 0 -1px #174cb344;
-}
-.pdf-links :is(button, a):is(:hover, :focus-visible, :active) {
-  outline: 1px solid #2667bb;
-  background: #438bf433;
-}
-.pdf-selection ::selection {
-  background: #548df95e;
-  color: transparent;
-}
-.pdf-reader .pdf-wait {
-  position: absolute;
-  bottom: 84px;
-  left: 50%;
-  transform: translateX(-50%);
-  background: var(--paper);
-  border-radius: 12px;
-  padding: 8px 14px;
-  box-shadow: 0 2px 18px #0002;
-}
-.pdf-viewport p {
-  background: var(--paper);
-  padding: 16px;
-}
-@media (max-width: 360px) {
-  .pdf-reader .icon {
-    width: 36px;
-  }
-  .pdf-page-number input {
-    width: 44px;
-  }
-  .pdf-reader header,
-  .pdf-reader footer {
-    gap: 2px;
-  }
-  .pdf-crop button {
-    min-width: 36px;
-    padding-inline: 4px;
-  }
-  .pdf-reader footer .icon {
-    width: clamp(32px, 11.3vw, 39px);
-  }
-  .pdf-page-number {
-    font-size: 13px;
-  }
-}
-</style>
+<style src="./pdf-reader.css"></style>
