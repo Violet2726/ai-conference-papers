@@ -227,6 +227,24 @@ async def test_explicit_resume_replays_only_exact_completed_inputs(tmp_path):
         assert g.calls == 1 and g.budget.usage().reused == 1
         assert (await _complete(g, {**event, "json_mode": False}, 1, loaded))["output"] == 10
         assert g.calls == 2
+        other = await restore(c, ref)
+        with pytest.raises(ServiceError) as mismatch:
+            await _complete(g, {**event, "json_mode": False}, 1, other)
+        assert mismatch.value.code == "RESUME_MISMATCH" and g.calls == 2
+        glossary = {
+            **event,
+            "request_kind": "glossary",
+            "messages": [
+                {"role": "system", "content": "Build terms"},
+                {"role": "user", "content": "A B"},
+            ],
+        }
+        first = SavedCompletions(None, {}, {})
+        await _complete(g, glossary, 1, first)
+        second = SavedCompletions("a" * 64, first.saved, {})
+        glossary["messages"][1]["content"] = "B A"
+        assert (await _complete(g, glossary, 1, second))["output"] == 0
+        assert g.calls == 3
         blob.write_bytes(b"corrupt")
         with pytest.raises(ServiceError) as err:
             await restore(c, ref)

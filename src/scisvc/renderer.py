@@ -43,6 +43,7 @@ class SavedCompletions:
     source_sha256: str | None
     previous: dict[str, str]
     saved: dict[str, str]
+    glossary_part: int = 0
 
 
 async def _complete(
@@ -67,12 +68,24 @@ async def _complete(
     ):
         raise failure("MODEL_CHANNEL_INVALID")
     if memory is not None:
-        digest = sha(encode([purpose, event["json_mode"], messages]))
+        # BabelDOC may collect terminology excerpts in a different order
+        # across runs. Restore the glossary for the same verified document
+        # part; DocumentGlossary rechecks every term against the current
+        # text. Prose always requires an exact, context-inclusive match.
+        if purpose == "glossary":
+            memory.glossary_part += 1
+            digest = sha(encode([purpose, memory.glossary_part, messages[0], event["json_mode"]]))
+        else:
+            digest = sha(encode([purpose, event["json_mode"], messages]))
         cached = memory.previous.pop(digest, None)
         if cached is not None:
             memory.saved[digest] = cached
             gateway.budget.reused()
             return dict(number=number, content=cached, input=0, output=0)
+        if number == 1 and memory.previous:
+            # Do not silently convert an incompatible continuation into a
+            # fully billed run.
+            raise failure("RESUME_MISMATCH")
     content, usage = await gateway.complete(
         messages, request_kind=purpose, json_mode=event["json_mode"]
     )
