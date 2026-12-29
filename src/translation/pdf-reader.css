@@ -298,6 +298,11 @@
   border-radius: 12px;
   padding: 8px 14px;
   box-shadow: 0 2px 18px #0002;
+  max-width: calc(100% - 24px);
+  width: max-content;
+  font-size: var(--label);
+  line-height: 1.5;
+  pointer-events: none;
 }
 .pdf-viewport p {
   background: var(--paper);
@@ -323,5 +328,52 @@
   }
   .pdf-page-number {
     font-size: 13px;
+  }
+}
+
+.pdf-viewport.reading {
+  padding: 0;
+  overflow-x: hidden;
+  touch-action: pan-y;
+  background: white;
+}
+.pdf-viewport.reading .pdf-surface {
+  overflow: clip;
+  box-shadow: none;
+}
+
+.pdf-context bdi {
+  white-space: nowrap;
+}
+.pdf-viewport:focus-visible {
+  outline-offset: -3px;
+}
+.pdf-viewport .pdf-failure {
+  position: fixed;
+  bottom: max(68px, env(safe-area-inset-bottom));
+  inset-inline: 10px;
+  width: fit-content;
+  margin-inline: auto;
+  box-shadow: 0 2px 18px #0002;
+  border-radius: 10px;
+}
+@media (orientation: landscape) and (max-height: 35rem) and (min-width: 38rem) {
+  .pdf-reader header,
+  .pdf-reader footer {
+    flex-wrap: nowrap;
+    padding-block: 2px;
+  }
+  .pdf-reader .pdf-context {
+    order: 0;
+    flex: 1 1 auto;
+    gap: 8px;
+  }
+  .pdf-reader .pdf-context span {
+    font-size: 12px;
+  }
+  .pdf-reader footer {
+    max-width: 48rem;
+    width: 100%;
+    margin-inline: auto;
   }
 }

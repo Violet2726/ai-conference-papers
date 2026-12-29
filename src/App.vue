@@ -13,7 +13,7 @@ import {
   type Component,
 } from 'vue'
 import { accountsEnabled, owner } from './account/session.ts'
-import { startCloudSync } from './translation/client.ts'
+import { connection, loadPaperHistory, startCloudSync } from './translation/client.ts'
 import { startSync } from './library/sync.ts'
 import { Search, Languages, Library as VenueIcon, Bookmark, Scale, UserRound } from '@lucide/vue'
 import {
@@ -23,6 +23,8 @@ import {
   showSearch,
   inSearch,
   reading,
+  current,
+  result,
   route,
   sheet,
   bootstrap,
@@ -78,6 +80,25 @@ const Account = panel(() => import('./account/Account.vue'))
 const PdfReader = panel(readerPanel, () => {
   documentView.value = undefined
 })
+// A unique search hit and its detail share one request even when
+// the reader opens mid-load. Never fetch task histories per list row.
+const paper = computed(
+  () =>
+    current.value?.paper.id ??
+    (inSearch.value && result.value?.total === 1 ? result.value.hits[0]?.card.id : undefined),
+)
+watch(
+  [paper, connection],
+  ([id, session], _, cleanup) => {
+    if (!id || !session?.cloud) return
+    const controller = new AbortController()
+    cleanup(() => controller.abort())
+    void loadPaperHistory(id, controller.signal).catch(() => {
+      // A brief interruption must leave already known editions usable.
+    })
+  },
+  { immediate: true },
+)
 watch(offlineState, (next, previous) => {
   if (sheet.value === 'offline' || (previous !== 'downloading' && previous !== 'checking')) return
   if (next === 'ready') notify(t('离线目录已就绪', 'Offline copy ready'))
@@ -130,7 +151,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', keyboard))
 <template>
   <PdfReader
     v-if="documentView"
-    :key="documentView.task.id + documentView.kind"
+    :key="documentView.task.id"
     :view="documentView"
     @close="documentView = undefined"
   />

@@ -997,12 +997,30 @@ const transfer = {
   credentials: 'omit',
   referrerPolicy: 'no-referrer',
 } as const
-// Keep at most the last verified PDF in this tab. A fresh account grant is
-// required even on a hit. Never retain a signed URL or write the PDF to storage.
-let lastPdf: { file: Blob; sha: string; owner: string; timer: ReturnType<typeof setTimeout> } | undefined
+// A pair of editions may be warm in the current tab. Each read still
+// requires a fresh grant. Never retain URLs or write these bytes to storage.
+export const pdfCacheBytes = 64 * 1024 ** 2
+const verified = new Map<string, { file: Blob; owner: string; timer: ReturnType<typeof setTimeout> }>()
 function dropPdf() {
-  if (lastPdf) clearTimeout(lastPdf.timer)
-  lastPdf = undefined
+  for (const entry of verified.values()) clearTimeout(entry.timer)
+  verified.clear()
+}
+function rememberPdf(sha: string, file: Blob, owner: string) {
+  if (file.size > pdfCacheBytes) return dropPdf()
+  const existing = verified.get(sha)
+  if (existing) {
+    clearTimeout(existing.timer)
+    verified.delete(sha)
+  }
+  let total = file.size
+  for (const entry of verified.values()) total += entry.file.size
+  for (const [digest, entry] of verified) {
+    if (total <= pdfCacheBytes && verified.size < 2) break
+    total -= entry.file.size
+    clearTimeout(entry.timer)
+    verified.delete(digest)
+  }
+  verified.set(sha, { file, owner, timer: setTimeout(() => verified.delete(sha), 120000) })
 }
 async function signedFile(
   spec: unknown,
@@ -1023,16 +1041,8 @@ async function signedFile(
   const url = transferUrl(spec.url)
   const owner = connection.value?.cloud && connection.value.owner
   signal.throwIfAborted()
-  if (
-    pdf &&
-    owner &&
-    lastPdf?.owner === owner &&
-    lastPdf.sha === spec.sha256 &&
-    lastPdf.file.size === spec.bytes
-  ) {
-    return lastPdf.file
-  }
-  if (pdf) dropPdf()
+  const hit = verified.get(spec.sha256)
+  if (pdf && owner && hit?.owner === owner && hit.file.size === spec.bytes) return hit.file
   const response = await fetch(url, { ...transfer, signal })
   if (pdf && response.status >= 500) fail('PDF_DOWNLOAD_INTERRUPTED')
   if (!response.ok || !response.body) throw new ServiceFailure(410, 'ARTIFACT_UNAVAILABLE')
@@ -1057,10 +1067,7 @@ async function signedFile(
   if (pdf) {
     if (new TextDecoder().decode(bytes.slice(0, 5)) !== '%PDF-') fail('INTEGRITY_FAILED')
     const file = new Blob([bytes], { type: 'application/pdf' })
-    if (owner && owner === connection.value?.owner) {
-      dropPdf()
-      lastPdf = { owner, sha: spec.sha256, file, timer: setTimeout(dropPdf, 120000) }
-    }
+    if (owner && owner === connection.value?.owner) rememberPdf(spec.sha256, file, owner)
     return file
   }
   return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))

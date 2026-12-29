@@ -8,52 +8,6 @@ function internal(dest: unknown): dest is Destination {
   return (typeof dest === 'string' && !!dest) || (Array.isArray(dest) && dest.length >= 2)
 }
 
-// Measure the translated half for columns. When fitting a single column,
-// keep the outermost text on either half visible, including short markers
-// and footnotes. The page remains pannable at the selected zoom.
-export function readingArea(
-  content: Awaited<ReturnType<PDFPageProxy['getTextContent']>>,
-  viewport: Pick<Viewport, 'width' | 'height' | 'convertToViewportPoint' | 'rotation' | 'userUnit'>,
-  spread: boolean,
-) {
-  if (viewport.rotation % 180 || !(viewport.width > 0)) return { columns: false, scale: 1 }
-  const width = viewport.width / (spread ? 2 : 1)
-  let left = 0,
-    right = 0,
-    crossing = 0,
-    margin = 0.18
-  for (const item of content.items) {
-    if (!('str' in item) || item.dir === 'ttb') continue
-    const characters = item.str.trim().length
-    if (!characters) continue
-    const [x, y] = viewport.convertToViewportPoint(item.transform[4], item.transform[5])
-    const lineStart = (x - (viewport.width - width)) / width
-    const length = (item.width * viewport.userUnit) / width
-    const local = spread && x < width ? x / width : lineStart
-    if (viewport.rotation === 0 && Number.isFinite(local + length))
-      margin = Math.min(margin, local, 1 - local - length)
-    else margin = 0
-    if (
-      characters < 4 ||
-      lineStart < 0 ||
-      length < 0.07 ||
-      y < 0.095 * viewport.height ||
-      y > 0.93 * viewport.height
-    )
-      continue
-    const end = lineStart + length
-    if (lineStart > 0.03 && lineStart < 0.25 && end < 0.52) left++
-    else if (lineStart > 0.49 && lineStart < 0.64 && end < 0.98) right++
-    else if (lineStart < 0.476 && end > 0.524) crossing++
-  }
-  const evidence = Math.min(left, right)
-  const columns = evidence >= 6 && crossing * 2 < evidence
-  // Use the narrower margin symmetrically to keep horizontal position
-  // stable when following a link or switching sides. Leave room for ink.
-  const scale = !columns && crossing >= 4 && margin >= 0.06 ? 1 / (1 - 2 * (margin - 0.015)) : 1
-  return { columns, scale }
-}
-
 export function externalLink(url: unknown) {
   if (typeof url !== 'string' || !/^https?:\/\//i.test(url) || /[\\\s]/.test(url)) return
   try {
@@ -66,7 +20,12 @@ export function externalLink(url: unknown) {
 
 // Resolve named destinations only when used. A selected-page PDF already
 // owns its renumbered page tree, including the translated half of a spread.
-export async function resolveDestination(doc: PDFDocumentProxy, dest: Destination, columns = false) {
+export async function resolveDestination(
+  doc: PDFDocumentProxy,
+  dest: Destination,
+  columns = false,
+  spread = false,
+) {
   const d = typeof dest === 'string' ? await doc.getDestination(dest) : dest
   if (!Array.isArray(d) || !isObject(d[1])) return
   const ref = d[0]
@@ -112,7 +71,12 @@ export async function resolveDestination(doc: PDFDocumentProxy, dest: Destinatio
   // column view. A numbered equation at the left margin of the gutter
   // still follows its own glyphs.
   let left = tx
-  if (columns && Number.isFinite(x) && Number.isFinite(y) && Math.abs(tx / v.width - 0.5) < 0.1) {
+  if (
+    columns &&
+    Number.isFinite(x) &&
+    Number.isFinite(y) &&
+    Math.abs((((tx / v.width) * (spread ? 2 : 1)) % 1) - 0.5) < 0.1
+  ) {
     const text = await sheet.getTextContent().catch(() => undefined)
     let nearest = Infinity
     for (const item of text?.items ?? []) {

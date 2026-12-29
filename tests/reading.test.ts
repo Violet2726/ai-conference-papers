@@ -1,3 +1,5 @@
+import { glyphs, reflow, divide } from '../src/translation/page-lines.ts'
+import { pageLayout, regions } from '../src/translation/page-layout.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -8,10 +10,11 @@ import {
   lastCopy,
   savePdfPage,
   pdfStart,
+  pdfPoint,
   mergePdfPositions,
 } from '../src/library/pdf-position.ts'
 import { reconcile } from '../src/library/merge.ts'
-import { externalLink, resolveDestination, readingArea } from '../src/translation/navigation.ts'
+import { externalLink, resolveDestination } from '../src/translation/navigation.ts'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import type { Task } from '../src/translation/contract.ts'
 
@@ -96,6 +99,10 @@ test('a page revision never displaces the full copy, even across concurrent offl
   const progress = savePdfPage(full, 'monolingual', 7, 500)!
   assert.equal(pdfStart(excerpt, progress), 3)
   assert.equal(savePdfPage(fix, 'monolingual', 1, 600, progress), progress)
+  const paused = savePdfPage(fix, 'bilingual', 1, 600, progress, { x: 0.25, y: 0.64 })!
+  assert.equal(pdfStart(full, paused), 7)
+  assert.deepEqual(pdfPoint(fix, 'bilingual', paused), { x: 0.25, y: 0.64 })
+  assert.equal(pdfPoint(fix, 'bilingual', savePdfPage(fix, 'bilingual', 1, 601, paused)), undefined)
   const phone = savePdfPage(excerpt, 'monolingual', 5, 601, progress)!
   const pc = savePdfPage(other, 'monolingual', 13, 602, progress)!
   const record = { opened: 1, pdfPosition: progress }
@@ -150,60 +157,61 @@ test('continue reading resolves only the last rendered file and its exact page r
   )
 })
 
-test('a mobile column crop requires body lines on both sides, not a gutter-spanning appendix or chart', () => {
-  const text = (lines: number[][]) =>
-    ({
-      items: lines.flatMap(([x, width]) =>
-        Array.from({ length: 8 }, (_, i) => ({
-          str: 'section text',
-          width,
-          dir: 'ltr',
-          transform: [1, 0, 0, 1, x, 130 + 28 * i],
-        })),
-      ),
-    }) as Parameters<typeof readingArea>[0]
-  const viewport = {
-    width: 600,
-    height: 760,
-    userUnit: 1,
-    rotation: 0,
-    convertToViewportPoint: (x: number, y: number) => [x, y],
+test('reading order keeps wide ink and centred labels whole and needs two columns of real text', () => {
+  const w = 432,
+    h = 592
+  const data = new Uint8ClampedArray(w * h * 4).fill(255)
+  const image = { data, width: w, height: h } as ImageData
+  const bar = (x: number, y: number, end: number) => data.fill(0, (y * w + x) * 4, (y * w + end) * 4)
+  const text = []
+  for (let i = 0; i < 27; i++) {
+    const y = 145 + i * 14
+    bar(31, y, 206)
+    bar(215, y, 385)
+    for (const a of [31, 215]) text.push({ x: a / w, y: y / h, n: 16, height: 8 / h, width: 165 / w })
   }
-  const cols = [
-    [55, 221],
-    [315, 224],
-  ]
-  assert.deepEqual(readingArea(text(cols), viewport, false), { columns: true, scale: 1 })
-  assert(!readingArea(text([[50, 502]]), viewport, false).columns)
-  assert(!readingArea(text([...cols, [124, 399]]), viewport, false).columns)
-  assert.deepEqual(
-    readingArea(
-      text([
-        [70, 17],
-        [320, 19],
-      ]),
-      viewport,
-      false,
-    ),
-    { columns: false, scale: 1 },
+  bar(25, 90, 390)
+  bar(36, 56, 175)
+  bar(245, 56, 376)
+  bar(208, 566, 214)
+  text.push({ x: 208 / w, y: 566 / h, width: 6 / w, height: 0.015, n: 1 })
+  const [header, l, r, footer] = regions(image, text)
+  assert(header && l && r && footer)
+  assert(header.b < l.y && header.b > 90 / h && header.x <= 25 / w && header.r >= 390 / w)
+  assert(l.b < footer.y && footer.b > 566 / h && l.r === r.x && l.r < 0.5 && l.y === r.y)
+  assert.equal(
+    regions(
+      image,
+      text.filter((i) => i.x < 0.46),
+    ).length,
+    1,
   )
-  const spread = { ...viewport, width: 1200 }
-  assert(readingArea(text([...cols, [655, 220], [915, 221]]), spread, true).columns)
-  assert(!readingArea(text([...cols, [650, 504]]), spread, true).columns)
-  assert.deepEqual(readingArea(text(cols), { ...viewport, rotation: 90 }, false), {
-    columns: false,
-    scale: 1,
-  })
-  const single = readingArea(text([[104, 392]]), viewport, false)
-  assert(!single.columns && single.scale > 1.4 && single.scale < 1.5)
-  // A short item such as an equation number outside the regular text
-  // blocks must stay visible, even on the opposite side of a spread.
-  const wide = text([
-    [104, 392],
-    [704, 392],
-    [574, 10],
-  ])
-  assert.equal(readingArea(wide, spread, true).scale, 1)
+  // A uniform full-width appendix and a table with a vertical rule
+  // cannot be split just because many individual spans are short.
+  for (let y = 143; y < 522; y++) bar(205, y, 217)
+  assert.equal(regions(image, text).length, 1)
+})
+test('reversible PDF coordinates keep the correct column and side at every reading scale', () => {
+  const bands = [
+    { x: 0.07, r: 0.9, y: 0.05, b: 0.25 },
+    { x: 0.07, r: 0.495, y: 0.26, b: 0.9 },
+    { x: 0.495, r: 0.91, y: 0.26, b: 0.9 },
+  ]
+  const frame = pageLayout(780, 0.65, [bands, bands])
+  assert.equal(frame.tiles.length, 6)
+  for (const p of [
+    { x: 0.23, y: 0.17 },
+    { x: 0.1, y: 0.31 },
+    { x: 0.41, y: 0.59 },
+    { x: 0.7, y: 0.85 },
+    { x: 0.86, y: 0.51 },
+  ]) {
+    const shown = frame.onScreen(p)
+    const back = frame.onPage(shown)
+    assert(Math.abs(back.x - p.x) < 0.0001 && Math.abs(back.y - p.y) < 0.0001)
+    assert.equal(shown.x >= 390, p.x >= 0.5)
+  }
+  assert(frame.onScreen({ x: 0.41, y: 0.29 }).y > frame.onScreen({ x: 0.1, y: 0.89 }).y)
 })
 
 test('PDF navigation restricts links to passive web URLs and resolvable in-document destinations', async () => {
@@ -251,4 +259,83 @@ test('PDF navigation restricts links to passive web URLs and resolvable in-docum
   ])
     assert.equal(externalLink(bad), undefined)
   assert.equal(externalLink('https://example.org/abs/paper'), 'https://example.org/abs/paper')
+})
+
+test('paper coordinates follow the rendered copy, not the dimensions of the last device', () => {
+  const paper = translated()
+  const saved = savePdfPage(paper, 'monolingual', 7, 100, undefined, { x: 0.75, y: 0.38 })!
+  assert.deepEqual(pdfPoint(paper, 'monolingual', saved), { x: 0.75, y: 0.38 })
+  assert.deepEqual(pdfPoint(paper, 'bilingual', saved), { x: 0.875, y: 0.38 })
+  const back = savePdfPage(paper, 'bilingual', 7, 120, saved, { x: 0.125, y: 0.45 })!
+  assert.deepEqual(pdfPoint(paper, 'monolingual', back), { x: 0.25, y: 0.45 })
+  assert.equal(pdfPoint(translated(80), 'monolingual', back), undefined)
+  assert.equal(pdfPoint({ ...paper, pages: { first: 3, last: 10 } }, 'monolingual', back), undefined)
+  assert.equal(pdfPoint({ ...paper, source_sha256: '1'.repeat(64) }, 'bilingual', back), undefined)
+  assert.deepEqual(checkedPdfPosition(back, Number.isSafeInteger), back)
+  assert.equal(pdfPoint(paper, 'bilingual', savePdfPage(paper, 'bilingual', 8, 150, back)), undefined)
+  assert.equal(pdfPoint(paper, 'bilingual', savePdfPage(paper, 'bilingual', 7, 150, back)), undefined)
+  for (const x of [NaN, Infinity, -1, 1.1, null, '0.6']) {
+    assert.throws(() =>
+      checkedPdfPosition(
+        { ...back, copy: { ...back.copy, point: { x, y: 0.2 } } },
+        Number.isSafeInteger,
+      ),
+    )
+  }
+})
+
+test('wide prose wraps only between verified glyphs and never through a citation or a continuous stroke', () => {
+  const width = 600,
+    height = 800,
+    data = new Uint8ClampedArray(width * height * 4).fill(255)
+  const whole = { x: 0.1, y: 0.08, r: 0.9, b: 0.95 }
+  const ops = { setFont: 1, moveText: 2, setTextMatrix: 3, showText: 4 }
+  const list = { fnArray: [1], argsArray: [['font', 10]] as unknown[][] }
+  const runs = Array.from({ length: 7 }, (_, i) => {
+    const y = 180 + i * 17,
+      str = String.fromCharCode(0x4e00 + i) + '科研文本'.repeat(9) + '附录'
+    for (let k = 0; k < str.length; k++)
+      for (let t = y - 8; t < y; t++) {
+        const a = 4 * (t * width + 100 + k * 10)
+        data.fill(0, a, a + 8 * 4)
+      }
+    list.fnArray.push(3, 4)
+    list.argsArray.push(
+      [[1, 0, 0, 1, 100, height - y]],
+      [[...str].map((unicode) => ({ width: 1000, unicode }))],
+    )
+    const item = {
+      str,
+      dir: 'ltr',
+      fontName: 'font',
+      height: 10,
+      width: str.length * 10,
+      transform: [10, 0, 0, 10, 100, height - y],
+      hasEOL: true,
+    }
+    return { item, x: 100 / width, r: (100 + item.width) / width, em: 10 / height, y: y / height }
+  })
+  const image = { data, width, height } as ImageData
+  const at = glyphs(list, ops)
+  const cut = reflow(image, whole, runs, at, [])
+  assert(cut)
+  assert.equal(cut.divs.length, runs.length)
+  const first = cut.divs[0]!,
+    item = first.item
+  const content = { items: [item], styles: {}, lang: null }
+  const split = divide(content, new Map([[item, { at: first.offset, width: first.offset * 10 }]]))
+  assert.equal(split.items.length, 2)
+  assert.equal(split.items.map((i) => ('str' in i ? i.str : '')).join(''), item.str)
+  assert.deepEqual(item.transform, [10, 0, 0, 10, 100, 620])
+  const frame = pageLayout(390, 4 / 3, [cut.areas])
+  assert(frame.tiles[1]!.top > frame.tiles[0]!.top)
+  assert.equal(frame.tileAt({ x: 0.62, y: 0.22 }), frame.tiles[1])
+  assert.equal(reflow(image, whole, runs, at, [{ x: 0.33, r: 0.72, y: 0, b: 1 }]), undefined)
+  assert.equal(reflow(image, whole, runs, glyphs({ fnArray: [], argsArray: [] }, ops), []), undefined)
+  // An overlaid line is ink even if both text objects have valid advances.
+  for (const r of runs) {
+    const position = 4 * ((Math.round(r.y * height) - 3) * width + 100)
+    data.fill(0, position, position + 4 * item.width)
+  }
+  assert.equal(reflow(image, whole, runs, at, []), undefined)
 })

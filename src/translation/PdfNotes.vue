@@ -19,7 +19,7 @@ const notes = ref<InstanceType<typeof NotePad>>()
 const editing = ref(false)
 const selection = ref('')
 const section = ref<'source' | 'translation' | 'both'>('translation')
-const { task, kind } = props.view
+const { task } = props.view
 const citation = computed(() => {
   const source = editionLabel(task)
   const identity =
@@ -48,7 +48,7 @@ function selected() {
     return
   const text = s.toString().trim()
   if (!text) return
-  if (kind === 'bilingual') {
+  if (props.view.kind === 'bilingual') {
     const box = area.getBoundingClientRect()
     const bounds = s.getRangeAt(0).getBoundingClientRect()
     const center = box.left + box.width / 2
@@ -64,12 +64,10 @@ function edit(excerpt = false) {
   selection.value = ''
   void nextTick(() => notes.value?.bring(quote))
 }
-watch(
-  () => props.page,
-  () => {
-    selection.value = ''
-  },
-)
+watch([() => props.page, () => props.view.kind], () => {
+  section.value = 'translation'
+  selection.value = ''
+})
 onMounted(() => document.addEventListener('selectionchange', selected))
 onBeforeUnmount(() => document.removeEventListener('selectionchange', selected))
 </script>

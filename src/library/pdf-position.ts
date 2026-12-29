@@ -5,13 +5,14 @@ import { fail, isObject, isPin } from '../data/types.ts'
 // The latest location is directly readable. Other source copies and
 // excerpts are independent bookmarks in the same paper record.
 type Format = Exclude<Output, 'text'>
+export type PdfPoint = { x: number; y: number }
 type Place = {
   sha256: string
   page: number
   at: number
   first?: number
   last?: number
-  copy?: { id: string; kind: Format }
+  copy?: { id: string; kind: Format; point?: PdfPoint }
 }
 export type PdfPosition = Place & { others?: Place[] }
 type Selection = Pick<Task, 'source_sha256' | 'pages' | 'source_pages' | 'repair_from'>
@@ -56,6 +57,18 @@ export function pdfStart(task: Selection, position?: PdfPosition) {
     return 1
   return found.page - (target.first ?? 1) + 1
 }
+// Page numbers apply across editions of the same source. Coordinates are
+// meaningful only inside the specific rendering that produced them.
+export function pdfPoint(task: Selection & Pick<Task, 'id'>, kind: Format, position?: PdfPosition) {
+  const copy = places(position).find((p) => key(p) === key(scope(task)))?.copy
+  if (!copy?.point || copy.id !== task.id) return
+  if (copy.kind === kind) return copy.point
+  return mirrorPoint(copy.point, copy.kind === 'bilingual')
+}
+
+export function mirrorPoint(p: PdfPoint, fromSpread: boolean): PdfPoint {
+  return { x: fromSpread ? p.x * 2 - (p.x >= 0.5 ? 1 : 0) : 0.5 + p.x / 2, y: p.y }
+}
 // Positions can be shared by two formats of the same pages. A shortcut
 // must reopen the exact file, never a newer translation of those pages.
 export function lastCopy(jobs: Task[], paper: string, position?: PdfPosition) {
@@ -80,23 +93,34 @@ export function savePdfPage(
   index: number,
   at: number,
   position?: PdfPosition,
+  point?: PdfPoint,
 ) {
   const target = scope(task)
-  if (target.first === target.last && target.first !== undefined) return position
   const page = index + (target.first ?? 1) - 1
   if (!Number.isSafeInteger(index) || index < 1 || page > (target.last ?? task.source_pages ?? Infinity))
     return position
   const prior = places(position).find((p) => key(p) === key(target))
   if (prior && prior.at >= at) return position
+  // Just previewing a one-page correction has no page progress. Scrolling
+  // into it or choosing the facing source is a meaningful position.
+  if (target.first !== undefined && target.first === target.last && !point && !prior?.copy?.point)
+    return position
   if (
     position &&
     key(position) === key(target) &&
     position.page === page &&
     position.copy?.id === task.id &&
-    position.copy.kind === kind
+    position.copy.kind === kind &&
+    position.copy.point?.x === point?.x &&
+    position.copy.point?.y === point?.y
   )
     return position
-  return mergePdfPositions(position, { ...target, page, at, copy: { id: task.id, kind } })
+  return mergePdfPositions(position, {
+    ...target,
+    page,
+    at,
+    copy: { id: task.id, kind, ...(point ? { point } : {}) },
+  })
 }
 
 export function checkedPdfPosition(data: unknown, goodTime: (v: unknown) => boolean) {
@@ -130,6 +154,12 @@ export function checkedPdfPosition(data: unknown, goodTime: (v: unknown) => bool
       )
         fail('INVALID_BACKUP')
       p.copy = { id: copy.id, kind: copy.kind }
+      if (copy.point !== undefined) {
+        const v = copy.point
+        const unit = (x: unknown): x is number => typeof x === 'number' && x >= 0 && x <= 1
+        if (!isObject(v) || !unit(v.x) || !unit(v.y)) fail('INVALID_BACKUP')
+        p.copy.point = { x: v.x, y: v.y }
+      }
     }
     if (seen.has(key(p))) fail('INVALID_BACKUP')
     seen.add(key(p))
