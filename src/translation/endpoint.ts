@@ -1,5 +1,5 @@
 // One reviewed Services tree for the image builder and the reader's source link.
-export const serviceCommit = '1cec7821f5f256c9942e6203a0b0172a69fce9f4'
+export const serviceCommit = 'f4bc3e3d911a30035b92114019381d12ef24d9b0'
 
 // The server repeats this validation. Services additionally pins each connection to a
 // public DNS answer, preserves TLS SNI and disallows redirects.
