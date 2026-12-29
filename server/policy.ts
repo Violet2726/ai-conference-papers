@@ -30,7 +30,8 @@ export const publishers = [
   'arxiv.org',
 ]
 export const features = {
-  instance_id: 'acp-cloud',
+  // Stable across deployments of this reader. The browser also binds receipts to the origin and reader ID.
+  instance_id: '32e07b53-858d-4bd0-85e0-e07cc7066569',
   api_version: '1',
   summary: true,
   pdf: true,
