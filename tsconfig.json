@@ -20,5 +20,13 @@
     "erasableSyntaxOnly": true,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["src/**/*.ts", "src/**/*.vue", "tests/**/*.ts", "tools/**/*.ts", "*.config.ts"]
+  "include": [
+    "api/**/*.ts",
+    "server/**/*.ts",
+    "src/**/*.ts",
+    "src/**/*.vue",
+    "tests/**/*.ts",
+    "tools/**/*.ts",
+    "*.config.ts"
+  ]
 }
