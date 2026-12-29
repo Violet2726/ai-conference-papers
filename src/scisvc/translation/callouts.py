@@ -31,6 +31,43 @@ def frames(paths, dx=0):
             yield rect, tuple(round(v * 255) for v in ink)
 
 
+def reserve_legends(result, blocks, words, drawings):
+    """Keep a single row of repeated chart keys with its printed labels.
+
+    Swatches must sit in actual gaps, directly before different text runs
+    from one compact block. A box behind prose is not a chart key.
+    """
+    swatches = [
+        (x, y, r, b)
+        for op, (x, y, r, b) in drawings
+        if op == "fill-path" and 3 < b - y < 16 and 0.7 * (b - y) < r - x < 3 * (b - y)
+    ]
+    if not result.boxes or len(swatches) < 3:
+        return
+    for x, y, r, b, text, index, *_ in blocks:
+        height = b - y
+        if not (4 < height < 20 and text.count("\n") >= 2):
+            continue
+        marks = [
+            (a, c)
+            for a, t, c, d in swatches
+            if x - height * 2 <= a < c < r
+            and y < (t + d) / 2 < b
+            and 0.35 * height < d - t < height
+        ]
+        if len(marks) < 3:
+            continue
+        runs = [(u, w) for u, _, w, _, _, block, *_ in words if block == index]
+        keys = {
+            left
+            for a, c in marks
+            for left, _ in runs
+            if c <= left < c + height and not any(u < c and w > a for u, w in runs)
+        }
+        if len(keys) >= 3:
+            replace_region(result, [(GRID_LAYOUT, [x, y, r, b])], words)
+
+
 def framed_labels(paths, lines):
     """Require tight, matching text ink. Avoid inferring tokens from a chart legend."""
     boxes = list(frames(paths))

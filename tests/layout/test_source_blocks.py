@@ -280,3 +280,50 @@ def test_address_field_preserves_the_printed_order_without_exempting_prose():
         layout, [*common, (74, 82, 289, 97, "Contact: {mara,liu}@example.org, info@example.net")]
     )
     assert layout.names[names.cls] == GRID_LAYOUT
+
+
+def test_only_a_title_inside_a_confirmed_byline_is_preserved():
+    title = SimpleNamespace(cls=0, xyxy=[15, 23, 302, 39])
+    nested = SimpleNamespace(cls=0, xyxy=[180, 52, 242, 62])
+    names = SimpleNamespace(cls=1, xyxy=[60, 51, 246, 92])
+    summary = SimpleNamespace(cls=0, xyxy=[20, 100, 92, 115])
+    result = SimpleNamespace(
+        names={0: "title", 1: "plain text"}, boxes=[title, nested, names, summary]
+    )
+    keep_byline(
+        result,
+        [
+            (
+                61,
+                51,
+                245,
+                90,
+                "Adele Perez\nMark Hu\nDepartment of Statistics, University of Washington",
+            ),
+            (23, 100, 95, 116, "Abstract"),
+        ],
+    )
+    assert result.names[nested.cls] == result.names[names.cls] == GRID_LAYOUT
+    assert title.cls == summary.cls == 0
+
+
+def test_only_repeated_swatch_label_pairs_lock_one_chart_row():
+    from scisvc.translation.callouts import reserve_legends
+
+    blocks = [(12, 10, 160, 20, "type\nFirst\nSecond\nThird\n", 4)]
+    words = [
+        (x, 10, x + 16, 20, token, 4)
+        for x, token in zip([12, 50, 94, 134], ["type", "First", "Second", "Third"], strict=True)
+    ]
+    marks = [("fill-path", (x, 12, x + 7, 18)) for x in [38, 82, 122]]
+
+    def detected(signs):
+        layout = SimpleNamespace(
+            names={0: "plain text"}, boxes=[SimpleNamespace(cls=0, xyxy=[11, 9, 161, 21])]
+        )
+        reserve_legends(layout, blocks, words, signs)
+        return [layout.names[b.cls] for b in layout.boxes]
+
+    assert detected(marks) == [GRID_LAYOUT]
+    assert detected(marks[:-1]) == ["plain text"]
+    assert detected(marks[:-1] + [("fill-path", (131, 12, 138, 18))]) == ["plain text"]

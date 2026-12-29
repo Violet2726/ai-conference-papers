@@ -12,6 +12,7 @@ from statistics import median
 import pymupdf
 
 from scisvc.classification.annotations import _is_pseudocode_instruction_line, is_code_fragment
+from scisvc.classification.decision import classify_row
 from scisvc.classification.figures import is_sentence_shaped_row
 from scisvc.text_shape import ENUMERATED_ROW
 from scisvc.translation.contents import contents_rows
@@ -19,6 +20,70 @@ from scisvc.translation.formula_boxes import accent_pairs, glyph_lines
 from scisvc.translation.geometry import layout_class, overlap_area, subtract_box
 from scisvc.translation.grids import GRID_LAYOUT
 from scisvc.translation.line_groups import structured_row_bands
+
+
+def recover_display_prose(result, words):
+    """Resolve two display detections that disagree about the introductory lines.
+
+    Leave the shared display and the intervening expression in place. Only
+    word runs with their own ink boundaries on a physical line can reflow.
+    """
+    displays = [b for b in result.boxes if result.names[int(b.cls)] == "isolate_formula"]
+    if len(displays) < 2:
+        return
+    for outer in displays:
+        x, y, r, b = outer.xyxy
+        starts = [
+            v
+            for inner in displays
+            for u, v, w, z in (inner.xyxy,)
+            if y + 6 < v < y + (b - y) / 3 and abs(z - b) <= 3 and abs(u - x) + abs(w - r) <= 6
+        ]
+        if len(starts) != 1:
+            continue
+        boundary = starts[0]
+        lead = [
+            word
+            for word in words
+            if len(word) >= 7
+            and x <= (word[0] + word[2]) / 2 <= r
+            and y <= (word[1] + word[3]) / 2 < boundary
+        ]
+        if not any(unicodedata.category(c) == "Sm" for word in lead for c in word[4]):
+            continue
+        runs = []
+        for _, row in groupby(lead, key=lambda w: w[5:7]):
+            parts = list(row)
+            for side in (parts, list(reversed(parts))):
+                group = []
+                for item in side:
+                    if not re.fullmatch(r"(?:[A-Za-z]{2,}|[(]\d+(?:\.\d+)*[)])[.,:;]?", item[4]):
+                        break
+                    group.append(item)
+                if len(group) == len(parts) or sum(item[4][0].isalpha() for item in group) < 3:
+                    continue
+                group.sort(key=lambda item: item[0])
+                caption = " ".join(item[4] for item in group)
+                if (
+                    not caption[0].isupper()
+                    or not classify_row(caption, "plain text").should_translate
+                ):
+                    continue
+                box = pymupdf.Rect()
+                for item in group:
+                    box.include_rect(item[:4])
+                if any(overlap_area(box, word[:4]) for word in lead if word not in group):
+                    continue
+                runs.append([box.x0 + 0.5, box.y0 + 0.5, box.x1 - 0.5, box.y1 - 0.5])
+        if not runs:
+            continue
+        outer.cls = layout_class(result, GRID_LAYOUT)
+        outer.xyxy = [x, y, r, boundary - 1]
+        for run in runs:
+            text = copy(outer)
+            text.cls = layout_class(result, "plain text")
+            text.xyxy = run
+            result.boxes.append(text)
 
 
 def formula_region(bounds, words, rules):

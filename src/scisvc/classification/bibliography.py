@@ -111,6 +111,17 @@ def bibliography_close_at(lines: Sequence[tuple[int, str, float]], index: int) -
     if next_page != _page or abs(next_size - size) > 1.0:
         return 0
     combined = f"{plain_text(text)} {plain_text(next_text)}"
+    # The section letter and a single all-caps word can occupy separate
+    # extraction lines. A following subsection confirms the same hierarchy,
+    # so a name or initials at reference size cannot end the bibliography.
+    if (
+        re.fullmatch("[A-Z]", plain_text(text))
+        and re.fullmatch("[A-Z]{3,}", plain_text(next_text))
+        and index + 2 < len(lines)
+        and lines[index + 2][0] == _page
+        and re.match(re.escape(plain_text(text)) + r"\.\d+\b", plain_text(lines[index + 2][1]))
+    ):
+        return 2
     return 2 if is_section_heading_row(combined) else 0
 
 

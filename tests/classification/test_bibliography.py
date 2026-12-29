@@ -331,3 +331,19 @@ def test_bibliography_body_proof_tolerates_page_seam():
     assert not provenance.proves_body_row(
         bibliography_row_key("[1] Smith, J. A paper title. 2020.")
     )
+
+
+def test_split_single_word_heading_requires_the_matching_subsection_before_releasing_prose():
+    start = [(8, "References", 12), (8, "A. Author. Title. 2022.", 10)]
+    appendix = [
+        (10, "B", 12),
+        (10, "DERIVATIONS", 12),
+        (10, "B.1", 10),
+        (10, "The main argument", 10),
+    ]
+    prose = [(11, "This argument establishes the claimed result.", 10)]
+    assert bibliography_line_regions(start + appendix + prose) == [False, True] + [False] * 5
+    assert bibliography_prefix(start + appendix + prose, 11, 11) == 0
+    for number in ["3.2", "A.1", "B and C"]:
+        lines = start + appendix[:2] + [(10, number, 10)] + prose
+        assert bibliography_line_regions(lines)[-1]

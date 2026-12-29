@@ -17,7 +17,7 @@ from scisvc.classification.people import address_line, is_affiliation_line, is_a
 from scisvc.classification.provenance import BibliographyProvenance, bibliography_row_key
 from scisvc.classification.rows import normalize_text
 from scisvc.text_shape import URL_PATTERN
-from scisvc.translation.callouts import framed_labels, reserve_quoted_fields
+from scisvc.translation.callouts import framed_labels, reserve_legends, reserve_quoted_fields
 from scisvc.translation.continuations import display_boundaries
 from scisvc.translation.diagram import add_panel, prose_panels
 from scisvc.translation.formula_boxes import (
@@ -48,6 +48,7 @@ from scisvc.translation.grids import (
 from scisvc.translation.line_edges import NOTE_SYMBOLS, expand_prose, prose_lines, raised_label
 from scisvc.translation.structure import (
     assign_steps,
+    recover_display_prose,
     replace_region,
     reserve_inline_images,
     split_contents,
@@ -87,6 +88,12 @@ def keep_byline(result, blocks):
             )
         ):
             box.cls = layout_class(result, GRID_LAYOUT)
+            # The detector can also mark one bold author as a nested title.
+            # An independently established byline owns the complete name.
+            for title in titles:
+                a, b, c, d = title.xyxy
+                if overlap_area(box.xyxy, title.xyxy) >= 0.9 * (c - a) * (d - b) > 0:
+                    title.cls = box.cls
 
 
 def _wrapped_urls(page, blocks):
@@ -566,6 +573,7 @@ class TextBoxLayoutModel:
                     source_words,
                     [box for op, box in drawings if op == "fill-image"],
                 )
+                reserve_legends(result, source_blocks, source_words, drawings)
                 split_footnotes(result, lines)
                 short_rules = [
                     (x, r, (y + b) / 2)
@@ -586,6 +594,7 @@ class TextBoxLayoutModel:
                     replace_region(result, cells, source_words)
                 assign_steps(result, source_words, rules, lines, short_rules)
                 split_display_leads(result, source_words, stacked)
+                recover_display_prose(result, source_words)
                 protect_variable_groups(
                     result,
                     lines,
