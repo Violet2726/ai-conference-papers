@@ -330,7 +330,7 @@ function save() {
                 <button
                   class="scope-info"
                   v-if="result && !inputError"
-                  :title="t('目录与来源', 'Catalog and sources')"
+                  :title="scopeSummary"
                   :aria-label="scopeSummary"
                   @click="sheet = 'sources'"
                 >

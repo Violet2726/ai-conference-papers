@@ -1,14 +1,24 @@
 <script setup lang="ts">
 import { documentView } from './translation/reader.ts'
-import { defineAsyncComponent, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
-import Account from './account/Account.vue'
+import {
+  defineAsyncComponent,
+  computed,
+  watch,
+  onMounted,
+  onBeforeUnmount,
+  nextTick,
+  h,
+  type AsyncComponentLoader,
+  type Component,
+} from 'vue'
 import { accountsEnabled, owner } from './account/session.ts'
 import { startCloudSync } from './translation/client.ts'
 import { startSync } from './library/sync.ts'
-import { Search, Library as VenueIcon, Bookmark, Scale, UserRound } from '@lucide/vue'
+import { Search, Languages, Library as VenueIcon, Bookmark, Scale, UserRound } from '@lucide/vue'
 import {
   info,
   searchTab,
+  translationJobs,
   showSearch,
   inSearch,
   reading,
@@ -34,13 +44,34 @@ import Results from './views/Results.vue'
 import Filters from './views/Filters.vue'
 import Discover from './views/Discover.vue'
 import Modal from './ui/Modal.vue'
-import Information from './views/Information.vue'
 import Library from './views/Library.vue'
 import mark from './mark.svg'
-import Translator from './translation/Translator.vue'
-import Settings from './views/Settings.vue'
-import Compare from './views/Compare.vue'
-import Exchange from './views/Exchange.vue'
+
+// Keep search and paper navigation immediately available, including offline.
+// Opening an optional tool loads its UI without delaying account or job sync.
+function panel<T extends Component>(loader: AsyncComponentLoader<T>) {
+  const cancel = () => {
+    sheet.value = ''
+  }
+  return defineAsyncComponent({
+    loader,
+    delay: 240,
+    loadingComponent: () => h(Modal, { title: t('正在载入…', 'Loading…'), onClose: cancel }),
+    errorComponent: () =>
+      h(Modal, { title: t('未能载入工具', 'Could not load this tool'), onClose: cancel }, () =>
+        t(
+          '请检查网络，或刷新页面以获取当前版本。',
+          'Check your connection or reload the page for the current version.',
+        ),
+      ),
+  })
+}
+const Information = panel(() => import('./views/Information.vue'))
+const Translator = panel(() => import('./translation/Translator.vue'))
+const Account = panel(() => import('./account/Account.vue'))
+const Settings = panel(() => import('./views/Settings.vue'))
+const Compare = panel(() => import('./views/Compare.vue'))
+const Exchange = panel(() => import('./views/Exchange.vue'))
 const PdfReader = defineAsyncComponent(() => import('./translation/PdfReader.vue'))
 watch(offlineState, (next, previous) => {
   if (sheet.value === 'offline' || (previous !== 'downloading' && previous !== 'checking')) return
@@ -92,7 +123,12 @@ onMounted(() => {
 onBeforeUnmount(() => window.removeEventListener('keydown', keyboard))
 </script>
 <template>
-  <PdfReader v-if="documentView" :view="documentView" @close="documentView = undefined" />
+  <PdfReader
+    v-if="documentView"
+    :key="documentView.task.id + documentView.kind"
+    :view="documentView"
+    @close="documentView = undefined"
+  />
   <a class="skip" href="#content" @click.prevent="skip">{{ t('跳到主要内容', 'Skip to content') }}</a>
   <div class="app-shell" :class="{ 'single-reader': reading && !split, 'search-page': inSearch }">
     <header v-if="!small || !inSearch || !info" class="app-top">
@@ -208,6 +244,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', keyboard))
       <button v-if="comparing.length" @click="sheet = 'compare'">
         <Scale />
         {{ t('比较', 'Compare') }} {{ comparing.length }}
+      </button>
+      <button
+        v-else-if="accountsEnabled && info"
+        @click="translationJobs"
+        :aria-label="t('打开翻译与任务', 'Open translation and jobs')"
+      >
+        <Languages />
+        {{ t('翻译', 'Translate') }}
       </button>
       <button v-if="accountsEnabled && info" @click="sheet = 'account'">
         <UserRound />

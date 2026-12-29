@@ -87,7 +87,7 @@
 }
 .reader-page {
   --reader-gutter: clamp(1.5rem, 3.2vw, 3.75rem);
-  max-width: calc(min(54rem, 48 * var(--reader-size)) + 2 * var(--reader-gutter));
+  max-width: calc(min(50rem, 39.8 * var(--reader-size)) + 2 * var(--reader-gutter));
   padding: clamp(24px, 3.35vh, 50px) var(--reader-gutter) 80px;
   margin: auto;
 }
@@ -95,16 +95,16 @@
   font-size: var(--label);
 }
 .reader-page h1 {
-  text-wrap: balance;
+  text-wrap: pretty;
   font-size: clamp(1.5rem, 1.95vw, 2rem);
-  letter-spacing: -0.032em;
+  letter-spacing: -0.024em;
   line-height: 1.29;
   font-weight: 655;
   margin: 0.62rem 0 0.74rem;
 }
 #reader-title mark {
   background: color-mix(in srgb, var(--hit) 10%, transparent);
-  box-shadow: inset 0 -0.14em color-mix(in srgb, var(--stroke-hit) 74%, transparent);
+  box-shadow: inset 0 -0.095em color-mix(in srgb, var(--stroke-hit) 68%, transparent);
 }
 #reader-title .full-match mark {
   background: transparent;
@@ -244,9 +244,9 @@
 .abstract {
   font-size: var(--reader-size);
   font-family: var(--reading);
-  line-height: 1.78;
-  font-weight: 405;
-  letter-spacing: -0.006em;
+  line-height: 1.76;
+  font-weight: 400;
+  letter-spacing: 0;
   color: color-mix(in srgb, var(--ink) 86%, var(--body));
   overflow-wrap: anywhere;
   white-space: pre-line;
@@ -592,6 +592,11 @@
   display: none;
 }
 @media screen {
+  /* The label must reflect the space available for parallel reading before
+     the user chooses it, even when the single-column measure is shorter. */
+  .reader-page:has(.has-translation) {
+    max-width: calc(44 * var(--reader-size) + 2 * var(--reader-gutter));
+  }
   .reader-page.bilingual {
     max-width: 82rem;
   }
@@ -773,12 +778,16 @@
   }
 }
 .reader-page .ready-translations {
-  margin-top: 0.65rem;
+  margin-top: 1rem;
+  padding: 0.58rem 0.88rem;
+  border-radius: var(--radius);
+  background: var(--bg);
   gap: 0.5rem 1rem;
   font-size: var(--label);
   flex-wrap: wrap;
 }
 .edition-choice {
+  flex: 1 1 auto;
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
@@ -829,8 +838,12 @@
     flex-basis: 100%;
     overflow-wrap: anywhere;
   }
-  .ready-translations .link {
-    min-height: 40px;
+  .reader-page .ready-translations {
+    gap: 0.2rem 1rem;
+    padding: 0.8rem 0.88rem 0.4rem;
+  }
+  .reader-page .ready-translations .link {
+    min-height: 42px;
   }
 }
 .ready-translations .link {

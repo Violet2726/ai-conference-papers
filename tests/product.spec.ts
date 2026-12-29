@@ -1642,7 +1642,9 @@ test('repository and translation setup links work in both languages at phone and
     ).toHaveAttribute('href', root)
     await btn(modal(page), en ? 'Translation and jobs' : '翻译与任务').click()
     const self = btn(modal(page), en ? 'Self-hosted' : '自托管')
-    if (await self.isVisible()) await self.click()
+    const address = modal(page).getByLabel(en ? 'Service address' : '服务地址')
+    await expect(self.or(address).first()).toBeVisible()
+    if (!(await address.isVisible())) await self.click()
     const guide = modal(page).getByRole('link', { name: en ? 'Setup guide' : '查看配置教程' })
     await expect(guide).toBeVisible()
     const expected = en ? 'README.en.md#connect-a-translation-service' : 'README.md#连接翻译服务'

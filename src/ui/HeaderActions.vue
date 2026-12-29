@@ -18,7 +18,7 @@ import {
   Moon,
   Menu,
 } from '@lucide/vue'
-import { info, repositoryUrl, selected, sheet } from '../workspace.ts'
+import { info, repositoryUrl, translationJobs, sheet } from '../workspace.ts'
 import { night, theme, language, small, t } from './preferences.ts'
 import { progress, state as offline } from '../offline/catalog.ts'
 import { activity, activityLabel, activityNotice, interrupted } from '../translation/activity.ts'
@@ -54,10 +54,6 @@ function leaveTools(event: FocusEvent) {
 }
 function dismissTools(event: MouseEvent) {
   if ((event.target as HTMLElement).closest('a,button')) tools.value?.hidePopover()
-}
-function translationJobs() {
-  selected.value = undefined
-  sheet.value = 'translate'
 }
 </script>
 <template>

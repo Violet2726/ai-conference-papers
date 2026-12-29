@@ -13,22 +13,22 @@
 }
 :root {
   color-scheme: light;
-  --bg: #f6f8fb;
-  --paper: #fefefe;
+  --bg: #f6f7fa;
+  --paper: #fff;
   --wash: #edf0f5;
   --tint: #eaf1ff;
-  --ink: #161e2c;
-  --body: #333f53;
-  --dim: #5c687a;
-  --line: #e2e7ee;
+  --ink: #19202c;
+  --body: #343e50;
+  --dim: #5a6576;
+  --line: #e0e4eb;
   --stroke: #c8cfd7;
-  --key: #1c58ba;
+  --key: #2454b3;
   --strong: #164290;
-  --solid: #275dcc;
+  --solid: #2555b9;
   --on: #fff;
   --attention: #a53132;
   --warn-bg: #ffefef;
-  --hit: #fff1ba;
+  --hit: #ffefbf;
   --stroke-hit: #f4c45e;
   --face:
     Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei',
@@ -48,7 +48,7 @@
   --shadow: 0 2px 5px #17294305, 0 12px 35px #22375106;
   --focus: #4177d4;
   --duration: 0.14s;
-  --header: clamp(3.875rem, 3.5vw, 4.375rem);
+  --header: clamp(4rem, 3.68vw, 4.5rem);
   font-family: var(--face);
   font-size: calc(var(--canvas-size, 100%) * var(--text-scale, 1));
   background: var(--paper);
@@ -59,9 +59,9 @@
 }
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --bg: #21242a;
-  --paper: #191b1f;
-  --wash: #282a30;
+  --bg: #1d2128;
+  --paper: #16191e;
+  --wash: #262b33;
   --tint: #223553;
   --ink: #eef2f7;
   --body: #d9dde4;
@@ -463,7 +463,7 @@ mark.expanded {
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  font-size: 1.075rem;
+  font-size: 1.1rem;
   letter-spacing: -0.038em;
   font-weight: 675;
   white-space: nowrap;
@@ -506,7 +506,7 @@ mark.expanded {
 }
 .topnav a[aria-current]:after {
   content: '';
-  height: 2.5px;
+  height: 2px;
   position: absolute;
   inset: auto 0 -1px;
   background: var(--key);
@@ -808,7 +808,7 @@ mark.expanded {
   border-radius: 15px;
   --button: 2.8rem;
   background: var(--paper);
-  border-color: var(--stroke);
+  border-color: color-mix(in srgb, var(--stroke) 86%, var(--dim));
   box-shadow:
     0 1px 4px #2338570c,
     0 9px 24px #2e4d7a0b;

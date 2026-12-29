@@ -60,9 +60,6 @@
 .split .results-scroll {
   background: var(--bg);
 }
-.split .papers .paper-row:not(.active):hover {
-  background: var(--paper);
-}
 .split .paper-row.active {
   box-shadow: inset 3px 0 0 var(--key);
 }
@@ -335,6 +332,18 @@
   .leader .result-tools {
     margin-left: auto;
   }
+  .leader .scope-info span {
+    display: none;
+  }
+  .leader .scope-info {
+    min-width: 1.75rem;
+    min-height: 2rem;
+    justify-content: center;
+  }
+  .leader .result-summary:not(:has(.criteria)) {
+    order: 0;
+    flex: 0 0 auto;
+  }
   .leader .result-summary:empty {
     display: none;
   }
@@ -496,7 +505,7 @@
 }
 .paper-row {
   position: relative;
-  padding: 19px 0 12px;
+  padding: 21px 0 13px;
   border-bottom: 1px solid var(--line);
   scroll-margin-block: 12px;
 }
@@ -547,7 +556,6 @@
   border-radius: 4px;
   background: var(--stroke);
 }
-.paper-row h2,
 .byline,
 .author-list {
   text-wrap: balance;
@@ -559,10 +567,11 @@
   overflow-wrap: anywhere;
 }
 .paper-row h2 {
+  text-wrap: pretty;
   line-height: 1.38;
   font-size: var(--card);
   letter-spacing: -0.017em;
-  font-weight: 590;
+  font-weight: 610;
 }
 .paper-row h2 a {
   font: inherit;
@@ -912,7 +921,7 @@ button.row-note:hover {
 .split .paper-row h2 {
   font-size: clamp(1rem, 0.72rem + 0.38vw, 1.2rem);
   font-weight: 555;
-  line-height: 1.47;
+  line-height: 1.43;
   letter-spacing: -0.013em;
 }
 .split .paper-row .byline {
@@ -940,11 +949,11 @@ button.row-note:hover {
     padding-inline: 10px;
   }
   .result-area {
-    padding: 16px var(--gutter) 38px;
+    padding: 5px var(--gutter) 38px;
   }
   .results-head {
     margin: 0;
-    padding-bottom: 13px;
+    padding-bottom: 6px;
   }
   .leader {
     gap: 6px 8px;
@@ -991,13 +1000,13 @@ button.row-note:hover {
     padding-right: 35px;
   }
   .paper-row h2 {
-    font-size: 1.065rem;
+    font-size: 1.075rem;
     line-height: 1.41;
   }
   .paper-row .bookmark {
-    top: 9px;
-    right: 0;
-    --button: 2rem;
+    top: 7px;
+    right: -6px;
+    --button: 2.5rem;
   }
   .paper-row .byline {
     font-size: var(--small);
@@ -1034,6 +1043,23 @@ button.row-note:hover {
   }
   .leader h1 {
     font-size: 1rem;
+  }
+}
+@container results (max-width:22rem) {
+  .leader .result-tools .text svg {
+    display: none;
+  }
+  .leader .result-tools .text {
+    padding-inline: 4px;
+  }
+  .leader h1 {
+    font-size: 1rem;
+  }
+  .leader .scope-info {
+    min-width: 1.55rem;
+  }
+  .leader {
+    column-gap: 4px;
   }
 }
 @container records (min-width: 46rem) {

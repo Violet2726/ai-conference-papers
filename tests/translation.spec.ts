@@ -66,7 +66,9 @@ async function integration(
       .toBe(true)
     const login = async () => {
       const self = button(page, '自托管')
-      if (await self.isVisible()) await self.click()
+      const address = d(page).getByLabel('服务地址')
+      await expect(self.or(address).first()).toBeVisible()
+      if (!(await address.isVisible())) await self.click()
       await d(page).getByLabel('服务地址').fill(origin)
       await button(page, '检查服务').click()
       const tokenField = d(page).getByLabel('服务令牌')

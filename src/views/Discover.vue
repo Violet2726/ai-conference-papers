@@ -80,6 +80,7 @@ const directory = computed(() =>
     return [{ ...row, year, n: year ? year.records : row.total }]
   }),
 )
+const largest = computed(() => Math.max(1, ...directory.value.map((row) => row.n)))
 const suggestions = computed(() => {
   const demo = info.value?.synthetic
   switch (queryDraft.value.field) {
@@ -321,7 +322,12 @@ function removeEdition(key: string) {
                 </strong>
                 <span class="venue-long" lang="en">{{ row.name }}</span>
               </span>
-              <span class="paper-count">{{ count(row.n) }}{{ t(' 篇', '') }}</span>
+              <span class="paper-count">
+                <span class="volume" aria-hidden="true">
+                  <i :style="{ width: (100 * row.n) / largest + '%' }"></i>
+                </span>
+                {{ count(row.n) }}{{ t(' 篇', '') }}
+              </span>
               <ChevronRight />
             </button>
             <button class="venue-line all-venues" @click="go('venues')">

@@ -24,6 +24,7 @@ import {
   visit,
   saved,
   annotated,
+  recent,
   searches,
   recordedSearch,
 } from './library/library.ts'
@@ -83,6 +84,10 @@ export const sheet = ref<
   | 'actions'
 >('')
 export const selected = shallowRef<Paper>()
+export function translationJobs() {
+  selected.value = undefined
+  sheet.value = 'translate'
+}
 export const reviewState = shallowRef<{ document: Review; report: Report; hits: Map<string, Hit> }>()
 // A local translation may exist without a bookmark or reading history.
 export const libraryOrder = shallowRef<(Card | { id: string; translationKey: string })[]>([])
@@ -105,6 +110,7 @@ function preferredSection(): LibrarySection {
   if (!saved.value.length) {
     if (annotated.value.length) return 'notes'
     if (searches.value.some((s) => s.pinned)) return 'queries'
+    if (recordVisits.value === 'enabled' && recent.value.length) return 'recent'
   }
   return 'saved'
 }
