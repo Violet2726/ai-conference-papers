@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { documentView } from './translation/reader.ts'
+import { defineAsyncComponent, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import Account from './account/Account.vue'
 import { accountsEnabled, owner } from './account/session.ts'
 import { startCloudSync } from './translation/client.ts'
@@ -40,6 +41,7 @@ import Translator from './translation/Translator.vue'
 import Settings from './views/Settings.vue'
 import Compare from './views/Compare.vue'
 import Exchange from './views/Exchange.vue'
+const PdfReader = defineAsyncComponent(() => import('./translation/PdfReader.vue'))
 watch(offlineState, (next, previous) => {
   if (sheet.value === 'offline' || (previous !== 'downloading' && previous !== 'checking')) return
   if (next === 'ready') notify(t('离线目录已就绪', 'Offline copy ready'))
@@ -90,6 +92,7 @@ onMounted(() => {
 onBeforeUnmount(() => window.removeEventListener('keydown', keyboard))
 </script>
 <template>
+  <PdfReader v-if="documentView" :view="documentView" @close="documentView = undefined" />
   <a class="skip" href="#content" @click.prevent="skip">{{ t('跳到主要内容', 'Skip to content') }}</a>
   <div class="app-shell" :class="{ 'single-reader': reading && !split, 'search-page': inSearch }">
     <header v-if="!small || !inSearch || !info" class="app-top">

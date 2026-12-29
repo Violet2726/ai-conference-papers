@@ -150,6 +150,13 @@ const providerId = ref(
     identity.providers[0]!.id,
 )
 const profile = computed(() => profiles.value.find((m) => m.id === providerId.value))
+const changedProfile = computed(
+  () =>
+    conn.cloud &&
+    history &&
+    (history.provider_id !== profile.value?.id ||
+      (history.profile_version && history.profile_version !== profile.value?.version)),
+)
 const provider = computed(() => {
   const id = profile.value?.id ?? providerId.value
   return identity.providers.find((p) => p.id === id) ?? identity.providers[0]!
@@ -571,6 +578,14 @@ async function submit() {
             <p lang="en"><PaperText :text="paper.abstract" math /></p>
           </details>
         </div>
+        <p class="notice" v-if="changedProfile">
+          {{
+            t(
+              '原任务的模型配置已更改。新任务会使用下方当前配置，请确认接口与模型。',
+              'The original profile changed. Check the current endpoint and model before submitting.',
+            )
+          }}
+        </p>
         <p v-if="repair" class="hint">
           {{
             t(
@@ -588,8 +603,8 @@ async function submit() {
                 )
               : props.recovery === 'upload'
                 ? t(
-                    '已沿用原任务的模型、页码和输出设置。请选择这篇论文的原文。',
-                    'Model, range and outputs restored. Choose the original PDF for this paper.',
+                    '已沿用原页码和输出设置。请选择这篇论文的原文。',
+                    'Pages and outputs restored. Choose the PDF for this paper.',
                   )
                 : t(
                     '将按以下设置新建任务，模型调用可能再次计费。',

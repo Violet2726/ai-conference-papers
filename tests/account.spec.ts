@@ -3,7 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { database } from '../server/db.ts'
 import { sync } from '../server/library.ts'
 import { listModels, updateModel } from '../server/models.ts'
-import { features } from '../server/policy.ts'
+import { features, initial, orderFor } from '../server/policy.ts'
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off' })
 test.skip(
@@ -180,4 +180,92 @@ test('sign-in from the reader restores the selected paper before mounting the or
   await expect(page.getByRole('dialog').locator('.service-title')).toContainText('Bayesian')
   await expect(page.getByText('核对原文摘要', { exact: true })).toBeVisible()
   await expect(button(page, '确认并开始翻译')).toBeDisabled()
+})
+
+test('an uncertain POST resolves once, and an absent submission never blocks another paper', async ({
+  page,
+}) => {
+  const identity = { id: randomUUID(), name: '', email: 'reader@example.org' }
+  const profile = {
+    id: 'm' + randomUUID().replaceAll('-', ''),
+    version: 1,
+    label: 'Session',
+    base_url: 'https://api.example.org/v1',
+    model: 'example',
+    reasoning: false,
+    has_key: true,
+    is_default: true,
+  }
+  let posts = 0,
+    checked = 0
+  let key = ''
+  let accepted: ReturnType<typeof initial> | undefined
+  await page.addInitScript((id) => localStorage.setItem('papers.account-id', id), identity.id)
+  await page.route('**/api/**', async (route) => {
+    const request = route.request(),
+      url = new URL(request.url()),
+      path = url.searchParams.get('path')!
+    const body = request.postDataJSON()
+    if (url.pathname === '/api/account') {
+      if (path === 'library')
+        return route.fulfill({
+          json: {
+            accepted: body.edits.map((r: { mutation: string }, i: number) => ({
+              mutation: r.mutation,
+              revision: body.cursor + i + 1,
+            })),
+            conflicts: [],
+            changes: [],
+            cursor: body.cursor + body.edits.length,
+            more: false,
+          },
+        })
+      return route.fulfill({ json: identity })
+    }
+    if (path === 'session')
+      return route.fulfill({
+        json: {
+          features,
+          client_id: identity.id,
+          models: [profile],
+          uploads: [],
+          active: [],
+          recent: [],
+        },
+      })
+    if (path === 'translations' && request.method() === 'POST') {
+      posts++
+      key = request.headers()['idempotency-key']!
+      if (posts === 1) return route.fulfill({ status: 503, json: { code: 'CLOUD_UNAVAILABLE' } })
+      accepted = initial(randomUUID(), orderFor(body.order, profile), Date.now())
+      return route.abort('failed')
+    }
+    if (path === 'operations/' + key + '/resolve' && request.method() === 'POST') {
+      checked++
+      return route.fulfill({
+        json: accepted
+          ? { id: accepted.id, kind: 'translation', state: 'accepted', task: accepted }
+          : { id: null, kind: 'translation', state: 'not_accepted' },
+      })
+    }
+    if (accepted && path === 'translations/' + accepted.id) return route.fulfill({ json: accepted })
+    await route.fulfill({ status: 404, json: { code: 'NOT_FOUND' } })
+  })
+  await openPaper(page)
+  await page.locator('.paper-actions').getByRole('button', { name: '翻译', exact: true }).click()
+  const consent = page.getByLabel(/我有权处理所选内容/)
+  await consent.check()
+  await button(page, '确认并开始翻译').click()
+  await expect(page.getByText(/已核实这次提交未受理/)).toBeVisible()
+  await expect(page.locator('.recovery')).toHaveCount(0)
+  await button(page, '关闭').last().click()
+  await page.goto('/#/search?s=' + features.snapshot + '&venue=icml&paper=icml-2024-35052')
+  await expect(page.locator('#reader-title')).toContainText('DoRA')
+  await page.locator('.paper-actions').getByRole('button', { name: '翻译', exact: true }).click()
+  await expect(page.locator('.recovery')).toHaveCount(0)
+  await consent.check()
+  await button(page, '确认并开始翻译').click()
+  await expect(page.locator('.job-heading')).toContainText('DoRA')
+  await expect(page.locator('.recovery')).toHaveCount(0)
+  expect({ posts, checked }).toEqual({ posts: 2, checked: 2 })
 })

@@ -34,6 +34,7 @@ import {
   keepJob,
   remove,
 } from './client.ts'
+import { openDocument } from './reader.ts'
 import { ongoing } from './contract.ts'
 import {
   activity,
@@ -100,7 +101,8 @@ watch(activity, (item) => {
   if (item?.id === id) task.value = item
 })
 type PdfKind = Exclude<Output, 'text'>
-const canOpen = navigator.pdfViewerEnabled
+const inApp = !!connection.value?.cloud
+const canOpen = inApp || navigator.pdfViewerEnabled
 // A file keeps its own identity. A reading association is only navigation.
 const related = computed(() => {
   const id = connection.value?.cloud ? paperOf(task.value) : pdfPaperId(task.value)
@@ -285,7 +287,7 @@ function pdf(kind: PdfKind, action: 'read' | 'download', page?: number) {
   void command(async () => {
     // Reserve a tab in the click event. Only the verified local blob may be
     // navigated to, never a service URL carrying a job ID or credentials.
-    const viewer = action === 'read' ? window.open('about:blank', '_blank') : null
+    const viewer = !inApp && action === 'read' ? window.open('about:blank', '_blank') : null
     const waiting = viewer?.document
     if (viewer && waiting) {
       viewer.opener = null
@@ -301,10 +303,11 @@ function pdf(kind: PdfKind, action: 'read' | 'download', page?: number) {
         const file = await getPDF(id, kind, life.signal)
         if (life.signal.aborted) return
         release()
-        ready.value = { kind, file, url: canOpen ? URL.createObjectURL(file) : '' }
+        ready.value = { kind, file, url: !inApp && canOpen ? URL.createObjectURL(file) : '' }
       }
       const filename = outputName(task.value, uploadInfo.value, kind)
       if (action === 'download') download(ready.value.file, filename)
+      else if (inApp) openDocument(ready.value.file, task.value, kind, page)
       else if (!waiting)
         error.value = t(
           '已校验文件。新标签页被阻止，请再次选择打开。',
@@ -384,6 +387,7 @@ function downloadText() {
         <bdi>
           <PaperText
             :text="
+              task.file_label ||
               (connection?.cloud && related?.card?.title) ||
               documentName(task, uploadInfo, attached ?? related?.card ?? paper)
             "
@@ -392,7 +396,7 @@ function downloadText() {
         </bdi>
       </h3>
       <button
-        v-if="related && (related.id !== readerId || !related.card || task.source.type === 'upload')"
+        v-if="related && (related.id !== readerId || !related.card)"
         class="job-context"
         :disabled="working"
         @click="toReader"
@@ -403,7 +407,7 @@ function downloadText() {
             task.source.type === 'paper' ? t('打开论文', 'Open paper') : t('关联论文', 'Related paper')
           }}
         </span>
-        <bdi v-if="related.card && task.source.type === 'upload'" lang="en">
+        <bdi v-if="related.card && task.file_label && task.source.type === 'upload'" lang="en">
           <PaperText :text="related.card.title" math />
         </bdi>
         <ChevronRight />

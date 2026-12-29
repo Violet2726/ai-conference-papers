@@ -51,16 +51,20 @@ export function reconcile(
       next.opened = local.opened
       if (local.searchId) next.searchId = local.searchId
       else delete next.searchId
-      if (!local.opened) delete next.position
+      if (!local.opened) {
+        delete next.position
+        delete next.pdfPosition
+      }
     }
-    if (
-      next.opened &&
-      changed('position', null) &&
-      local.position &&
-      Number((local.position as { at: number }).at) >
-        Number((remote.position as { at?: number })?.at ?? 0)
-    )
-      next.position = local.position
+    for (const field of ['position', 'pdfPosition']) {
+      if (
+        next.opened &&
+        changed(field, null) &&
+        local[field] &&
+        Number((local[field] as { at: number }).at) > Number((remote[field] as { at?: number })?.at ?? 0)
+      )
+        next[field] = local[field]
+    }
   }
   return { value: next, conflict }
 }

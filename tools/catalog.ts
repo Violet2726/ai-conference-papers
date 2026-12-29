@@ -91,6 +91,7 @@ async function notices() {
     '@lucide/vue',
     '@fontsource-variable/inter',
     'katex',
+    'pdfjs-dist',
   ]
   const groups = new Map<string, string[]>()
   for (const name of packages) {

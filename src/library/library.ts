@@ -18,6 +18,7 @@ export type Position = {
 export type Entry = {
   tags?: string[]
   position?: Position
+  pdfPosition?: { sha256: string; page: number; at: number }
   searchId?: string
   card: Card
   snapshot: string
@@ -252,6 +253,7 @@ export async function clearHistory() {
     if (!row.tags?.length && !row.saved && !row.note && !row.version && !row.read) return
     const next = { ...row, opened: 0 }
     delete next.position
+    delete next.pdfPosition
     delete next.searchId
     return next
   })

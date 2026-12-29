@@ -32,6 +32,7 @@
     "@vercel/queue": "0.12.1",
     "@vercel/sandbox": "5.4.1",
     "katex": "0.19.1",
+    "pdfjs-dist": "6.5.438",
     "postgres": "4.4.0",
     "vue": "3.5.48"
   },

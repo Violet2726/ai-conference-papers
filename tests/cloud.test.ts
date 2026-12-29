@@ -2,6 +2,9 @@ import { strict as assert } from 'node:assert'
 import { randomUUID, randomBytes } from 'node:crypto'
 import { test } from 'node:test'
 import api from '../api/translation.ts'
+import { existingResult, type Selection } from '../src/translation/matching.ts'
+import { retention } from '../server/auth.ts'
+import { exportRecords, eraseRecords } from '../server/account-data.ts'
 import { apiBase } from '../src/translation/endpoint.ts'
 import { capabilities, task } from '../src/translation/contract.ts'
 import { features, initial, orderFor, pdfUrl } from '../server/policy.ts'
@@ -282,6 +285,37 @@ test(
       await removeJob(owner, id)
       assert.equal((await operation(owner, key, 'translation')).state, 'removed')
       await assert.rejects(submit(owner, key, body, enqueue), /NOT_FOUND/)
+      const pref = await retention(owner, { revision: 0, retain: true })
+      assert.equal(pref.preferences.retain, true)
+      await assert.rejects(retention(owner, { revision: 0, retain: false }), /PREFERENCES_CHANGED/)
+      const exported = await exportRecords(pref).text()
+      for (const hidden of [
+        nextSecret,
+        secret,
+        'one_time_key',
+        'ciphertext',
+        'subject',
+        'command',
+        'attempt',
+      ])
+        assert(!exported.includes(hidden))
+      const fields = JSON.parse(exported)
+      assert.equal(fields.models[0].has_key, true)
+      assert(fields.tasks.some((item: typeof accepted) => item.id === after.id))
+      let revoked = false
+      await assert.rejects(
+        eraseRecords(owner, async () => {
+          revoked = true
+        }),
+        /CLOUD_BUSY/,
+      )
+      assert.equal(revoked, false)
+      await eraseRecords(other, async () => {
+        revoked = true
+      })
+      assert.equal(revoked, true)
+      assert.equal((await sql`select id from accounts where id=${other}`).length, 0)
+      assert.equal((await taskFor(owner, after.id)).model, 'new')
     } finally {
       await sql`delete from accounts where id in (${owner},${other})`
       await sql.end()
@@ -304,4 +338,97 @@ test('streamed private results authenticate the decoded bytes without Content-Le
   await assert.rejects(verifyBytes(stream(), { ...info, bytes: info.bytes - 1 }), /INVALID_RESULT/)
   await assert.rejects(verifyBytes(stream(), { ...info, bytes: info.bytes + 1 }), /INVALID_RESULT/)
   await assert.rejects(verifyBytes(stream(), { ...info, sha256: hash('other') }), /INVALID_RESULT/)
+})
+
+test('stored translations match only verified source bytes, the current engine, model revision and requested files', () => {
+  const task = initial(randomUUID(), order, Date.now())
+  const result = {
+    ...task,
+    status: 'succeeded' as const,
+    profile_version: 2,
+    artifact_state: 'available' as const,
+    available_outputs: task.outputs,
+  }
+  const q: Selection = {
+    source: 'text',
+    paper: example.source.reader_paper_id,
+    snapshot: features.snapshot,
+    kind: 'summary',
+    model: p.model,
+    provider: p.id,
+    version: 2,
+    engine: features.engine,
+    pages: null,
+    upload: undefined,
+    summaryHash: result.source_sha256,
+    outputs: ['text'],
+  }
+  assert.equal(existingResult([result], q)?.id, result.id)
+  for (const overrides of [
+    { version: 3 },
+    { provider: 'another' },
+    { model: 'other' },
+    { engine: 'new' },
+    { summaryHash: hash('revised abstract') },
+  ])
+    assert.equal(existingResult([result], { ...q, ...overrides }), undefined)
+  for (const changes of [
+    { status: 'failed' as const },
+    { temporary_key: true },
+    { expires_at: new Date(0).toISOString() },
+    { available_outputs: [] },
+  ]) {
+    assert.equal(existingResult([{ ...result, ...changes }], q), undefined)
+  }
+  const source = { type: 'paper', paper_id: q.paper!, snapshot: features.snapshot }
+  const file = {
+    ...result,
+    kind: 'pdf' as const,
+    source,
+    source_version: 'proceedings' as const,
+    source_pages: 39,
+    pages: { first: 1, last: 4 },
+    available_outputs: ['monolingual' as const],
+  }
+  const pdf: Selection = {
+    ...q,
+    source: 'paper',
+    kind: 'pdf',
+    pages: file.pages,
+    outputs: ['monolingual'],
+  }
+  assert.equal(existingResult([file], pdf)?.id, result.id)
+  assert.equal(existingResult([file], { ...pdf, outputs: ['bilingual', 'monolingual'] }), undefined)
+  assert.equal(existingResult([file], { ...pdf, pages: 'all' }), undefined)
+  assert.equal(existingResult([file], { ...pdf, snapshot: hash('other') }), undefined)
+  assert.equal(existingResult([{ ...file, source_version: 'preprint' }], pdf), undefined)
+  const id = randomUUID()
+  const uploaded = { ...file, source: { type: 'upload', reader_paper_id: q.paper!, upload_id: id } }
+  const u: Selection = {
+    ...pdf,
+    source: 'upload',
+    upload: { upload_id: id, pages: 39, sha256: result.source_sha256, bytes: 12, expires_at: null },
+  }
+  assert.equal(existingResult([uploaded], u)?.id, result.id)
+  assert.equal(existingResult([file], u), undefined)
+  assert.equal(
+    existingResult([uploaded], { ...u, upload: { ...u.upload!, sha256: hash('new') } }),
+    undefined,
+  )
+})
+
+test('PDF reading positions merge independently of text scroll and notes, and clear with history', () => {
+  const base = { opened: 1, saved: 0, note: '', version: 0 }
+  const pdfPosition = { sha256: hash('pdf'), page: 7, at: 23 }
+  const remote = { ...base, note: 'newer', position: { at: 25 }, version: 1 }
+  assert.deepEqual(reconcile('papers', base, { ...base, pdfPosition }, remote).value, {
+    ...remote,
+    pdfPosition,
+  })
+  assert.deepEqual(reconcile('papers', base, { ...base, opened: 0 }, { ...remote, pdfPosition }).value, {
+    ...base,
+    opened: 0,
+    note: 'newer',
+    version: 1,
+  })
 })

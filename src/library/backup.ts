@@ -106,9 +106,22 @@ export async function validateRecord(table: Batch['table'], v: unknown): Promise
       )
         fail('INVALID_BACKUP')
     }
+    const pdf = v.pdfPosition
+    if (
+      pdf !== undefined &&
+      (!isObject(pdf) ||
+        !isPin(pdf.sha256) ||
+        !goodTime(pdf.at) ||
+        typeof pdf.page !== 'number' ||
+        !Number.isSafeInteger(pdf.page) ||
+        pdf.page < 1 ||
+        !v.opened)
+    )
+      fail('INVALID_BACKUP')
     key = v.card.id
     const pos = v.position
     value = {
+      ...(isObject(pdf) ? { pdfPosition: { sha256: pdf.sha256, page: pdf.page, at: pdf.at } } : {}),
       ...(isObject(pos)
         ? {
             position: { section: pos.section, ratio: pos.ratio, snapshot: pos.snapshot, at: pos.at },

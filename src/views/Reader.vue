@@ -79,6 +79,7 @@ import {
 } from '../ui/preferences.ts'
 import PaperText from '../ui/PaperText.vue'
 import AbstractSource from './AbstractSource.vue'
+import { openDocument } from '../translation/reader.ts'
 import { rememberPosition } from '../library/position.ts'
 import NotePad from './NotePad.vue'
 import {
@@ -113,7 +114,9 @@ async function openTranslation(kind: 'text' | 'bilingual' | 'monolingual') {
   const paper = p.value
   if (!item || !paper || fetchingTranslation.value) return
   const viewer =
-    kind !== 'text' && navigator.pdfViewerEnabled ? window.open('about:blank', '_blank') : null
+    kind !== 'text' && !connection.value?.cloud && navigator.pdfViewerEnabled
+      ? window.open('about:blank', '_blank')
+      : null
   if (viewer) {
     viewer.opener = null
     viewer.document.body.textContent = t('正在取回并校验 PDF…', 'Retrieving and verifying PDF…')
@@ -126,7 +129,8 @@ async function openTranslation(kind: 'text' | 'bilingual' | 'monolingual') {
       if (p.value === paper) showTranslation.value = paper.id
     } else {
       const file = await getPDF(item.id, kind, signal)
-      if (viewer) {
+      if (connection.value?.cloud) openDocument(file, item, kind)
+      else if (viewer) {
         const url = URL.createObjectURL(file)
         viewer.location.replace(url)
         setTimeout(() => URL.revokeObjectURL(url), 120000)
