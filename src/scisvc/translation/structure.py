@@ -15,7 +15,7 @@ from scisvc.classification.annotations import _is_pseudocode_instruction_line, i
 from scisvc.classification.figures import is_sentence_shaped_row
 from scisvc.text_shape import ENUMERATED_ROW
 from scisvc.translation.contents import contents_rows
-from scisvc.translation.formula_boxes import accent_groups, glyph_lines
+from scisvc.translation.formula_boxes import accent_pairs, glyph_lines
 from scisvc.translation.geometry import layout_class, overlap_area, subtract_box
 from scisvc.translation.grids import GRID_LAYOUT
 from scisvc.translation.line_groups import structured_row_bands
@@ -261,6 +261,11 @@ def _instruction_runs(lines, size, fixed, comments):
         for name in re.finditer(r"\b[A-Za-z]\w*_[A-Za-z0-9]\w*\b", text):
             a, y = line[name.start()][0]["origin"]
             code.append([a, y - size * 0.6, line[name.end() - 1][0]["bbox"][2], y])
+        # Function names in an assignment can use the same roman face as
+        # instruction prose. Keep them with their arguments in the formula.
+        for op in re.finditer(r"(?<=[=+−×⋅,(])\s*([A-Za-z]{2,})(?=\()", text):
+            a, y = line[op.start(1)][0]["origin"]
+            code.append([a, y - size * 0.6, line[op.end(1) - 1][0]["bbox"][2], y])
         for (font, em), run in groupby(line, key=lambda item: (item[1]["font"], item[1]["size"])):
             if em < size * 0.8:
                 continue
@@ -382,7 +387,9 @@ def _step_regions(frame, lines, words, fixed, rules):
     else:
         marks = list(_instruction_starts(prose, body, comments, left, right, size))
 
-    accents = [box for line in rows for _, box in accent_groups(line)]
+    # A TeX accent can have an em box descending into the next step.
+    # Its base's printed baseline, not that box, identifies the owner.
+    accents = [(mark, base) for line in rows for (mark, _), (base, _) in accent_pairs(line)]
     for i, (h, x) in enumerate(marks):
         limit = marks[i + 1][0] if i + 1 < len(marks) else bottom + size
         hits = [(y, u) for y, u in prose if h - 0.15 * size < y < limit - 0.15 * size]
@@ -420,9 +427,10 @@ def _step_regions(frame, lines, words, fixed, rules):
         ):
             y0 = first - size
         # Keep an overprint inside the same band as its base letter.
-        for accent in accents:
-            if start <= accent.x0 < stop and y0 < accent.y1 < y1 + size / 4:
-                y0 = min(y0, accent.y0)
+        for mark, base in accents:
+            a, baseline = base["origin"]
+            if start <= a < stop and y0 < baseline <= y1:
+                y0 = min(y0, mark["bbox"][1], base["bbox"][1], baseline - size)
         rect = [x if labels else start, y0, stop - 1, y1]
         yield "list_item", rect
         if not instruction:
@@ -449,6 +457,32 @@ def _template(rows):
     return False
 
 
+# A fixed-pitch listing can use typed declarations, indexed assignments
+# and qualified calls. These are evidence inside a listing only, not a
+# language grammar for deciding which prose a model can skip.
+_STATEMENT = re.compile(r"^\s*[A-Za-z_$](?=[^;\n]*;)[^;\n]*(?:=|::|\()")
+
+
+_CALL = re.compile(r"[A-Za-z_$][\w$.:]*(?:\.|::|_)[A-Za-z]\w*\([^()\n]*\);?")
+
+
+def _listing_box(rows):
+    ink = pymupdf.Rect()
+    for row in rows:
+        for ch, span in row:
+            if ch["c"].strip():
+                bounds = pymupdf.Rect(ch["bbox"])
+                # TeX can paint the underscore in a separate em square
+                # descending an entire line. The baseline owns that ink.
+                bounds.y1 = min(bounds.y1, ch["origin"][1] + 0.35 * span["size"])
+                ink |= bounds
+                # Layout ownership uses the full em above a baseline.
+                # A box around only the ink leaves tall glyphs in the
+                # preceding paragraph after the engine pads it.
+                ink.y0 = min(ink.y0, floor(ch["origin"][1] - span["size"]))
+    return list(ink)
+
+
 def _listings(lines, fixed):
     """A run of fixed-pitch source lines with executable statements or template fields.
 
@@ -467,41 +501,51 @@ def _listings(lines, fixed):
         if not mono:
             continue
         rows = list(group)
-        if len(rows) < 2:
-            continue
         text = ["".join(c["c"] for c, _ in row) for row in rows]
-        template = _template(text)
-        if not template and sum(map(is_code_fragment, text)) < 2:
+        # A standalone method signature may be the only fixed-pitch cell
+        # on a row. Preserve the call but never the adjacent description.
+        if (
+            not _template(text)
+            and sum(bool(_STATEMENT.match(t)) or is_code_fragment(t) for t in text) < 2
+        ):
+            for row, t in zip(rows, text, strict=True):
+                if _CALL.fullmatch(t.strip()):
+                    yield _listing_box([row]), (t,)
             continue
-        ink = pymupdf.Rect()
-        for row in rows:
-            for ch, span in row:
-                if ch["c"].strip():
-                    ink |= pymupdf.Rect(ch["bbox"])
-                    # Layout ownership uses the full em above a baseline.
-                    # A box around only the ink leaves tall glyphs in the
-                    # preceding paragraph after the engine pads it.
-                    ink.y0 = min(ink.y0, floor(ch["origin"][1] - span["size"]))
+        ink = pymupdf.Rect(_listing_box(rows))
         # A page can emit the columns out of order. Never absorb
         # intervening paragraphs into the listing's bounding box.
         if not ink.is_empty and not any(
             not typewriter(line) and any(ch["origin"] in ink for ch, _ in line if ch["c"].strip())
             for line in lines
         ):
-            yield list(ink), tuple(text) if template else ()
+            yield list(ink), tuple(text)
 
 
-def template_rows(page, text):
-    """Keep each source template intact, including repeated field occurrences."""
-    if not _template(text.splitlines()):
+def listing_rows(page, text):
+    """Keep source programs and templates intact, including repeated fields."""
+    if not _template(text.splitlines()) and not any(c in text for c in ";=(){}:"):
         return []
     lines = list(glyph_lines(page, ink=True))
-    return [rows for _, rows in _listings(lines, _fixed_width(lines)) if rows]
+    return [rows for _, rows in _listings(lines, _fixed_width(lines))]
+
+
+_IDENTIFIER = re.compile(r"(?<![\w./@])_*[A-Za-z][a-zA-Z0-9]*(?:(?:_+|::)[A-Za-z0-9]+)+(?![\w/@])")
 
 
 def _commands(lines, fixed, short_rules=()):
     """Preserve the tokens of an inline command, even across a printed line break."""
     for line in lines:
+        text = "".join(ch["c"] for ch, _ in line)
+        # One identifier can span several fonts. A detached underscore
+        # must not become a separate variable in an otherwise ordinary sentence.
+        if "://" not in text and ("_" in text or "::" in text):
+            for match in _IDENTIFIER.finditer(text):
+                glyphs = line[match.start() : match.end()]
+                first, face = glyphs[0]
+                x, y = first["origin"]
+                if all(abs(c["origin"][1] - y) < 0.2 * face["size"] for c, _ in glyphs):
+                    yield [x, y - face["size"] * 0.6, glyphs[-1][0]["bbox"][2], y]
         for font, group in groupby(line, key=lambda pair: pair[1]["font"]):
             run = list(group)
             if font not in fixed and not run[0][1]["flags"] & pymupdf.TEXT_FONT_MONOSPACED:
@@ -556,7 +600,9 @@ def assign_steps(result, words, rules, lines, short_rules=()):
         layers = list(_step_regions(frame, lines, words, fixed, rules))
         if layers:
             replace_region(result, layers, words)
-    prose = [b.xyxy for b in result.boxes if result.names[int(b.cls)] == "plain text"]
+    prose = [
+        b.xyxy for b in result.boxes if result.names[int(b.cls)] in {"plain text", "table_cell"}
+    ]
     for rect in _commands(lines, fixed, short_rules):
         if any(overlap_area(rect, b) for b in prose):
             token = copy(result.boxes[0])

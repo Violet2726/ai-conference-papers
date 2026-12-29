@@ -6,6 +6,7 @@ import os
 import re
 from bisect import bisect_left, bisect_right
 from collections import Counter
+from itertools import pairwise
 from pathlib import Path
 
 import pymupdf as pdf
@@ -17,8 +18,9 @@ from scisvc.translation.geometry import background_rects
 from scisvc.translation.graphics import move_glyph_runs, restore_accents, restore_labels, unpaint
 
 
-def _spans(page):
-    for block in page.get_text("dict", flags=pdf.TEXTFLAGS_TEXT)["blocks"]:
+def _spans(page, *, ink=False):
+    flags = pdf.TEXTFLAGS_TEXT | (pdf.TEXT_ACCURATE_BBOXES if ink else 0)
+    for block in page.get_text("dict", flags=flags)["blocks"]:
         for line in block.get("lines", ()):
             for span in line["spans"]:
                 if span["text"].strip():
@@ -490,6 +492,57 @@ def _orient_fonts(doc, source, offset):
     return len(restore)
 
 
+def _wrapped_labels(source, page, dx, paths):
+    """Rejoin a short translated instruction that wraps through its bottom rule.
+
+    Require a numbered source row ending above that line and a clear
+    destination on the same baseline. Move original glyphs, never rewrite text.
+    """
+    rules = [
+        d["rect"]
+        for d in paths
+        if d["rect"].x0 >= dx and d["rect"].width > 40 and d["rect"].height <= 1.5
+    ]
+    if not rules or not re.search(r"[\u3400-\u9fff]\n[\u3400-\u9fff]{1,3}\n", page.get_text()):
+        return
+    words = source.get_text("words")
+    spans = list(_spans(page, ink=True))
+    for head, tail in pairwise(spans):
+        size = head["size"]
+        x, y = head["origin"]
+        u, v = tail["origin"]
+        if (
+            x < dx
+            or abs(x - u) > 0.2 * size
+            or not size < v - y < 2 * size
+            or size != tail["size"]
+            or head["font"] != tail["font"]
+            or head["color"] != tail["color"]
+            or not re.fullmatch(r"[\u3400-\u9fff]{2,}", head["text"])
+            or not re.fullmatch(r"[\u3400-\u9fff]{1,3}", tail["text"])
+        ):
+            continue
+        spill = pdf.Rect(tail["bbox"])
+        left = head["bbox"][2] - u
+        down = y - v
+        target = spill + (left, down, left, down)
+        if not any(
+            rule.x0 <= spill.x0 and target.x1 < rule.x1 and spill.y0 < rule.y0 < spill.y1
+            for rule in rules
+        ):
+            continue
+        if not any(
+            re.fullmatch(r"\d+[:.]", label) and 0 < x - dx - right < size * 2 and top < y < end
+            for _, top, right, end, label, *_ in words
+        ):
+            continue
+        if any(s is not head and target.intersects(s["bbox"]) for s in spans):
+            continue
+        pixels = page.get_pixmap(matrix=pdf.Matrix(2, 2), clip=target, annots=False)
+        if pixels.width and pixels.height and min(pixels.samples) > 244:
+            yield spill + (-0.05, -0.05, 0.05, 0.05), left, down
+
+
 def _adjust(document, original, offset, context):
     uses = None
     changes = 0
@@ -517,6 +570,7 @@ def _adjust(document, original, offset, context):
         title = _framed_title(source, page, dx, paths, detached)
         shifts = joined_citations(source, page, dx, paths)
         shifts.extend(spacing)
+        shifts.extend(_wrapped_labels(source, page, dx, paths))
         if title and not moves:
             shifts.extend(title)
         if not moves and not detached and not accents and not shifts:

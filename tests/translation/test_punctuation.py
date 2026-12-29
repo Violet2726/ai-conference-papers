@@ -157,3 +157,42 @@ def test_caption_name_is_not_part_of_the_number_and_a_lost_reference_needs_prose
     with pytest.raises(ServiceError) as failure:
         restore_model_text(None, "样本对比。", "See Table [[Table_V1]].", {"[[Table_V1]]": "2"})
     assert failure.value.code == "PROTECTED_CONTENT_MISMATCH"
+
+
+def test_variable_repair_removes_only_a_glued_unsupported_spelling():
+    forms = {"{v3}": "𝑃"}
+    for expression in ("{v3} P", "{v3}PLOT", "{v3}P(y)", "{v3}P·X", "{v3} P + X"):
+        assert render_inline_values("For {v3} now", expression, forms) == expression
+    assert render_inline_values("For {v3} now", "对于 {v3}P，现在", forms) == "对于 {v3}，现在"
+    assert render_inline_values("For {v3}P now", "对于 {v3}P，现在", forms) == "对于 {v3}P，现在"
+
+
+def test_keep_a_section_sign_with_its_label_across_a_style_boundary():
+    from scisvc.protection import protect, restore
+
+    source = "See §<style id='2'>5.3</style> and [14, §2.1]."
+    masked, markers = protect(source)
+    assert "§" not in masked
+    assert "[14, §2.1]" in markers.values()
+    assert restore(masked, markers) == source
+
+
+def test_typed_lists_keep_source_punctuation_without_blocking_prose():
+    from scisvc.protection import protect, restore
+
+    raw = "The grid [-1, -0.6, 0, 1] covers (A, B, C) and (training, testing)."
+    protected, markers = protect(raw)
+    assert "training, testing" in protected
+    assert {"[-1, -0.6, 0, 1]", "(A, B, C)"} <= set(markers.values())
+    assert restore(protected, markers) == raw
+
+
+def test_displaced_mark_is_not_an_introductory_clause():
+    text = "{v1}where the input is recorded"
+    rendered = "{v1}，其中输入已记录"
+    assert render_inline_values(text, rendered, {"{v1}": "ˆ"}) == "{v1}其中输入已记录"
+    assert render_inline_values(text, rendered, {"{v1}": "α"}) == rendered
+    assert (
+        render_inline_values("{v1}, where the input is recorded", rendered, {"{v1}": "ˆ"})
+        == rendered
+    )

@@ -31,6 +31,17 @@ def render_inline_values(source: str, translated: str, formulas: dict[str, str] 
     if not formulas:
         return translated
 
+    # A detached accent may be emitted before the first prose word.
+    # It is not a clause. Keep its slot for the geometry check, but do
+    # not let an invented comma survive at the start of a sentence.
+    if first := ENGINE_PLACEHOLDER_PATTERN.match(source):
+        accent = formulas.get(first[0], "").strip()
+        if (
+            len(accent) == 1
+            and unicodedata.category(accent) in {"Mn", "Lm", "Sk"}
+            and source[first.end() :].lstrip()[:1].isalpha()
+        ):
+            translated = re.sub(rf"^{re.escape(first[0])}\s*[,，]\s*", first[0], translated)
     # A boxed acronym can be printed twice when the model spells out
     # its glyph hint next to the slot. Match complete uppercase labels
     # only, never a variable, operator or a literal also in the source.
@@ -41,6 +52,27 @@ def render_inline_values(source: str, translated: str, formulas: dict[str, str] 
     }
     if labels:
         translated = _drop_literal_marker_duplicates(translated, labels, source)
+
+    # A marker-only correction can leave the original spelling of a
+    # variable glued to its restored glyph. The source must not have
+    # that standalone letter, and a product, word or spaced symbol is
+    # not evidence of a duplicate.
+    for slot, value in formulas.items():
+        glyph = unicodedata.normalize("NFKC", value.strip())
+        if (
+            len(glyph) != 1
+            or not glyph.isalpha()
+            or slot + glyph not in translated
+            or slot not in source
+        ):
+            continue
+        if re.search(rf"(?<![A-Za-z0-9_]){re.escape(glyph)}(?![A-Za-z0-9_])", source):
+            continue
+        translated = re.sub(
+            rf"{re.escape(slot)}{re.escape(glyph)}(?=[ ,.;:，。；：]|$)",
+            slot,
+            translated,
+        )
 
     def render(match: re.Match) -> str:
         slot, layout = match.groups()

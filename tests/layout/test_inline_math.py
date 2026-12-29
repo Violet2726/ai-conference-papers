@@ -533,7 +533,9 @@ def test_detached_accents_require_unchanged_formula_context_when_other_variables
 
     monkeypatch.setattr(accents, "_wide_pairs", lambda _: [])
     monkeypatch.setattr(accents, "glyph_lines", lambda _: [None])
-    monkeypatch.setattr(accents, "accent_pairs", lambda _: [(pair(m), pair(a)), (pair(n), pair(b))])
+    monkeypatch.setattr(
+        accents, "accent_pairs", lambda _, left=0: [(pair(m), pair(a)), (pair(n), pair(b))]
+    )
     monkeypatch.setattr(accents, "glyphs", lambda doc, *_: doc)
     assert accents.reattachments(source, target, 0) == {target[0]: (a, a.at)}
     target[2] = glyph("5", 26)
@@ -696,5 +698,91 @@ def test_fenced_math_keeps_its_separators_across_script_lines():
     assert (37, 18) in box and (48, 19) in box and (57, 18) not in box
     assert list(argument_groups([left, run(45, 33, "k)", math)])) == [inner]
     assert not list(argument_groups([run(10, 20, "(training, testing)", roman)]))
+    multi = (
+        run(10, 20, "(transform(", roman)
+        + run(65, 20, "x", math)
+        + run(70, 20, "), rank(", roman)
+        + run(110, 20, "p", math)
+        + run(115, 20, "))", roman)
+    )
+    [outer] = argument_groups([multi])
+    assert (121, 18) in outer and (28, 18) in outer
     assert not list(argument_groups([run(10, 20, "(A, 2025)", roman)]))
+    assert len(list(argument_groups([run(10, 20, "[-1, -0.5, 0, 1]", roman)]))) == 1
     assert list(argument_groups([left, run(120, 20, "k)", math)])) == [inner]
+
+
+def test_a_synthetic_gap_must_still_have_an_attached_script():
+    from scisvc.translation.formula_boxes import script_groups
+
+    body = {"size": 10, "flags": 0}
+    small = {"size": 7, "flags": 0}
+    base = {"origin": (20, 50), "c": "K", "bbox": (20, 42, 28, 51)}
+    gap = {"origin": (28, 50), "c": " ", "bbox": (28, 48, 30, 51), "synthetic": True}
+    index = {"origin": (30, 52), "c": "j", "bbox": (30, 46, 34, 53)}
+
+    def matched(gap, index):
+        return [name for _, name in script_groups([(base, body), (gap, small), (index, small)])]
+
+    assert matched(gap, index) == ["Kj"]
+    assert not matched(dict(gap, synthetic=False), index)
+    assert not matched(gap, dict(index, bbox=(40, 46, 43, 53)))
+    assert not matched(gap, dict(index, origin=(30, 50)))
+
+
+def test_extension_font_cannot_reserve_the_instruction_below():
+    from scisvc.translation.formula_boxes import protect_variable_groups
+
+    mark = {"origin": (20, 46), "c": "\ufffd", "bbox": (20, 43, 28, 61)}
+    base = {"origin": (20, 50), "c": "A", "bbox": (20, 42, 28, 51)}
+    font = {"font": "MathItalic", "size": 10, "flags": 2}
+    row = [(mark, dict(font, font="Extension")), (base, font)]
+    result = SimpleNamespace(
+        names={0: "list_item"}, boxes=[SimpleNamespace(cls=0, xyxy=[10, 37, 200, 52])]
+    )
+    protect_variable_groups(result, [row], [])
+    (box,) = [b.xyxy for b in result.boxes if result.names[b.cls] == "formula"]
+    assert box[1] <= 40 and box[3] <= 51
+
+
+def test_nested_arguments_keep_math_evidence_past_numbers_and_ellipsis():
+    from scisvc.translation.formula_boxes import argument_groups
+
+    text = "(x, Φ(x), ···, Φ(y), 0)"
+    roman = {"font": "Times", "size": 10}
+    line = [
+        ({"c": c, "origin": (x, 25), "bbox": (x, 17, x + 4, 27)}, roman)
+        for x, c in zip(range(0, len(text) * 4, 4), text, strict=True)
+    ]
+    *_, outer = list(argument_groups([line]))
+    assert outer.x0 == 1 and outer.x1 == 4 * len(text) - 1
+
+
+def test_rebind_only_an_ordered_index_with_identical_relative_geometry():
+    from collections import Counter
+
+    from scisvc.translation.accents import Glyph, _scripted_accents
+
+    def element(c, x, y, size=10):
+        return Glyph(("font", c), (x, y), size)
+
+    mark = element("ˆ", 20, 18)
+    first = element("A", 20, 20)
+    index = element("k", 26, 22, 7)
+    bare = element("A", 85, 20)
+    other = element("ˆ", 15, 38)
+    z = element("z", 15, 40)
+    old = [mark, first, index, bare, other, z]
+    floating = element("ˆ", 5, 10)
+    a = element("A", 50, 20)
+    new_index = element("k", 56, 22, 7)
+    assigned = [(mark, first), (other, z)]
+    lost = Counter({("ˆ", "A"): 1})
+
+    def match(*cluster):
+        return _scripted_accents(old, [other, z, floating, *cluster], assigned, [(other, z)], lost)
+
+    assert match(a, new_index) == {floating: (a, (50, 18))}
+    assert not match(a, element("k", 56, 18, 7))
+    assert not match(a, element("l", 56, 22, 7))
+    assert not match(a, new_index, first, index)

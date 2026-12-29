@@ -12,6 +12,7 @@ import pymupdf
 
 from scisvc.classification.decision import classify_row
 from scisvc.classification.figures import is_sentence_shaped_row
+from scisvc.text_shape import SIMPLE_TUPLE
 from scisvc.translation.continuations import _is_continuation_slice
 from scisvc.translation.geometry import (
     engine_bounds,
@@ -302,7 +303,13 @@ def script_groups(chars):
         for j in range(i + 1, len(chars)):
             char, span = chars[j]
             value = char["c"]
-            if not (value.isalnum() or value in "′″‴,." or unicodedata.category(value) == "Sm"):
+            # A font switch inside a raised index may add a synthetic
+            # gap. The next glyph must still pass both geometry tests.
+            if char.get("synthetic") and value.isspace() and span["size"] < size * 0.9:
+                continue
+            if not (
+                value.isalnum() or value in "′″‴,.()[]{}" or unicodedata.category(value) == "Sm"
+            ):
                 break
             rise = (base["origin"][1] - char["origin"][1]) / size
             if not (0.48 * size <= span["size"] <= 0.9 * size and 0.10 <= abs(rise) <= 0.7):
@@ -314,7 +321,7 @@ def script_groups(chars):
             edge[rise > 0] = char["bbox"][2]
             rect |= pymupdf.Rect(char["bbox"])
         if end > i + 1 and variable:
-            yield rect, "".join(char["c"] for char, _ in chars[i:end])
+            yield rect, "".join(char["c"] for char, _ in chars[i:end] if not char["c"].isspace())
 
 
 def _annotated_identifiers(line):
@@ -565,6 +572,14 @@ def argument_groups(lines):
     stack = []
     run = []
     for line in lines:
+        # Roman identifiers can be operators too. Only a directly
+        # attached argument list licenses a word inside the expression.
+        text = "".join(c["c"] for c, _ in line)
+        operators = (
+            {i for match in re.finditer(r"[A-Za-z]{2,}(?=\()", text) for i in range(*match.span())}
+            if "(" in text
+            else set()
+        )
         for i, (char, style) in enumerate(line):
             c = char["c"]
             if c.isspace():
@@ -590,25 +605,36 @@ def argument_groups(lines):
                         variable(face, before["c"])
                         and abs(char["origin"][0] - before["bbox"][2]) < style["size"] * 0.32
                     )
-                stack.append((len(run), False, call))
+                stack.append((len(run), call, call))
             if not stack:
                 continue
             run.append((char, style))
-            start, has_arg, separated = stack[-1]
+            start, mathematical, separated = stack[-1]
             if c in ")]}":
                 stack.pop()
                 if pairs[run[start][0]["c"]] != c:
                     stack.clear()
-                elif separated and has_arg:
-                    rect = pymupdf.Rect()
-                    for glyph, _ in run[start:]:
-                        rect.include_rect(glyph["bbox"])
-                    yield pymupdf.Rect(rect.x0 + 1, rect.y0 + 1, rect.x1 - 1, rect.y1 - 1)
+                else:
+                    if separated and (
+                        mathematical
+                        or SIMPLE_TUPLE.fullmatch("".join(g["c"] for g, _ in run[start:]))
+                    ):
+                        rect = pymupdf.Rect()
+                        for glyph, _ in run[start:]:
+                            rect.include_rect(glyph["bbox"])
+                        yield pymupdf.Rect(rect.x0 + 1, rect.y0 + 1, rect.x1 - 1, rect.y1 - 1)
+                    if mathematical and stack:
+                        parent, _, boundary = stack[-1]
+                        stack[-1] = parent, True, boundary
             elif c in ",;|":
-                stack[-1] = start, False, has_arg
+                # Both facts belong to the whole list. A middle ellipsis,
+                # integer or nested expression must not clear either one.
+                stack[-1] = start, mathematical or is_formulas_font(style["font"], None), True
             elif c.isalpha():
                 if variable(style, c):
                     stack[-1] = start, True, separated
+                elif i in operators:
+                    continue
                 elif len(run) > 1 and run[-2][0]["c"].isalpha() and run[-2][1] is style:
                     stack.clear()
             if not stack:
@@ -715,7 +741,15 @@ def protect_variable_groups(result, lines, stacked, urls=(), tokens=()) -> None:
     boxes.extend(argument_groups(lines))
     boxes.extend(scripts)
     for chars in lines:
-        boxes.extend(rect for _, rect in accent_groups(chars))
+        for (mark, _), (base, style) in accent_pairs(chars):
+            rect = pymupdf.Rect(mark["bbox"]) | pymupdf.Rect(base["bbox"])
+            # An extension font may put the nominal descender far below
+            # a mark painted above the base. Reserve only the base line.
+            baseline, em = base["origin"][1], style["size"]
+            if rect.y1 > baseline + 0.5 * em:
+                rect.y0 = min(rect.y0, baseline - em)
+                rect.y1 = baseline + 0.05 * em
+            boxes.append(rect)
         boxes.extend(_annotated_identifiers(chars))
     if not boxes:
         return
@@ -727,7 +761,7 @@ def protect_variable_groups(result, lines, stacked, urls=(), tokens=()) -> None:
         engine_bounds(b.xyxy)
         for b in result.boxes
         if result.names[int(b.cls)]
-        in {"title", "plain text", "list_item", "figure_caption", "table_caption"}
+        in {"title", "plain text", "list_item", "figure_caption", "table_caption", "table_cell"}
     ]
     owned = []
     for rect in sorted(boxes, key=lambda r: -r.get_area()):

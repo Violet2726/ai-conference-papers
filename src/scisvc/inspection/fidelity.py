@@ -179,9 +179,12 @@ def _duplicate_page_translation(
     return None
 
 
+def _compact(text: str) -> str:
+    return "".join(unicodedata.normalize("NFKC", text).split())
+
+
 def _fenced_terms(text: str) -> Counter[str]:
     """Collect compact groups in a text layer, including repeated occurrences."""
-    text = "".join(unicodedata.normalize("NFKC", text).split())
     stack = []
     terms: Counter[str] = Counter()
     pairs = {"(": ")", "[": "]", "{": "}"}
@@ -211,23 +214,37 @@ def math_delimiter_pages(source: list[str], outputs: dict[str, list[str]]) -> li
     separators = str.maketrans("", "", ",;、")
     pages = []
     for page, text in enumerate(source):
-        original = _fenced_terms(text)
+        original = _fenced_terms(source_text := _compact(text))
         expected = {
             term: count
             for term, count in original.items()
             if ("," in term or ";" in term)
-            and any(ch.isalpha() for ch in term)
-            and not re.search(r"[A-Za-z]{3}|[\u3400-\u9fff]", term)
+            and (
+                any(ch.isalpha() for ch in term)
+                or bool(re.fullmatch(r"\[[+−.\d-]+(?:[,;][+−.\d-]+)+\]", term))
+            )
+            and not re.search(r"[A-Za-z]{3}|[\u3400-\u9fff]", re.sub(r"[a-zA-Z]+(?=\()", "", term))
             and not re.search(r"\d,\d{3}\b", term)
         }
         if not expected:
             continue
         for translated in outputs.values():
-            actual = _fenced_terms(translated[page])
-            missing = {
-                term.translate(separators) for term, n in expected.items() if actual[term] < n
-            }
-            if missing and any(term.translate(separators) in missing for term in actual - original):
+            actual = _fenced_terms(rendered := _compact(translated[page]))
+            lost = [term for term, n in expected.items() if actual[term] < n]
+            if not lost:
+                continue
+            missing = {term.translate(separators) for term in lost}
+            # A dropped outer fence leaves no pair to enumerate. Look for
+            # the exact nested expression ending one delimiter early.
+            truncated = any(
+                term[-2] in ")]}"
+                and rendered.count(term[:-1]) - rendered.count(term)
+                > source_text.count(term[:-1]) - source_text.count(term)
+                for term in lost
+            )
+            if truncated or any(
+                term.translate(separators) in missing for term in actual - original
+            ):
                 pages.append(page + 1)
                 break
     return pages

@@ -559,8 +559,8 @@ def test_wrapped_decimal_cannot_join_math_across_a_whole_column():
     assert 30 < result.boxes[0].xyxy[3] == result.boxes[1].xyxy[1] < 44
 
 
-def test_repeated_fields_identify_printed_templates_without_absorbing_their_description():
-    from scisvc.translation.structure import template_rows
+def test_repeated_fields_identify_printed_listings_without_absorbing_their_description():
+    from scisvc.translation.structure import listing_rows
 
     with pymupdf.open() as doc:
         page = doc.new_page(width=400, height=250)
@@ -571,7 +571,7 @@ def test_repeated_fields_identify_printed_templates_without_absorbing_their_desc
         page.insert_text(
             (30, 150), "Single [field] and [field]\nOrdinary prose", fontname="cour", fontsize=10
         )
-        assert template_rows(page, page.get_text()) == [lines]
+        assert listing_rows(page, page.get_text()) == [lines]
 
 
 def test_only_a_word_sized_inline_image_gets_its_own_region():
@@ -681,3 +681,53 @@ def test_hanging_footnote_labels_and_url_keep_distinct_bands():
     assert len(result.boxes) == 4
     for i, box in enumerate(result.boxes):
         assert (34, 72 + i * 12) in pymupdf.Rect(box.xyxy)
+
+
+def test_typewritten_statements_survive_typed_lvalues_and_qualified_calls():
+    from scisvc.translation.structure import listing_rows
+
+    rows = (
+        "const int id[2] = {0, 3};",
+        "auto delta = array_ops::diff(p, q);",
+        "data[i] = convert<float>(delta);",
+        "view::render(data);",
+    )
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        page.insert_text((60, 70), "Before the example.", fontsize=10)
+        for i, line in enumerate(rows):
+            page.insert_text((60, 90 + i * 12), line, fontname="cour", fontsize=10)
+        page.insert_text((60, 150), "After the example.", fontsize=10)
+        page.insert_text((60, 176), "First paragraph; more details.", fontname="cour", fontsize=10)
+        page.insert_text(
+            (60, 188), "Second paragraph with a variable.", fontname="cour", fontsize=10
+        )
+        assert listing_rows(page, page.get_text()) == [rows]
+
+
+def test_inline_program_names_are_bound_by_their_printed_edges():
+    from scisvc.translation.formula_boxes import glyph_lines
+    from scisvc.translation.structure import _commands
+
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        page.insert_text((25, 80), "Call __gather_rows on the feature_map.", fontsize=10)
+        page.insert_text((25, 99), "https://example.org/a_path", fontname="cour", fontsize=10)
+        lines = list(glyph_lines(page, ink=True))
+        boxes = list(_commands(lines, set()))
+        assert len(boxes) == 2
+        for token, box in zip(["__gather_rows", "feature_map"], boxes, strict=True):
+            original = page.search_for(token)[0]
+            assert abs(box[0] - original.x0) < 0.5 and abs(box[2] - original.x1) < 0.5
+
+
+def test_a_standalone_qualified_call_preserves_only_its_own_cell():
+    from scisvc.translation.structure import listing_rows
+
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        page.insert_text((32, 66), "ops.extract_span(i, k)", fontname="cour", fontsize=9)
+        page.insert_text((190, 66), "Find the span at that location.", fontsize=9)
+        page.insert_text((32, 86), "A label (no call)", fontname="cour", fontsize=9)
+        page.insert_text((32, 107), "ops.another_field(x)", fontsize=10)
+        assert listing_rows(page, page.get_text()) == [("ops.extract_span(i, k)",)]

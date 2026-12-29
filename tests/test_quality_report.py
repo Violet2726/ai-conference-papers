@@ -233,3 +233,20 @@ def test_math_separator_check_requires_the_otherwise_matching_operands():
     assert (
         r.code == "pdf_math_delimiters" and r.output_pages == [1, 3] and r.source_pages == [18, 20]
     )
+
+
+def test_numeric_vector_delimiters_need_the_same_sequence_of_operands():
+    from scisvc.inspection.fidelity import math_delimiter_pages
+
+    original = ["[-1, 0, 1]", "[1,000]", "[23, 45]", "[-1,0,1]"]
+    output = ["[-1、0、1]", "[1000]", "[23,56]", "[-1,0,1]"]
+    assert math_delimiter_pages(original, {"monolingual": output}) == [1]
+
+
+def test_an_inner_call_cannot_hide_the_missing_outer_fence():
+    from scisvc.inspection.fidelity import math_delimiter_pages
+
+    text = "F(x) = (left(x), right(x))"
+    original = [text] * 4
+    outputs = [text, text[:-1] + " and so on", "No surviving match", text.replace(", ", " ")]
+    assert math_delimiter_pages(original, {"monolingual": outputs}) == [2, 4]

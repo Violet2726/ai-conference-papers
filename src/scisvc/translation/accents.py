@@ -133,6 +133,14 @@ def _wide_bases(original, translated, pairs):
     return moved
 
 
+def _pairs(page, left=0):
+    return [
+        tuple(Glyph((s["font"], c["c"]), c["origin"], s["size"]) for c, s in pair)
+        for line in glyph_lines(page)
+        for pair in accent_pairs(line, left)
+    ]
+
+
 def reattachments(source, page, dx, absent=None):
     """Prove displaced marks by the ordered glyphs in each original font.
 
@@ -140,17 +148,51 @@ def reattachments(source, page, dx, absent=None):
     separates the base and mark, sometimes by an entire line. Never match
     to the nearest letter, which can be an unrelated variable.
     """
-    pairs = [
-        tuple(Glyph((s["font"], c["c"]), c["origin"], s["size"]) for c, s in pair)
-        for line in glyph_lines(source)
-        for pair in accent_pairs(line)
-    ]
+    pairs = _pairs(source)
     old, new = glyphs(source), glyphs(page, dx)
     # The compositor can move all wide hats to the start of their paragraph,
     # ahead of unrelated single-letter accents in the same source page.
-    return _accent_moves(old, new, pairs, absent, False) | _accent_moves(
-        old, new, list(_wide_pairs(source)), absent, True
-    )
+    ordinary = _accent_moves(old, new, pairs, absent, False)
+    if absent and not ordinary:
+        ordinary = _scripted_accents(old, new, pairs, _pairs(page, dx), absent)
+    return ordinary | _accent_moves(old, new, list(_wide_pairs(source)), absent, True)
+
+
+def _scripted_accents(old, new, pairs, attached, absent):
+    """Compare repeated marked variables by the complete base and index.
+
+    A plain prose letter can disappear in translation. It is not an
+    occurrence of the same subscripted variable. Require every index
+    to retain its font, offset, size and order. Already attached marks
+    of other variables cannot participate in this recovery.
+    """
+    pending = [(m, b) for m, b in pairs if (m.key[1], b.key[1]) in absent]
+    if not pending or len({(m.key, b.key) for m, b in pending}) != 1:
+        return {}
+    mark, base = pending[0]
+
+    def scope(stream, bound):
+        fixed = {m for m, b in bound if b.key != base.key}
+        marks = [m for m in stream if m.key == mark.key and m not in fixed]
+        indexed = {}
+        for b, t in zip(stream, stream[1:], strict=False):
+            if b.key != base.key or b.size <= 0 or not 0.45 * b.size < t.size < 0.9 * b.size:
+                continue
+            x = (t.at[0] - b.at[0]) / b.size
+            y = (t.at[1] - b.at[1]) / b.size
+            if 0 < x < 1.5 and 0.08 < y < 0.7:
+                indexed[b] = t.key, round(t.size / b.size, 2), round(x, 2), round(y, 2)
+        return marks, indexed
+
+    source_marks, source = scope(old, pairs)
+    dest_marks, dest = scope(new, attached)
+    if len(source_marks) != len(pending) or list(source.values()) != list(dest.values()):
+        return {}
+    moves = _accent_moves([*source_marks, *source], [*dest_marks, *dest], pending, absent, False)
+    destinations = {b for b, _ in moves.values()}
+    if any(a in moves or b in destinations for a, b in attached):
+        return {}
+    return moves
 
 
 def _accent_moves(old, new, pairs, absent, wide):
