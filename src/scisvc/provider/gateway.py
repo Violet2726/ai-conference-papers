@@ -33,7 +33,7 @@ class _Completion(BaseModel):
     usage: _Count | None = None
 
 
-def make_client(provider: ProviderInput) -> httpx.AsyncClient:
+def make_client(provider: ProviderInput, *, list_models: bool = False) -> httpx.AsyncClient:
     base = provider.base_url.rstrip("/")
     timeout = httpx.Timeout(provider.timeout_seconds, connect=min(provider.timeout_seconds, 10))
     return httpx.AsyncClient(
@@ -41,16 +41,19 @@ def make_client(provider: ProviderInput) -> httpx.AsyncClient:
         timeout=timeout,
         follow_redirects=False,
         trust_env=False,
-        transport=PinnedTransport(api_base=base, synthetic_dns=provider.synthetic_dns),
+        transport=PinnedTransport(
+            api_base=base, synthetic_dns=provider.synthetic_dns, list_models=list_models
+        ),
     )
 
 
-async def _request(
-    client: httpx.AsyncClient, provider: ProviderInput, options: dict
-) -> _Completion:
+async def _response(
+    client: httpx.AsyncClient, provider: ProviderInput, options: dict | None
+) -> dict:
     key = provider.api_key.get_secret_value()
     headers = {"Authorization": "Bearer " + key} if key else {}
-    async with client.stream("POST", "chat/completions", headers=headers, json=options) as response:
+    method, path = ("GET", "models") if options is None else ("POST", "chat/completions")
+    async with client.stream(method, path, headers=headers, json=options) as response:
         if response.status_code != 200:
             code = {
                 401: "PROVIDER_AUTHENTICATION_FAILED",
@@ -71,9 +74,44 @@ async def _request(
                 )
             data.extend(chunk)
         try:
-            return _Completion.model_validate(strict_json(data.decode("utf-8")))
+            parsed = strict_json(data.decode("utf-8"))
+            if not isinstance(parsed, dict):
+                raise ValueError()
+            return parsed
         except ValueError:
             raise ServiceError("MODEL_OUTPUT_INVALID", "Invalid response envelope.", 502) from None
+
+
+async def list_models(provider: ProviderInput) -> list[str]:
+    """Only the fixed discovery route. Never return an upstream body or a credential."""
+    try:
+        async with asyncio.timeout(15), make_client(provider, list_models=True) as client:
+            rows = (await _response(client, provider, None)).get("data")
+    except TimeoutError:
+        raise ServiceError("PROVIDER_TIMEOUT", "Model discovery timed out.", 504) from None
+    except httpx.HTTPError as exc:
+        raise classify_provider_error(exc) from None
+    key = provider.api_key.get_secret_value()
+    names = [
+        row["id"]
+        for row in (rows if isinstance(rows, list) else [])
+        if isinstance(row, dict)
+        and isinstance(row.get("id"), str)
+        and 0 < len(row["id"]) <= 200
+        and row["id"].isprintable()
+        and row["id"].strip() == row["id"]
+        and (not key or key not in row["id"])
+    ]
+    return sorted(set(names))[:1000]
+
+
+async def _request(
+    client: httpx.AsyncClient, provider: ProviderInput, options: dict
+) -> _Completion:
+    try:
+        return _Completion.model_validate(await _response(client, provider, options))
+    except ValueError:
+        raise ServiceError("MODEL_OUTPUT_INVALID", "Invalid response envelope.", 502) from None
 
 
 class ModelGateway:
@@ -157,6 +195,9 @@ class ModelGateway:
         if getattr(choice.message, "refusal", None):
             raise ServiceError("MODEL_REFUSED", "The model refused this request.", 422)
         content = choice.message.content.strip()
+        key = self.provider.api_key.get_secret_value()
+        if len(key) >= 8 and key in content:
+            raise ServiceError("MODEL_OUTPUT_INVALID", "Invalid provider response.", 502)
         if not content:
             raise ServiceError("MODEL_OUTPUT_INVALID", "The model returned an empty response.", 502)
         if "<think>" in content.casefold() or "</think>" in content.casefold():

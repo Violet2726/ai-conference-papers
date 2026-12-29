@@ -133,7 +133,9 @@ class PinnedTransport(httpx.AsyncHTTPTransport):
         api_base: str | None = None,
         hosts: list[str] | None = None,
         synthetic_dns: bool = False,
+        list_models: bool = False,
     ):
+        self.list_models = list_models
         self.synthetic_dns = bool(synthetic_dns and api_base and supports_synthetic_dns(api_base))
         super().__init__(
             retries=0,
@@ -153,10 +155,8 @@ class PinnedTransport(httpx.AsyncHTTPTransport):
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         remote = str(request.url)
         if self.api_base is not None:
-            if (
-                remote != self.api_base.rstrip("/") + "/chat/completions"
-                or request.method != "POST"
-            ):
+            method, path = ("GET", "/models") if self.list_models else ("POST", "/chat/completions")
+            if remote != self.api_base.rstrip("/") + path or request.method != method:
                 raise ServiceError("EGRESS_DENIED", "No provider redirection is permitted.", 403)
             origin(self.api_base, base=True)
         else:
