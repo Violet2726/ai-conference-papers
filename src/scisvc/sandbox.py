@@ -309,7 +309,9 @@ class Sandbox:
                         raise failure("INVALID_PDF")
                     selected.replace(file)
                 return result
-            except (ValueError, TypeError, TimeoutError):
+            except TimeoutError:
+                raise failure("PDF_INSPECTION_TIMEOUT") from None
+            except (ValueError, TypeError):
                 raise failure("INVALID_PDF") from None
             finally:
                 monitor.cancel()

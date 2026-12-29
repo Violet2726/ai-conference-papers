@@ -10,6 +10,7 @@ from scisvc.json_input import strict_json
 from scisvc.provider.budget import CompletionUsage, RequestBudget
 from scisvc.provider.profile import ProviderInput
 from scisvc.provider.rate import _ModelRequestGate
+from scisvc.retry import backoff
 from scisvc.security import PinnedTransport
 
 
@@ -63,7 +64,15 @@ async def _response(
                 response.status_code,
                 "PROVIDER_REQUEST_REJECTED" if response.status_code < 500 else "PROVIDER_ERROR",
             )
-            raise ServiceError(code, "The provider did not return a usable response.", 502)
+            raise ServiceError(
+                code,
+                "The provider did not return a usable response.",
+                502,
+                details={
+                    "http_status": response.status_code,
+                    "retry_after": response.headers.get("retry-after"),
+                },
+            )
         data = bytearray()
         if response.headers.get("content-encoding", "identity").lower() != "identity":
             raise ServiceError("MODEL_OUTPUT_INVALID", "Expected uncompressed model data.", 502)
@@ -82,11 +91,42 @@ async def _response(
             raise ServiceError("MODEL_OUTPUT_INVALID", "Invalid response envelope.", 502) from None
 
 
+async def _exchange(
+    client: httpx.AsyncClient,
+    provider: ProviderInput,
+    options: dict | None,
+    budget: RequestBudget | None = None,
+) -> dict:
+    # Single logical model request. A connect failure happens before dispatch.
+    # A 429 is an explicit refusal. A read/write timeout or a 5xx after a POST
+    # might already have incurred charges: never repeat that exchange.
+    for attempt in range(1, 4):
+        try:
+            return await _response(client, provider, options)
+        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout) as exc:
+            error = classify_provider_error(exc)
+        except ServiceError as exc:
+            status = (exc.details or {}).get("http_status")
+            if status != 429 and not (options is None and status in (500, 502, 503, 504)):
+                if exc.details:
+                    exc.details = {"http_status": status, "attempts": attempt}
+                raise
+            error = exc
+        details = error.details or {}
+        retry = details.pop("retry_after", None)
+        error.details = {**details, "attempts": attempt}
+        if not await backoff(attempt, retry):
+            raise error from None
+        if budget:
+            budget.retried()
+    raise AssertionError("retry bound")
+
+
 async def list_models(provider: ProviderInput) -> list[str]:
     """Only the fixed discovery route. Never return an upstream body or a credential."""
     try:
         async with asyncio.timeout(15), make_client(provider, list_models=True) as client:
-            rows = (await _response(client, provider, None)).get("data")
+            rows = (await _exchange(client, provider, None)).get("data")
     except TimeoutError:
         raise ServiceError("PROVIDER_TIMEOUT", "Model discovery timed out.", 504) from None
     except httpx.HTTPError as exc:
@@ -106,10 +146,10 @@ async def list_models(provider: ProviderInput) -> list[str]:
 
 
 async def _request(
-    client: httpx.AsyncClient, provider: ProviderInput, options: dict
+    client: httpx.AsyncClient, provider: ProviderInput, options: dict, budget: RequestBudget
 ) -> _Completion:
     try:
-        return _Completion.model_validate(await _response(client, provider, options))
+        return _Completion.model_validate(await _exchange(client, provider, options, budget))
     except ValueError:
         raise ServiceError("MODEL_OUTPUT_INVALID", "Invalid response envelope.", 502) from None
 
@@ -142,7 +182,9 @@ class ModelGateway:
         options = {
             "model": self.provider.model,
             "messages": messages,
-            "max_completion_tokens": estimate[1],
+            (
+                "max_tokens" if self.provider.legacy_max_tokens else "max_completion_tokens"
+            ): estimate[1],
         }
         if self.provider.supports_reasoning_effort:
             # Reserve medium effort for prose. Structure-only work and
@@ -162,7 +204,7 @@ class ModelGateway:
                 if request_kind in {"marker_repair", "glossary", "title_fragment"}
                 else "none"
             )
-        if json_mode:
+        if json_mode and self.provider.json_mode:
             options["response_format"] = {"type": "json_object"}
 
         reservation = await self._gate.acquire(sum(estimate))
@@ -176,7 +218,7 @@ class ModelGateway:
         tokens = None
         try:
             async with asyncio.timeout(self.provider.timeout_seconds):
-                response = await _request(self.client, self.provider, options)
+                response = await _request(self.client, self.provider, options, self.budget)
             request_usage = _usage(response)
             tokens = request_usage.total_tokens
             self.budget.complete(estimate, request_usage)

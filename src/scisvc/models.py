@@ -23,6 +23,8 @@ class Usage(ApiModel):
     status: Literal["complete", "partial", "unknown"] = "unknown"
     model_requests: int = Field(default=0, ge=0)
     unreported_requests: int = Field(default=0, ge=0)
+    retries: int = Field(default=0, ge=0)
+    reused: int = Field(default=0, ge=0)
     estimated_cost_usd: float | None = None
     cost_estimate_source: Literal["operator_rates"] | None = None
 
@@ -37,6 +39,9 @@ class TaskProgress(ApiModel):
 class TaskError(ApiModel):
     code: str
     message: str
+    stage: str | None = None
+    http_status: int | None = Field(None, ge=100, le=599)
+    attempts: int | None = Field(None, ge=1, le=3)
 
 
 class TerminologyTerm(ApiModel):
@@ -140,9 +145,9 @@ class PageRange(ApiModel):
     last: int = Field(ge=1, le=500, strict=True)
 
     @model_validator(mode="after")
-    def preview_size(self):
-        if not 0 <= self.last - self.first < 2:
-            raise ValueError("Preview must contain one or two consecutive pages")
+    def ordered(self):
+        if self.last < self.first:
+            raise ValueError("The end page must not precede the first page")
         return self
 
 

@@ -193,7 +193,7 @@ async def test_operator_policy_applies_to_every_fetch_and_all_files_are_accounte
     else:
         with pytest.raises(ServiceError):
             await reader.download({"pdf_url": PUBLISHED}, path)
-        assert calls == [PUBLISHED]
+        assert calls == [PUBLISHED] * (3 if mode == "partial" else 1)
         assert not path.exists()
 
 
@@ -275,3 +275,62 @@ def test_approved_paper_by_id_does_not_block_text_and_replay_never_refetches(tmp
     finally:
         release.set()
         model.close()
+
+
+@pytest.mark.parametrize(
+    ("status", "headers", "result"),
+    [
+        (403, {}, "PUBLISHER_ACCESS_REQUIRED"),
+        (302, {"location": "/challenge?redirect=private"}, "PUBLISHER_ACCESS_REQUIRED"),
+        (302, {"location": "http://publisher.example/document"}, "PUBLISHER_REDIRECT_BLOCKED"),
+        (302, {"location": "https://other.example/paper"}, "PUBLISHER_REDIRECT_BLOCKED"),
+        (200, {"content-type": "text/html"}, "PUBLISHER_NOT_PDF"),
+        (404, {}, "PUBLISHER_NOT_FOUND"),
+        (429, {"retry-after": "90"}, "PUBLISHER_RATE_LIMITED"),
+    ],
+)
+async def test_browser_access_and_non_pdf_are_actionable_not_replayed(
+    tmp_path, status, headers, result
+):
+    calls = []
+
+    def receive(request):
+        calls.append(request)
+        return httpx.Response(status, headers=headers, content=b"private")
+
+    reader = PaperCatalog(
+        Settings(_env_file=None, paper_pdf_host_allowlist=HOST), httpx.MockTransport(receive)
+    )
+    path = tmp_path / "source.pdf"
+    with pytest.raises(ServiceError) as err:
+        await reader.download({"pdf_url": PUBLISHED}, path)
+    assert err.value.code == result
+    assert err.value.details == {"http_status": status, "attempts": 1}
+    assert not path.exists() and len(calls) == 1 and "private" not in str(err.value)
+
+
+async def test_publisher_restarts_transient_get_and_allows_pmlr_content_type(tmp_path, monkeypatch):
+    attempts = []
+
+    async def wait(attempt, retry_after):
+        attempts.append((attempt, retry_after))
+        return attempt < 3
+
+    monkeypatch.setattr("scisvc.catalog.backoff", wait)
+
+    def receive(request):
+        if not attempts:
+            return httpx.Response(503, headers={"Retry-After": "1"})
+        return httpx.Response(
+            200,
+            headers={"Content-Type": "application/octet-stream"},
+            content=b"%PDF-1.7 test original",
+        )
+
+    reader = PaperCatalog(
+        Settings(_env_file=None, paper_pdf_host_allowlist=HOST), httpx.MockTransport(receive)
+    )
+    path = tmp_path / "source.pdf"
+    await reader.download({"pdf_url": PUBLISHED}, path)
+    assert path.read_bytes() == b"%PDF-1.7 test original"
+    assert attempts == [(1, "1")]

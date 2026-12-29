@@ -59,7 +59,7 @@ with httpx.Client(base_url="http://127.0.0.1:8000", trust_env=False, timeout=30)
 PY
 ~~~
 
-Use the four request budget fields shown above and an optional `max_cost_usd`. The capabilities object also includes service limits that are invalid in a translation request. The service rejects malformed budgets with `INVALID_LIMITS` and invalid preview selections with `INVALID_PAGE_RANGE`, both HTTP 422. These errors create no job. A page outside an actual PDF has a separate `PAGE_RANGE_OUT_OF_BOUNDS` error.
+Use the four request budget fields shown above and an optional `max_cost_usd`. The capabilities object also includes service limits that are invalid in a translation request. The service rejects malformed budgets with `INVALID_LIMITS` and invalid page selections with `INVALID_PAGE_RANGE`, both HTTP 422. These errors create no job. A page outside an actual PDF has a separate `PAGE_RANGE_OUT_OF_BOUNDS` error.
 
 An empty abstract is valid. The service does not invent text for it. An optional `reader_paper_id` on a text or upload source links history to a reading context. It says nothing about the provenance of the submitted bytes.
 
@@ -89,7 +89,7 @@ An upload authorizes local storage and preflight. Translation requires a separat
 
 - Send raw PDF bytes to `POST /v1/uploads` with `Content-Type: application/pdf`, a fresh UUID in `Idempotency-Key` and `X-Rights-Confirmed: true`. Omit filenames and multipart framing. The 201 response includes an upload ID, SHA-256, bytes, page count and expiration.
 - Use a different operation key for `POST /v1/translations`. Send one UTF-8 JSON object with a bounded Content-Length. Keys must be unique. The following request is illustrative. Use the actual upload ID and registered model.
-- `pages` selects a one-based inclusive range of one or two adjacent pages. A full-document submission uses `"all"` and a new decision and key. Choose one or both output formats. A full translation does not reuse preview output.
+- `pages` selects a one-based inclusive range of consecutive pages up to the reported page limit. A full-document submission uses `"all"` and a new decision and key. Choose one or both output formats. Each new translation is independent. Progress separates source inspection, parsing, model calls, rendering, verification and publication. Terminal errors may include a stage, HTTP status and bounded attempt count. An interrupted POST is never automatically replayed.
 
 ~~~json
 {

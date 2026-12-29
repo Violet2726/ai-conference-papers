@@ -170,7 +170,14 @@ async def run_engine(
                     progress = float(event.get("overall_progress", event.get("stage_progress", 0)))
                 except (TypeError, ValueError):
                     progress = 0.0
-                emit({"type": "progress", "percent": min(99.9, max(0, progress))})
+                name = event.get("stage", "")
+                if name in ("Translate Paragraphs", "Automatic Term Extraction"):
+                    stage = "translate"
+                elif name == "DetectScannedFile" or str(name).startswith("Parse"):
+                    stage = "parse"
+                else:
+                    stage = "render"
+                emit({"type": "progress", "stage": stage, "percent": min(99.9, max(0, progress))})
             elif event_type == "error":
                 # The split merger can report an error after writing every part.
                 failure = classify_engine_error(str(event.get("error", "")))

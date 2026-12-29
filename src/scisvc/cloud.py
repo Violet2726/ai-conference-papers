@@ -6,6 +6,7 @@ capabilities and the provider credential, through a single stdin frame.
 """
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -23,12 +24,14 @@ from pydantic import SecretStr, TypeAdapter, ValidationError
 from scisvc.catalog import PaperCatalog
 from scisvc.config import MiB, ProviderProfile, Settings
 from scisvc.database import Database, encode, sha
-from scisvc.errors import SAFE_ERRORS, ServiceError, classify_provider_error
+from scisvc.errors import SAFE_ERRORS, ServiceError, classify_provider_error, diagnostics
 from scisvc.jobs import TaskManager
 from scisvc.models import PaperSource, TaskResponse, TranslationRequest, UploadSource
 from scisvc.provider.gateway import ModelGateway, list_models
 from scisvc.provider.profile import ProviderInput
 from scisvc.provider.summary import translate_summary
+from scisvc.renderer import SavedCompletions
+from scisvc.retry import backoff
 from scisvc.sandbox import failure
 from scisvc.storage import _copy
 
@@ -66,6 +69,8 @@ def profile(data: dict, key: str) -> ProviderProfile:
         models=[data["model"]],
         requires_key=True,
         supports_reasoning_effort=data["reasoning"],
+        legacy_max_tokens=data.get("legacy_max_tokens", False),
+        json_mode=data.get("json_mode", True),
         max_parallel_requests=4,
         timeout_seconds=180,
     )
@@ -81,6 +86,8 @@ async def check(data: dict, key: str) -> dict:
         max_model_requests=3,
         max_output_tokens_per_request=1024,
         supports_reasoning_effort=p.supports_reasoning_effort,
+        legacy_max_tokens=p.legacy_max_tokens,
+        json_mode=p.json_mode,
     )
     if data["action"] == "models":
         return {"models": await list_models(provider)}
@@ -90,6 +97,15 @@ async def check(data: dict, key: str) -> dict:
 
 
 async def receive(client: httpx.AsyncClient, manager: TaskManager, owner: str, source: dict):
+    for attempt in range(1, 4):
+        try:
+            return await _download(client, manager, owner, source)
+        except httpx.TransportError:
+            if not await backoff(attempt):
+                raise failure("ARTIFACT_UNAVAILABLE") from None
+
+
+async def _download(client: httpx.AsyncClient, manager: TaskManager, owner: str, source: dict):
     async with client.stream("GET", source["url"], headers={"accept-encoding": "identity"}) as r:
         if r.status_code != 200:
             raise failure("ARTIFACT_UNAVAILABLE")
@@ -100,6 +116,25 @@ async def receive(client: httpx.AsyncClient, manager: TaskManager, owner: str, s
 
 
 async def send(client: httpx.AsyncClient, url: str, body: bytes | Path, mime: str):
+    # Signed PUTs target one immutable object. A lost response is never
+    # permission to overwrite it, and never causes another model request.
+    for attempt in range(1, 4):
+        retry = None
+        try:
+            response = await _put(client, url, body, mime)
+            if response.is_success:
+                return
+            if response.status_code not in (408, 429, 500, 502, 503, 504):
+                break
+            retry = response.headers.get("retry-after")
+        except httpx.TransportError:
+            pass
+        if not await backoff(attempt, retry):
+            break
+    raise failure("CLOUD_PUBLICATION_FAILED")
+
+
+async def _put(client: httpx.AsyncClient, url: str, body: bytes | Path, mime: str):
     async def stream(path: Path):
         with path.open("rb") as src:
             while chunk := src.read(256 * 1024):
@@ -112,26 +147,100 @@ async def send(client: httpx.AsyncClient, url: str, body: bytes | Path, mime: st
         content=body if isinstance(body, bytes) else stream(body),
         headers={"content-type": mime, "content-length": str(size)},
     ) as response:
-        if not response.is_success:
-            raise failure("ARTIFACT_UNAVAILABLE")
+        return response
 
 
 class _CloudCatalog(PaperCatalog):
     """Keep the full paper outside the workspace that preflight replaces with selected pages."""
+
+    mark = None
 
     @property
     def original(self) -> Path:
         return self.settings.data_dir / "original.pdf"
 
     async def download(self, paper: dict, destination: Path) -> tuple[str, int]:
+        if self.mark:
+            self.mark("fetch")
         checksum, size = await super().download(paper, destination)
+        if self.mark:
+            self.mark("preflight")
         await asyncio.to_thread(
             _copy, destination, self.original, checksum, self.settings.max_pdf_bytes
         )
         return checksum, size
 
 
+# This file is separate from the task record and never exposed as a downloadable
+# artifact. Only an explicit continuation of the same source, pages and profile
+# is issued a read capability. It contains no prompts, headers or failed replies.
+MAX_SAVED = 4 * MiB
+RECOVERABLE = {
+    "TASK_TIMEOUT",
+    "MODEL_BUDGET_EXCEEDED",
+    "PROVIDER_RATE_LIMITED",
+    "PROVIDER_UNREACHABLE",
+    "PROVIDER_TIMEOUT",
+    "PROVIDER_ERROR",
+    "CLOUD_PUBLICATION_FAILED",
+    "ENGINE_WORKER_FAILED",
+    "WORKER_RESOURCE_LIMIT",
+}
+
+
+async def restore(client: httpx.AsyncClient, previous: dict | None) -> SavedCompletions:
+    if previous is None:
+        return SavedCompletions(None, {}, {})
+    try:
+        async with client.stream(
+            "GET", previous["url"], headers={"accept-encoding": "identity"}
+        ) as r:
+            if r.status_code != 200:
+                raise failure("RESUME_UNAVAILABLE")
+            raw = bytearray()
+            async for chunk in r.aiter_bytes(64 * 1024):
+                if len(raw) + len(chunk) > MAX_SAVED:
+                    raise failure("RESUME_UNAVAILABLE")
+                raw.extend(chunk)
+        if len(raw) != previous["bytes"] or hashlib.sha256(raw).hexdigest() != previous["sha256"]:
+            raise failure("RESUME_UNAVAILABLE")
+        rows = json.loads(raw)
+        if (
+            not isinstance(rows, dict)
+            or not rows
+            or not all(
+                re.fullmatch("[a-f0-9]{64}", k) and isinstance(v, str) and v
+                for k, v in rows.items()
+            )
+        ):
+            raise failure("RESUME_UNAVAILABLE")
+        return SavedCompletions(previous["source_sha256"], rows, {})
+    except (httpx.HTTPError, ValueError, KeyError):
+        raise failure("RESUME_UNAVAILABLE") from None
+
+
+async def checkpoint(client: httpx.AsyncClient, url: str, memory: SavedCompletions) -> dict | None:
+    rows = {**memory.previous, **memory.saved}
+    if not rows:
+        return None
+    body = encode(rows).encode()
+    if len(body) > MAX_SAVED:
+        return None
+    try:
+        async with asyncio.timeout(25):
+            await send(client, url, body, "application/json")
+    except (ServiceError, httpx.HTTPError, OSError):
+        return None
+    return {"bytes": len(body), "sha256": hashlib.sha256(body).hexdigest(), "count": len(rows)}
+
+
 async def execute(data: dict, client: httpx.AsyncClient, key: str) -> dict:
+    def mark(stage):
+        if data["action"] == "translate":
+            data["_stage"] = stage
+            save({"stage": stage})
+
+    mark("startup")
     inspection = data["action"] == "inspect"
     order = None if inspection else REQUEST.validate_python(data["order"])
     pdf = inspection or order.kind == "pdf"
@@ -142,7 +251,14 @@ async def execute(data: dict, client: httpx.AsyncClient, key: str) -> dict:
         pdf_enabled=pdf,
         assets_dir=Path("/vercel/.cache/babeldoc"),
         bwrap_path=Path("/usr/bin/bwrap"),
-        max_task_output_bytes=140 * MiB,
+        max_pdf_bytes=96_000_000,
+        max_pdf_pages=400,
+        max_task_workspace_bytes=4096 * MiB,
+        max_worker_memory_bytes=3400 * MiB,
+        max_task_output_bytes=192 * MiB,
+        max_model_requests=4800,
+        max_input_tokens=5_000_000,
+        max_task_seconds=2400,
         max_active_jobs=1,
         catalog_dir=Path("catalog") if catalog else None,
         snapshot=Path("catalog.pin").read_text().strip() if catalog else None,
@@ -150,6 +266,7 @@ async def execute(data: dict, client: httpx.AsyncClient, key: str) -> dict:
     )
     db = Database(settings.database_path)
     source_catalog = _CloudCatalog(settings)
+    source_catalog.mark = mark
     manager = TaskManager(settings, db, source_catalog)
     owner = str(uuid4())
     await manager.start()
@@ -161,10 +278,17 @@ async def execute(data: dict, client: httpx.AsyncClient, key: str) -> dict:
         original = order.source.model_dump(
             mode="json", exclude_none=True, exclude={"title", "abstract"}
         )
+        if data.get("resume"):
+            mark("restore")
+        memory = await restore(client, data.get("resume")) if pdf else None
+        if catalog:
+            mark("source")
         if isinstance(order.source, UploadSource):
+            mark("preflight")
             item = await receive(client, manager, owner, data["input"])
             order.source = order.source.model_copy(update={"upload_id": item["upload_id"]})
-        rid = (await manager.submit(owner, str(uuid4()), order, key))["id"]
+        rid = (await manager.submit(owner, str(uuid4()), order, key, memory=memory))["id"]
+        data["_admitted"] = True
         del key
         copy = source_catalog.original
 
@@ -184,6 +308,7 @@ async def execute(data: dict, client: httpx.AsyncClient, key: str) -> dict:
         row = current()
         files = {}
         if row["status"] == "succeeded":
+            data["_stage"] = "publish"
             # Files stay private and unadvertised until the complete set is durable.
             save(
                 {
@@ -213,15 +338,25 @@ async def execute(data: dict, client: httpx.AsyncClient, key: str) -> dict:
                     status="failed",
                     artifact_state="unavailable",
                     available_outputs=[],
-                    progress={"stage": "failed", "percent": 0},
+                    progress={"stage": "failed", "percent": 99},
                     quality=None,
                     error={
-                        "code": "ARTIFACT_UNAVAILABLE",
-                        "message": SAFE_ERRORS["ARTIFACT_UNAVAILABLE"][0],
+                        "code": "CLOUD_PUBLICATION_FAILED",
+                        "stage": "publish",
+                        "message": SAFE_ERRORS["CLOUD_PUBLICATION_FAILED"][0],
                     },
                 )
                 files = {}
-        return {"task": row, "files": files}
+        result = {"task": row, "files": files}
+        if (
+            memory
+            and data.get("checkpoint")
+            and row["error"]
+            and row["error"]["code"] in RECOVERABLE
+        ):
+            if saved := await checkpoint(client, data["checkpoint"], memory):
+                result["checkpoint"] = saved
+        return result
     finally:
         await manager.stop()
 
@@ -233,17 +368,24 @@ async def dispatch(data: dict, client: httpx.AsyncClient) -> dict:
             return await check(data, key)
         return await execute(data, client, key)
     except ServiceError as exc:
-        return {"code": exc.code if exc.code in SAFE_ERRORS else "TRANSLATION_FAILED"}
+        result = {"code": exc.code if exc.code in SAFE_ERRORS else "ENGINE_WORKER_FAILED"}
+        if data["action"] == "translate":
+            result.update(diagnostics(exc.details))
     except (ValueError, ValidationError, KeyError, TypeError):
-        return {"code": "INVALID_REQUEST"}
+        result = {"code": "INVALID_REQUEST"}
     except httpx.HTTPError as exc:
-        return {
+        result = {
             "code": classify_provider_error(exc).code
             if data["action"] in ("models", "test")
             else "ARTIFACT_UNAVAILABLE"
         }
+    except TimeoutError:
+        result = {"code": "PUBLISHER_TIMEOUT" if data.get("_stage") == "fetch" else "TASK_TIMEOUT"}
     except Exception:
-        return {"code": "TRANSLATION_FAILED"}
+        result = {"code": "ENGINE_WORKER_FAILED"}
+    if data["action"] == "translate":
+        result.update(stage=data.get("_stage", "startup"), before_model=not data.get("_admitted"))
+    return result
 
 
 async def main():
@@ -262,9 +404,15 @@ async def main():
             return
         # The terminal manifest is the commit marker, independent of the reader and callback.
         final = encode(result).encode()
-        await send(client, data["finish"], final, "application/json")
-        save({"finished": True})
-        await client.post(data["notify"], json=data["receipt"], timeout=12)
+        # The Function can also collect the same bounded terminal result
+        # from the isolated process if the final PUT response is lost.
+        save({"terminal": result})
+        try:
+            async with asyncio.timeout(40):
+                await send(client, data["finish"], final, "application/json")
+            save({"finished": True})
+        finally:
+            await client.post(data["notify"], json=data["receipt"], timeout=12)
 
 
 if __name__ == "__main__":

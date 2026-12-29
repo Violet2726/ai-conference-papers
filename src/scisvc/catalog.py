@@ -9,13 +9,14 @@ import zlib
 from collections import OrderedDict
 from pathlib import Path
 from threading import Lock
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 
 from scisvc.config import Settings
-from scisvc.errors import ServiceError
+from scisvc.errors import SAFE_ERRORS, ServiceError
 from scisvc.models import PaperSource
+from scisvc.retry import backoff
 from scisvc.security import PinnedTransport, validate_download_url
 
 
@@ -174,66 +175,126 @@ class PaperCatalog:
         url = paper["pdf_url"]
         hosts = self.settings.paper_pdf_hosts
         transport = self._transport or PinnedTransport(hosts=hosts)
-        cap = self.settings.max_pdf_bytes
-        created = complete = False
-        try:
-            async with httpx.AsyncClient(
-                transport=transport,
-                timeout=httpx.Timeout(20, connect=5),
-                follow_redirects=False,
-                trust_env=False,
-            ) as client:
-                for _ in range(4):
-                    validate_download_url(url, hosts)
-                    client.cookies.clear()
-                    async with client.stream(
-                        "GET", url, headers={"Accept": "application/pdf"}
-                    ) as response:
-                        if response.status_code in (
-                            301,
-                            302,
-                            303,
-                            307,
-                            308,
-                        ) and response.headers.get("location"):
-                            url = urljoin(url, response.headers["location"])
-                            continue
-                        if (
-                            response.status_code != 200
-                            or response.headers.get("content-encoding", "identity").lower()
-                            != "identity"
+        async with httpx.AsyncClient(
+            transport=transport,
+            timeout=httpx.Timeout(20, connect=5),
+            follow_redirects=False,
+            trust_env=False,
+        ) as client:
+            # Restart an interrupted GET from the pinned locator, never from an
+            # arbitrary redirect or partial file. Access challenges are final.
+            for attempt in range(1, 4):
+                try:
+                    return await self._fetch(client, url, destination)
+                except httpx.TimeoutException:
+                    error = _source_error("PUBLISHER_TIMEOUT")
+                except (httpx.HTTPError, httpx.InvalidURL):
+                    error = _source_error("PUBLISHER_INTERRUPTED")
+                except ServiceError as exc:
+                    if exc.code == "EGRESS_DENIED":
+                        exc = _source_error("PUBLISHER_EGRESS_DENIED")
+                    error = exc
+                except OSError:
+                    raise _source_error("INSUFFICIENT_DISK_SPACE") from None
+                details = error.details or {}
+                retry_after = details.pop("retry_after", None)
+                error.details = {**details, "attempts": attempt}
+                if error.code not in {
+                    "PUBLISHER_TIMEOUT",
+                    "PUBLISHER_INTERRUPTED",
+                    "PUBLISHER_RATE_LIMITED",
+                    "PUBLISHER_UNAVAILABLE",
+                } or not await backoff(attempt, retry_after):
+                    raise error from None
+        raise _source_error("PUBLISHER_UNAVAILABLE")
+
+    async def _fetch(
+        self, client: httpx.AsyncClient, url: str, destination: Path
+    ) -> tuple[str, int]:
+        seen: set[str] = set()
+        for _ in range(5):
+            validate_download_url(url, self.settings.paper_pdf_hosts)
+            if url in seen:
+                raise _source_error("PUBLISHER_REDIRECT_BLOCKED")
+            seen.add(url)
+            client.cookies.clear()
+            async with client.stream(
+                "GET",
+                url,
+                headers={
+                    "Accept": "application/pdf, application/octet-stream;q=0.9",
+                    "Accept-Encoding": "identity",
+                },
+            ) as response:
+                status = response.status_code
+                if status in (301, 302, 303, 307, 308):
+                    try:
+                        url = urljoin(url, response.headers["location"])
+                        validate_download_url(url, self.settings.paper_pdf_hosts)
+                        # Never submit a form, follow a login flow or attach browser credentials.
+                        if urlsplit(url).path.rstrip("/").lower() in (
+                            "/challenge",
+                            "/login",
+                            "/signin",
                         ):
-                            break
-                        expected = response.headers.get("content-length")
-                        if expected is not None and (
-                            not expected.isdecimal() or int(expected) > cap
-                        ):
-                            raise ServiceError(
-                                "PDF_TOO_LARGE", "The PDF exceeds the upload limit.", 413
-                            )
-                        size = 0
-                        sha = hashlib.sha256()
-                        with destination.open("xb") as out:
-                            created = True
-                            async for chunk in response.aiter_bytes(65536):
-                                if size == 0 and not chunk.startswith(b"%PDF-"):
-                                    raise ServiceError(
-                                        "INVALID_PDF", "Publisher did not return a PDF.", 422
-                                    )
-                                size += len(chunk)
-                                if size > cap:
-                                    raise ServiceError(
-                                        "PDF_TOO_LARGE", "The PDF exceeds the upload limit.", 413
-                                    )
-                                sha.update(chunk)
-                                out.write(chunk)
-                        if not size or (expected and size != int(expected)):
-                            break
-                        complete = True
-                        return sha.hexdigest(), size
-        except (ValueError, httpx.HTTPError, OSError):
-            pass
-        finally:
-            if created and not complete:
-                destination.unlink(missing_ok=True)
-        raise ServiceError("PAPER_SOURCE_UNAVAILABLE", "Could not obtain the approved PDF.", 502)
+                            raise _source_error("PUBLISHER_ACCESS_REQUIRED", status)
+                    except (KeyError, ValueError):
+                        raise _source_error("PUBLISHER_REDIRECT_BLOCKED", status) from None
+                    except ServiceError as exc:
+                        if exc.code == "PUBLISHER_ACCESS_REQUIRED":
+                            raise
+                        raise _source_error("PUBLISHER_REDIRECT_BLOCKED", status) from None
+                    continue
+                if status in (401, 403, 451):
+                    raise _source_error("PUBLISHER_ACCESS_REQUIRED", status)
+                if status in (404, 410):
+                    raise _source_error("PUBLISHER_NOT_FOUND", status)
+                if status in (408, 425, 429, 500, 502, 503, 504):
+                    code = "PUBLISHER_RATE_LIMITED" if status == 429 else "PUBLISHER_UNAVAILABLE"
+                    raise _source_error(code, status, response.headers.get("retry-after"))
+                if status != 200:
+                    raise _source_error("PAPER_SOURCE_UNAVAILABLE", status)
+                # PMLR regularly supplies application/octet-stream via its official
+                # repository. Inspect the bytes, then parse inside Bubblewrap.
+                mime = response.headers.get("content-type", "").split(";")[0].strip().lower()
+                if (
+                    mime in {"text/html", "application/json", "application/xhtml+xml"}
+                    or response.headers.get("content-encoding", "identity").lower() != "identity"
+                ):
+                    raise _source_error("PUBLISHER_NOT_PDF", status)
+                return await _save_pdf(response, destination, self.settings.max_pdf_bytes)
+        raise _source_error("PUBLISHER_REDIRECT_BLOCKED")
+
+
+def _source_error(code: str, status: int | None = None, retry_after: str | None = None):
+    return ServiceError(
+        code, *SAFE_ERRORS[code], details={"http_status": status, "retry_after": retry_after}
+    )
+
+
+async def _save_pdf(response: httpx.Response, destination: Path, cap: int) -> tuple[str, int]:
+    expected = response.headers.get("content-length")
+    if expected is not None:
+        if not expected.isascii() or not expected.isdecimal() or len(expected) > 20:
+            raise _source_error("PUBLISHER_INTERRUPTED")
+        if int(expected) > cap:
+            raise _source_error("PDF_TOO_LARGE")
+    size = 0
+    sha = hashlib.sha256()
+    stream = destination.open("xb")
+    try:
+        with stream:
+            async for chunk in response.aiter_bytes(65536):
+                if size == 0 and not chunk.startswith(b"%PDF-"):
+                    raise _source_error("PUBLISHER_NOT_PDF", 200)
+                size += len(chunk)
+                if size > cap:
+                    raise _source_error("PDF_TOO_LARGE")
+                sha.update(chunk)
+                stream.write(chunk)
+        if not size or (expected is not None and size != int(expected)):
+            raise _source_error("PUBLISHER_INTERRUPTED")
+        return sha.hexdigest(), size
+    except BaseException:
+        destination.unlink(missing_ok=True)
+        raise

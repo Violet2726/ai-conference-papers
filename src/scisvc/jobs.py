@@ -11,7 +11,7 @@ from scisvc.admission import Admission
 from scisvc.catalog import PaperCatalog
 from scisvc.config import Settings
 from scisvc.database import Database, encode, missing, now_iso, sha
-from scisvc.errors import SAFE_ERRORS, ServiceError
+from scisvc.errors import SAFE_ERRORS, ServiceError, diagnostics
 from scisvc.execution import generate
 from scisvc.intake import Intake, receipt_until
 from scisvc.models import (
@@ -21,7 +21,7 @@ from scisvc.models import (
 )
 from scisvc.provider.budget import RequestBudget, public_usage
 from scisvc.provider.profile import ProviderInput
-from scisvc.renderer import PageSelection
+from scisvc.renderer import PageSelection, SavedCompletions
 from scisvc.sandbox import Sandbox
 from scisvc.security import authorized
 from scisvc.storage import Artifacts, _remove, _uuid, publish, store_lock
@@ -139,7 +139,13 @@ class TaskManager:
         return await self.intake.upload(owner, key, stream, content_length)
 
     async def submit(
-        self, owner: str, key: str, request: TranslationRequest, credential: str | None
+        self,
+        owner: str,
+        key: str,
+        request: TranslationRequest,
+        credential: str | None,
+        *,
+        memory: SavedCompletions | None = None,
     ) -> dict:
         if (
             isinstance(request.source, PaperSource)
@@ -169,6 +175,8 @@ class TaskManager:
                     source, checksum, count, selection = await self.intake.prepare(
                         owner, request, work, None if self.catalog_error else self.catalog
                     )
+                if memory and memory.source_sha256 and memory.source_sha256 != checksum:
+                    raise ServiceError("RESUME_MISMATCH", *SAFE_ERRORS["RESUME_MISMATCH"])
                 if self.db.lookup(owner, key, "translation", fingerprint):
                     raise ServiceError("IDEMPOTENCY_CONFLICT", "Key is already in use.", 409)
                 created = now_iso()
@@ -200,7 +208,7 @@ class TaskManager:
                 active = Active(reservation, work, selection)
                 self.active[rid] = active
                 active.task = asyncio.create_task(
-                    self._execute(rid, active, request, provider, limits.seconds)
+                    self._execute(rid, active, request, provider, limits.seconds, memory)
                 )
                 active.task.add_done_callback(lambda task: self._done(rid, task))
                 return self.artifacts.get(owner, rid)
@@ -222,7 +230,7 @@ class TaskManager:
         elif task.cancelled():
             self._failed(rid, "TASK_CANCELLED" if self.ready else "WORKER_SHUTDOWN")
 
-    def _failed(self, rid: str, code: str):
+    def _failed(self, rid: str, code: str, details: dict | None = None):
         if code not in SAFE_ERRORS:
             code = "TRANSLATION_FAILED"
         cancelled = code == "TASK_CANCELLED"
@@ -231,8 +239,7 @@ class TaskManager:
             rid,
             ("queued", "running", "cancelling"),
             status=state,
-            progress=dict(stage=state, percent=0),
-            error=dict(code=code, message=SAFE_ERRORS[code][0]),
+            error=dict(code=code, message=SAFE_ERRORS[code][0], **diagnostics(details)),
         )
 
     async def _execute(
@@ -242,6 +249,7 @@ class TaskManager:
         request: TranslationRequest,
         provider: ProviderInput,
         seconds: int,
+        memory: SavedCompletions | None = None,
     ):
         work = active.directory
         target = self.settings.task_root / rid
@@ -279,7 +287,9 @@ class TaskManager:
                         self.sandbox,
                         active.selection,
                         progress,
+                        memory,
                     )
+                    progress("publish", 98)
                     specs = await publish(work, target, files, active.reservation)
                     published = self.db.update(
                         rid,
@@ -296,7 +306,7 @@ class TaskManager:
         except TimeoutError:
             self._failed(rid, "TASK_TIMEOUT")
         except ServiceError as exc:
-            self._failed(rid, exc.code)
+            self._failed(rid, exc.code, exc.details)
         except Exception:
             self._failed(rid, "TRANSLATION_FAILED")
         finally:

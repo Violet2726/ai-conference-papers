@@ -197,7 +197,7 @@ def install_boundaries(app: FastAPI, settings: Settings) -> None:
             return _problem(
                 request,
                 "INVALID_PAGE_RANGE",
-                "Select one or two consecutive pages starting at 1 or later, or use 'all'.",
+                "Select a consecutive page range starting at 1 or later, or use 'all'.",
                 422,
             )
         if fields.intersection({("body", "pdf", "limits"), ("body", "summary", "limits")}):

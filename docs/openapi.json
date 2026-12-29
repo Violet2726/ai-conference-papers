@@ -765,13 +765,50 @@
       "TaskError": {
         "additionalProperties": false,
         "properties": {
+          "attempts": {
+            "anyOf": [
+              {
+                "maximum": 3.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempts"
+          },
           "code": {
             "title": "Code",
             "type": "string"
           },
+          "http_status": {
+            "anyOf": [
+              {
+                "maximum": 599.0,
+                "minimum": 100.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Http Status"
+          },
           "message": {
             "title": "Message",
             "type": "string"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage"
           }
         },
         "required": [
@@ -1213,6 +1250,18 @@
               }
             ],
             "title": "Prompt Tokens"
+          },
+          "retries": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Retries",
+            "type": "integer"
+          },
+          "reused": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Reused",
+            "type": "integer"
           },
           "status": {
             "default": "unknown",

@@ -96,7 +96,7 @@ def test_page_range_and_budget_guidance_is_safe_and_precedes_dispatch(local):
     client, user, _, model = local
     poison = "PRIVATE USER INPUT"
     for body, reason in (
-        (pdf(uuid4(), pages={"first": 2, "last": 4}), "INVALID_PAGE_RANGE"),
+        (pdf(uuid4(), pages={"first": 2, "last": 501}), "INVALID_PAGE_RANGE"),
         (pdf(uuid4(), pages={"first": poison, "last": 1}), "INVALID_PAGE_RANGE"),
         (pdf(uuid4(), pages={"first": 3, "last": 2}), "INVALID_PAGE_RANGE"),
         (summary(limits={poison: 1}), "INVALID_LIMITS"),

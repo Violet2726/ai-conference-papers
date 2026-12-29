@@ -127,7 +127,7 @@ def test_preview_sends_only_selected_page_and_preserves_numbering(live):
     info = upload(client, user, three_pages()).json()
     uid = info["upload_id"]
     assert info["pages"] == 3
-    for first, last in ((2, 1), (0, 1), (1, 3), (3, 4)):
+    for first, last in ((2, 1), (0, 1), (3, 4)):
         res = client.post(
             "/v1/translations",
             headers=headers(user),

@@ -9,7 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from scisvc.database import encode
+from scisvc.database import encode, sha
 from scisvc.errors import ServiceError
 from scisvc.models import QualityReview
 from scisvc.provider.gateway import ModelGateway
@@ -31,7 +31,23 @@ PURPOSES = frozenset(
 )
 
 
-async def _complete(gateway: ModelGateway, event: dict, number: int) -> dict:
+@dataclass
+class SavedCompletions:
+    """Only content from successful responses, indexed by a digest, never the request or key.
+
+    Keep replay separate from new entries. An engine repair within this run
+    must never get an earlier bad answer in a loop. All responses, including
+    a replay, still run through the translation and document quality gates.
+    """
+
+    source_sha256: str | None
+    previous: dict[str, str]
+    saved: dict[str, str]
+
+
+async def _complete(
+    gateway: ModelGateway, event: dict, number: int, memory: SavedCompletions | None = None
+) -> dict:
     messages = event.get("messages")
     purpose = event.get("request_kind")
     if (
@@ -50,9 +66,18 @@ async def _complete(gateway: ModelGateway, event: dict, number: int) -> dict:
         )
     ):
         raise failure("MODEL_CHANNEL_INVALID")
+    if memory is not None:
+        digest = sha(encode([purpose, event["json_mode"], messages]))
+        cached = memory.previous.pop(digest, None)
+        if cached is not None:
+            memory.saved[digest] = cached
+            gateway.budget.reused()
+            return dict(number=number, content=cached, input=0, output=0)
     content, usage = await gateway.complete(
         messages, request_kind=purpose, json_mode=event["json_mode"]
     )
+    if memory is not None:
+        memory.saved[digest] = content
     return dict(
         number=number, content=content, input=usage.prompt_tokens, output=usage.completion_tokens
     )
@@ -121,6 +146,7 @@ async def render(
     gateway: ModelGateway | None,
     progress: Callable[[str, float], None],
     selection: PageSelection,
+    memory: SavedCompletions | None = None,
 ) -> tuple[dict[str, Path], dict]:
     settings = sandbox.settings
     payload = dict(
@@ -136,6 +162,7 @@ async def render(
     proc = await sandbox.process(job, "worker")
     monitor = asyncio.create_task(sandbox.monitor(proc, job))
     result = None
+    last = 2.0
     try:
         if not proc.stdin or not proc.stdout:
             raise failure("ENGINE_WORKER_FAILED")
@@ -158,15 +185,20 @@ async def render(
                     if not gateway:
                         raise failure("MODEL_CHANNEL_INVALID")
                     number += 1
-                    answer = await _complete(gateway, event, number)
+                    progress("translate", last)
+                    answer = await _complete(gateway, event, number, memory)
                     proc.stdin.write(encode(answer).encode() + b"\n")
                     await proc.stdin.drain()
                 case "progress":
                     percent = float(event.get("percent", 0))
                     if math.isfinite(percent):
-                        progress("render", max(2.0, min(94.0, percent * 0.94)))
+                        stage = event.get("stage")
+                        if stage not in ("parse", "translate", "render", "verify"):
+                            stage = "render"
+                        last = max(last, min(94.0, 2 + percent * 0.92))
+                        progress(stage, last)
                 case "preflight":
-                    progress("preflight", 1)
+                    progress("parse", 2)
                 case "failed":
                     raise failure(event["code"])
                 case "complete":

@@ -64,6 +64,8 @@ class ProviderProfile(BaseModel):
     models: list[str] = Field(min_length=1, max_length=32)
     requires_key: bool = False
     supports_reasoning_effort: bool = False
+    legacy_max_tokens: bool = False
+    json_mode: bool = True
     synthetic_dns: bool = Field(False, strict=True)
     input_usd_per_million_tokens: float | None = Field(None, ge=0, le=100000)
     output_usd_per_million_tokens: float | None = Field(None, ge=0, le=100000)
@@ -198,6 +200,6 @@ class Settings(BaseSettings):
             max_cost_usd=self.max_cost_usd,
             max_pdf_bytes=self.max_pdf_bytes,
             max_pdf_pages=self.max_pdf_pages,
-            preview_pages=2,
+            preview_pages=self.max_pdf_pages,
             max_active_jobs=self.max_active_jobs,
         )

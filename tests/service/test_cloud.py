@@ -130,3 +130,113 @@ async def test_original_precedes_extraction(tmp_path):
     workspace.write_bytes(b"%PDF-1.7 re-rendered selection")
     assert catalog.original.read_bytes() == original
     assert (checksum, size) == (hashlib.sha256(original).hexdigest(), len(original))
+
+
+@pytest.mark.parametrize(
+    ("condition", "expected"),
+    [
+        ("connect", 2),
+        ("limited", 2),
+        ("timeout", 1),
+        ("bad-gateway", 1),
+        ("refused", 1),
+        ("long-wait", 1),
+    ],
+)
+async def test_safe_model_retry_boundaries(monkeypatch, condition, expected):
+    import json
+
+    calls = []
+
+    async def handler(req):
+        calls.append(json.loads(req.content))
+        if len(calls) == 1:
+            if condition == "connect":
+                raise httpx.ConnectTimeout("private")
+            if condition == "timeout":
+                raise httpx.ReadTimeout("private")
+            status = {"limited": 429, "bad-gateway": 502, "refused": 401, "long-wait": 429}[
+                condition
+            ]
+            return httpx.Response(
+                status,
+                headers={"retry-after": "120" if condition == "long-wait" else "0"},
+                text="private",
+            )
+        return httpx.Response(200, json={"choices": [{"message": {"content": "完成"}}]})
+
+    config = P.model_copy(update={"legacy_max_tokens": True, "json_mode": False})
+    monkeypatch.setattr(
+        "scisvc.provider.gateway.make_client",
+        lambda _: httpx.AsyncClient(
+            base_url=config.base_url + "/", transport=httpx.MockTransport(handler)
+        ),
+    )
+    async with ModelGateway(config) as g:
+        request = g.complete(
+            [{"role": "user", "content": "abc"}], request_kind="glossary", json_mode=True
+        )
+        if expected == 1:
+            with pytest.raises(ServiceError) as error:
+                await request
+            assert "private" not in repr(error.value)
+        else:
+            assert (await request)[0] == "完成"
+        assert g.budget.usage().retries == expected - 1
+        assert len(calls) == expected
+        assert "max_tokens" in calls[0] and "response_format" not in calls[0]
+
+
+async def test_explicit_resume_replays_only_exact_completed_inputs(tmp_path):
+    from scisvc.cloud import checkpoint, restore
+    from scisvc.provider.budget import CompletionUsage, RequestBudget
+    from scisvc.renderer import SavedCompletions, _complete
+
+    class TestGateway:
+        budget = RequestBudget(P)
+        calls = 0
+
+        async def complete(self, *_, **kw):
+            self.calls += 1
+            return "译文", CompletionUsage(30, 10)
+
+    g = TestGateway()
+    state = SavedCompletions(None, {}, {})
+    event = {
+        "number": 1,
+        "request_kind": "paragraph_batch",
+        "json_mode": True,
+        "messages": [{"role": "user", "content": "Private original"}],
+    }
+    assert (await _complete(g, event, 1, state))["content"] == "译文"
+    blob = tmp_path / "cache"
+
+    def storage(req):
+        if req.method == "PUT":
+            blob.write_bytes(req.content)
+            return httpx.Response(201)
+        return httpx.Response(200, content=blob.read_bytes())
+
+    url = "https://blob.example.org/test"
+    async with httpx.AsyncClient(transport=httpx.MockTransport(storage)) as c:
+        saved = await checkpoint(c, url, state)
+        assert "Private original" not in blob.read_text() and KEY not in blob.read_text()
+        ref = dict(saved, url=url, source_sha256="a" * 64)
+        loaded = await restore(c, ref)
+        assert (await _complete(g, event, 1, loaded))["output"] == 0
+        assert g.calls == 1 and g.budget.usage().reused == 1
+        assert (await _complete(g, {**event, "json_mode": False}, 1, loaded))["output"] == 10
+        assert g.calls == 2
+        blob.write_bytes(b"corrupt")
+        with pytest.raises(ServiceError) as err:
+            await restore(c, ref)
+        assert err.value.code == "RESUME_UNAVAILABLE"
+
+
+def test_ranges_are_continuous_and_ordered():
+    from scisvc.models import PageRange
+
+    assert PageRange(first=2, last=80).last == 80
+    for first, last in [(1, 501), (3, 1), (0, 4), (True, 3), (3.1, 9)]:
+        with pytest.raises(ValueError):
+            PageRange(first=first, last=last)

@@ -3,6 +3,28 @@ from dataclasses import dataclass
 from scisvc.models import Usage
 
 SAFE_ERRORS = {
+    "PAPER_SOURCE_DISABLED": ("Publisher retrieval is disabled. Upload an authorized PDF.", 422),
+    "PAPER_NOT_FOUND": ("The paper is not in this catalog.", 404),
+    "PAPER_SOURCE_UNAVAILABLE": ("No approved publisher copy is available.", 422),
+    "SNAPSHOT_MISMATCH": ("The paper catalog version has changed.", 409),
+    "CATALOG_INTEGRITY_FAILED": ("The publisher catalog could not be verified.", 503),
+    "PUBLISHER_ACCESS_REQUIRED": (
+        "The publisher requires browser access. Upload an authorized PDF.",
+        422,
+    ),
+    "PUBLISHER_NOT_FOUND": ("The publisher could not find this PDF.", 422),
+    "PUBLISHER_REDIRECT_BLOCKED": ("Publisher redirection was not allowed.", 422),
+    "PUBLISHER_NOT_PDF": ("The publisher did not return a PDF.", 422),
+    "PUBLISHER_RATE_LIMITED": ("The publisher is limiting requests.", 429),
+    "PUBLISHER_UNAVAILABLE": ("The publisher is unavailable.", 502),
+    "PUBLISHER_TIMEOUT": ("The publisher download timed out.", 504),
+    "PUBLISHER_INTERRUPTED": ("The publisher download was interrupted.", 502),
+    "PUBLISHER_EGRESS_DENIED": ("Network policy prevented the publisher connection.", 403),
+    "PDF_TOO_LARGE": ("The PDF exceeds the service limit.", 413),
+    "PDF_INSPECTION_TIMEOUT": ("The PDF did not finish validation in time.", 504),
+    "CLOUD_PUBLICATION_FAILED": ("The outputs could not be stored and verified.", 503),
+    "RESUME_MISMATCH": ("The saved translation belongs to a different document or selection.", 409),
+    "RESUME_UNAVAILABLE": ("Saved work could not be verified. No new requests were sent.", 410),
     "PROVIDER_ERROR": ("The provider request failed. Review usage before another attempt.", 502),
     "EGRESS_DENIED": ("Outbound policy denied the connection.", 403),
     "ARTIFACT_UNAVAILABLE": ("The artifact is no longer available.", 410),
@@ -27,7 +49,7 @@ SAFE_ERRORS = {
     "PAGE_RANGE_OUT_OF_BOUNDS": ("The requested page range is outside the document.", 422),
     "PROVIDER_AUTHENTICATION_FAILED": ("The provider rejected the API key.", 422),
     "PROVIDER_RATE_LIMITED": (
-        "The provider rate limited this translation. No automatic retry was made.",
+        "The provider is limiting requests.",
         429,
     ),
     "PROVIDER_TIMEOUT": ("The provider did not respond before the request timeout.", 504),
@@ -115,6 +137,16 @@ class ServiceError(Exception):
 
     def __str__(self) -> str:
         return self.message
+
+
+def diagnostics(details: dict | None) -> dict:
+    """Only small numeric diagnostics may survive the worker. Never bodies, URLs or headers."""
+    result = {}
+    for key, first, last in (("http_status", 100, 599), ("attempts", 1, 3)):
+        n = (details or {}).get(key)
+        if type(n) is int and first <= n <= last:
+            result[key] = n
+    return result
 
 
 def classify_provider_error(exc: Exception) -> ServiceError:

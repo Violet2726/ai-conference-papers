@@ -16,6 +16,8 @@ class CompletionUsage:
     status: str = "unknown"
     model_requests: int = 0
     unreported_requests: int = 0
+    retries: int = 0
+    reused: int = 0
 
     @property
     def total_tokens(self) -> int | None:
@@ -43,6 +45,8 @@ class RequestBudget:
         self.rate_limit_database = rate_limit_database
         self.rate_limit_owner = rate_limit_owner or secrets.token_hex(16)
         self._requests = 0
+        self._retries = 0
+        self._reused = 0
         self._reported = 0
         self._prompt_reported = 0
         self._completion_reported = 0
@@ -145,6 +149,14 @@ class RequestBudget:
                 422,
             )
 
+    def retried(self):
+        self._retries += 1
+        self._notify()
+
+    def reused(self):
+        self._reused += 1
+        self._notify()
+
     def usage(self) -> CompletionUsage:
         unreported = self._requests - self._reported
         has_reported_tokens = self._prompt_reported > 0 or self._completion_reported > 0
@@ -155,6 +167,8 @@ class RequestBudget:
             status,
             self._requests,
             unreported,
+            self._retries,
+            self._reused,
         )
 
     def _notify(self) -> None:
@@ -189,6 +203,8 @@ def public_usage(provider: ProviderInput, usage: CompletionUsage) -> Usage:
         status=usage.status,
         model_requests=usage.model_requests,
         unreported_requests=usage.unreported_requests,
+        retries=usage.retries,
+        reused=usage.reused,
         estimated_cost_usd=estimated,
         cost_estimate_source=source,
     )

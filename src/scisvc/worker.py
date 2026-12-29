@@ -192,6 +192,7 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
     resolved_paths = await run_engine(
         job_dir, payload["outputs"], translator, context.figures, phase_metrics, emit
     )
+    emit({"type": "progress", "stage": "render", "percent": 100})
     artifact_validation_started = time.perf_counter()
     link_candidates = {
         kind: path
@@ -214,6 +215,7 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
     for artifact in hyperlink_metrics.values():
         incomplete_link_pages.update(artifact["incomplete_pages"])
 
+    emit({"type": "progress", "stage": "verify", "percent": 100})
     progress_state["stage"] = "artifact_validation"
     source = context.source
     rendered = read_outputs(

@@ -300,6 +300,9 @@ class Database:
             if not row or row["status"] not in when:
                 return False
             state = json.loads(row["state"])
+            if values.get("error") and "progress" not in values:
+                values["error"]["stage"] = state["progress"]["stage"]
+                values["progress"] = dict(stage=status, percent=state["progress"]["percent"])
             state.update(values, updated_at=now_iso())
             files = artifacts if artifacts is not None else json.loads(row["artifacts"])
             state["available_outputs"] = sorted(files)

@@ -16,7 +16,7 @@ from scisvc.provider.gateway import ModelGateway
 from scisvc.provider.profile import ProviderInput
 from scisvc.provider.summary import translate_summary
 from scisvc.quality.claims import needs_claim_review
-from scisvc.renderer import PageSelection, render
+from scisvc.renderer import PageSelection, SavedCompletions, render
 from scisvc.sandbox import Sandbox, failure
 
 
@@ -47,6 +47,7 @@ async def generate(
     sandbox: Sandbox,
     selection: PageSelection | None,
     notify: Callable[[str, float], None],
+    memory: SavedCompletions | None = None,
 ) -> tuple[dict[str, Path], dict]:
     if isinstance(request, SummaryRequest):
         data, report = await _summary(provider, budget, request.source)
@@ -59,13 +60,14 @@ async def generate(
     # Progress starts at 1% when the job leaves the queue. A renderer can
     # repeat a value or restart its counter for the next document part.
     last = 1.0
+    phase = "preflight"
 
     def progress(stage: str, percent: float) -> None:
-        nonlocal last
-        value = round(percent, 1)
-        if value > last:
-            last = value
+        nonlocal last, phase
+        value = max(last, round(percent, 1))
+        if value > last or stage != phase:
+            last, phase = value, stage
             notify(stage, value)
 
     async with ModelGateway(provider, budget) as gateway:
-        return await render(sandbox, work, request.outputs, gateway, progress, selection)
+        return await render(sandbox, work, request.outputs, gateway, progress, selection, memory)

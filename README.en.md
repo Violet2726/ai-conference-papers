@@ -4,7 +4,7 @@
 
 [中文](README.md) · [HTTP contract](docs/frontend-integration.md) · [Operations](docs/operations.md) · [Privacy](docs/security.md) · [Verification](docs/verification.md)
 
-Translate English titles, abstracts and selected PDF pages into Simplified Chinese on a personal installation. Compare a one- or two-page preview with the original before starting a full translation. Search, citation exports and public review files work independently of this service.
+Translate English titles, abstracts and selected PDF pages into Simplified Chinese on a personal installation. Choose any valid contiguous page range or translate a whole paper. Search, citation exports and public review files work independently of this service.
 
 The code is free under the [GNU AGPL v3](LICENSE). A local OpenAI-compatible model can run without a hosted API key. No provider is enabled by default. A remote provider may charge for requests and retain submitted material. **Automated checks do not certify semantic accuracy.** Verify important claims against the source.
 
