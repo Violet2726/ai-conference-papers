@@ -490,17 +490,22 @@ export async function sendUpload(file: File, hash: string) {
     return item
   })
 }
-export function sendOrder(order: Order, modelKey: string) {
+export function sendOrder(order: Order, modelKey: string, resumeFrom?: string) {
   const body = JSON.stringify(order)
   const c = connection.value
   let data = body
   if (c?.cloud) {
     const p = profiles.value.find((m) => m.id === order.provider_id && m.model === order.model)
     if (!p) return fail('MODEL_CHANGED')
-    const { id, model, base_url, reasoning } = p
+    const { id, model, base_url, reasoning, legacy_max_tokens, json_mode } = p
     const key = credential(p) || modelKey
     if (!key) return fail('INVALID_PROVIDER_KEY')
-    data = JSON.stringify({ order, profile: { id, model, base_url, reasoning }, key })
+    data = JSON.stringify({
+      order,
+      profile: { id, model, base_url, reasoning, legacy_max_tokens, json_mode },
+      key,
+      resume_from: resumeFrom,
+    })
   }
   return submit('translation', body, async (key) => {
     if (connection.value !== c) return fail('READER_CHANGED')
@@ -627,7 +632,13 @@ export async function openCloud(signal: AbortSignal, invite?: string) {
     return fail('INVALID_SERVICE_RESPONSE')
   const features = capabilities(x.features)
   const owner = await digest(JSON.stringify([location.origin, features.instance_id, x.client_id]))
-  const active = x.active ? task(x.active) : undefined
+  if (
+    !Array.isArray(x.active) ||
+    !Number.isSafeInteger(x.retention_hours) ||
+    !Number.isSafeInteger(x.receipt_hours)
+  )
+    return fail('INVALID_SERVICE_RESPONSE')
+  const active = x.active.map(task)
   const files = x.uploads.map(upload)
   signal.throwIfAborted()
   disconnect()
@@ -643,8 +654,8 @@ export async function openCloud(signal: AbortSignal, invite?: string) {
       label: t('云端翻译', 'Cloud translation'),
       providers: cloudProviders(),
       limits: features.limits,
-      retention_hours: 24,
-      receipt_hours: 48,
+      retention_hours: Number(x.retention_hours),
+      receipt_hours: Number(x.receipt_hours),
     },
   }
   await receipts()

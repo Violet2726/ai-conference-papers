@@ -196,7 +196,10 @@ async function join(invite?: string) {
   await action(async () => {
     try {
       const active = await openCloud(controller.signal, invite)
-      if (active) show(active)
+      const same = active?.find(
+        (item) => !paper || paper.id === (item.source.paper_id ?? item.source.reader_paper_id),
+      )
+      if (same) show(same)
     } finally {
       if (invite !== undefined) token.value = ''
     }

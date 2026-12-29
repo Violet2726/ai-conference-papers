@@ -80,6 +80,8 @@ export type Task = {
   provider_id: string
   model: string
   target_language: string
+  saved_responses?: number
+  resumed_from?: string
   status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelling' | 'cancelled'
   artifact_state: 'none' | 'available' | 'expired' | 'deleted' | 'unavailable'
   source: { type: string; paper_id?: string; reader_paper_id?: string; upload_id?: string }
@@ -100,9 +102,17 @@ export type Task = {
     prompt_tokens: number | null
     completion_tokens: number | null
     unreported_requests: number
+    retries?: number
+    reused?: number
     estimated_cost_usd: number | null
   }
-  error: { code: string; message: string } | null
+  error: {
+    code: string
+    message: string
+    stage?: string | null
+    http_status?: number | null
+    attempts?: number | null
+  } | null
   quality: {
     level: 'checked' | 'review' | 'retained_only'
     reasons: Reason[]
@@ -309,7 +319,20 @@ export function task(x: unknown) {
   check(
     ['text', 'paper', 'upload'].includes(String(x.source.type)) && Object.values(x.source).every(string),
   )
-  check(x.error == null || (isObject(x.error) && string(x.error.code) && string(x.error.message)))
+  check(x.saved_responses == null || nonnegativeInteger(x.saved_responses))
+  if (x.resumed_from != null) uuidOf(x.resumed_from)
+  check(x.usage.reused == null || nonnegativeInteger(x.usage.reused))
+  check(x.usage.retries == null || nonnegativeInteger(x.usage.retries))
+  check(
+    x.error == null ||
+      (isObject(x.error) &&
+        string(x.error.code) &&
+        string(x.error.message) &&
+        (x.error.stage == null || string(x.error.stage)) &&
+        (x.error.http_status == null ||
+          (page(x.error.http_status) && x.error.http_status >= 100 && x.error.http_status < 600)) &&
+        (x.error.attempts == null || (page(x.error.attempts) && x.error.attempts <= 3))),
+  )
   return x as Task
 }
 export function history(x: unknown): History {

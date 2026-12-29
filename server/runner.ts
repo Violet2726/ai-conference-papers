@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { APIError, Sandbox } from '@vercel/sandbox'
-import { del } from '@vercel/blob'
+import { del, head } from '@vercel/blob'
 import { task, ongoing, type Task, type Order } from '../src/translation/contract.ts'
 import { isObject, isPin } from '../src/data/types.ts'
 import {
@@ -13,6 +13,9 @@ import {
   limits,
   MiB,
   day,
+  receiptDays,
+  retentionDays,
+  maxOutput,
   type Reader,
   type profile,
 } from './policy.ts'
@@ -30,6 +33,7 @@ import {
   inputFor,
   grant,
   type Job,
+  type Checkpoint,
   type Files,
   type Kind,
   type Store,
@@ -37,7 +41,6 @@ import {
 
 type Credentials = ReturnType<typeof profile>
 const name = (id: string) => 'acp-' + id
-const maxOutput = 140 * MiB
 const state = '/tmp/translation-state.json'
 const startGrace = 120_000
 const blocked = [
@@ -128,7 +131,9 @@ export async function check(
         const item = findUpload(d, upload.upload_id)
         item.pages = pages
         // Access never outlives the original object's TTL, even across UTC midnight.
-        item.expires_at = new Date(Date.parse(item.expires_at) - 15 * 60_000 + day).toISOString()
+        item.expires_at = new Date(
+          Date.parse(item.expires_at) - 15 * 60_000 + retentionDays * day,
+        ).toISOString()
         if (d.check?.id === id) delete d.check
         return item
       })
@@ -142,7 +147,7 @@ export async function check(
   }
 }
 
-function interrupted(t: Task, code: string): Task {
+function interrupted(t: Task, code: string, diagnostic?: Record<string, unknown>): Task {
   const status = code === 'TASK_CANCELLED' ? 'cancelled' : 'failed'
   return {
     ...t,
@@ -150,10 +155,32 @@ function interrupted(t: Task, code: string): Task {
     artifact_state: 'none',
     available_outputs: [],
     quality: null,
-    usage_state: 'unknown',
-    progress: { stage: status, percent: 0 },
+    usage_state: diagnostic?.before_model === true && !t.usage.model_requests ? 'known' : 'unknown',
+    progress: { stage: status, percent: t.progress.percent },
     updated_at: new Date().toISOString(),
-    error: { code, message: 'No automatic retry. Check usage before submitting again.' },
+    error: {
+      code,
+      message: 'Review the task before starting another request.',
+      stage:
+        typeof diagnostic?.stage === 'string' &&
+        ['startup', 'source', 'fetch', 'restore', 'preflight', 'publish'].includes(diagnostic.stage)
+          ? diagnostic.stage
+          : (t.progress.stage ?? null),
+      http_status:
+        typeof diagnostic?.http_status === 'number' &&
+        Number.isSafeInteger(diagnostic.http_status) &&
+        diagnostic.http_status >= 100 &&
+        diagnostic.http_status <= 599
+          ? diagnostic.http_status
+          : null,
+      attempts:
+        typeof diagnostic?.attempts === 'number' &&
+        Number.isSafeInteger(diagnostic.attempts) &&
+        diagnostic.attempts >= 1 &&
+        diagnostic.attempts <= 3
+          ? diagnostic.attempts
+          : null,
+    },
   }
 }
 async function lookup(id: string) {
@@ -168,7 +195,10 @@ async function stop(id: string) {
   const box = await lookup(id)
   if (box && ['running', 'pending'].includes(box.status)) await box.stop()
 }
-export function completed(job: Job, record: unknown): { task: Task; files: Files } {
+export function completed(
+  job: Job,
+  record: unknown,
+): { task: Task; files: Files; checkpoint?: Checkpoint } {
   // The conditional write that first commits completion or cancellation wins.
   // A process disappearing during shutdown can report a secondary IPC failure.
   if (job.task.status === 'cancelling') {
@@ -176,7 +206,7 @@ export function completed(job: Job, record: unknown): { task: Task; files: Files
   }
   if (isObject(record)) {
     if (typeof record.code === 'string' && /^[A-Z_]+$/.test(record.code))
-      return { task: interrupted(job.task, record.code), files: {} }
+      return { task: interrupted(job.task, record.code, record), files: {} }
     const item = task(record.task)
     requireThat(
       item.id === job.task.id && !ongoing(item) && isObject(record.files),
@@ -205,27 +235,63 @@ export function completed(job: Job, record: unknown): { task: Task; files: Files
         files[kind] = { bytes: spec.bytes, sha256: spec.sha256 }
       }
     }
-    return { task: { ...item, created_at: job.task.created_at, expires_at: job.task.expires_at }, files }
+    const result: Task = { ...item, created_at: job.task.created_at, expires_at: job.task.expires_at }
+    if (job.task.resumed_from) result.resumed_from = job.task.resumed_from
+    const cp = record.checkpoint
+    if (
+      item.kind === 'pdf' &&
+      item.status === 'failed' &&
+      isObject(cp) &&
+      isPin(cp.sha256) &&
+      typeof cp.bytes === 'number' &&
+      Number.isSafeInteger(cp.bytes) &&
+      cp.bytes > 0 &&
+      cp.bytes <= 4 * MiB &&
+      typeof cp.count === 'number' &&
+      Number.isSafeInteger(cp.count) &&
+      cp.count > 0
+    ) {
+      result.saved_responses = cp.count
+      return { task: result, files, checkpoint: { sha256: cp.sha256, bytes: cp.bytes, count: cp.count } }
+    }
+    return { task: result, files }
   }
   const code = Date.now() > job.deadline ? 'TASK_TIMEOUT' : 'WORKER_SHUTDOWN'
   return { task: interrupted(job.task, code), files: {} }
 }
 // The manifest is written last. Losing the callback, the tab or the entire VM after
 // that commit does not lose the translation. Nothing here ever resubmits a job.
-async function settle(reader: Reader, job: Job, notified = false) {
+async function settle(reader: Reader, job: Job, notified = false, backup?: unknown) {
   const id = job.task.id
   const path = filePath(reader, id, 'result')
   const final = await readJSON<unknown>(path)
-  requireThat(final || !notified, 'PUBLISH_PENDING', 503)
+  let record = final?.data ?? backup
+  if (!record && notified) {
+    const box = await lookup(id)
+    if (box?.status === 'running') record = (await progress(box))?.terminal
+    requireThat(record, 'PUBLISH_PENDING', 503)
+  }
+  const outcome = completed(job, record)
+  // PUTs and the terminal manifest are independent. Verify the byte count
+  // in storage before declaring success. The browser verifies the SHA-256.
+  if (outcome.task.status === 'succeeded') {
+    await Promise.all(
+      Object.entries(outcome.files).map(async ([kind, spec]) => {
+        const file = await head(filePath(reader, id, kind as Kind))
+        requireThat(file.size === spec.bytes, 'INVALID_RESULT', 503)
+      }),
+    )
+  }
   const item = await change(reader, (d) => {
     const saved = findJob(d, id)
     if (ongoing(saved.task)) {
-      Object.assign(saved, completed(saved, final?.data), { reserve: 0 })
+      const winner = saved.task.status === 'cancelling' ? completed(saved, record) : outcome
+      Object.assign(saved, winner, { reserve: 0 })
       delete saved.command
     }
     return saved.task
   })
-  if (item.status !== 'succeeded') await deleteFiles(reader, id).catch(() => {})
+  if (item.status !== 'succeeded') await deleteFiles(reader, id, !!item.saved_responses).catch(() => {})
   else if (final) await del(path).catch(() => {})
   await stop(id).catch(() => {})
   return item
@@ -258,11 +324,36 @@ export async function refresh(reader: Reader, job: Job): Promise<Task> {
         if (row?.finished === true) return await settle(reader, job, true)
         const cmd = await box.getCommand(job.command)
         if (cmd.exitCode === null) {
-          if (!row?.task) return t
+          if (!row?.task) {
+            if (
+              typeof row?.stage === 'string' &&
+              ['startup', 'source', 'fetch', 'restore', 'preflight'].includes(row.stage)
+            ) {
+              return {
+                ...t,
+                status: 'running',
+                progress: { stage: row.stage, percent: 0 },
+                usage_state: 'known',
+              }
+            }
+            return t
+          }
           const item = task(row.task)
           requireThat(item.id === t.id && ongoing(item), 'INVALID_RESULT', 503)
-          return { ...item, created_at: t.created_at, expires_at: t.expires_at }
+          const live = { ...item, created_at: t.created_at, expires_at: t.expires_at }
+          if (t.resumed_from) live.resumed_from = t.resumed_from
+          // One durable observation of model work for long PDFs. No write per poll.
+          if (t.kind === 'pdf' && !t.usage.model_requests && item.usage.model_requests) {
+            return change(reader, (d) => {
+              const stored = findJob(d, t.id)
+              if (stored.task.status === 'cancelling' || !ongoing(stored.task)) return stored.task
+              if (!stored.task.usage.model_requests) stored.task = live
+              return live
+            })
+          }
+          return live
         }
+        if (row?.terminal) return settle(reader, job, true, row.terminal)
       } catch (e) {
         if (!(e instanceof APIError && e.response.status === 404)) throw e
         if ((await lookup(t.id))?.status === 'running') throw e
@@ -291,6 +382,7 @@ async function prepare(
   auth: Credentials,
   upload: Store['uploads'][number] | undefined,
   timeout: number,
+  previous?: Job,
 ) {
   const notify = 'https://' + process.env.VERCEL_URL + '/api/translation?path=complete'
   const output: Partial<Record<Kind, string>> = {}
@@ -305,12 +397,24 @@ async function prepare(
   )
   const finish = await grant(filePath(reader, id, 'result'), 'put', timeout + startGrace, 2 * MiB)
   const input = upload ? await inputFor(reader, upload) : undefined
+  const checkpoint =
+    order.kind === 'pdf'
+      ? await grant(filePath(reader, id, 'checkpoint'), 'put', timeout + startGrace, 4 * MiB)
+      : undefined
+  const resume = previous?.checkpoint
+    ? {
+        ...previous.checkpoint,
+        source_sha256: previous.task.source_sha256,
+        url: await grant(filePath(reader, previous.task.id, 'checkpoint'), 'get', 5 * 60_000),
+      }
+    : undefined
   const hosts = [
     auth.profile.base_url,
     notify,
     finish,
     ...Object.values(output),
     ...(input ? [input.url] : []),
+    ...(resume ? [resume.url] : []),
   ].map((u) => new URL(u).hostname)
   return {
     hosts: hosts.concat(sources),
@@ -321,6 +425,8 @@ async function prepare(
       ...auth,
       input,
       publishers: sources,
+      checkpoint,
+      resume,
       output,
       finish,
       notify,
@@ -328,14 +434,47 @@ async function prepare(
     },
   }
 }
-export async function submit(reader: Reader, key: string, order: Order, auth: Credentials) {
-  const fingerprint = hash(JSON.stringify([order, auth.profile]))
+export function continuationSignature(order: Order, credentials: Credentials) {
+  return hash(JSON.stringify([order.source, order.pages, order.target_language, credentials.profile]))
+}
+export async function submit(
+  reader: Reader,
+  key: string,
+  order: Order,
+  auth: Credentials,
+  resumeFrom?: string,
+) {
+  const fingerprint = hash(JSON.stringify([order, auth.profile, resumeFrom]))
+  const signature = continuationSignature(order, auth)
   const id = randomUUID(),
     now = Date.now()
-  const timeout = (order.limits.seconds + 210) * 1000
+  const timeout = (order.limits.seconds + (order.kind === 'pdf' ? 295 : 75)) * 1000
   const prior = await change(reader, (d) => {
     const existing = receipt(d, key, 'translation', fingerprint)
     if (existing) return { task: findJob(d, existing.id).task }
+    // A second tab should open the already running task even under a new receipt.
+    const duplicate = d.jobs.find(
+      (j) =>
+        ongoing(j.task) &&
+        j.signature === signature &&
+        j.task.outputs.length === order.outputs.length &&
+        order.outputs.every((k) => j.task.outputs.includes(k)),
+    )
+    if (duplicate) {
+      d.receipts.push({
+        key,
+        fingerprint,
+        id: duplicate.task.id,
+        kind: 'translation',
+        until: now + receiptDays * day,
+      })
+      return { task: duplicate.task }
+    }
+    const previous = resumeFrom ? findJob(d, resumeFrom) : undefined
+    if (previous) {
+      requireThat(previous.task.status === 'failed' && previous.checkpoint, 'RESUME_UNAVAILABLE')
+      requireThat(previous.signature === signature, 'RESUME_MISMATCH')
+    }
     let upload
     if (order.source.type === 'upload') {
       upload = findUpload(d, order.source.upload_id)
@@ -349,19 +488,20 @@ export async function submit(reader: Reader, key: string, order: Order, auth: Cr
         : maxOutput + (order.source.type === 'paper' ? limits.max_pdf_bytes : 0)
     admit(d, order.kind, reserve)
     const task = initial(id, order, now)
+    if (previous) task.resumed_from = previous.task.id
     if (upload) {
       task.source_pages = upload.pages
       task.source_sha256 = upload.sha256
     }
-    d.receipts.push({ key, fingerprint, id, kind: 'translation', until: now + 2 * day })
-    d.jobs.unshift({ task, reserve, files: {}, deadline: now + timeout + startGrace })
-    return { task, upload }
+    d.receipts.push({ key, fingerprint, id, kind: 'translation', until: now + receiptDays * day })
+    d.jobs.unshift({ task, signature, reserve, files: {}, deadline: now + timeout + startGrace })
+    return { task, upload, previous }
   })
   if (prior.task.id !== id) return prior.task
   let box: Sandbox | undefined
   let dispatching = false
   try {
-    const plan = await prepare(reader, id, order, auth, prior.upload, timeout)
+    const plan = await prepare(reader, id, order, auth, prior.upload, timeout, prior.previous)
     box = await boot(id, plan.hosts, timeout, order.kind === 'pdf')
     await run(box, plan.input, async (cmd) => {
       await change(reader, (d) => {
@@ -381,11 +521,18 @@ export async function submit(reader: Reader, key: string, order: Order, auth: Cr
     if (dispatching) throw new Problem(503, 'CHECK_RECEIPT')
     await box?.stop().catch(() => {})
     const code =
-      e instanceof APIError && e.response.status === 402 ? 'CLOUD_QUOTA' : 'CLOUD_START_FAILED'
+      e instanceof APIError && e.response.status === 402
+        ? 'CLOUD_QUOTA'
+        : e instanceof APIError && [409, 429].includes(e.response.status)
+          ? 'CLOUD_CAPACITY'
+          : 'CLOUD_START_FAILED'
     return change(reader, (d) => {
       const j = findJob(d, id)
       if (ongoing(j.task)) {
-        j.task = interrupted(j.task, j.task.status === 'cancelling' ? 'TASK_CANCELLED' : code)
+        j.task = interrupted(j.task, j.task.status === 'cancelling' ? 'TASK_CANCELLED' : code, {
+          stage: 'startup',
+          before_model: true,
+        })
         j.reserve = 0
       }
       return j.task

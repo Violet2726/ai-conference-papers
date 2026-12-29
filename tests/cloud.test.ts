@@ -15,6 +15,8 @@ import {
   orderFor,
   profile,
   MiB,
+  limits,
+  storageBytes,
 } from '../server/policy.ts'
 import { admit, findJob, findUpload, receipt, root, type Store } from '../server/storage.ts'
 import { completed } from '../server/runner.ts'
@@ -59,7 +61,7 @@ const job = () => ({
   deadline: Date.now() + 1000,
   reserve: MiB,
 })
-const store = (): Store => ({ jobs: [], uploads: [], receipts: [], usage: [] })
+const store = (): Store => ({ jobs: [], uploads: [], receipts: [] })
 
 test('cloud session and queued jobs implement the shared reader contract without retaining text', () => {
   assert.equal(capabilities(features).pdf, true)
@@ -161,7 +163,8 @@ test('only canonical compatible HTTPS endpoints and selected models can be submi
     url: 'https://not-the-publisher.example',
   }
   const pdf = { ...example, kind: 'pdf', outputs: ['bilingual'], source }
-  assert.throws(() => orderFor({ ...pdf, pages: { first: 1, last: 3 } }, p))
+  assert.deepEqual(orderFor({ ...pdf, pages: { first: 2, last: 39 } }, p).pages, { first: 2, last: 39 })
+  assert.throws(() => orderFor({ ...pdf, pages: { first: 2, last: 1 } }, p))
   const request = orderFor({ ...pdf, pages: 'all' }, p)
   assert.equal('url' in request.source, false)
   assert.throws(() =>
@@ -171,7 +174,7 @@ test('only canonical compatible HTTPS endpoints and selected models can be submi
 
 test('conditional ledger admission and operation fingerprints bound reuse and resource consumption', () => {
   const d = store()
-  d.jobs.push(job())
+  for (let i = 0; i < limits.max_active_jobs; i++) d.jobs.push(job())
   assert.throws(() => admit(d, 'summary'), /CLOUD_BUSY/)
   assert.throws(() => findJob(store(), d.jobs[0]!.task.id), /NOT_FOUND/)
   assert.throws(() => findUpload(d, randomUUID()), /NOT_FOUND/)
@@ -187,9 +190,10 @@ test('conditional ledger admission and operation fingerprints bound reuse and re
   assert.throws(() => receipt(d, op.key, 'upload', op.fingerprint), /IDEMPOTENCY_CONFLICT/)
   assert.throws(() => receipt(d, op.key, op.kind, hash('second')), /IDEMPOTENCY_CONFLICT/)
   const empty = store()
-  assert.throws(() => admit(empty, 'pdf', 241 * MiB), /CLOUD_STORAGE_FULL/)
-  for (let n = 0; n < 6; n++) admit(empty, 'pdf')
-  assert.throws(() => admit(empty, 'pdf'), /DAILY_LIMIT/)
+  assert.throws(() => admit(empty, 'pdf', storageBytes + 1), /CLOUD_STORAGE_FULL/)
+  for (let i = 0; i < 80; i++)
+    for (const k of ['pdf', 'summary', 'check', 'upload'] as const) admit(empty, k)
+  assert.throws(() => admit(d, 'upload', storageBytes), /CLOUD_STORAGE_FULL/)
 })
 
 test('worker loss is visible, cancellation wins over IPC shutdown and no partial set is published', () => {

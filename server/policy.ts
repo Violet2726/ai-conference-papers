@@ -6,15 +6,26 @@ import pin from '../data-version.json' with { type: 'json' }
 
 export const MiB = 1024 ** 2,
   day = 86_400_000
+function configured(key: string, fallback: number, max: number) {
+  const value = Number(process.env[key])
+  return Number.isSafeInteger(value) && value > 0 && value <= max ? value : fallback
+}
+export const retentionDays = configured('ACP_RETENTION_DAYS', 7, 365)
+export const receiptDays = retentionDays + 1
+export const storageBytes = configured('ACP_STORAGE_MIB', 896, 950) * MiB
+export const maxOutput = 192 * MiB
+// Single signed uploads stay below the multipart threshold. The isolated
+// worker reserves 10 MiB per page in a 4 GiB workspace. Session time includes
+// intake, verified publication and shutdown in addition to the translation.
 export const limits = {
-  max_pdf_bytes: 50 * MiB,
-  max_pdf_pages: 120,
-  preview_pages: 2,
-  max_active_jobs: 1,
-  requests: 1000,
-  input_tokens: 2_000_000,
+  max_pdf_bytes: 96_000_000,
+  max_pdf_pages: 400,
+  preview_pages: 400,
+  max_active_jobs: configured('ACP_JOB_SLOTS', 3, 10),
+  requests: 4800,
+  input_tokens: 5_000_000,
   output_tokens: 1_000_000,
-  seconds: 1800,
+  seconds: 2400,
 }
 export const publishers = [
   'openaccess.thecvf.com',
@@ -62,8 +73,7 @@ export const uuid = (id: unknown): id is string =>
 export function readers() {
   const keys = [...new Set((process.env.ACP_INVITES ?? '').trim().split(/[,\s]+/))]
   requireThat(
-    keys.length <= 4 &&
-      keys.every(isPin) &&
+    keys.every(isPin) &&
       process.env.ACP_SANDBOX &&
       process.env.VERCEL_URL &&
       (process.env.BLOB_STORE_ID || process.env.BLOB_READ_WRITE_TOKEN),
@@ -156,7 +166,18 @@ export function profile(body: Record<string, unknown>, discover = false) {
       !p.id.includes(key),
     'INVALID_MODEL',
   )
-  const profile: CloudModel = { id: p.id, base_url, model, reasoning: p.reasoning }
+  requireThat(
+    (p.legacy_max_tokens === undefined || typeof p.legacy_max_tokens === 'boolean') &&
+      (p.json_mode === undefined || typeof p.json_mode === 'boolean'),
+  )
+  const profile: CloudModel = {
+    id: p.id,
+    base_url,
+    model,
+    reasoning: p.reasoning,
+    legacy_max_tokens: p.legacy_max_tokens === true,
+    json_mode: p.json_mode !== false,
+  }
   return { profile, key }
 }
 function within(x: unknown, max: number, min = 1): x is number {
@@ -244,7 +265,7 @@ export function orderFor(raw: unknown, p: CloudModel): Order {
     pages === 'all' ||
       (isObject(pages) &&
         within(pages.first, limits.max_pdf_pages) &&
-        within(pages.last, Math.min(limits.max_pdf_pages, pages.first + 1), pages.first)),
+        within(pages.last, limits.max_pdf_pages, pages.first)),
     'INVALID_PAGE_RANGE',
   )
   return {
@@ -277,8 +298,8 @@ export function initial(id: string, order: Order, now: number): Task {
     source_pages: null,
     created_at: time,
     updated_at: time,
-    expires_at: new Date(now + day).toISOString(),
-    progress: { stage: 'queued', percent: 0 },
+    expires_at: new Date(now + retentionDays * day).toISOString(),
+    progress: { stage: 'startup', percent: 0 },
     status: 'queued',
     artifact_state: 'none',
     available_outputs: [],

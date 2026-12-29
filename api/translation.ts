@@ -8,6 +8,8 @@ import {
   callback,
   clearCookie,
   day,
+  retentionDays,
+  receiptDays,
   features,
   hash,
   limits,
@@ -74,15 +76,15 @@ function operationKey(req: Request) {
 }
 async function session(r: Reader, cookie?: string) {
   const { data } = await read(r)
-  const active = data.jobs.find((j) => ongoing(j.task))
+  const active = data.jobs.filter((j) => ongoing(j.task))
   return reply(
     {
       features,
       client_id: r.id,
-      retention_hours: 24,
-      receipt_hours: 48,
+      retention_hours: retentionDays * 24,
+      receipt_hours: receiptDays * 24,
       uploads: data.uploads.filter((u) => u.pages > 0),
-      active: active ? await refresh(r, active) : null,
+      active: await Promise.all(active.map((j) => refresh(r, j))),
     },
     200,
     cookie,
@@ -104,7 +106,17 @@ async function authorizeUpload(reader: Reader, key: string, body: Record<string,
   const item = await change(reader, (d) => {
     const entry = receipt(d, key, 'upload', fingerprint)
     if (entry) return findUpload(d, entry.id)
-    requireThat(d.uploads.length < 6, 'UPLOAD_QUOTA_EXCEEDED', 429)
+    const existing = d.uploads.find((u) => u.pages && u.sha256 === sha256 && u.bytes === bytes)
+    if (existing) {
+      d.receipts.push({
+        id: existing.upload_id,
+        key,
+        kind: 'upload',
+        fingerprint,
+        until: now + receiptDays * day,
+      })
+      return existing
+    }
     admit(d, 'upload', bytes)
     const id = randomUUID()
     // A reservation expires early if the browser never finishes. Blob TTL is the backstop.
@@ -115,7 +127,7 @@ async function authorizeUpload(reader: Reader, key: string, body: Record<string,
       pages: 0,
       expires_at: new Date(now + 15 * 60_000).toISOString(),
     }
-    d.receipts.push({ id, key, kind: 'upload', fingerprint, until: now + 2 * day })
+    d.receipts.push({ id, key, kind: 'upload', fingerprint, until: now + receiptDays * day })
     d.uploads.unshift(upload)
     return upload
   })
@@ -259,7 +271,9 @@ async function handle(request: Request) {
       const auth = profile(body)
       const order = orderFor(body.order, auth.profile)
       requireThat(!JSON.stringify(order).includes(auth.key), 'INVALID_PROVIDER_KEY')
-      return reply(await submit(reader, operationKey(request), order, auth), 202)
+      const resume = body.resume_from
+      requireThat(resume === undefined || (uuid(resume) && order.kind === 'pdf'), 'RESUME_MISMATCH')
+      return reply(await submit(reader, operationKey(request), order, auth, resume), 202)
     }
   }
   const [route, id, ...tail] = path.split('/')

@@ -1,5 +1,5 @@
 // One reviewed Services tree for the image builder and the reader's source link.
-export const serviceCommit = '218c48c371ad3f509bbbc1ec2032243a63dc45b2'
+export const serviceCommit = 'd5a3623806990bab6a97c00cb6790cfadc2e4204'
 
 // The server repeats this validation. Services additionally pins each connection to a
 // public DNS answer, preserves TLS SNI and disallows redirects.
@@ -33,4 +33,6 @@ export type CloudModel = {
   base_url: string
   model: string
   reasoning: boolean
+  legacy_max_tokens?: boolean
+  json_mode?: boolean
 }
