@@ -131,3 +131,29 @@ def test_chinese_prose_stops_and_pairs_across_styles():
     )
     unchanged = "区间 (0, 1] 与 {v1}({v2})，参见 (Jones et al., 2022)。"
     assert _restore_source_surface(src, unchanged) == unchanged
+
+
+def test_marked_prose_is_distinct_from_math_and_affiliations():
+    from scisvc.classification.decision import classify_row
+
+    for note in (
+        "<style id='1'>* </style>Shared supervision",
+        "† Initial experiments",
+        "1 Public resources.",
+    ):
+        assert classify_row(note, "abandon").should_translate
+    for row in ("* University of Somewhere", "* x + y", "* X. Smith", "* John Lee"):
+        assert not classify_row(row, "abandon").should_translate
+
+
+def test_caption_name_is_not_part_of_the_number_and_a_lost_reference_needs_prose_repair():
+    from scisvc.protection import protect, restore
+    from scisvc.translation.recovery import restore_model_text
+
+    text = "Table 5: </style><style id='2'>FPR values as in Table 2."
+    protected, markers = protect(text)
+    assert list(markers.values())[0] == "5"
+    assert restore(protected, markers) == text
+    with pytest.raises(ServiceError) as failure:
+        restore_model_text(None, "样本对比。", "See Table [[Table_V1]].", {"[[Table_V1]]": "2"})
+    assert failure.value.code == "PROTECTED_CONTENT_MISMATCH"

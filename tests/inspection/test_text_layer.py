@@ -646,3 +646,40 @@ def test_hidden_oblique_text_is_never_revealed_by_reflow(tmp_path):
     original = target.read_bytes()
     assert repair_reflow(source, {"monolingual": target}, expected) == 0
     assert target.read_bytes() == original
+
+
+def test_horizontal_connectors_behind_label_backgrounds_do_not_strike_through_text():
+    import pymupdf as pdf
+
+    with pdf.open() as doc:
+        for variant in ("opaque", "translucent", "gap", "front"):
+            page = doc.new_page(width=400, height=300)
+
+            def connector(p=page):
+                p.draw_rect((20, 91, 380, 92), color=None, fill=(0.36, 0.38, 0.4))
+
+            if variant != "front":
+                connector()
+            rect = (80, 78, 300, 86 if variant == "gap" else 108)
+            page.draw_rect(
+                rect,
+                color=None,
+                fill=(0.1, 0.55, 0.8),
+                fill_opacity=0.65 if variant == "translucent" else 1,
+            )
+            page.insert_text((95, 98), "Diagram annotation", fontsize=14, color=(1, 1, 1))
+            if variant == "front":
+                connector()
+        assert rule_collision_pages(doc) == [2, 3, 4]
+
+
+def test_bilingual_review_only_counts_new_rules_in_the_translated_half():
+    import pymupdf as pdf
+
+    with pdf.open() as doc:
+        for dx in (0, 400):
+            page = doc.new_page(width=800, height=300)
+            page.draw_line((20 + dx, 91), (380 + dx, 91))
+            page.insert_text((45 + dx, 97), "A crossed sentence.", fontsize=14)
+        assert rule_collision_pages(doc) == [1, 2]
+        assert rule_collision_pages(doc, bilingual=True) == [2]

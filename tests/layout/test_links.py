@@ -916,3 +916,42 @@ def test_only_exact_visible_https_authority_and_path_can_drop_the_scheme(tmp_pat
         links = doc[0].get_links()
         assert len(links) == 2
         assert all(link["uri"] == uri and link["from"].y0 > 104 for link in links)
+
+
+def test_raised_note_symbols_and_line_initial_anchors_follow_the_ink(tmp_path):
+    source = tmp_path / "source.pdf"
+    output = tmp_path / "output.pdf"
+    for path in (source, output):
+        with pymupdf.open() as doc:
+            page = doc.new_page()
+            for i, label in enumerate(("*", "7")):
+                y = 60 + i * 80
+                end = page.insert_text((40, y), "Data", fontsize=12)
+                assert end > 0
+                x = 40 + pymupdf.get_text_length("Data", fontsize=12)
+                if path == output and label == "7":
+                    x = 40
+                    y += 22
+                    page.insert_text((x, y - 4), label, fontsize=8, color=(0, 0, 1))
+                    page.insert_text((x + 6, y), "additional detail", fontsize=12)
+                    page.insert_text((40, y + 28), "Ordinary 7.", fontsize=12)
+                else:
+                    page.insert_text((x, y - 4), label, fontsize=8, color=(0, 0, 1))
+                if path == source:
+                    page.insert_link(
+                        dict(
+                            kind=pymupdf.LINK_GOTO,
+                            page=0,
+                            to=pymupdf.Point(40, 630 + i * 25),
+                            **{"from": pymupdf.Rect(x - 1, y - 14, x + 7, y)},
+                        )
+                    )
+            doc.save(path)
+    report = restore_source_links(source, {"monolingual": output}, first_source_page=0)[
+        "monolingual"
+    ]
+    assert report["internal_links_restored"] == 2
+    with pymupdf.open(output) as doc:
+        assert len(doc[0].get_links()) == 2
+        a, b = sorted(doc[0].get_links(), key=lambda link: link["from"].y0)
+        assert a["from"].y1 < 60 and b["from"].y0 > 145 and b["from"].y1 < 162

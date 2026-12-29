@@ -24,6 +24,7 @@ from scisvc.translation.prompts import (
     ACADEMIC_TRANSLATION_PROMPT,
 )
 from scisvc.translation.roles import marker_guidance
+from scisvc.vocabulary import REFERENCE_LABEL_WORDS
 
 if TYPE_CHECKING:
     from scisvc.translation.translator import BoundedOpenAITranslator
@@ -52,6 +53,11 @@ def restore_model_text(
     framed = restore_boundary_styles(candidate, source_request, missing)
     if framed is not None:
         return restore(framed, markers), framed
+    # Inserting a bare reference number cannot restore its missing
+    # grammatical role. Let the existing paragraph repair rephrase the
+    # clause with its label instead of paying for a marker-only insertion.
+    if any(t[2:].partition("_")[0].lower() in REFERENCE_LABEL_WORDS for t in missing):
+        raise ServiceError("PROTECTED_CONTENT_MISMATCH", "Missing reference in prose.", 422)
     repaired = session._completion(
         [
             {

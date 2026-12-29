@@ -11,7 +11,7 @@ import pymupdf
 
 from scisvc.text_shape import CITATION_YEAR
 from scisvc.translation.contents import contents_rows
-from scisvc.translation.line_edges import raised_number
+from scisvc.translation.line_edges import raised_label
 
 
 def _rect_overlap_fraction(
@@ -232,6 +232,7 @@ class PageSearch:
         self.cache: dict[tuple[str, str, bool], dict[tuple, tuple]] = {}
         self.urls: dict[str, set[tuple]] = {}
         self.superscripts: dict[str, set[tuple]] = {}
+        self.wrapped_notes: dict[tuple[str, int], set[tuple]] = {}
         self.rotated: list[tuple[str, pymupdf.Rect]] = []
         self.lines = self._read_lines()
 
@@ -307,9 +308,17 @@ class PageSearch:
                 letters = []
                 positions = []
                 previous = None
-                for span in line["spans"]:
-                    if number := raised_number(span, previous):
+                spans = line["spans"]
+                for span in spans:
+                    if number := raised_label(span, previous):
                         self.superscripts.setdefault(number, set()).add(tuple(span["bbox"]))
+                    elif previous is None and len(spans) > 1 and span["color"] != spans[1]["color"]:
+                        # MuPDF cannot mark a superscript when reflow moved
+                        # it before the first baseline on the next line.
+                        if number := raised_label(span, spans[1], leading=True):
+                            self.wrapped_notes.setdefault((number, span["color"]), set()).add(
+                                tuple(span["bbox"])
+                            )
                     previous = span
                     for char in span["chars"]:
                         normalized = unicodedata.normalize("NFKC", char["c"])
@@ -563,6 +572,10 @@ class PageSearch:
         for label, boxes in original.superscripts.items():
             if any(_rect_overlap_fraction(box, rect) >= 0.5 for box in boxes):
                 matches = {(box,) for box in self.superscripts.get(label, ())}
+                if not matches and self.wrapped_notes:
+                    _, colors, _ = original.source_anchor(rect)
+                    for color in colors:
+                        matches.update((b,) for b in self.wrapped_notes.get((label, color), ()))
                 return Anchor(target, rect, matches, False, len(label))
         return None
 

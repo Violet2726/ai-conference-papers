@@ -162,7 +162,7 @@ class OutputPages(PageText):
                         pages.embedded_fonts = _embedded_cjk_fonts(document)
                         if not pages.embedded_fonts:
                             raise invalid("OUTPUT_INVALID")
-                    pages.collisions = rule_collision_pages(document)
+                    pages.collisions = rule_collision_pages(document, bilingual=kind == "bilingual")
         except ServiceError:
             raise
         except Exception:

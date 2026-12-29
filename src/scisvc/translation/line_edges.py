@@ -12,7 +12,10 @@ from scisvc.vocabulary import REFERENCE_LABEL_WORDS
 _HYPHENS = str.maketrans("", "", "-‐‑–")
 
 
-def raised_number(span, previous, *, leading=False):
+NOTE_SYMBOLS = frozenset("*∗†‡")
+
+
+def raised_label(span, previous, *, leading=False):
     """MuPDF may flag a whole line of small type. Require a local rise in the baseline."""
     if (
         previous
@@ -21,7 +24,7 @@ def raised_number(span, previous, *, leading=False):
         and previous["origin"][1] - span["origin"][1] > previous["size"] * 0.2
     ):
         number = "".join(c["c"] for c in span["chars"]).strip()
-        if number.isdecimal():
+        if number.isdecimal() or number in NOTE_SYMBOLS:
             return number
 
 

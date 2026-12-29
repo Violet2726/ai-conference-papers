@@ -466,6 +466,14 @@ def _notation_glue_merges(text: str, left: tuple[int, int], right: tuple[int, in
     gap = text[left[1] : right[0]]
     if not _is_notation_glue(gap):
         return False
+    # A colon introducing a caption is not a ratio. Keep a leading
+    # technical name separate from the caption number, even across styles.
+    if (
+        gap.rstrip() == ":"
+        and gap[-1].isspace()
+        and re.match(r"[A-Za-z]", RICH_TAG_PATTERN.sub("", text[right[0] : right[1]]).strip())
+    ):
+        return False
     # Notation must have content on both sides of the punctuation.
     # Merging a style boundary by itself hides sentence punctuation.
     if any(not RICH_TAG_PATTERN.sub("", text[a:b]).strip() for a, b in (left, right)):

@@ -177,7 +177,12 @@ def classify_row(text: str, layout_label: str = "") -> RowClassification:
         return RowClassification("short_fragment", True)
     if layout_label not in {"abandon", "author", "authors"} and _is_parenthetical_unit_label(text):
         return RowClassification(None, True)
-    if _is_math_only_fragment(text):
+    # A leading note sign is not an infix multiplication operator.
+    # Keep name, institution and literal checks on the complete row.
+    marked = layout_label in {"abandon", "table_footnote"} and re.match(
+        r"^(?:[*∗†‡]|[0-9]{1,3})\s+([A-Za-z][a-z]+(?:\s+[a-z]{2,})+)[.]?$", plain
+    )
+    if _is_math_only_fragment(marked[1] if marked else text):
         return RowClassification("no_prose")
     if _has_residual_word_joined_to_identifier(text):
         return RowClassification("short_fragment", True)
@@ -193,6 +198,8 @@ def classify_row(text: str, layout_label: str = "") -> RowClassification:
         return RowClassification("legal")
 
     evidence = byline_evidence(text, layout_label)
+    if marked and evidence in {None, "layout_abandon", "short_fragment"}:
+        return RowClassification("short_fragment", True)
     if evidence not in {None, "short_fragment", "name_sequence"}:
         return RowClassification(evidence)
     if (

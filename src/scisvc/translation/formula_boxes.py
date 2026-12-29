@@ -20,7 +20,7 @@ from scisvc.translation.geometry import (
     overlap_area,
     subtract_box,
 )
-from scisvc.translation.line_edges import raised_number
+from scisvc.translation.line_edges import raised_label
 
 
 def _covers(region, part):
@@ -320,7 +320,7 @@ def script_groups(chars):
 def _annotated_identifiers(line):
     """Keep a name and its numeric superscript together at their printed heights."""
     for i, ((prev, font), (char, span)) in enumerate(pairwise(line), 1):
-        if not (char["c"].isdecimal() and prev["c"].isalnum() and raised_number(span, font)):
+        if not (char["c"].isdecimal() and prev["c"].isalnum() and raised_label(span, font)):
             continue
         start = i - 1
         while (

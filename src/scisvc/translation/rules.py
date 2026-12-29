@@ -41,6 +41,57 @@ def _crossings(rule, spans):
     return crossed if width >= min(60, rule.width * 0.48) else []
 
 
+def _visible_crossings(page, path, spans, paths):
+    """Confirm occlusion in the rendered strip, not just in bounding boxes.
+
+    A figure's horizontal connector can run behind opaque label backgrounds.
+    A path bounding box can also contain holes. Discount an overlap only when
+    a later opaque fill covers its bounds and the rule's ink is absent there.
+    Strokes, transparent paint and indeterminate colours keep their warnings.
+    """
+    r = path["rect"]
+    color = path.get("fill")
+    if (
+        path["type"] != "f"
+        or path.get("fill_opacity") != 1
+        or not color
+        or len(color) != 3
+        or not 0.55 <= r.height <= 1.5
+        or r.width > 2000
+        or page.rotation
+    ):
+        return spans
+    covers = [
+        p["rect"]
+        for p in paths
+        if p["type"] == "f"
+        and p["seqno"] > path["seqno"]
+        and p.get("fill_opacity") == 1
+        and p["rect"].height > r.height
+        and p["rect"].intersects(r)
+    ]
+    if not covers:
+        return spans
+    visible = []
+    rgb = tuple(round(c * 255) for c in color)
+    for span in spans:
+        band = r & pdf.Rect(span["bbox"])
+        if band.is_empty or not any(c.contains(band) for c in covers):
+            visible.append(span)
+            continue
+        pixels = page.get_pixmap(matrix=pdf.Matrix(3, 3), clip=band, annots=False)
+        if not pixels.width or not pixels.height:
+            visible.append(span)
+            continue
+        data = pixels.samples
+        if any(
+            all(abs(data[i + j] - k) < 16 for j, k in enumerate(rgb))
+            for i in range(0, len(data), 3)
+        ):
+            visible.append(span)
+    return _crossings(r, visible)
+
+
 def crossed_rules(page, paths=None):
     if paths is None:
         paths = page.get_drawings()
@@ -52,7 +103,8 @@ def crossed_rules(page, paths=None):
         if spans is None:
             spans = list(_spans(page))
         if crossed := _crossings(rule, spans):
-            yield path, crossed, spans, paths
+            if shown := _visible_crossings(page, path, crossed, paths):
+                yield path, shown, spans, paths
 
 
 def _plain_stroke(drawing, offset):

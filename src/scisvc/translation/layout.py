@@ -43,7 +43,7 @@ from scisvc.translation.grids import (
     reserve_annotated_tables,
     split_caption_numbers,
 )
-from scisvc.translation.line_edges import expand_prose, prose_lines, raised_number
+from scisvc.translation.line_edges import NOTE_SYMBOLS, expand_prose, prose_lines, raised_label
 from scisvc.translation.structure import (
     assign_steps,
     reserve_inline_images,
@@ -112,7 +112,6 @@ def _wrapped_urls(page, blocks):
 
 def split_footnotes(result, lines):
     """Give each raised label and each stand-alone URL its own text band."""
-    symbols = {"*", "†", "‡"}
     markers = []
     addresses = []
     for index, line in enumerate(lines):
@@ -120,7 +119,7 @@ def split_footnotes(result, lines):
             continue
         c, lead = line[0]
         x, y = c["origin"]
-        if c["c"].isdecimal() or c["c"] in symbols:
+        if c["c"].isdecimal() or c["c"] in NOTE_SYMBOLS:
             end = line[-1][0]["bbox"][2]
             body = next((f for ch, f in line if f is not lead and ch["c"].strip()), None)
             # A hanging indent can detach the label entirely. Only attach it
@@ -138,15 +137,10 @@ def split_footnotes(result, lines):
                     end = after[-1][0]["bbox"][2]
             if not body:
                 continue
-            number = raised_number(lead, body, leading=True)
-            if number and len(number) <= 3:
-                markers.append((y, x, lead["bbox"][1], int(number), end))
-            elif (
-                c["c"] in symbols
-                and lead["size"] < body["size"]
-                and body["origin"][1] - y > 0.2 * body["size"]
-            ):
-                markers.append((y, x, lead["bbox"][1], None, end))
+            label = raised_label(lead, body, leading=True)
+            if label and len(label) <= 3:
+                number = int(label) if label.isdecimal() else None
+                markers.append((y, x, lead["bbox"][1], number, end))
         elif c["c"] in "hH" and URL_PATTERN.fullmatch("".join(ch["c"] for ch, _ in line).strip()):
             addresses.append((x, lead["bbox"][1]))
     if not markers:
