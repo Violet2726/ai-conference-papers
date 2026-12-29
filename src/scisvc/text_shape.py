@@ -17,6 +17,15 @@ _PARTICLE = "(?:" + "|".join(sorted(NAME_PARTICLES)) + ")"
 _NAME = r"[A-ZÀ-ÖØ-Þ](?:[\w'’.-]|\{[vf]\d+\}(?=[^\W\d_]))+"
 _PERSON = rf"(?:{_PARTICLE}\s+){{0,2}}{_NAME}(?:\s+{_NAME})?"
 _AUTHORS = rf"{_PERSON}(?:(?:,\s*(?:and\s+)?|\s+(?:&|and)\s+){_PERSON})*(?:\s+et al\.)?"
+# Numeric coordinates and enumerated symbols can be plain roman text.
+# A pair of numbers already merges in _notation_glue_merges. With
+# three or more values neither adjacent pair sees both outer brackets.
+_SCALAR = r"[+−-]?(?:\d+(?:\.\d+)?|\.\d+)"
+_VECTOR = rf"(?:{_SCALAR}(?:\s*[,;]\s*{_SCALAR}){{2,}}|[A-Za-z](?:\s*[,;]\s*[A-Za-z])+)"
+SIMPLE_TUPLE = re.compile(rf"\(\s*{_VECTOR}\s*\)|\[\s*{_VECTOR}\s*\]")
+NUMERIC_CITATION = re.compile(
+    r"\[(?P<ids>\d+(?:\s*[,;–-]\s*\d+)*)(?:\s*[,;]\s*§\s*\d+(?:\.\d+)*)?\]"
+)
 CITATION_YEAR = r"(?:1\d{3}|20\d{2})[a-z]?"
 _AUTHOR_YEAR = rf"{_AUTHORS}(?:\s*,\s*|\s+){CITATION_YEAR}"
 # Without a comma, an isolated capitalized word and a year may
@@ -26,6 +35,7 @@ AUTHOR_YEAR_CITATION = re.compile(
 )
 
 
+CAPTION_PREFIX = re.compile(r"^(?:table|figure|fig\.)\s+(?:[A-Z]?\d+[A-Za-z]?|[IVX]+)\s*[:.]", re.I)
 ENUMERATED_ROW = re.compile(r"^\(?(\d{1,3})\s*[.):](?=\s|$)")
 
 

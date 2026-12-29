@@ -61,7 +61,15 @@ def expand_prose(bounds, lines, obstacles):
         width = end - start
         if width <= 0 or (start >= x0 and end <= x1):
             continue
-        if min(end, x1) - max(start, x0) < width * 0.72:
+        # A numbered reference followed by lower-case body text is
+        # part of the sentence, even if the label itself was clipped.
+        locator = (
+            line[0][4].casefold().rstrip(".") in REFERENCE_LABEL_WORDS
+            and re.fullmatch(r"(?:[A-Z]\.\d+|\d+)(?:\.\d+)*", line[1][4])
+            and line[2][4][:1].islower()
+        )
+        covered = min(end, x1) - max(start, x0)
+        if covered < width * 0.72 and not (locator and x0 <= line[2][2] and covered >= width / 2):
             continue
         if not all(y0 <= (w[1] + w[3]) / 2 <= y1 for w in (line[0], line[-1])):
             continue
@@ -71,16 +79,8 @@ def expand_prose(bounds, lines, obstacles):
             )
             if not clipped or len(clipped) > 4:
                 continue
-            # Recover an explicitly named locator only before lower-case
-            # sentence text. Bare section and equation numbers stay separate.
-            leading_reference = (
-                side == "left"
-                and line[0][4].casefold().rstrip(".") in REFERENCE_LABEL_WORDS
-                and re.fullmatch(r"[A-Z]\.\d+(?:\.\d+)*", line[1][4])
-                and line[2][4][:1].islower()
-            )
             if not all(
-                (leading_reference and w is line[1])
+                (locator and w is line[1])
                 or w[4].strip('",.:;!?“”()').translate(_HYPHENS).isalpha()
                 for w in clipped
             ):

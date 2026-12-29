@@ -350,3 +350,29 @@ def test_conditional_lead_in_uses_the_display_without_guessing_a_logical_directi
     protected, slots = session._protect_engine_input(inline)
     assert protected == source + " [[V1]]" and slots == {"[[V1]]": "{v1}"}
     assert session._protect_engine_input("The loss decreases when")[0] == "The loss decreases when"
+
+
+def test_inline_script_before_display_has_the_same_boundary_as_its_opaque_slot():
+    from types import SimpleNamespace
+
+    from scisvc.translation.continuations import _continuation_shape, display_boundaries
+
+    boxes = SimpleNamespace(
+        names={1: "plain text", 2: "formula", 3: "isolate_formula"},
+        boxes=[
+            SimpleNamespace(cls=1, xyxy=(0, 10, 210, 22)),
+            SimpleNamespace(cls=2, xyxy=(82, 10, 96, 22)),
+            SimpleNamespace(cls=3, xyxy=(30, 32, 200, 46)),
+        ],
+    )
+    words = [
+        (3, 11, 80, 21, "Use the updated gain"),
+        (84, 11, 95, 21, "Qij"),
+        (98, 11, 205, 21, "to refine the estimate:"),
+    ]
+    breaks = display_boundaries(boxes, words)
+    following = "where the residual depends on the initial value."
+    assert not _continuation_shape(
+        "Use the updated gain {v2} to refine the estimate:", following, breaks
+    )
+    assert _continuation_shape("We analyze the number of samples", following, breaks)

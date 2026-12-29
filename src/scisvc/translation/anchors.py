@@ -9,9 +9,10 @@ from os.path import commonprefix
 
 import pymupdf
 
-from scisvc.text_shape import CITATION_YEAR
+from scisvc.text_shape import CITATION_YEAR, NUMERIC_CITATION
 from scisvc.translation.contents import contents_rows
 from scisvc.translation.line_edges import raised_label
+from scisvc.vocabulary import REFERENCE_NAMES
 
 
 def _rect_overlap_fraction(
@@ -31,27 +32,7 @@ def _compact(label: str) -> str:
     return "".join(unicodedata.normalize("NFKC", label).replace("。", ".").split())
 
 
-_REFERENCE_NAMES = {
-    "figure": ("图",),
-    "fig": ("图",),
-    "table": ("表",),
-    "equation": ("方程", "公式", "式"),
-    "eq": ("方程", "公式", "式"),
-    "theorem": ("定理",),
-    "lemma": ("引理",),
-    "algorithm": ("算法",),
-    "protocol": ("协议",),
-    "alg": ("算法",),
-    "section": ("节",),
-    "sec": ("节",),
-    "appendix": ("附录",),
-    "corollary": ("推论",),
-    "proposition": ("命题",),
-    "assumption": ("假设",),
-    "definition": ("定义",),
-    "observation": ("观察", "观察结果"),
-}
-_NOUNS = {noun for aliases in _REFERENCE_NAMES.values() for noun in aliases}
+_NOUNS = {noun for aliases in REFERENCE_NAMES.values() for noun in aliases}
 _IDENTIFIER = r"(?:[A-Z]|\d+)(?:\.\d+)*[a-z]?"
 
 
@@ -71,28 +52,38 @@ def _referrer(label: str, before: str, after: str, *, colored: bool = False) -> 
     if _YEAR.fullmatch(label):
         # A PDF can split the final surname at a discretionary hyphen.
         before = re.sub(r"(?<=[a-zA-Z])-\s+(?=[a-z])", "", before)
+        before = re.sub(r"(?<=[a-zA-Z])-\s+(?=[A-Z])", "-", before)
         author = re.search(
             r"([A-Z][^\W\d_]+(?:-[^\W\d_]+)*)(?:\s+et\s+al\.?|\s*等(?:\s*人)?)?[\s,(、\[]*$", before
         )
         if not author:
             author = re.search(r"([a-z]{2,})\s*(?:et\s+al\.?|等(?:\s*人)?)\s*[,(、\[]*\s*$", before)
         return author[1] if author else ""
+    # A line can wrap in the middle of the reference noun.
+    before = re.sub(r"(?<=[A-Za-z])-\s+(?=[a-z])", "", before)
     # A repeated noun is often elided in paired references.
     before = re.sub(
-        r"(Figures?|Tables?|Sections?)\s+\d+(?:\.\d+)*\s+(?:and|or)\s+$", r"\1 ", before, flags=re.I
+        r"(Figures?|Tables?|Sections?)\s+\d+(?:\.\d+)*(?:\s+(?:and|or)\s+|,\s*)$",
+        r"\1 ",
+        before,
+        flags=re.I,
     )
     before = re.sub(r"([图表])\s*\d+(?:\.\d+)*\s*[和与及或、]\s*$", r"\1", before)
     prefix = before.rstrip(" .(")
-    if after.lstrip().startswith("节") or prefix.endswith("§"):
+    if (
+        after.lstrip().startswith("节")
+        or prefix.endswith("§")
+        or (prefix.endswith("第") and re.match(r"\s*[A-Z][A-Z0-9-]+\s*节", after))
+    ):
         return "节"
     if match := re.search(r"[A-Za-z]+$", prefix):
         if not match.start() and after.startswith(":"):
             return ""
-        names = _REFERENCE_NAMES.get(match[0].casefold().removesuffix("s"))
+        names = REFERENCE_NAMES.get(match[0].casefold().removesuffix("s"))
         return names[0] if names else ""
     prefix = _compact(prefix)
     suffix = _compact(after)
-    for names in _REFERENCE_NAMES.values():
+    for names in REFERENCE_NAMES.values():
         if prefix.endswith(names):
             # A Chinese caption usually starts with a label and stop, but a
             # sentence can wrap immediately before a colored cross-reference.
@@ -102,7 +93,7 @@ def _referrer(label: str, before: str, after: str, *, colored: bool = False) -> 
                 return ""
             return names[0]
     # A proof heading may put its numbered statement before the noun.
-    for names in _REFERENCE_NAMES.values():
+    for names in REFERENCE_NAMES.values():
         if any(suffix.startswith((noun + "的证明", noun + "的重述")) for noun in names):
             return names[0]
     return ""
@@ -123,7 +114,7 @@ def _translated_refs(original: str, label: str) -> tuple[str, ...]:
     if not match:
         return ()
     name, number = match.groups()
-    nouns = _REFERENCE_NAMES.get(name.casefold(), ())
+    nouns = REFERENCE_NAMES.get(name.casefold(), ())
     if "节" in nouns:
         return (f"第{number}节", f"{number}节", f"§{number}")
     return tuple(noun + number for noun in nouns)
@@ -363,7 +354,17 @@ class PageSearch:
     def citations(self):
         """Map whole numeric operands to their complete printed citation."""
         groups = {}
-        for i, (text, _, _, box) in enumerate(self.lines):
+        for i, (text, raw, positions, box) in enumerate(self.lines):
+            # For numbered pseudocode, only an explicitly labelled range
+            # on both sides licenses a link to a number next to a dash.
+            for span in re.finditer(r"(\d+)[-–](\d+)", text):
+                before = raw[: positions[span.start()][0]]
+                after = raw[positions[span.end() - 1][0] + 1 :]
+                if re.search(r"\blines?\s+$", before, re.I) or (
+                    before.rstrip().endswith("第") and after.lstrip().startswith("行")
+                ):
+                    for part in (1, 2):
+                        groups[i, *span.span(part)] = f"lines {span[1]}-{span[2]}"
             if "[" not in text:
                 continue
             run = text
@@ -371,11 +372,14 @@ class PageSearch:
                 following, _, _, other = self.lines[i + 1]
                 if _continues(box, other):
                     run += following
-            for match in re.finditer(r"\[\d+(?:[,–-]\d+)*\]", run):
+            for match in NUMERIC_CITATION.finditer(run):
                 if match.start() >= len(text):
                     break
-                for value in re.finditer(r"\d+", match[0]):
-                    start, end = match.start() + value.start(), match.start() + value.end()
+                for value in re.finditer(r"\d+", match["ids"]):
+                    start, end = (
+                        match.start("ids") + value.start(),
+                        match.start("ids") + value.end(),
+                    )
                     if start >= len(text):
                         groups[i + 1, start - len(text), end - len(text)] = match[0]
                     else:
@@ -399,7 +403,10 @@ class PageSearch:
             index
             and len(before) < 24
             and adjacent(self.lines[index - 1][3], bounds)
-            and before.strip() not in _NOUNS
+            and (
+                before.strip() not in _NOUNS
+                or self.lines[index - 1][1].rstrip().endswith(("见", "参阅"))
+            )
         ):
             before = self.lines[index - 1][1] + " " + before
         if (

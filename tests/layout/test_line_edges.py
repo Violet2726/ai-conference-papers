@@ -171,3 +171,12 @@ def test_a_numbered_reference_needs_its_noun_and_body_continuation():
         words = _words(start + " the effect of data on the model.")
         assert expand_prose(bounds, list(prose_lines(words)), [])[0] == want
         assert expand_prose(bounds, list(prose_lines(words)), [(63, 88, 120, 110)])[0] == 138
+
+
+def test_numeric_reference_and_last_word_belong_to_the_same_sentence():
+    words = _words("Figure 27 shows the results for other tasks.")
+    bounds = (150, 89, 332, 104)
+    assert expand_prose(bounds, list(prose_lines(words)), []) == (64.5, 350.5)
+    for text in ("Module 27 shows", "Figure 27 Results", "Figure 27: Results"):
+        words = _words(text + " the results for other tasks.")
+        assert expand_prose(bounds, list(prose_lines(words)), [])[0] == bounds[0]

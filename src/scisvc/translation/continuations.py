@@ -15,9 +15,14 @@ from scisvc.classification.surface import (
 from scisvc.errors import ServiceError
 from scisvc.literals import _visible_stream
 from scisvc.quality.rich_text import flatten_rich_text
-from scisvc.text_shape import ENGINE_PLACEHOLDER_PATTERN, MARKER_PATTERN, RICH_TAG_PATTERN
+from scisvc.text_shape import (
+    CITATION_YEAR,
+    ENGINE_PLACEHOLDER_PATTERN,
+    MARKER_PATTERN,
+    RICH_TAG_PATTERN,
+)
 from scisvc.translation.pieces import _SENTENCE_ABBREVIATIONS
-from scisvc.vocabulary import FUNCTION_WORDS
+from scisvc.vocabulary import FUNCTION_WORDS, REFERENCE_NAMES
 
 
 def _split_title_translation(
@@ -159,13 +164,25 @@ def display_boundaries(result, words) -> set[str]:
         if not above or above[0] not in {"plain text", "abandon", "list_item"}:
             continue
         a, b, c, d = above[1]
-        end = _prose_end(
-            " ".join(
-                w[4] for w in words if a <= (w[0] + w[2]) / 2 <= c and b <= (w[1] + w[3]) / 2 <= d
-            )
-        )
-        if len(end) >= 10:
-            endings.add(end)
+        # The extractor prints the letters of a base and its script
+        # together, while the translation row contains one opaque slot.
+        # Match the prose on either side of that *same* physical box.
+        inline = [
+            box.xyxy
+            for box in result.boxes
+            if result.names[int(box.cls)] == "formula" and box.xyxy[1] < d and b < box.xyxy[3]
+        ]
+        visible, prose = [], []
+        for u, v, r, t, word, *_ in words:
+            mid, baseline = (u + r) / 2, (v + t) / 2
+            if a <= mid <= c and b <= baseline <= d:
+                visible.append(word)
+                if not any(x0 <= mid <= x1 and y0 <= baseline <= y1 for x0, y0, x1, y1 in inline):
+                    prose.append(word)
+        for body in (visible, prose) if prose != visible else (visible,):
+            end = _prose_end(" ".join(body))
+            if len(end) >= 10:
+                endings.add(end)
     return endings
 
 
@@ -331,7 +348,16 @@ def _atomic_value_spans(translated: str, markers: dict[str, str]) -> list[tuple[
                 continue
             pos = visible.find(form)
             while pos >= 0:
-                spans.append((offsets[pos], offsets[pos + len(form) - 1] + 1))
+                # A single protected run may contain several complete
+                # citations. A page may break between works, never inside one.
+                first = pos
+                if ";" in form and len(re.findall(rf"\({CITATION_YEAR}\)", form)) > 1:
+                    for m in re.finditer(rf"\({CITATION_YEAR}\);(?=\s*[A-Z])", form):
+                        spans.append((offsets[first], offsets[pos + m.end() - 1] + 1))
+                        first = pos + m.end()
+                        while visible[first].isspace():
+                            first += 1
+                spans.append((offsets[first], offsets[pos + len(form) - 1] + 1))
                 pos = visible.find(form, pos + 1)
     return spans
 
@@ -358,6 +384,24 @@ def _folded_run(translated: str, rows: list[dict], target: int, widths: list[flo
         if widths[run.start(1)] < target < widths[run.end(1)]:
             return run, left[2] if left else "", right[1]
     return None
+
+
+def _locator_break(source, translated, target, widths):
+    """Prefer the original side of a seam for a nearby, unambiguous locator."""
+    plain = RICH_TAG_PATTERN.sub("", source).strip()
+    label = re.match(r"(?:[a-z]+ +)?([A-Z][a-z]+)\.? +(\d+(?:\.\d+)*)\b", plain)
+    names = REFERENCE_NAMES.get(label[1].casefold()) if label else None
+    if names:
+        noun = "|".join(names)
+        pattern = rf"(?:如|参?见)?(?:{noun})\s*{re.escape(label[2])}(?![\d.])"
+    elif match := re.match(rf"et al\.?\s*\(({CITATION_YEAR})\)", plain):
+        pattern = rf"(?<!\w)[A-Z][^\W\d_]*(?:-[^\W\d_]+)*\s+et\s+al\.\s*\({match[1]}\)"
+    else:
+        return
+    matches = [
+        m.start() for m in re.finditer(pattern, translated) if abs(widths[m.start()] - target) <= 24
+    ]
+    return matches[0] if len(matches) == 1 else None
 
 
 def _split_continuation_translation(
@@ -420,6 +464,14 @@ def _split_continuation_translation(
                 upper = min(upper, occurrences[end][0])
             taken = end
         cut = _weighted_cut(translated, target, lower, upper, atomic_spans, widths, term_interiors)
+        if rows and cut:
+            edge = _locator_break(rows[index + 1]["input"], translated, target, widths)
+            if (
+                edge is not None
+                and lower <= edge <= upper
+                and not any(a < edge < b for a, b in atomic_spans)
+            ):
+                cut = edge
         # The collapsed run can otherwise push a full paragraph into the
         # second column. Keep every other atomic value and formula constraint.
         # A reference noun and its styled identifier must stay together.

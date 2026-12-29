@@ -183,6 +183,8 @@ def _wrapped_author(first, second, printed, search):
         r"[a-z][^\W\d_]*(?:\s+&\s+[^\W\d_]+|\s+et\s+al\.?)?", right
     ):
         name = left[:-1] + right
+    elif left.endswith("-") and re.fullmatch(r"[A-Z][^\W\d_]+", right):
+        name = left + right
     elif re.fullmatch(r"et\s+al\.?", right) and left[-1].isalpha():
         name = left + " " + right
     else:

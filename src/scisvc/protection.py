@@ -19,8 +19,10 @@ from scisvc.text_shape import (
     IDENTIFIER_WITH_DIGIT_PATTERN,
     MARKER_PATTERN,
     NUMBER_PATTERN,
+    NUMERIC_CITATION,
     OPTIMIZER_PATTERN,
     RICH_TAG_PATTERN,
+    SIMPLE_TUPLE,
     SPLIT_IDENTIFIER,
     TEMPLATE_FIELD_PATTERN,
     URL_PATTERN,
@@ -58,9 +60,6 @@ _AUTHOR = r"[A-Z][\w'’.-]+(?:\s+(?:et al\.|(?:&|and)\s+[A-Z][\w'’.-]+))*(?:\
 _NARRATIVE_AUTHOR_YEAR_CITATION = re.compile(
     rf"\b{_AUTHOR}\s+\({CITATION_YEAR}(?:\s*;\s*(?:[a-z]|{CITATION_YEAR}))*\)"
 )
-
-
-_NUMERIC_CITATION = re.compile(r"\[(?:\d+)(?:\s*[,;–-]\s*\d+)*\]")
 
 
 # BabelDOC hides formula/citation runs behind {vN}/{fN} placeholders.
@@ -122,6 +121,7 @@ MEASUREMENT = re.compile(rf"{_OPERAND}\s*(?:±\s*{_OPERAND}|\(\s*(?:±\s*)?{_OPE
 # Keep a formula token and its argument list together even
 # when commas have their own PDF style runs. A prose argument is visible.
 _SLOT = ENGINE_PLACEHOLDER_PATTERN.pattern
+_SECTION = re.compile(rf"§\s*(?:\d+(?:\.\d+)*|{_SLOT})")
 _CURRENCY = re.compile(rf"\\?\$(?=[+−-]?(?:\d|\.\d|{_SLOT}))", re.I)
 
 
@@ -197,7 +197,7 @@ _VALUES = (
     _LATEX_REF,
     AUTHOR_YEAR_CITATION,
     _NARRATIVE_AUTHOR_YEAR_CITATION,
-    _NUMERIC_CITATION,
+    NUMERIC_CITATION,
     ACRONYM,
     URL_PATTERN,
     EMAIL_PATTERN,
@@ -305,7 +305,7 @@ def _protected_spans(
         (visible_offsets[a], visible_offsets[b - 1] + 1)
         for a, b in formula_calls(visible_text, formulas)
     )
-    for pattern in (_CURRENCY, MEASUREMENT):
+    for pattern in (_CURRENCY, MEASUREMENT, _SECTION, SIMPLE_TUPLE):
         spans.extend(
             (visible_offsets[m.start()], visible_offsets[m.end() - 1] + 1)
             for m in pattern.finditer(visible_text)

@@ -427,3 +427,30 @@ def test_closing_stop_is_not_stranded_at_the_top_of_the_next_column():
     # point nor punctuation belonging to a code literal should move.
     assert layout_slices(parts, [first, first]) == parts
     assert layout_slices(["值为{v1}", ".25"], [first, second]) == ["值为{v1}", ".25"]
+
+
+def test_a_page_anchor_at_the_start_of_a_continuation_keeps_its_description():
+    rows = [{"input": "The shared layers are shown"}, {"input": "in Figure 17 (c) in detail."}]
+    text = "共享层如图 17 (c) 所示。"
+    result = _split_continuation_translation(text, [10, 4], [], rows=rows)
+    assert result == ["共享层", "如图 17 (c) 所示。"]
+    # A visual target never overrides an engine placeholder's page.
+    forced = text.replace("所示", "{v2}所示")
+    result = _split_continuation_translation(
+        forced, [10, 4], [], [Counter({"{v2}": 1}), Counter()], rows=rows
+    )
+    assert "{v2}" in result[0] and "".join(result) == forced
+
+
+def test_a_cross_page_author_list_can_break_only_between_works():
+    citation = "Baker et al. (2021); Young et al. (2022); Miller et al. (2023)"
+    rows = [
+        {"input": "As pointed out in Baker et al. (2021); Young et al. (2022); Miller"},
+        {"input": "et al. (2023). Other authors also agree."},
+    ]
+    text = "文献 " + citation.replace(" ", "\xa0") + "。其他作者也赞同。"
+    parts = _split_continuation_translation(
+        text, [4, 1], _atomic_value_spans(text, {"x": citation}), rows=rows
+    )
+    assert parts[0].rstrip().endswith("(2022);") and parts[1].lstrip().startswith("Miller")
+    assert "".join(parts) == text

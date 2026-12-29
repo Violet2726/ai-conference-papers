@@ -955,3 +955,49 @@ def test_raised_note_symbols_and_line_initial_anchors_follow_the_ink(tmp_path):
         assert len(doc[0].get_links()) == 2
         a, b = sorted(doc[0].get_links(), key=lambda link: link["from"].y0)
         assert a["from"].y1 < 60 and b["from"].y0 > 145 and b["from"].y1 < 162
+
+
+def test_pinpoint_reference_maps_only_the_cited_work_and_not_its_section():
+    from scisvc.translation.anchors import PageSearch
+
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        page.insert_text((32, 64), "[21, §4.2] [21, §4.4] 4.2 [2]")
+        page.insert_text((32, 88), "See [18,")
+        page.insert_text((32, 101), "§2.1]")
+        groups = PageSearch(page, page.rect).citations
+        assert list(groups.values()) == ["[21,§4.2]", "[21,§4.4]", "[2]", "[18,§2.1]"]
+
+
+def test_algorithm_line_range_requires_a_printed_locator_on_both_sides():
+    from scisvc.translation.anchors import PageSearch
+
+    with pymupdf.open() as doc:
+        source, translated = doc.new_page(), doc.new_page()
+        source = doc[0]
+        source.insert_text((30, 54), "See lines 15-18 of the procedure.")
+        translated.insert_text((30, 570), "算法第 15-18 行", fontname="china-s")
+        translated.insert_text((30, 54), "15-18 model-15 18.2")
+        a, b = (PageSearch(p, p.rect) for p in (source, translated))
+        for label in ("15", "18"):
+            rect = source.search_for(label)[0]
+            entry = b.anchor({"page": 1}, rect, *a.source_anchor(rect))
+            assert not entry.weak and len(entry.matches) == 1
+            assert next(iter(entry.matches))[0][1] > 500
+
+
+def test_compound_names_and_section_headings_retain_anchor_identity():
+    from scisvc.translation.anchors import _referrer
+
+    assert _referrer("2023", "Author- Smith (", ")") == "Author-Smith"
+    assert _referrer("2023", "Ro- berts (", ")") == "Roberts"
+    assert _referrer("5", "见第 ", " NLP 节") == "节"
+    assert not _referrer("5", "见第 ", " 行")
+
+
+def test_wrapped_locator_and_elided_noun_identify_the_reference():
+    from scisvc.translation.anchors import _referrer
+
+    assert _referrer("D.2", "available in Ap- pendix ", ".") == "附录"
+    assert _referrer("7", "see Figures 4, ", ")") == "图"
+    assert _referrer("7", "measurements 4, ", ")") == ""

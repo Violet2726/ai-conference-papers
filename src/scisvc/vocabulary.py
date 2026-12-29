@@ -141,6 +141,28 @@ FUNCTION_WORDS = frozenset(
 # number ("Figure 3", "Theorem 4.1"); the label translates, the
 # number is the protected value.
 REFERENCE_ABBREVIATIONS = frozenset({"eq", "fig", "figs", "sec", "tab"})
+REFERENCE_NAMES = {
+    "figure": ("图",),
+    "fig": ("图",),
+    "table": ("表",),
+    "equation": ("方程", "公式", "式"),
+    "eq": ("方程", "公式", "式"),
+    "theorem": ("定理",),
+    "lemma": ("引理",),
+    "algorithm": ("算法",),
+    "protocol": ("协议",),
+    "alg": ("算法",),
+    "section": ("节",),
+    "sec": ("节",),
+    "appendix": ("附录",),
+    "corollary": ("推论",),
+    "proposition": ("命题",),
+    "assumption": ("假设",),
+    "definition": ("定义",),
+    "observation": ("观察", "观察结果"),
+}
+
+
 REFERENCE_LABEL_WORDS = REFERENCE_ABBREVIATIONS | frozenset(
     {
         "algorithm",
