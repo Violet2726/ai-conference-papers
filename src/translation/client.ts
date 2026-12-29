@@ -506,6 +506,8 @@ export function serviceIssue(e: unknown) {
   )
 }
 export function disconnect() {
+  dropPdf()
+  viewing.value = ''
   lifetime.abort()
   lifetime = new AbortController()
   authorization = ''
@@ -891,9 +893,10 @@ export async function fetchTask(id: string, signal: AbortSignal) {
   rememberJobs([result])
   return result
 }
-export async function listJobs(signal: AbortSignal, paperId?: string, cursor?: string) {
+export async function listJobs(signal: AbortSignal, paperId?: string, cursor?: string, ready?: 'pdf') {
   const q = new URLSearchParams({ limit: '20' })
   if (paperId) q.set('paper_id', paperId)
+  if (ready) q.set('ready', ready)
   if (cursor) q.set('cursor', cursor)
   const c = connection.value
   const result = await call('translations?' + q.toString(), { signal })
@@ -920,7 +923,10 @@ export async function loadPaperHistory(id: string, signal: AbortSignal) {
 export async function remove(kind: 'translations' | 'uploads', id: string) {
   await call(kind + '/' + uuidOf(id), { method: 'DELETE' })
   announceChange()
-  if (kind === 'translations') removedJobs.add(id)
+  if (kind === 'translations') {
+    removedJobs.add(id)
+    dropPdf()
+  }
   if (kind === 'translations') cloudJobs.value = cloudJobs.value.filter((j) => j.id !== id)
   if (kind === 'uploads') {
     uploads.value = uploads.value.filter((u) => u.upload_id !== id)
@@ -991,6 +997,13 @@ const transfer = {
   credentials: 'omit',
   referrerPolicy: 'no-referrer',
 } as const
+// Keep at most the last verified PDF in this tab. A fresh account grant is
+// required even on a hit. Never retain a signed URL or write the PDF to storage.
+let lastPdf: { file: Blob; sha: string; owner: string; timer: ReturnType<typeof setTimeout> } | undefined
+function dropPdf() {
+  if (lastPdf) clearTimeout(lastPdf.timer)
+  lastPdf = undefined
+}
 async function signedFile(
   spec: unknown,
   pdf: boolean,
@@ -1007,7 +1020,20 @@ async function signedFile(
     spec.bytes > limit
   )
     return fail('INVALID_SERVICE_RESPONSE')
-  const response = await fetch(transferUrl(spec.url), { ...transfer, signal })
+  const url = transferUrl(spec.url)
+  const owner = connection.value?.cloud && connection.value.owner
+  signal.throwIfAborted()
+  if (
+    pdf &&
+    owner &&
+    lastPdf?.owner === owner &&
+    lastPdf.sha === spec.sha256 &&
+    lastPdf.file.size === spec.bytes
+  ) {
+    return lastPdf.file
+  }
+  if (pdf) dropPdf()
+  const response = await fetch(url, { ...transfer, signal })
   if (pdf && response.status >= 500) fail('PDF_DOWNLOAD_INTERRUPTED')
   if (!response.ok || !response.body) throw new ServiceFailure(410, 'ARTIFACT_UNAVAILABLE')
   // The grant gives the exact size. Fill one owned buffer instead of
@@ -1030,7 +1056,12 @@ async function signedFile(
   signal.throwIfAborted()
   if (pdf) {
     if (new TextDecoder().decode(bytes.slice(0, 5)) !== '%PDF-') fail('INTEGRITY_FAILED')
-    return new Blob([bytes], { type: 'application/pdf' })
+    const file = new Blob([bytes], { type: 'application/pdf' })
+    if (owner && owner === connection.value?.owner) {
+      dropPdf()
+      lastPdf = { owner, sha: spec.sha256, file, timer: setTimeout(dropPdf, 120000) }
+    }
+    return file
   }
   return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
 }
@@ -1126,6 +1157,7 @@ export function refreshCloud() {
     if (uploadInfo.value && !uploads.value.some((u) => u.upload_id === uploadInfo.value?.upload_id))
       uploadInfo.value = undefined
     if (Array.isArray(x.removed) && x.removed.length) {
+      dropPdf()
       for (const id of x.removed) removedJobs.add(uuidOf(id))
       cloudJobs.value = cloudJobs.value.filter((j) => !removedJobs.has(j.id))
     }

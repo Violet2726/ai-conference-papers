@@ -111,7 +111,7 @@ watch(
   <template v-else>
     <div class="within-list" v-if="archive.length || term">
       <div class="library-summary" v-if="!split">
-        <h2>{{ owner ? t('已存译文', 'Translations') : t('本机译文', 'Translations') }}</h2>
+        <h2 v-if="!owner">{{ t('本机译文', 'Translations') }}</h2>
         <span>{{ papers(matches.length) }}</span>
       </div>
       <LocalSearch

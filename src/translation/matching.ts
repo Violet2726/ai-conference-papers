@@ -20,17 +20,18 @@ function order(job: Task) {
   ]
   return [Number(!!job.repair_from), Number(!fullText(job)), origin]
 }
+export function readablePdf(j: Task, now = Date.now()) {
+  return (
+    j.kind === 'pdf' &&
+    j.status === 'succeeded' &&
+    j.artifact_state === 'available' &&
+    (!j.expires_at || Date.parse(j.expires_at) > now) &&
+    j.available_outputs.some((k) => k === 'bilingual' || k === 'monolingual')
+  )
+}
 export function availablePdfs(jobs: Task[], paper: string, now = Date.now()) {
   return jobs
-    .filter(
-      (j) =>
-        j.kind === 'pdf' &&
-        (j.source.paper_id ?? j.source.reader_paper_id) === paper &&
-        j.status === 'succeeded' &&
-        j.artifact_state === 'available' &&
-        (!j.expires_at || Date.parse(j.expires_at) > now) &&
-        j.available_outputs.some((k) => k === 'bilingual' || k === 'monolingual'),
-    )
+    .filter((j) => (j.source.paper_id ?? j.source.reader_paper_id) === paper && readablePdf(j, now))
     .sort((a, b) => {
       const x = order(a),
         y = order(b)

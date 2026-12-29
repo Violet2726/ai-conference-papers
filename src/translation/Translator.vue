@@ -13,7 +13,7 @@ import {
   History,
   Plus,
 } from '@lucide/vue'
-import { selected, sheet, info, repositoryUrl, visiblePaper } from '../workspace.ts'
+import { selected, sheet, info, repositoryUrl } from '../workspace.ts'
 import { t, language, small, fileSize, download } from '../ui/preferences.ts'
 import { durable } from '../library/library.ts'
 import Modal from '../ui/Modal.vue'
@@ -21,6 +21,7 @@ import PaperText from '../ui/PaperText.vue'
 import {
   connection,
   cloudJobs,
+  viewing,
   jobFor,
   paperOf,
   restoreCloud,
@@ -44,7 +45,6 @@ import {
   remove,
 } from './client.ts'
 import type { Receipt } from './client.ts'
-import { catalog } from '../data/client.ts'
 import type { Paper } from '../data/types.ts'
 import { ongoing, type Task, type Upload } from './contract.ts'
 import { rangeOf, briefStatus, pdfName, documentName, editionRange, modelLabel } from './status.ts'
@@ -54,12 +54,15 @@ import Login from '../account/Login.vue'
 import { owner, expired } from '../account/session.ts'
 import { cloudEnabled, profiles } from './profiles.ts'
 import TaskInfo from './TaskInfo.vue'
-import { fail, isId } from '../data/types.ts'
-import { activityFor, openedPdfs, pdfPaperId, forgetPdf } from './activity.ts'
+import { fail } from '../data/types.ts'
+import { activityFor, openedPdfs, pdfPaperId, forgetPdf, jobPapers } from './activity.ts'
 import './translation.css'
 const paper = selected.value
 const last = paper ? cloudJobs.value.find((j) => paperOf(j) === paper.id) : undefined
-const resume = activityFor(paper?.id) ?? (last?.status === 'failed' ? last : undefined)
+const resume =
+  cloudJobs.value.find((item) => item.id === viewing.value) ??
+  activityFor(paper?.id) ??
+  (last?.status === 'failed' ? last : undefined)
 const previous =
   !resume && paper && sheet.value === 'translate-pdf'
     ? (jobFor(paper.id, 'pdf')?.id ?? openedPdfs.get(paper.id))
@@ -120,22 +123,8 @@ function jobDate(value: string) {
     hourCycle: 'h23',
   })
 }
-// Resolve public IDs from the same verified SDK blocks as the reader.
-// Group lookups when viewing all jobs. No text or model data goes to the catalog.
-const relatedPapers = shallowRef(new Map<string, Paper>())
-async function titles(items: Task[]) {
-  if (!connection.value?.cloud) return
-  const ids = [...new Set(items.map(paperOf).filter(isId))].filter(
-    (id) => !visiblePaper(id) && !relatedPapers.value.has(id),
-  )
-  if (!ids.length) return
-  try {
-    const papers = await catalog.call('papers', { ids }, { signal: controller.signal })
-    relatedPapers.value = new Map([...relatedPapers.value, ...papers.map((p) => [p.id, p] as const)])
-  } catch {
-    /* Offline or removed papers keep their IDs. */
-  }
-}
+const controller = new AbortController()
+const { paperFor, titles } = jobPapers(controller.signal)
 const jobs = computed(() => {
   const active = cloudJobs.value.filter(
     (j) => ongoing(j) && (!paper || !filter.value || paperOf(j) === paper.id),
@@ -144,7 +133,7 @@ const jobs = computed(() => {
   return [...active, ...history.value.filter((j) => !ids.has(j.id))].map((listed) => {
     const item = cloudJobs.value.find((j) => j.id === listed.id) ?? listed
     const { source } = item
-    const entry = visiblePaper(paperOf(item)) ?? relatedPapers.value.get(paperOf(item) ?? '')
+    const entry = paperFor(item)
     const scoped = filter.value && paper && entry?.id === paper.id
     const upload = source.type === 'upload'
     let name = documentName(item, uploadInfo.value, entry)
@@ -192,7 +181,6 @@ watch(cloudJobs, (next, prior) => {
 const appending = ref(false)
 const cursor = ref<string | null>(null)
 const clearId = ref('')
-const controller = new AbortController()
 const body = ref<HTMLElement>()
 const pending = computed(() =>
   !connection.value?.cloud

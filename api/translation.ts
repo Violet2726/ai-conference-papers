@@ -79,8 +79,11 @@ export default endpoint(async (request, path, cookies) => {
   if (path === 'translations') {
     if (method === 'POST')
       return reply(await submit(owner, operationKey(request), await json(request)), 202)
-    if (method === 'GET')
-      return reply({ ...(await history(owner, new URL(request.url))), uploads: await uploads(owner) })
+    if (method === 'GET') {
+      const url = new URL(request.url)
+      const page = await history(owner, url)
+      return reply(url.searchParams.has('ready') ? page : { ...page, uploads: await uploads(owner) })
+    }
   }
   const [route, id, action, kind, ...rest] = path.split('/')
   requireThat(uuid(id) && !rest.length, 'NOT_FOUND', 404)

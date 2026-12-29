@@ -295,7 +295,7 @@ function pdfURL(kind: PdfKind, page?: number) {
   const source = ready.value
   if (source?.kind === kind && source.url) return source.url + (page ? '#page=' + page : '')
 }
-function pdf(kind: PdfKind, action: 'read' | 'download', page?: number) {
+function pdf(kind: PdfKind, action: 'read' | 'download', page?: number, trigger?: EventTarget | null) {
   void command(async () => {
     // Reserve a tab in the click event. Only the verified local blob may be
     // navigated to, never a service URL carrying a job ID or credentials.
@@ -312,7 +312,7 @@ function pdf(kind: PdfKind, action: 'read' | 'download', page?: number) {
     received.value = 0
     fetching.value = kind
     try {
-      if (ready.value?.kind !== kind) {
+      if (inApp || ready.value?.kind !== kind) {
         const file = await getPDF(id, kind, life.signal, (n) => {
           received.value = n
         })
@@ -322,7 +322,8 @@ function pdf(kind: PdfKind, action: 'read' | 'download', page?: number) {
       }
       const filename = outputName(task.value, uploadInfo.value, kind)
       if (action === 'download') download(ready.value.file, filename)
-      else if (inApp) openDocument(ready.value.file, task.value, kind, page, related.value?.card)
+      else if (inApp)
+        openDocument(ready.value.file, task.value, kind, page, related.value?.card, trigger)
       else if (!waiting)
         error.value = t(
           '已校验文件。新标签页被阻止，请再次选择打开。',
@@ -348,7 +349,7 @@ function pdfLink(kind: PdfKind, page?: number) {
   const href = pdfURL(kind, page)
   return href
     ? { href, target: '_blank', rel: 'noopener noreferrer' }
-    : { disabled: working.value, onClick: () => pdf(kind, 'read', page) }
+    : { disabled: working.value, onClick: (e: MouseEvent) => pdf(kind, 'read', page, e.currentTarget) }
 }
 function read() {
   const paper = attached.value

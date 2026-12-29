@@ -45,8 +45,16 @@ import PaperRow from './PaperRow.vue'
 import SavedSearches from './SavedSearches.vue'
 import type { LibrarySection as Group } from '../workspace.ts'
 import SavedTranslations from './SavedTranslations.vue'
+import PdfShelf from './PdfShelf.vue'
 const reviewMode = route.value.view === 'review'
 const group = reviewMode ? ref<Group>('saved') : librarySection
+const showPdfs = ref(!!owner && !readerId.value)
+function selectArchive(pdf: boolean) {
+  if (pdf === showPdfs.value) return
+  showPdfs.value = pdf
+  term.value = ''
+  libraryOrder.value = []
+}
 const limit = ref(30)
 const pane = ref<HTMLElement>()
 const reviewing = computed(() => route.value.view === 'review' && reviewState.value)
@@ -70,12 +78,12 @@ const groups = computed(
     [
       { key: 'saved', icon: Bookmark, name: t('已收藏', 'Saved'), entries: saved.value },
       { key: 'notes', icon: NotebookPen, name: t('有笔记', 'Notes'), entries: annotated.value },
-      ...(localCount.value !== 0 || group.value === 'translations'
+      ...(owner || localCount.value !== 0 || group.value === 'translations'
         ? [
             {
               key: 'translations' as const,
               icon: Languages,
-              name: owner ? t('已存译文', 'Translations') : t('本机译文', 'Translations'),
+              name: owner ? t('译稿', 'Translations') : t('本机译文', 'Translations'),
               entries: [] as const,
             },
           ]
@@ -95,7 +103,7 @@ const groups = computed(
 )
 const pinned = computed(() => searches.value.filter((s) => s.pinned).length)
 function amount(group: (typeof groups.value)[number]) {
-  if (group.key === 'translations') return localCount.value ?? 0
+  if (group.key === 'translations') return owner ? 0 : (localCount.value ?? 0)
   if (group.key === 'queries') return pinned.value
   return group.entries.length
 }
@@ -290,15 +298,6 @@ const issues = computed(() =>
             </button>
           </div>
 
-          <select
-            v-if="groups.length > 4"
-            class="section-picker"
-            :aria-label="t('清单分类', 'Library sections')"
-            :value="active.key"
-            @change="change(($event.target as HTMLSelectElement).value as Group)"
-          >
-            <option v-for="g in groups" :key="g.key" :value="g.key">{{ g.name }}</option>
-          </select>
           <div class="library-admin" v-if="!split">
             <button class="text import-review" @click="sheet = 'review'">
               <FileCheck2 />
@@ -338,7 +337,21 @@ const issues = computed(() =>
         </div>
       </aside>
       <div class="library-entries">
-        <SavedTranslations v-if="!reviewing && active.key === 'translations'" />
+        <template v-if="!reviewing && active.key === 'translations'">
+          <div
+            v-if="owner"
+            class="archive-switch"
+            role="group"
+            :aria-label="t('译稿类型', 'Translation type')"
+          >
+            <button :aria-pressed="showPdfs" @click="selectArchive(true)">PDF</button>
+            <button :aria-pressed="!showPdfs" @click="selectArchive(false)">
+              {{ t('题名与摘要', 'Title and abstract') }}
+            </button>
+          </div>
+          <PdfShelf v-if="owner && showPdfs" />
+          <SavedTranslations v-else />
+        </template>
         <template v-else-if="!reviewing && active.key === 'queries'">
           <div class="library-summary" v-if="!split && pinned">
             <h2>{{ active.name }}</h2>

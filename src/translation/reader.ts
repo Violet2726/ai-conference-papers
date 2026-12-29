@@ -14,6 +14,8 @@ export type DocumentView = {
   task: Task
   start: number
   name: string
+  trigger: EventTarget | null
+  card?: Card | undefined
 }
 export const documentView = shallowRef<DocumentView>()
 function paper(task: Task) {
@@ -25,16 +27,20 @@ export function openDocument(
   kind: DocumentView['kind'],
   page?: number,
   card?: Card,
+  trigger: EventTarget | null = document.activeElement,
 ) {
   const id = paper(task)
   const entry = id && recordVisits.value === 'enabled' ? items.get(id) : undefined
-  if (id && card?.id === id && info.value && !entry?.opened) void visit(card, info.value.snapshot)
+  const related = id && card?.id === id && task.source_match !== 'unconfirmed' ? card : undefined
+  if (related && info.value) void visit(related, info.value.snapshot)
   documentView.value = {
     file,
     kind,
     task,
     start: page ?? pdfStart(task, entry?.pdfPosition),
     name: outputName(task, undefined, kind),
+    trigger,
+    card: related,
   }
 }
 export function recordPage(task: Task, index: number) {
@@ -44,7 +50,9 @@ export function recordPage(task: Task, index: number) {
   void change<Entry>('papers', id, (row) => {
     if (!row?.opened || recordVisits.value !== 'enabled') return row
     const pdfPosition = savePdfPage(task, index, at, row.pdfPosition)
-    return !pdfPosition || pdfPosition === row.pdfPosition ? row : { ...row, pdfPosition }
+    return !pdfPosition || pdfPosition === row.pdfPosition
+      ? row
+      : { ...row, pdfPosition, opened: Math.max(row.opened, at) }
   }).catch(() => {
     /* A readable, verified PDF remains available for download. */
   })

@@ -4,7 +4,6 @@ import {
   jobFor,
   loadPaperHistory,
   restoreCloud,
-  getPDF,
   getText,
   serviceIssue,
   cloudJobs,
@@ -76,13 +75,12 @@ import {
   wide,
   copy,
   notify,
-  download,
   topicLabel,
   statusLabel,
 } from '../ui/preferences.ts'
 import PaperText from '../ui/PaperText.vue'
 import AbstractSource from './AbstractSource.vue'
-import { openDocument } from '../translation/reader.ts'
+import PdfLinks from '../translation/PdfLinks.vue'
 import { rememberPosition } from '../library/position.ts'
 import NotePad from './NotePad.vue'
 import {
@@ -130,52 +128,31 @@ const previousPdf = computed(
 const trouble = computed(
   () => p.value && cloudJobs.value.find((j) => paperOf(j) === p.value?.id)?.status === 'failed',
 )
-const fetchingTranslation = ref('')
-const received = ref(0)
-let fetchingFile: AbortController | undefined
+const readingPdf = ref(false)
+const fetchingText = ref(false)
+let fetching: AbortController | undefined
 watch(
   () => p.value?.id,
-  () => fetchingFile?.abort(),
+  () => fetching?.abort(),
 )
-onBeforeUnmount(() => fetchingFile?.abort())
-async function openTranslation(kind: 'text' | 'bilingual' | 'monolingual') {
-  const item = kind === 'text' ? recentText.value : recentPdf.value
-  const paper = p.value
-  if (!item || !paper || fetchingTranslation.value) return
-  const viewer =
-    kind !== 'text' && !connection.value?.cloud && navigator.pdfViewerEnabled
-      ? window.open('about:blank', '_blank')
-      : null
-  if (viewer) {
-    viewer.opener = null
-    viewer.document.body.textContent = t('正在取回并校验 PDF…', 'Retrieving and verifying PDF…')
-  }
-  received.value = 0
-  fetchingTranslation.value = kind
+onBeforeUnmount(() => fetching?.abort())
+async function openSummary() {
+  const paper = p.value,
+    item = recentText.value
+  if (!paper || !item || fetchingText.value || readingPdf.value) return
+  fetchingText.value = true
+  fetching = new AbortController()
+  const { signal } = fetching
   try {
-    fetchingFile = new AbortController()
-    const signal = fetchingFile.signal
-    if (kind === 'text') {
-      await storeTranslation(paper, item, await getText(item.id, signal))
-      if (p.value === paper) showTranslation.value = paper.id
-    } else {
-      const file = await getPDF(item.id, kind, signal, (n) => {
-        received.value = n
-      })
-      if (signal.aborted || p.value?.id !== paper.id) return
-      if (connection.value?.cloud) openDocument(file, item, kind, undefined, paper)
-      else if (viewer) {
-        const url = URL.createObjectURL(file)
-        viewer.location.replace(url)
-        setTimeout(() => URL.revokeObjectURL(url), 120000)
-      } else download(file, paper.id + '-' + kind + '.pdf')
-    }
+    const text = await getText(item.id, signal)
+    if (signal.aborted) return
+    await storeTranslation(paper, item, text)
+    if (p.value === paper) showTranslation.value = paper.id
   } catch (e) {
-    viewer?.close()
-    if (!fetchingFile?.signal.aborted) notify(serviceIssue(e))
+    if (!signal.aborted) notify(serviceIssue(e))
   } finally {
-    fetchingFile = undefined
-    fetchingTranslation.value = ''
+    fetching = undefined
+    fetchingText.value = false
   }
 }
 const pdfFirst = computed(
@@ -621,8 +598,8 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
               <button
                 v-if="recentText"
                 class="link"
-                :disabled="!!fetchingTranslation"
-                @click="openTranslation('text')"
+                :disabled="fetchingText || readingPdf"
+                @click="openSummary"
               >
                 {{ t('摘要对照', 'Compare abstract') }}
               </button>
@@ -633,7 +610,7 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
                   <select
                     :aria-label="t('选择译稿版本', 'Choose PDF version')"
                     :value="recentPdf.id"
-                    :disabled="!!fetchingTranslation"
+                    :disabled="fetchingText || readingPdf"
                     @change="choosePdf"
                   >
                     <option v-for="choice in pdfChoices" :key="choice.id" :value="choice.id">
@@ -649,27 +626,16 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
                   </select>
                 </label>
                 <span v-else class="hint">{{ editionRange(recentPdf) }}</span>
-                <template v-for="kind in recentPdf.available_outputs" :key="kind">
-                  <button
-                    v-if="kind !== 'text'"
-                    class="link"
-                    :disabled="!!fetchingTranslation"
-                    @click="openTranslation(kind)"
-                  >
-                    {{ pdfName(kind) }}
-                    <ArrowUpRight />
-                  </button>
-                </template>
+                <PdfLinks
+                  :task="recentPdf"
+                  :card="p"
+                  :disabled="fetchingText"
+                  @pending="readingPdf = $event"
+                />
               </template>
-              <span v-if="fetchingTranslation" class="row hint" role="status">
+              <span v-if="fetchingText" class="row hint" role="status">
                 <LoaderCircle class="activity-indicator" />
-                {{
-                  received === 100
-                    ? t('校验中', 'Verifying')
-                    : received
-                      ? received + '%'
-                      : t('读取中', 'Loading')
-                }}
+                {{ t('读取中', 'Loading') }}
               </span>
             </div>
             <section class="abstract-block" :class="{ 'has-translation': canPair }">

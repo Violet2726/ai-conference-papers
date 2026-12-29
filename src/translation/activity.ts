@@ -1,4 +1,7 @@
-import { computed, shallowRef, watch } from 'vue'
+import { computed, shallowRef, shallowReactive, watch } from 'vue'
+import { catalog } from '../data/client.ts'
+import { visiblePaper } from '../workspace.ts'
+import { items } from '../library/library.ts'
 import {
   connection,
   openedPdfs,
@@ -10,8 +13,42 @@ import {
 } from './client.ts'
 import { ongoing, type Task } from './contract.ts'
 import { briefStatus } from './status.ts'
-import { isId } from '../data/types.ts'
+import { isId, type Card } from '../data/types.ts'
 import { t } from '../ui/preferences.ts'
+
+// Resolve only public catalog IDs. A local card is sufficient for browsing files.
+// Fetch uncached titles in worker-sized groups and keep the map scoped to this view.
+export function jobPapers(signal: AbortSignal) {
+  const mapped = shallowReactive(new Map<string, Card>())
+  const pending = new Set<string>()
+  const paperFor = (task: Task) => {
+    const id = paperOf(task)
+    if (id) return visiblePaper(id) ?? items.get(id)?.card ?? mapped.get(id)
+  }
+  async function titles(tasks: Task[]) {
+    if (!connection.value?.cloud || signal.aborted) return
+    const missing = [
+      ...new Set(
+        tasks
+          .filter((t) => !paperFor(t))
+          .map(paperOf)
+          .filter(isId),
+      ),
+    ].filter((id) => !pending.has(id))
+    for (const id of missing) pending.add(id)
+    try {
+      for (let i = 0; i < missing.length && !signal.aborted; i += 32) {
+        const found = await catalog.call('papers', { ids: missing.slice(i, i + 32) }, { signal })
+        if (!signal.aborted) for (const paper of found) mapped.set(paper.id, paper)
+      }
+    } catch {
+      // An unavailable catalog can't prevent access by private file label or ID.
+    } finally {
+      for (const id of missing) pending.delete(id)
+    }
+  }
+  return { paperFor, titles }
+}
 
 // Follow the last running job opened in this tab. Keep a completion reached
 // outside the dialog until the researcher has opened it. History owns the rest.

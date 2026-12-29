@@ -295,12 +295,23 @@ export async function submit(
   return created.task
 }
 export async function history(owner: string, url: URL) {
+  const ready = url.searchParams.get('ready')
+  requireThat(ready === null || ready === 'pdf')
   const paper = url.searchParams.get('paper_id'),
     cursor = url.searchParams.get('cursor')
   requireThat((!paper || isId(paper)) && (!cursor || uuid(cursor)))
   const sql = database()
   const rows = await sql<{ task: Task }[]>`select task from jobs where owner=${owner}
    ${paper ? sql`and paper=${paper}` : sql``}
+   ${
+     ready === 'pdf'
+       ? sql`and status='succeeded' and task->>'kind'='pdf'
+     and task->>'artifact_state'='available' and exists (
+       select 1 from files f where f.owner=jobs.owner and f.job=jobs.id
+       and f.kind in ('monolingual','bilingual') and (f.expires_at is null or f.expires_at>now())
+     )`
+       : sql``
+   }
    ${cursor ? sql`and (created_at,id)<(select created_at,id from jobs where owner=${owner} and id=${cursor})` : sql``}
    order by created_at desc,id desc limit 21`
   const items = rows.slice(0, 20).map((r) => activeTask(r.task))
