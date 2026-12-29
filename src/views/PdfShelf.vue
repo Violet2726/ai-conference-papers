@@ -12,7 +12,7 @@ import {
   restoreCloud,
 } from '../translation/client.ts'
 import { ongoing, recentJobCount, type Task } from '../translation/contract.ts'
-import { briefStatus, documentName, editionRange, modelLabel } from '../translation/status.ts'
+import { briefStatus, documentName, editionParts, modelLabel, jobDate } from '../translation/status.ts'
 import { readablePdf } from '../translation/matching.ts'
 import { jobPapers } from '../translation/activity.ts'
 import PdfLinks from '../translation/PdfLinks.vue'
@@ -43,9 +43,13 @@ const files = computed(() => {
     if (kept.value && job.expires_at) return []
     const card = paperFor(job)
     const title = card?.title || documentName(job, undefined)
-    const detail = editionRange(job, title !== job.file_label)
+    const detail = editionParts(job, title !== job.file_label)
     const model = modelLabel(job)
-    if (filter && ![title, detail, model].some((x) => filter.test(x)) && !(card && inList(card, filter)))
+    if (
+      filter &&
+      ![title, detail.join(' · '), model].some((x) => filter.test(x)) &&
+      !(card && inList(card, filter))
+    )
       return []
     const page =
       card && recordVisits.value === 'enabled' ? pdfStart(job, items.get(card.id)?.pdfPosition) : 1
@@ -198,11 +202,11 @@ function date(value: string) {
         <ChevronRight />
       </button>
     </h2>
-    <p class="pdf-details">
-      <span>
-        <b v-if="card">{{ card.venue }} {{ card.year }} ·</b>
-        {{ detail }}
+    <p class="pdf-details edition-meta">
+      <span v-if="card">
+        <b>{{ card.venue }} {{ card.year }}</b>
       </span>
+      <span v-for="(part, i) in detail" :key="i">{{ part }}</span>
       <span>{{ model }}</span>
     </p>
     <div class="pdf-entry-actions">
@@ -216,7 +220,7 @@ function date(value: string) {
         {{ t('已长期保存', 'Kept') }}
       </span>
     </div>
-    <p class="pdf-stamp">
+    <p class="pdf-stamp edition-meta">
       <span v-if="page > 1">
         {{
           sourcePage === page
@@ -224,7 +228,9 @@ function date(value: string) {
             : t('上次读到原文第 ' + sourcePage + ' 页', 'Last read source p. ' + sourcePage)
         }}
       </span>
-      <time :datetime="job.created_at">{{ date(job.created_at) }}</time>
+      <time :datetime="job.created_at" :title="new Date(job.created_at).toLocaleString(language)">
+        {{ jobDate(job.created_at) }}
+      </time>
       <span v-if="job.expires_at">
         {{ t('有效期至 ', 'Available until ') }}
         <time :datetime="job.expires_at">{{ date(job.expires_at) }}</time>
@@ -304,12 +310,6 @@ function date(value: string) {
   margin-top: 0.4rem;
   color: var(--dim);
 }
-.pdf-details > span {
-  display: inline-block;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-  text-wrap: balance;
-}
 .pdf-details b {
   color: var(--body);
   font-weight: 530;
@@ -337,30 +337,10 @@ function date(value: string) {
   width: 1rem;
   height: 1rem;
 }
-.pdf-details,
-.pdf-stamp {
-  display: flex;
-  flex-wrap: wrap;
-  column-gap: 1em;
-  overflow: clip;
-}
 .pdf-stamp {
   color: var(--dim);
   font-size: var(--small);
   font-variant-numeric: tabular-nums;
-}
-.pdf-stamp > * {
-  display: inline-block;
-  text-wrap: balance;
-  max-width: 100%;
-}
-.pdf-details > * + *::before,
-.pdf-stamp > * + *::before {
-  content: '·';
-  position: relative;
-  display: inline-block;
-  inset-inline-start: -0.65em;
-  width: 0;
 }
 @container library (min-width:65rem) {
   .pdf-entry {

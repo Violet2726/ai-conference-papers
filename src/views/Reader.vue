@@ -12,7 +12,14 @@ import {
 import { activity, activityFor, activityLabel, openedPdfs } from '../translation/activity.ts'
 import { cloudEnabled } from '../translation/profiles.ts'
 import { availablePdfs } from '../translation/matching.ts'
-import { reasonText, briefStatus, pdfName, editionRange, modelLabel } from '../translation/status.ts'
+import {
+  reasonText,
+  briefStatus,
+  pdfName,
+  editionRange,
+  modelLabel,
+  copyTime,
+} from '../translation/status.ts'
 import { computed, ref, nextTick, watch, onBeforeUnmount, onMounted } from 'vue'
 import {
   ChevronLeft,
@@ -121,6 +128,7 @@ function choosePdf(event: Event) {
   if (p.value && pdfChoices.value.some((j) => j.id === id)) openedPdfs.set(p.value.id, id)
 }
 const recentPdf = computed(() => p.value && jobFor(p.value.id, 'pdf'))
+const selectedTime = computed(() => recentPdf.value && copyTime(recentPdf.value, pdfChoices.value))
 const recentText = computed(() => p.value && !translation.value && jobFor(p.value.id, 'summary'))
 const previousPdf = computed(
   () => p.value && (recentPdf.value || (!connection.value?.cloud && openedPdfs.has(p.value.id))),
@@ -605,7 +613,11 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
               </button>
               <template v-if="recentPdf">
                 <label v-if="pdfChoices.length > 1" class="edition-choice">
-                  <span>{{ editionRange(recentPdf) }} · {{ modelLabel(recentPdf) }}</span>
+                  <span class="edition-meta">
+                    <bdi>{{ editionRange(recentPdf) }}</bdi>
+                    <bdi>{{ modelLabel(recentPdf) }}</bdi>
+                    <time v-if="selectedTime" :datetime="recentPdf.created_at">{{ selectedTime }}</time>
+                  </span>
                   <ChevronDown />
                   <select
                     :aria-label="t('选择译稿版本', 'Choose PDF version')"

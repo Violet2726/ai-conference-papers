@@ -807,8 +807,10 @@
   color: var(--body);
   background: var(--paper);
 }
-.edition-choice span {
-  overflow-wrap: anywhere;
+.edition-choice time {
+  white-space: nowrap;
+}
+.edition-choice .edition-meta {
   min-width: 0;
 }
 .edition-choice svg {

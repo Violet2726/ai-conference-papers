@@ -59,7 +59,15 @@ import {
 import type { Receipt } from './client.ts'
 import type { Paper } from '../data/types.ts'
 import { ongoing, type Task, type Upload } from './contract.ts'
-import { rangeOf, briefStatus, pdfName, documentName, editionRange, modelLabel } from './status.ts'
+import {
+  rangeOf,
+  briefStatus,
+  pdfName,
+  documentName,
+  editionRange,
+  modelLabel,
+  jobDate,
+} from './status.ts'
 import Login from '../account/Login.vue'
 import { owner, expired } from '../account/session.ts'
 import { cloudEnabled, profiles } from './profiles.ts'
@@ -137,18 +145,6 @@ const current = shallowRef<Task | undefined>(resume),
   }>()
 const history = shallowRef<Task[]>([])
 const filter = ref(!!paper)
-const year = new Date().getFullYear()
-function jobDate(value: string) {
-  const date = new Date(value)
-  return date.toLocaleString(language.value, {
-    ...(date.getFullYear() !== year ? ({ year: 'numeric' } as const) : {}),
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  })
-}
 const controller = new AbortController()
 const { paperFor, titles } = jobPapers(controller.signal)
 const jobs = computed(() => {

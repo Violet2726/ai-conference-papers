@@ -29,12 +29,13 @@ import Modal from '../ui/Modal.vue'
 import QualityReview from './QualityReview.vue'
 import PdfFind from './PdfFind.vue'
 import PdfNotes from './PdfNotes.vue'
-import { connection, getPDF, serviceIssue } from './client.ts'
+import { connection, getPDF, serviceIssue, cloudJobs } from './client.ts'
 import { expired } from '../account/session.ts'
 import { loadModule } from '../ui/assets.ts'
 import { t, download, small } from '../ui/preferences.ts'
 import { recordPage, openDocument, type DocumentView } from './reader.ts'
-import { pdfName, editionRange, modelLabel } from './status.ts'
+import { pdfName, editionRange, modelLabel, copyTime } from './status.ts'
+import { availablePdfs } from './matching.ts'
 import {
   linkLayer,
   readingArea,
@@ -47,6 +48,9 @@ import {
 const props = defineProps<{ view: DocumentView }>()
 const emit = defineEmits<{ close: [] }>()
 const { file, kind, task, start, name } = props.view
+const selectedTime = computed(
+  () => props.view.card && copyTime(task, availablePdfs(cloudJobs.value, props.view.card.id)),
+)
 const url = URL.createObjectURL(file)
 const alternate = kind === 'bilingual' ? 'monolingual' : 'bilingual'
 const switching = ref(false)
@@ -667,6 +671,10 @@ onBeforeUnmount(() => {
               <template v-if="!small">· {{ modelLabel(task) }}</template>
               <template v-else-if="task.profile_version">
                 · {{ t('配置 v', 'Profile v') + task.profile_version }}
+              </template>
+              <template v-if="selectedTime">
+                ·
+                <time :datetime="task.created_at">{{ selectedTime }}</time>
               </template>
               <template v-if="small && pages > 1 && sourcePage !== page">
                 · {{ t('原文第 ', 'Source p. ') }}{{ sourcePage }}{{ t(' 页', '') }}

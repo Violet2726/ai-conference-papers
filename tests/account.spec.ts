@@ -434,6 +434,7 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
   )
   const full = {
     ...item,
+    created_at: new Date(9 * 3600000).toISOString(),
     source_sha256: digest,
     source_pages: 2,
     available_outputs: ['monolingual'],
@@ -442,6 +443,7 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
     profile_version: 2,
     artifact_state: 'available',
   }
+  const earlier = { ...full, id: randomUUID(), created_at: new Date(8 * 3600000).toISOString() }
   const update = {
     ...full,
     id: randomUUID(),
@@ -537,7 +539,7 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
           client_id: identity.id,
           models: [],
           active: [],
-          recent: [preprint, update, full],
+          recent: [preprint, update, full, earlier],
           uploads: [],
         },
       })
@@ -555,7 +557,14 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
     area = page.locator('.ready-translations'),
     open = area.getByRole('button', { name: '译文 PDF' })
   await expect(versions).toHaveValue(full.id)
-  await expect(versions.locator('option')).toHaveCount(3)
+  await expect(versions.locator('option')).toHaveCount(4)
+  const stamp = area.locator('.edition-choice time')
+  await expect(stamp).toHaveAttribute('datetime', full.created_at)
+  const displayed = await stamp.innerText()
+  await versions.selectOption(earlier.id)
+  await expect(stamp).toHaveAttribute('datetime', earlier.created_at)
+  await expect(stamp).not.toHaveText(displayed)
+  await versions.selectOption(full.id)
   await expect(versions.locator('option').last()).toContainText('局部重译')
   await open.click()
   await expect(page.locator('.toast')).toBeVisible()
@@ -567,6 +576,7 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
   await expect(page.locator('.pdf-reader')).toHaveCount(0)
   await versions.selectOption(preprint.id)
   await expect(area.locator('.edition-choice span')).toContainText('预印本 arXiv 2401.12345v2')
+  await expect(stamp).toHaveCount(0)
   await open.click()
   const reader = page.locator('.pdf-reader')
   await button(page, '重新加载').click({ timeout: 12000 })
@@ -651,6 +661,7 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
   await open.click()
   await expect(page.getByLabel('PDF 页码')).toHaveValue('1')
   expect(fetched).toEqual([full.id, full.id, preprint.id, preprint.id, full.id])
+  await expect(reader.locator('.pdf-context time')).toHaveAttribute('datetime', full.created_at)
   expect(await reader.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBeTruthy()
   await button(page, '下一页').click()
   await expect(reader.locator('canvas')).toHaveAttribute('aria-label', '译文 PDF · 2')
@@ -780,6 +791,7 @@ test('the PDF library reads across the recent window, requires a fresh grant, an
   await button(page, '译稿').click()
   const entries = page.locator('.pdf-entry')
   await expect(entries).toHaveCount(2)
+  await expect(entries.first().locator('.pdf-stamp time').first()).toHaveText(/\d{2}:\d{2}/)
   expect(filtered).toBe(true)
   await page.getByLabel('查找 PDF 译稿').fill('reference-model')
   await expect(entries).toHaveCount(1)

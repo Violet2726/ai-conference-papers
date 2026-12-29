@@ -695,6 +695,12 @@ function downloadText() {
           <small>{{ modelLabel(task) }}</small>
         </summary>
         <dl class="facts">
+          <dt>{{ t('提交时间', 'Submitted') }}</dt>
+          <dd>
+            <time :datetime="task.created_at">
+              {{ new Date(task.created_at).toLocaleString(language) }}
+            </time>
+          </dd>
           <dt>{{ t('模型', 'Model') }}</dt>
           <dd>
             {{ connection?.cloud ? t('个人模型', 'Personal model') : task.provider_id }} /

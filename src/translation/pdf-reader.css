@@ -105,6 +105,9 @@
   flex: 1;
   min-width: 0;
 }
+.pdf-context time {
+  white-space: nowrap;
+}
 .pdf-context span {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -192,10 +195,12 @@
   .pdf-context .quality-open {
     order: 2;
   }
+  .pdf-context:has(time),
   .pdf-context:has(.quality-open):has(.pdf-outline) {
     flex-wrap: wrap;
     row-gap: 0;
   }
+  .pdf-context:has(time) span,
   .pdf-context:has(.quality-open):has(.pdf-outline) span {
     order: 3;
     flex: 1 0 100%;

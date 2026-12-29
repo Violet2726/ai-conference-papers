@@ -421,6 +421,25 @@ mark.expanded {
   color: var(--dim);
   font-size: var(--label);
 }
+/* Clip a leading separator when metadata wraps onto a new line. */
+.edition-meta {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 1em;
+  overflow: clip;
+}
+.edition-meta > * {
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.edition-meta > * + *::before {
+  content: '·';
+  position: relative;
+  display: inline-block;
+  inset-inline-start: -0.65em;
+  width: 0;
+}
 .tools,
 .row {
   display: flex;

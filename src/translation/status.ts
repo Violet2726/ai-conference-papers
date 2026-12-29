@@ -1,6 +1,6 @@
 import { editionOf } from './matching.ts'
 import { serviceCommit } from './endpoint.ts'
-import { t } from '../ui/preferences.ts'
+import { t, language } from '../ui/preferences.ts'
 import type { Task, Reason, Upload, Output } from './contract.ts'
 import type { Card } from '../data/types.ts'
 type ReceiptFile = (Upload & { name?: string }) | undefined
@@ -205,11 +205,44 @@ export function editionLabel(item: Task) {
       return t('目录原文', 'Catalog source')
   }
 }
-export function editionRange(item: Task, includeName = true) {
+export function editionParts(item: Task, includeName = true) {
   const label = includeName && item.source.type === 'upload' && !item.preprint_id && item.file_label
-  return [editionLabel(item), label, item.repair_from && t('局部重译', 'Page revision'), rangeOf(item)]
-    .filter(Boolean)
-    .join(' · ')
+  return [
+    editionLabel(item),
+    label,
+    item.repair_from && t('局部重译', 'Page revision'),
+    rangeOf(item),
+  ].filter((part): part is string => !!part)
+}
+export function editionRange(item: Task, includeName = true) {
+  return editionParts(item, includeName).join(' · ')
+}
+export function jobDate(value: string, seconds = false) {
+  const date = new Date(value)
+  return date.toLocaleString(language.value, {
+    year: date.getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined,
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: seconds ? '2-digit' : undefined,
+    hourCycle: 'h23',
+  })
+}
+// The same paper can have multiple complete outputs from the same profile.
+// Add the submission time only where the ordinary labels would coincide.
+export function copyTime(item: Task, versions: Task[]) {
+  if (versions.length < 2) return ''
+  const edition = editionRange(item),
+    model = modelLabel(item)
+  const peers = versions.filter(
+    (v) => v.id !== item.id && editionRange(v) === edition && modelLabel(v) === model,
+  )
+  if (!peers.length) return ''
+  return jobDate(
+    item.created_at,
+    peers.some((v) => v.created_at.slice(0, 16) === item.created_at.slice(0, 16)),
+  )
 }
 export function modelLabel(item: Task) {
   return [item.model, item.profile_version && t('配置 v', 'Profile v') + item.profile_version]
