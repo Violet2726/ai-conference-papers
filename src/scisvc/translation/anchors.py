@@ -84,10 +84,15 @@ def _referrer(label: str, before: str, after: str) -> str:
         names = _REFERENCE_NAMES.get(match[0].casefold().removesuffix("s"))
         return names[0] if names else ""
     prefix = _compact(prefix)
+    suffix = _compact(after)
     for names in _REFERENCE_NAMES.values():
         if prefix.endswith(names):
             if prefix in names and after.startswith((":", "。", ".")):
                 return ""
+            return names[0]
+    # A proof heading may put its numbered statement before the noun.
+    for names in _REFERENCE_NAMES.values():
+        if any(suffix.startswith((noun + "的证明", noun + "的重述")) for noun in names):
             return names[0]
     return ""
 
@@ -526,8 +531,15 @@ class PageSearch:
                 matched = bool(group and group == edges[2])
                 ranked[box] = (matched, shared if shared >= 4 and not matched else 0, colored)
             if ranked:
-                weak = internal and _anchor_is_weak(label, reduced=label != _compact(spelling))
                 best = max(ranked.values())
+                # PDF rectangles often include only the digits. The same complete
+                # bracket group on both sides identifies a citation across line wraps.
+                matched_group = best[0]
+                weak = (
+                    internal
+                    and not matched_group
+                    and _anchor_is_weak(label, reduced=label != _compact(spelling))
+                )
                 matches = {box for box, score in ranked.items() if score == best}
                 break
         return Anchor(target, rect, matches, weak, len(label))

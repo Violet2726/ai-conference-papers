@@ -498,6 +498,50 @@ def test_reflowed_citation_members_follow_the_complete_group(tmp_path):
             assert [link["page"] for link in links if point in link["from"]] == [target]
 
 
+def test_citation_reflow_across_a_full_line_needs_the_same_bracket_group(tmp_path):
+    source = tmp_path / "source.pdf"
+    output = tmp_path / "translation.pdf"
+    with pymupdf.open() as doc:
+        doc.new_page()
+        doc.new_page()
+        page = doc[0]
+        page.insert_text((450, 90), "[15][31][27] [4,32]")
+        for i, number in enumerate(("15", "31", "27", "32")):
+            page.insert_link(
+                {
+                    "kind": pymupdf.LINK_GOTO,
+                    "from": page.search_for(number)[0],
+                    "page": 1,
+                    "to": pymupdf.Point(25, 50 + i * 20),
+                }
+            )
+        doc.save(source)
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        page.insert_text((35, 110), "[15][31][27] [32] 15.3")
+        doc.new_page()
+        doc.save(output)
+
+    restore_source_links(source, {"monolingual": output}, first_source_page=0)
+    with pymupdf.open(output) as doc:
+        page = doc[0]
+        links = page.get_links()
+        assert len(links) == 3
+        for i, number in enumerate(("15", "31", "27")):
+            hit = page.search_for(number)[0]
+            center = (hit.top_left + hit.bottom_right) / 2
+            assert [link["to"].y for link in links if center in link["from"]] == [50 + 20 * i]
+
+
+def test_restatement_heading_retains_the_kind_of_reference():
+    from scisvc.translation.anchors import _referrer
+
+    assert _referrer("3.7", "", " 定理的重述。") == _referrer("3.7", "Theorem ", ".")
+    assert _referrer("3.7", "", "引理的证明") == "引理"
+    assert _referrer("3.7", "", " 定理。") == ""
+    assert _referrer("3.7", "由定理 ", " 引理的证明") == "定理"
+
+
 def test_commas_in_measurements_and_different_groups_do_not_create_citation_links():
     from scisvc.translation.anchors import PageSearch
 
