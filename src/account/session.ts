@@ -1,7 +1,13 @@
 import { ref, shallowRef } from 'vue'
 import { isObject } from '../data/types.ts'
 
-export type Account = { id: string; email: string; name: string }
+export type Account = {
+  id: string
+  email: string
+  name: string
+  preferences?: Record<string, unknown>
+  preference_revision?: number
+}
 export const accountsEnabled =
   import.meta.env?.VITE_ACCOUNTS === '1' &&
   (location.protocol === 'https:' ||
@@ -50,6 +56,30 @@ export async function accountCall<T>(
   }
   return data as T
 }
+// Cross-tab messages contain no profile, task, document or credential data.
+let channel: BroadcastChannel | undefined
+if (owner)
+  try {
+    channel = new BroadcastChannel('papers.workspace.' + owner)
+  } catch {
+    /* refetch on focus */
+  }
+export function invalidate() {
+  try {
+    channel?.postMessage('changed')
+  } catch {
+    /* refetch on focus */
+  }
+}
+export function onInvalidated(refresh: () => void) {
+  channel?.addEventListener('message', refresh)
+}
+export function setAccount(user: Account) {
+  if (user.id !== owner || expired.value) return
+  if ((user.preference_revision ?? 0) < (account.value?.preference_revision ?? 0)) return
+  account.value = user
+}
+
 export async function restoreAccount() {
   if (!owner) return
   const user = await accountCall<Account>('session')
@@ -57,8 +87,8 @@ export async function restoreAccount() {
     expired.value = true
     throw new Error('ACCOUNT_CHANGED')
   }
-  account.value = user
   expired.value = false
+  setAccount(user)
 }
 export function switchOwner(id?: string, backTo = '', paperId?: string) {
   if (id) localStorage.setItem(pointer, id)

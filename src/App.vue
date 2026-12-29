@@ -2,6 +2,7 @@
 import { computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import Account from './account/Account.vue'
 import { accountsEnabled, owner } from './account/session.ts'
+import { startCloudSync } from './translation/client.ts'
 import { startSync } from './library/sync.ts'
 import { Search, Library as VenueIcon, Bookmark, Scale, UserRound } from '@lucide/vue'
 import {
@@ -83,6 +84,7 @@ function skip() {
 onMounted(() => {
   bootstrap()
   startSync()
+  startCloudSync()
   window.addEventListener('keydown', keyboard)
 })
 onBeforeUnmount(() => window.removeEventListener('keydown', keyboard))

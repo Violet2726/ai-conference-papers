@@ -2,9 +2,19 @@
 import { ref, watch } from 'vue'
 import { CloudCheck, CloudOff, RefreshCw, LogOut, Languages, UserRound } from '@lucide/vue'
 import { t, language } from '../ui/preferences.ts'
-import { owner, account, expired, accountCall, switchOwner, type Account } from './session.ts'
+import {
+  owner,
+  account,
+  expired,
+  accountCall,
+  switchOwner,
+  invalidate,
+  restoreAccount,
+  type Account,
+} from './session.ts'
 import {
   syncNow,
+  syncFailed,
   syncing,
   offline,
   conflicts,
@@ -22,8 +32,8 @@ const busy = ref(false),
   error = ref(''),
   name = ref(account.value?.name ?? ''),
   confirmImport = ref(false)
-watch(account, (user) => {
-  if (user) name.value = user.name
+watch(account, (user, old) => {
+  if (user && (!old || name.value === old.name)) name.value = user.name
 })
 async function run(action: () => Promise<void>) {
   if (busy.value) return
@@ -31,15 +41,44 @@ async function run(action: () => Promise<void>) {
   busy.value = true
   try {
     await action()
-  } catch {
+  } catch (e) {
+    if (e instanceof Error && e.message === 'IMPORT_PENDING') {
+      error.value = t(
+        '资料已写入本机，账号同步尚未完成。联网后会继续，请检查同步状态。',
+        'Saved on this device. Account import is pending. Check sync and any conflicts.',
+      )
+      return
+    }
+    if (e instanceof Error && e.message === 'PREFERENCES_CHANGED') {
+      await restoreAccount().catch(() => {})
+      error.value = t(
+        '其他设备刚刚更改了偏好，请核对后再保存。',
+        'Another device updated the preferences. Review the latest settings.',
+      )
+      return
+    }
     error.value = t('未完成，请检查网络后再试。', 'Unable to complete. Check your connection and retry.')
   } finally {
     busy.value = false
   }
 }
+function saveRetention(event: Event) {
+  const input = event.target as HTMLInputElement
+  const retain = input.checked
+  input.checked = !retain
+  void run(async () => {
+    account.value = await accountCall<Account>('preferences', {
+      retain,
+      revision: account.value?.preference_revision ?? 0,
+    })
+    invalidate()
+    note.value = t('译稿保存偏好已更新', 'PDF retention preference updated')
+  })
+}
 function save() {
   void run(async () => {
     account.value = await accountCall<Account>('profile', { name: name.value })
+    invalidate()
     note.value = t('个人资料已保存', 'Profile saved')
   })
 }
@@ -105,17 +144,19 @@ function openTranslation() {
           <CloudCheck v-else />
           <strong role="status">
             {{
-              offline
-                ? t('等待联网同步', 'Waiting for connection')
-                : syncing
-                  ? t('同步中…', 'Syncing…')
-                  : conflicts.length
-                    ? t('有冲突待处理', 'Changes need review')
-                    : pendingCount
-                      ? t('等待上传', 'Pending changes')
-                      : lastSync
-                        ? t('已同步', 'Synced')
-                        : t('正在连接', 'Connecting')
+              syncFailed
+                ? t('同步失败，已保留本机变更', 'Sync failed. Changes kept on this device.')
+                : offline
+                  ? t('等待联网同步', 'Waiting for connection')
+                  : syncing
+                    ? t('同步中…', 'Syncing…')
+                    : conflicts.length
+                      ? t('有冲突待处理', 'Changes need review')
+                      : pendingCount
+                        ? t('等待上传', 'Pending changes')
+                        : lastSync
+                          ? t('已同步', 'Synced')
+                          : t('正在连接', 'Connecting')
             }}
           </strong>
           <button class="text grow" :disabled="syncing || busy" @click="syncNow">
@@ -149,6 +190,23 @@ function openTranslation() {
             </button>
           </div>
         </div>
+        <label class="choice">
+          <input
+            type="checkbox"
+            :checked="account?.preferences?.retain === true"
+            :disabled="busy || !account"
+            @change="saveRetention"
+          />
+          {{ t('默认长期保存新 PDF 译稿', 'Keep new PDF translations by default') }}
+        </label>
+        <p class="hint">
+          {{
+            t(
+              '可在提交时单独更改。不长期保存的文件可用 7 天，任务记录始终保留。',
+              'Override this per job. Temporary files last seven days. History stays available.',
+            )
+          }}
+        </p>
         <button class="button" :disabled="busy" @click="openTranslation">
           <Languages />
           {{ t('模型、翻译与任务', 'Models and translations') }}

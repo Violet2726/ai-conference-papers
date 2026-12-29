@@ -104,7 +104,7 @@ const current = shallowRef<Task | undefined>(resume),
   repeat = shallowRef<{
     task: Task
     paper: Paper | undefined
-    recovery?: 'upload' | 'resume' | undefined
+    recovery?: 'upload' | 'resume' | 'repair' | undefined
   }>()
 const history = shallowRef<Task[]>([])
 const filter = ref(!!paper)
@@ -168,6 +168,16 @@ const jobs = computed(() =>
     }
   }),
 )
+watch(cloudJobs, (next, prior) => {
+  if (!connection.value?.cloud || mode.value !== 'history') return
+  const visible = next.filter(
+    (j) => (!filter.value || !paper || paper.id === paperOf(j)) && !prior.some((p) => p.id === j.id),
+  )
+  const ids = new Set(next.map((j) => j.id))
+  const added = visible.filter((j) => !history.value.some((h) => h.id === j.id))
+  if (added.length) void titles(added)
+  history.value = [...added, ...history.value.filter((h) => ids.has(h.id))]
+})
 const appending = ref(false)
 const cursor = ref<string | null>(null)
 const clearId = ref('')
@@ -301,7 +311,7 @@ function show(item: Task) {
   error.value = ''
   top()
 }
-function create(again?: Task, original?: Paper, recovery?: 'upload' | 'resume') {
+function create(again?: Task, original?: Paper, recovery?: 'upload' | 'resume' | 'repair') {
   editing.value = undefined
   repeat.value = again ? { task: again, paper: original, recovery } : undefined
   mode.value = 'new'

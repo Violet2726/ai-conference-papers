@@ -15,6 +15,7 @@ import { reconcile } from './merge.ts'
 import { validateRecord } from './backup.ts'
 export const syncing = ref(false),
   offline = ref(false),
+  syncFailed = ref(false),
   lastSync = ref(0),
   pendingCount = ref(0)
 export type Dispute = PendingEdit & { remote: RecordValue }
@@ -126,6 +127,7 @@ async function run() {
   } while (more || dirty)
   lastSync.value = Date.now()
   offline.value = false
+  syncFailed.value = false
 }
 export function syncNow() {
   if (!owner) return Promise.resolve()
@@ -133,12 +135,14 @@ export function syncNow() {
   clearTimeout(timer)
   if (!navigator.onLine) {
     offline.value = true
+    syncFailed.value = false
     return Promise.resolve()
   }
   syncing.value = true
   const task = navigator.locks ? navigator.locks.request('papers.sync.' + owner, run) : run()
   running = task
     .catch(() => {
+      syncFailed.value = navigator.onLine && !expired.value
       offline.value = true
     })
     .finally(() => {
@@ -161,11 +165,25 @@ export function startSync() {
     if (!running) schedule()
   })
   window.addEventListener('offline', () => {
+    syncFailed.value = false
     offline.value = true
     clearTimeout(timer)
   })
   window.addEventListener('online', () => void syncNow())
   window.addEventListener('focus', () => schedule(150))
+  window.addEventListener('pageshow', (e) => {
+    if (e.persisted) schedule(150)
+  })
+  setInterval(() => {
+    if (
+      !document.hidden &&
+      navigator.onLine &&
+      !expired.value &&
+      !running &&
+      Date.now() - lastSync.value >= 45000
+    )
+      schedule(100)
+  }, 60000)
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' || dirty) void syncNow()
   })
@@ -226,5 +244,7 @@ export async function importAnonymous() {
   for (const { table, value } of rows) batch.push(await validateRecord(table, value))
   const kept = await restore(batch)
   await syncNow()
+  if (offline.value || expired.value || pendingCount.value || conflicts.value.length)
+    throw new Error('IMPORT_PENDING')
   return { added: batch.length - kept.length, skipped: kept.length }
 }

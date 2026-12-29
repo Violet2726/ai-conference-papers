@@ -27,26 +27,45 @@ import { check } from '../server/sandbox.ts'
 import type { Task } from '../src/translation/contract.ts'
 
 export default endpoint(async (request, path, cookies) => {
-  const { id: owner } = await authenticate(request, cookies)
+  const account = await authenticate(request, cookies)
+  const owner = account.id
   const method = request.method
-  if (path === 'session' && method === 'GET') {
-    const [models, files, active, recent] = await Promise.all([
+  if (path === 'session' && ['GET', 'POST'].includes(method)) {
+    const watch = method === 'POST' ? (await json(request)).watch : {}
+    requireThat(watch && typeof watch === 'object' && !Array.isArray(watch))
+    const versions = new Map(Object.entries(watch))
+    const ids = [...versions.keys()]
+    requireThat(ids.every(uuid))
+    const sql = database()
+    // One snapshot for active, recent and explicitly watched older items.
+    // A status transition cannot fall between two independent SELECTs.
+    const [models, files, rows] = await Promise.all([
       listModels(owner),
       uploads(owner),
-      database()<
-        { task: Task }[]
-      >`select task from jobs where owner=${owner} and status in ('queued','running','cancelling') order by created_at desc`,
-      database()<
-        { task: Task }[]
-      >`select task from jobs where owner=${owner} and status in ('succeeded','failed','cancelled') order by created_at desc limit 40`,
+      sql<{ task: Task }[]>`select task from jobs where owner=${owner} and (
+        status in ('queued','running','cancelling') or id=any(${ids}::uuid[]) or id in
+        (select id from jobs where owner=${owner} and status in ('succeeded','failed','cancelled')
+          order by created_at desc,id desc limit 40)) order by created_at desc,id desc`,
     ])
+    const active: Task[] = [],
+      recent: Task[] = []
+    for (const row of rows) {
+      const item = activeTask(row.task)
+      const token = versions.get(item.id)
+      versions.delete(item.id)
+      if (token === item.updated_at + '/' + item.artifact_state) continue
+      if (['queued', 'running', 'cancelling'].includes(item.status)) active.push(item)
+      else recent.push(item)
+    }
     return reply({
       client_id: owner,
+      account,
       features,
       models,
       uploads: files,
-      active: active.map((r) => r.task),
-      recent: recent.map((r) => activeTask(r.task)),
+      active,
+      recent,
+      removed: [...versions.keys()],
     })
   }
   if ((path === 'models' || path === 'test') && method === 'POST') {

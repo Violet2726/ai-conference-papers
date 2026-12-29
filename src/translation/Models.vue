@@ -13,6 +13,7 @@ const presets = [
   ['OpenRouter', 'https://openrouter.ai/api/v1'],
   ['Vercel AI Gateway', 'https://ai-gateway.vercel.sh/v1'],
 ] as const
+let editVersion = 0
 const editing = ref(''),
   label = ref(''),
   base = ref(''),
@@ -63,6 +64,7 @@ watch(
 function load(id: string) {
   editing.value = id
   const p = active.value
+  editVersion = p?.version ?? 0
   base.value = p?.base_url ?? ''
   label.value = p?.label ?? ''
   model.value = p?.model ?? ''
@@ -87,6 +89,14 @@ function choose(url: string) {
 const canCheck = computed(() => !busy.value && endpoint.value && (existing.value || key.value.trim()))
 const fresh = 'm' + crypto.randomUUID().replaceAll('-', '')
 function fields(list = false) {
+  if (editVersion !== (active.value?.version ?? 0)) {
+    error.value = t(
+      '此配置已变更，请重新选择后再编辑。',
+      'This profile changed. Reopen it before editing.',
+    )
+    key.value = ''
+    return
+  }
   const id = editing.value || fresh
   const name = model.value.trim()
   const url = endpoint.value
@@ -153,7 +163,7 @@ async function save() {
     const { p, secret } = data
     const name = label.value.trim() || new URL(p.base_url).hostname
     busy.value = 'save'
-    await saveProfile(p, name, remember.value, makeDefault.value, secret)
+    await saveProfile(p, name, remember.value, makeDefault.value, secret, editVersion)
     prefer(p.id)
     syncProviders()
     key.value = ''
@@ -166,7 +176,10 @@ async function save() {
 }
 async function forget(keyOnly = false) {
   const p = active.value
-  if (!p) return
+  if (!p || p.version !== editVersion) {
+    error.value = t('请重新选择最新的配置。', 'Reopen the latest profile.')
+    return
+  }
   try {
     busy.value = 'save'
     await changeProfile(p, keyOnly ? 'clear' : 'delete')

@@ -1,4 +1,11 @@
-import { owner as accountId, expired } from '../account/session.ts'
+import {
+  owner as accountId,
+  expired,
+  setAccount,
+  invalidate,
+  onInvalidated,
+  type Account,
+} from '../account/session.ts'
 import { shallowRef, ref, watch } from 'vue'
 import { isObject, fail, isPin, CatalogFailure } from '../data/types.ts'
 import { digest, readLimited } from '../data/snapshot.ts'
@@ -37,6 +44,15 @@ export const connection = shallowRef<Connection>()
 // Private results live only in the authenticated tab. No model profile or task
 // body is needed to recover the list and read an existing file after reload.
 export const cloudJobs = shallowRef<Task[]>([])
+export const viewing = ref('')
+const removedJobs = new Set<string>()
+let lastChange = 0
+function announceChange() {
+  if (connection.value?.cloud) {
+    lastChange++
+    invalidate()
+  }
+}
 export function paperOf(t: Task) {
   return t.source.paper_id ?? t.source.reader_paper_id
 }
@@ -44,7 +60,9 @@ function rememberJobs(items: Task[]) {
   if (!connection.value?.cloud) return
   const known = new Map(cloudJobs.value.map((j) => [j.id, j]))
   for (const j of items) {
+    if (removedJobs.has(j.id)) continue
     const old = known.get(j.id)
+    if (old && Date.parse(old.updated_at) > Date.parse(j.updated_at)) continue
     if (
       old &&
       ['failed', 'succeeded', 'cancelled'].includes(old.status) &&
@@ -234,6 +252,11 @@ export function serviceMessage(code: string) {
       return t(
         '云端网络无法安全连接到出版方，请自行下载并上传原文。',
         'A safe connection to the publisher was unavailable. Upload the original PDF.',
+      )
+    case 'PAPER_FILE_MISMATCH':
+      return t(
+        '首页题名与所选论文未能匹配。请检查文件，或从任务中心单独翻译这份 PDF。',
+        'The first page could not be matched to the paper. Check the file or translate it separately in Jobs.',
       )
     case 'PAPER_NOT_FOUND':
     case 'PAPER_SOURCE_DISABLED':
@@ -465,6 +488,7 @@ export function disconnect() {
   authorization = ''
   resetProfiles()
   cloudJobs.value = []
+  removedJobs.clear()
   uploads.value = []
   connection.value = undefined
   pending.value = []
@@ -768,6 +792,9 @@ export async function sendOrder(
   modelKey: string,
   resumeFrom?: string,
   file_label?: string,
+  retain?: boolean,
+  repairFrom?: string,
+  expectedVersion?: number,
 ) {
   const body = JSON.stringify(order)
   const c = connection.value
@@ -775,16 +802,19 @@ export async function sendOrder(
   let localFingerprint = body
   if (c?.cloud) {
     const p = profiles.value.find((m) => m.id === order.provider_id && m.model === order.model)
-    if (!p) return fail('MODEL_CHANGED')
+    if (!p || (expectedVersion !== undefined && p.version !== expectedVersion))
+      return fail('MODEL_CHANGED')
     const key = modelKey || credential(p)
     if (!key && !p.has_key) return fail('INVALID_PROVIDER_KEY')
-    localFingerprint = JSON.stringify([order, p.version, !!key, resumeFrom])
+    localFingerprint = JSON.stringify([order, p.version, !!key, resumeFrom, repairFrom, retain])
     data = JSON.stringify({
       order,
       model_id: p.id,
       version: p.version,
       ...(key ? { key } : {}),
       resume_from: resumeFrom,
+      repair_from: repairFrom,
+      retain,
       file_label,
     })
   }
@@ -807,6 +837,7 @@ export async function sendOrder(
     order.source.type === 'paper' ? order.source.paper_id : order.source.reader_paper_id,
   )
   if (connection.value === c) {
+    announceChange()
     const created = accepted
     rememberJobs([created])
     if (created.file_label && created.source.upload_id) {
@@ -841,6 +872,8 @@ export async function listJobs(signal: AbortSignal, paperId?: string, cursor?: s
 }
 export async function remove(kind: 'translations' | 'uploads', id: string) {
   await call(kind + '/' + uuidOf(id), { method: 'DELETE' })
+  announceChange()
+  if (kind === 'translations') removedJobs.add(id)
   if (kind === 'translations') cloudJobs.value = cloudJobs.value.filter((j) => j.id !== id)
   if (kind === 'uploads') {
     uploads.value = uploads.value.filter((u) => u.upload_id !== id)
@@ -849,15 +882,18 @@ export async function remove(kind: 'translations' | 'uploads', id: string) {
 }
 export async function keepJob(id: string) {
   const result = task(await call('translations/' + uuidOf(id) + '/keep', { method: 'POST' }))
+  announceChange()
   rememberJobs([result])
   return result
 }
 export async function keepUpload(id: string) {
   rememberUpload(upload(await call('uploads/' + uuidOf(id) + '/keep', { method: 'POST' })))
+  announceChange()
 }
 export async function cancelJob(id: string) {
   const result = task(await call('translations/' + uuidOf(id) + '/cancel', { method: 'POST' }))
   if (result.id !== id) fail('INVALID_SERVICE_RESPONSE')
+  announceChange()
   rememberJobs([result])
   return result
 }
@@ -947,6 +983,7 @@ export async function openCloud(signal: AbortSignal) {
     files = x.uploads.map(upload)
   signal.throwIfAborted()
   disconnect()
+  if (isObject(x.account)) setAccount(x.account as Account)
   loadProfiles(x.models as Profile[])
   uploads.value = files
   connection.value = {
@@ -967,6 +1004,85 @@ export async function openCloud(signal: AbortSignal) {
   await receipts()
   void reconcileReceipts()
   return active
+}
+// A small, versioned refresh for visible authenticated tabs. We never replace
+// a live Connection or a form because another device updated a task.
+let refreshing: Promise<void> | undefined
+let queuedRefresh = false
+export function refreshCloud() {
+  if (!accountId || expired.value || document.hidden || !navigator.onLine) return
+  if (refreshing) {
+    queuedRefresh = true
+    return refreshing
+  }
+  const c = connection.value
+  if (!c) return restoreCloud()
+  if (!c.cloud) return
+  const generation = lastChange
+  const watch = Object.fromEntries(
+    cloudJobs.value
+      .filter((job, i) => i < 100 || job.id === viewing.value)
+      .map((j) => [j.id, j.updated_at + '/' + j.artifact_state]),
+  )
+  refreshing = (async () => {
+    const x = await call('session', {
+      method: 'POST',
+      body: JSON.stringify({ watch }),
+      signal: AbortSignal.timeout(20000),
+    })
+    if (
+      connection.value !== c ||
+      !isObject(x) ||
+      x.client_id !== accountId ||
+      !Array.isArray(x.models) ||
+      !Array.isArray(x.active) ||
+      !Array.isArray(x.recent) ||
+      !Array.isArray(x.uploads)
+    )
+      return
+    if (lastChange !== generation) {
+      queuedRefresh = true
+      return
+    }
+    if (isObject(x.account)) setAccount(x.account as Account)
+    loadProfiles(x.models as Profile[])
+    uploads.value = x.uploads.map(upload)
+    if (uploadInfo.value && !uploads.value.some((u) => u.upload_id === uploadInfo.value?.upload_id))
+      uploadInfo.value = undefined
+    if (Array.isArray(x.removed) && x.removed.length) {
+      for (const id of x.removed) removedJobs.add(uuidOf(id))
+      cloudJobs.value = cloudJobs.value.filter((j) => !removedJobs.has(j.id))
+    }
+    const changed = [...x.active, ...x.recent].map(task)
+    if (changed.length) rememberJobs(changed)
+    await reconcileReceipts()
+  })()
+    .catch(() => {
+      /* Keep the last coherent view while offline. */
+    })
+    .finally(() => {
+      refreshing = undefined
+      if (queuedRefresh) {
+        queuedRefresh = false
+        void refreshCloud()
+      }
+    })
+  return refreshing
+}
+export function startCloudSync() {
+  if (!accountId) return
+  let timer: ReturnType<typeof setTimeout>
+  const refresh = () => {
+    clearTimeout(timer)
+    timer = setTimeout(() => void refreshCloud(), 160)
+  }
+  onInvalidated(refresh)
+  window.addEventListener('pageshow', refresh)
+  window.addEventListener('online', refresh)
+  window.addEventListener('focus', refresh)
+  document.addEventListener('visibilitychange', refresh)
+  setInterval(refresh, 45000)
+  void restoreCloud()
 }
 let reconciling = false
 async function reconcileReceipts() {
@@ -1023,6 +1139,7 @@ export async function testProfile(profile: CloudModel, key: string, list: boolea
   if (x.ok !== true) return fail('INVALID_SERVICE_RESPONSE')
 }
 function rememberUpload(item: Upload) {
+  announceChange()
   uploads.value = [item, ...uploads.value.filter((u) => u.upload_id !== item.upload_id)]
   return item
 }

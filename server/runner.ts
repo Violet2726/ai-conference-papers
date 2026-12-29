@@ -40,7 +40,17 @@ export function totalUsage(current: Task['usage'], prior: Task['usage'] | null):
   if (!prior) return current
   const add = (a: number | null, b: number | null) =>
     a === null && b === null ? null : (a ?? 0) + (b ?? 0)
+  const merge = (name: 'seconds' | 'completed') => {
+    const a = prior.metrics?.[name] ?? {},
+      b = current.metrics?.[name] ?? {}
+    return Object.fromEntries(
+      [...new Set([...Object.keys(a), ...Object.keys(b)])].map((k) => [k, (a[k] ?? 0) + (b[k] ?? 0)]),
+    )
+  }
   return {
+    ...(current.metrics || prior.metrics
+      ? { metrics: { seconds: merge('seconds'), completed: merge('completed') } }
+      : {}),
     model_requests: prior.model_requests + current.model_requests,
     total_tokens: add(prior.total_tokens, current.total_tokens),
     prompt_tokens: add(prior.prompt_tokens, current.prompt_tokens),
@@ -50,6 +60,13 @@ export function totalUsage(current: Task['usage'], prior: Task['usage'] | null):
     // A replay of an earlier replay doesn't represent a new saved completion.
     reused: Math.max(prior.reused ?? 0, current.reused ?? 0),
     estimated_cost_usd: null,
+  }
+}
+function provenance(item: Task, origin: unknown) {
+  if (item.source.type === 'paper' && typeof origin === 'string' && publishers.includes(origin)) {
+    item.source_origin = origin
+    item.source_version =
+      origin === 'arxiv.org' ? 'preprint' : origin === 'openreview.net' ? 'review' : 'proceedings'
   }
 }
 function observed(job: Job, item: Task): Task {
@@ -66,6 +83,13 @@ function observed(job: Job, item: Task): Task {
     'INVALID_RESULT',
     503,
   )
+  provenance(before, item.source.origin)
+  if (item.source.arxiv_id && /^\d{4}\.\d{4,5}v\d+$/.test(item.source.arxiv_id)) {
+    before.preprint_id = item.source.arxiv_id
+    before.source_version = 'preprint'
+  }
+  if (before.source_match !== 'verified' && item.source.title_checked === 'true')
+    before.source_match = 'title'
   const usage = totalUsage(item.usage, job.previous_usage)
   const state = usage.unreported_requests
     ? usage.model_requests > usage.unreported_requests
@@ -83,7 +107,10 @@ function observed(job: Job, item: Task): Task {
     expires_at: null,
     usage,
     usage_state: state,
-    progress: { ...item.progress, percent: Math.max(item.progress.percent, before.progress.percent) },
+    progress:
+      job.previous_usage && ongoing(item) && item.progress.percent < before.progress.percent
+        ? { stage: 'restore', percent: before.progress.percent }
+        : { ...item.progress, percent: Math.max(item.progress.percent, before.progress.percent) },
     segments: before.segments ?? 1,
     ...(before.saved_responses ? { saved_responses: before.saved_responses } : {}),
     ...(before.resumed_from ? { resumed_from: before.resumed_from } : {}),
@@ -133,19 +160,27 @@ async function prepare(tx: Tx, job: Job, attempt: string) {
   const { owner, id, request, profile } = job
   const pdf = request.kind === 'pdf'
   const own = await filesFor(tx, owner, id)
-  const previous = job.task.resumed_from ? await filesFor(tx, owner, job.task.resumed_from) : []
-  const checkpoint = [...own, ...previous].find((f) => f.kind === 'checkpoint')
+  const parent = job.task.resumed_from ?? job.task.repair_from
+  const previous = parent ? await filesFor(tx, owner, parent) : []
+  const checkpoint =
+    own.find((f) => f.kind === 'checkpoint') ??
+    (job.task.resumed_from ? previous.find((f) => f.kind === 'checkpoint') : undefined)
   const stored = own.find((f) => f.kind === 'original')
   const input =
-    request.source.type === 'upload' ? await findUpload(tx, owner, request.source.upload_id) : stored
+    request.source.type === 'upload'
+      ? await findUpload(tx, owner, request.source.upload_id)
+      : (stored ?? previous.find((f) => f.kind === 'original'))
   requireThat(!(job.task.resumed_from || job.previous_usage) || checkpoint, 'RESUME_UNAVAILABLE', 410)
+  if (parent || job.previous_usage)
+    requireThat(input && input.sha256 === job.task.source_sha256, 'RESUME_UNAVAILABLE', 410)
   const lifetime = pdf ? sessionMs : 295000
   const sign = (kind: Kind | 'result', max: number) =>
     grant(jobPath(owner, id, attempt, kind), 'put', lifetime + 60000, max)
   const output: Record<string, string> = {}
   for (const k of request.outputs) output[k] = await sign(k, k === 'text' ? MiB : maxOutput)
   const fetchOriginal = request.source.type === 'paper' && !input
-  if (fetchOriginal) output.original = await sign('original', limits.max_pdf_bytes)
+  if (request.source.type === 'paper' && !stored)
+    output.original = await sign('original', limits.max_pdf_bytes)
   const resume = checkpoint
     ? {
         ...(await signedFile(checkpoint, 300000)),
@@ -319,6 +354,7 @@ async function settle(tx: Tx, job: Job, record: unknown, box?: Sandbox): Promise
     job.task = stopped(job.task, 'MODEL_RESULT_UNKNOWN', true)
   } else if (typeof record.code === 'string' && /^[A-Z_]+$/.test(record.code)) {
     job.task = stopped(job.task, record.code, record.before_model !== true)
+    provenance(job.task, record.origin)
     const error = job.task.error!
     if (
       typeof record.stage === 'string' &&

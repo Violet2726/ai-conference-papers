@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { owner } from '../account/session.ts'
-import { offline, syncing } from '../library/sync.ts'
+import { offline, syncFailed, conflicts, pendingCount, lastSync, syncing } from '../library/sync.ts'
 import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import {
   Bookmark,
@@ -315,11 +315,19 @@ const issues = computed(() =>
             </button>
             <button class="text" v-if="owner" @click="sheet = 'account'">
               {{
-                offline
-                  ? t('等待同步', 'Sync pending')
-                  : syncing
-                    ? t('同步中', 'Syncing')
-                    : t('账号书库', 'Account library')
+                conflicts.length
+                  ? t('有冲突待处理', 'Resolve conflicts')
+                  : syncFailed
+                    ? t('同步失败', 'Sync failed')
+                    : offline
+                      ? t('等待同步', 'Sync pending')
+                      : syncing
+                        ? t('同步中', 'Syncing')
+                        : pendingCount
+                          ? t('等待上传', 'Pending changes')
+                          : lastSync
+                            ? t('已同步', 'Synced')
+                            : t('账号书库', 'Account library')
               }}
             </button>
             <small v-else>

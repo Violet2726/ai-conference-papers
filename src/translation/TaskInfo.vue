@@ -16,9 +16,11 @@ import {
   ArrowUpRight,
   Check,
 } from '@lucide/vue'
-import { t, count, download, language, fileSize } from '../ui/preferences.ts'
+import { t, count, download, language, fileSize, small } from '../ui/preferences.ts'
 import {
   uploadInfo,
+  cloudJobs,
+  viewing,
   connection,
   paperOf,
   uploads,
@@ -50,6 +52,8 @@ import {
   phaseName,
   acceptsUpload,
   reasonText,
+  sourceLabel,
+  evidenceLabel,
   alignmentText,
   reviewPages,
   pageLabel,
@@ -67,7 +71,7 @@ const props = defineProps<{ initial: Task; paper?: Paper | undefined }>()
 const emit = defineEmits<{
   history: [item?: Task]
   create: []
-  again: [task: Task, paper: Paper | undefined, recovery?: 'upload' | 'resume']
+  again: [task: Task, paper: Paper | undefined, recovery?: 'upload' | 'resume' | 'repair']
 }>()
 const task = shallowRef(props.initial),
   text = shallowRef<TextArtifact>()
@@ -78,6 +82,18 @@ const error = ref(''),
 const lookupProblem = ref('')
 const id = props.initial.id
 const life = new AbortController()
+if (connection.value?.cloud) viewing.value = id
+watch(cloudJobs, (jobs, previous) => {
+  if (!connection.value?.cloud) return
+  const latest = jobs.find((j) => j.id === id)
+  if (latest && latest !== task.value) task.value = latest
+  if (!latest && previous.some((j) => j.id === id) && !working.value) {
+    release()
+    text.value = undefined
+    forgetPdf(task.value)
+    emit('history')
+  }
+})
 const tracking = computed(() => activity.value?.id === id)
 const paused = computed(() => tracking.value && interrupted.value)
 watch(activity, (item) => {
@@ -103,6 +119,7 @@ function release() {
   ready.value = undefined
 }
 onBeforeUnmount(() => {
+  if (viewing.value === id) viewing.value = ''
   life.abort()
   release()
 })
@@ -164,7 +181,7 @@ if (connection.value?.cloud && task.value.kind === 'pdf' && related.value && !re
     if (!life.signal.aborted) attached.value = p
   })
 }
-function again(recovery?: 'upload' | 'resume') {
+function again(recovery?: 'upload' | 'resume' | 'repair') {
   void command(async () => {
     const paper = attached.value ?? (await originalPaper())
     if (!life.signal.aborted && !lookupProblem.value) emit('again', task.value, paper, recovery)
@@ -242,7 +259,23 @@ function reviewTitle(kind: PdfKind, page: number) {
 const reviewKind = computed<PdfKind>(
   () =>
     ready.value?.kind ??
-    (task.value.available_outputs.includes('bilingual') ? 'bilingual' : 'monolingual'),
+    (small.value && task.value.available_outputs.includes('monolingual')
+      ? 'monolingual'
+      : task.value.available_outputs.includes('bilingual')
+        ? 'bilingual'
+        : 'monolingual'),
+)
+const timings = computed(() =>
+  Object.entries(task.value.usage.metrics?.seconds ?? {})
+    .filter(([, s]) => s >= 0.1)
+    .map(([key, s]) => phaseName(key) + ' ' + Number(s.toFixed(1)) + 's')
+    .join(' · '),
+)
+const repaired = computed(() =>
+  Object.entries(task.value.usage.metrics?.completed ?? {}).reduce(
+    (sum, [k, n]) => sum + (k.includes('repair') ? n : 0),
+    0,
+  ),
 )
 function pdfURL(kind: PdfKind, page?: number) {
   const source = ready.value
@@ -378,10 +411,22 @@ function downloadText() {
       <div class="row job-state">
         <span role="status">{{ paused ? t('进度未更新', 'Status unavailable') : statusOf(task) }}</span>
         <span class="hint job-range">{{ rangeOf(task) }}</span>
-        <strong v-if="ongoing(task) && !paused" class="grow">
+        <strong
+          v-if="ongoing(task) && !paused && task.progress.percent > 0 && task.kind === 'pdf'"
+          class="grow"
+        >
           {{ Math.floor(task.progress.percent) }}%
         </strong>
       </div>
+      <p
+        v-if="connection?.cloud && task.kind === 'pdf' && (task.source_version || task.source_pages)"
+        class="hint receipt-value"
+      >
+        {{ sourceLabel(task) }}
+        <template v-if="task.source_pages">
+          · {{ task.source_pages }} {{ t('页原文', 'source pages') }}
+        </template>
+      </p>
       <p v-if="paused" class="error" role="alert">
         {{
           canResumeProgress(paused)
@@ -399,6 +444,14 @@ function downloadText() {
           :value="task.progress.percent || undefined"
           :aria-label="t('翻译进度', 'Translation progress')"
         ></progress>
+        <p v-if="task.progress.part_first && task.progress.part_last" class="hint">
+          {{ t('当前页段', 'Processing') }}
+          {{ pageLabel(task.progress.part_first, task.progress.part_last) }}
+          <template v-if="task.progress.blocks_total">
+            · {{ t('本段已处理', 'Processed') }} {{ count(task.progress.blocks_done ?? 0) }} /
+            {{ count(task.progress.blocks_total) }} {{ t('个文本块', 'blocks') }}
+          </template>
+        </p>
         <p class="hint">
           {{
             connection?.cloud
@@ -475,7 +528,9 @@ function downloadText() {
           {{ t('上传原文继续', 'Continue with upload') }}
         </button>
       </div>
-      <template v-if="task.saved_responses">
+      <template
+        v-if="task.saved_responses && (!connection?.cloud || task.engine === connection.features.engine)"
+      >
         <p class="hint">
           {{
             t(
@@ -576,6 +631,19 @@ function downloadText() {
         <Download />
         {{ t('下载原文 PDF', 'Download original PDF') }}
       </button>
+      <button
+        class="button"
+        v-if="
+          connection?.cloud &&
+          task.kind === 'pdf' &&
+          task.source_pages &&
+          (task.source.type === 'paper' || uploads.some((u) => u.upload_id === task.source.upload_id))
+        "
+        :disabled="working"
+        @click="again('repair')"
+      >
+        {{ t('局部重译', 'Retranslate pages') }}
+      </button>
     </div>
     <div
       v-if="task.status === 'succeeded' && task.artifact_state === 'available'"
@@ -608,7 +676,10 @@ function downloadText() {
       <section v-if="task.quality?.reasons.length" class="job-review">
         <div v-for="(item, i) in task.quality?.reasons" :key="i" class="quality-signal">
           <div class="quality-text">
-            <p>{{ reasonText(item) }}</p>
+            <p>
+              <strong>{{ evidenceLabel(item) }}</strong>
+              · {{ reasonText(item) }}
+            </p>
             <p v-if="item.unverified_block_count != null || item.unverified_source_char_share">
               {{ alignmentText(item) }}
             </p>
@@ -671,7 +742,7 @@ function downloadText() {
     <div v-if="text" class="translated">
       <h3 lang="zh-CN"><PaperText :text="text.title" math /></h3>
       <p lang="zh-CN" v-if="text.abstract"><PaperText :text="text.abstract" math /></p>
-      <small v-if="attached">
+      <small v-if="attached && !connection?.cloud">
         {{ durable ? t('已保存至本机', 'Saved locally') : t('仅当前页可用', 'Available in this tab') }}
       </small>
     </div>
@@ -688,6 +759,17 @@ function downloadText() {
             {{ connection?.cloud ? t('个人模型', 'Personal model') : task.provider_id }} /
             {{ task.model }}
           </dd>
+          <template v-if="task.profile_version">
+            <dt>{{ t('配置版本', 'Profile version') }}</dt>
+            <dd>
+              v{{ task.profile_version }} ·
+              {{ task.temporary_key ? t('单次密钥', 'Single use') : t('账号密钥', 'Account key') }}
+            </dd>
+          </template>
+          <template v-if="task.engine">
+            <dt>{{ t('翻译引擎', 'Engine') }}</dt>
+            <dd>{{ task.engine.slice(0, 10) }}</dd>
+          </template>
           <dt>{{ t('模型请求', 'Requests') }}</dt>
           <dd>
             {{
@@ -702,6 +784,14 @@ function downloadText() {
               / {{ count(task.limits.requests) }}
             </template>
           </dd>
+          <template v-if="timings">
+            <dt>{{ t('阶段用时', 'Phase times') }}</dt>
+            <dd>{{ timings }}</dd>
+          </template>
+          <template v-if="repaired">
+            <dt>{{ t('其中局部修复', 'Of which repairs') }}</dt>
+            <dd>{{ repaired }}</dd>
+          </template>
           <template v-if="task.usage.reused">
             <dt>{{ t('复用回复', 'Reused responses') }}</dt>
             <dd>{{ count(task.usage.reused) }}</dd>
@@ -754,6 +844,16 @@ function downloadText() {
           <template v-if="!connection?.cloud || task.kind === 'summary' || task.source_pages">
             <dt>{{ t('原文指纹', 'Source SHA-256') }}</dt>
             <dd>{{ task.source_sha256 }}</dd>
+          </template>
+          <template v-if="task.repair_from || task.resumed_from">
+            <dt>
+              {{
+                task.repair_from
+                  ? t('局部重译来源', 'Revised pages from')
+                  : t('接续任务', 'Resumed from')
+              }}
+            </dt>
+            <dd>{{ task.repair_from || task.resumed_from }}</dd>
           </template>
           <dt>{{ t('任务 ID', 'Job ID') }}</dt>
           <dd>{{ task.id }}</dd>

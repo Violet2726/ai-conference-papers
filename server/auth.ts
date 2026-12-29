@@ -2,7 +2,13 @@ import DescopeClient from '@descope/node-sdk'
 import { database, retryDatabase } from './db.ts'
 import { Problem, requireThat } from './http.ts'
 
-export type Account = { id: string; email: string; name: string }
+export type Account = {
+  id: string
+  email: string
+  name: string
+  preferences: Record<string, unknown>
+  preference_revision: number
+}
 const session = '__Host-acp-session'
 const refresh = '__Host-acp-refresh'
 let sdk: ReturnType<typeof DescopeClient> | undefined
@@ -57,7 +63,7 @@ export async function verify(input: unknown, code: unknown, cookies: string[]): 
   )
   const [account] = await database()<Account[]>`
     insert into accounts(subject,email) values (${user.userId},${email})
-    on conflict(subject) do update set email=excluded.email returning id,email,name`
+    on conflict(subject) do update set email=excluded.email returning id,email,name,preferences,preference_revision`
   issue(cookies, data.sessionJwt, identity.token.exp, data.refreshJwt)
   return account!
 }
@@ -76,7 +82,9 @@ export async function authenticate(request: Request, cookies: string[], opening 
   const [account] = await retryDatabase(
     'account',
     async () =>
-      database()<Account[]>`select id,email,name from accounts where subject=${info.token.sub!}`,
+      database()<
+        Account[]
+      >`select id,email,name,preferences,preference_revision from accounts where subject=${info.token.sub!}`,
   )
   requireThat(account, 'CLOUD_SIGN_IN', 401)
   requireThat(opening || request.headers.get('x-acp-account') === account.id, 'ACCOUNT_CHANGED', 401)
@@ -91,10 +99,23 @@ export async function logout(request: Request, cookies: string[]) {
       .catch(() => {})
   cookies.splice(0, cookies.length, cookie(session, '', 0), cookie(refresh, '', 0))
 }
+export async function retention(owner: string, data: Record<string, unknown>) {
+  const { revision, retain } = data
+  requireThat(
+    typeof revision === 'number' && Number.isSafeInteger(revision) && typeof retain === 'boolean',
+  )
+  const [updated] = await database()<Account[]>`update accounts set
+    preferences=preferences||jsonb_build_object('retain',${retain}::boolean),preference_revision=preference_revision+1
+    where id=${owner} and preference_revision=${revision}
+    returning id,email,name,preferences,preference_revision`
+  requireThat(updated, 'PREFERENCES_CHANGED', 409)
+  return updated
+}
+
 export async function rename(owner: string, name: unknown) {
   requireThat(typeof name === 'string' && name.length <= 80 && !/[\x00-\x1f\x7f]/.test(name))
   const [user] = await database()<
     Account[]
-  >`update accounts set name=${name.trim()} where id=${owner} returning id,email,name`
+  >`update accounts set name=${name.trim()} where id=${owner} returning id,email,name,preferences,preference_revision`
   return user!
 }

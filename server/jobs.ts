@@ -133,6 +133,8 @@ export async function submit(
         !/[\x00-\x1f\x7f]/.test(file_label)),
   )
   requireThat(resume === undefined || uuid(resume), 'RESUME_MISMATCH')
+  const repair = body.repair_from
+  requireThat(repair === undefined || (!resume && uuid(repair)), 'RESUME_MISMATCH')
   const retain = body.retain
   requireThat(retain === undefined || typeof retain === 'boolean')
   requireThat(body.key === undefined || typeof body.key === 'string', 'INVALID_PROVIDER_KEY')
@@ -171,7 +173,10 @@ export async function submit(
       const task = initial(id, order, Date.now())
       task.profile_version = Number(body.version)
       task.temporary_key = !!once
-      if (order.kind === 'pdf') task.retain = retain === true
+      if (order.kind === 'pdf') {
+        const [pref] = await tx`select preferences from accounts where id=${owner}`
+        task.retain = retain ?? pref?.preferences?.retain === true
+      }
       const signature = hash(
         canonical([
           identity(order, profile),
@@ -201,7 +206,11 @@ export async function submit(
           requireThat(order.pages.last <= upload.pages, 'PAGE_RANGE_OUT_OF_BOUNDS')
         task.source_sha256 = upload.sha256
         task.source_pages = upload.pages
-        task.source_version = upload.origin ? 'linked' : 'uploaded'
+        task.source_version = upload.origin?.startsWith('arxiv.org/')
+          ? 'preprint'
+          : upload.origin
+            ? 'linked'
+            : 'uploaded'
         if (upload.origin) task.source_origin = upload.origin
         // Only an explicit private title is shared. File names, paths and URLs stay out of the order.
         if (file_label && file_label !== upload.label)
@@ -209,28 +218,65 @@ export async function submit(
         where owner=${owner} and id=${source.upload_id}`
         if (file_label || upload.label) task.file_label = file_label || upload.label!
       }
-      if (resume) {
-        const previous = await getJob(tx, owner, resume, true)
+      if (resume || repair) {
+        const parent = resume || repair!
+        const previous = await getJob(tx, owner, parent, true)
+        const prior = activeTask(previous.task)
         requireThat(
           order.kind === 'pdf' &&
-            previous.task.status === 'failed' &&
-            activeTask(previous.task).saved_responses,
+            prior.kind === 'pdf' &&
+            prior.source_pages &&
+            prior.source_sha256 !== '0'.repeat(64),
           'RESUME_UNAVAILABLE',
         )
-        requireThat(
-          previous.task.engine === task.engine &&
-            identity(order, profile) ===
-              identity(orderFor(previous.request, previous.profile), previous.profile),
-          'RESUME_MISMATCH',
-        )
-        const files = await filesFor(tx, owner, resume)
-        requireThat(
-          files.some((f) => f.kind === 'checkpoint'),
-          'RESUME_UNAVAILABLE',
-        )
-        task.resumed_from = resume
-        task.source_sha256 = previous.task.source_sha256
-        task.source_pages = previous.task.source_pages
+        const files = await filesFor(tx, owner, parent)
+        if (resume) {
+          requireThat(
+            prior.status === 'failed' &&
+              prior.saved_responses &&
+              files.some((f) => f.kind === 'checkpoint'),
+            'RESUME_UNAVAILABLE',
+          )
+          requireThat(
+            prior.engine === task.engine &&
+              identity(order, profile) ===
+                identity(orderFor(previous.request, previous.profile), previous.profile),
+            'RESUME_MISMATCH',
+          )
+          task.resumed_from = parent
+        } else {
+          const range = order.pages
+          requireThat(
+            prior.status === 'succeeded' &&
+              prior.artifact_state === 'available' &&
+              canonical(previous.request.source) === canonical(order.source) &&
+              range &&
+              range !== 'all' &&
+              range.last <= prior.source_pages &&
+              (prior.pages === 'all' ||
+                (prior.pages && range.first >= prior.pages.first && range.last <= prior.pages.last)),
+            'RESUME_MISMATCH',
+          )
+          task.repair_from = parent
+        }
+        const digest =
+          source.type === 'paper' ? files.find((f) => f.kind === 'original')?.sha256 : task.source_sha256
+        requireThat(digest === prior.source_sha256, 'RESUME_UNAVAILABLE', 410)
+        task.source_sha256 = prior.source_sha256
+        task.source_pages = prior.source_pages
+        if (prior.source_version) task.source_version = prior.source_version
+        if (prior.source_origin) task.source_origin = prior.source_origin
+        if (prior.preprint_id) task.preprint_id = prior.preprint_id
+        task.source_match = 'verified'
+      }
+      if (order.kind === 'pdf' && !resume && !repair) {
+        const chosen = tx.json({
+          pages: order.pages!,
+          bilingual: order.outputs.includes('bilingual'),
+          mono: order.outputs.includes('monolingual'),
+        })
+        await tx`update accounts set preferences=preferences||${chosen}::jsonb,preference_revision=preference_revision+1
+          where id=${owner} and not (preferences @> ${chosen}::jsonb)`
       }
       const paper = source.type === 'paper' ? source.paper_id : source.reader_paper_id
       await tx`insert into jobs(id,owner,paper,upload_id,signature,request,profile,model_version,one_time_key,task,wake_at,image)
@@ -316,7 +362,8 @@ export async function removeJob(owner: string, id: string) {
   await database().begin(async (tx) => {
     const { task } = await getJob(tx, owner, id, true)
     requireThat(!ongoing(task), 'CLOUD_BUSY', 409)
-    const [child] = await tx`select 1 from jobs where owner=${owner} and task->>'resumed_from'=${id}
+    const [child] =
+      await tx`select 1 from jobs where owner=${owner} and (task->>'resumed_from'=${id} or task->>'repair_from'=${id})
         and status in ('queued','running','cancelling') limit 1`
     requireThat(!child, 'CLOUD_BUSY', 409)
     const files = await tx`select path from files where owner=${owner} and job=${id}`

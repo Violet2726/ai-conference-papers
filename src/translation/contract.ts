@@ -85,7 +85,8 @@ export type Task = {
   source_origin?: string
   source_version?: 'proceedings' | 'review' | 'preprint' | 'uploaded' | 'linked'
   source_match?: 'title' | 'verified' | 'unconfirmed'
-  replaces?: string
+  repair_from?: string
+  preprint_id?: string
   file_label?: string
   id: string
   kind: 'summary' | 'pdf'
@@ -99,6 +100,9 @@ export type Task = {
   artifact_state: 'none' | 'available' | 'expired' | 'deleted' | 'unavailable'
   source: {
     type: string
+    origin?: string
+    arxiv_id?: string
+    title_checked?: string
     paper_id?: string
     reader_paper_id?: string
     upload_id?: string
@@ -111,7 +115,16 @@ export type Task = {
   updated_at: string
   expires_at: string | null
   limits: ModelLimits
-  progress: { stage?: string; percent: number; page?: number; page_count?: number }
+  progress: {
+    stage?: string
+    percent: number
+    page?: number
+    page_count?: number
+    part_first?: number
+    part_last?: number
+    blocks_done?: number
+    blocks_total?: number
+  }
   outputs: Output[]
   available_outputs: Output[]
   usage_state: 'known' | 'partial' | 'unknown'
@@ -123,6 +136,7 @@ export type Task = {
     unreported_requests: number
     retries?: number
     reused?: number
+    metrics?: { seconds: Record<string, number>; completed: Record<string, number> }
     estimated_cost_usd: number | null
   }
   error: {
@@ -342,6 +356,31 @@ export function task(x: unknown) {
   check(x.file_label === undefined || string(x.file_label))
   check(x.saved_responses == null || nonnegativeInteger(x.saved_responses))
   if (x.resumed_from != null) uuidOf(x.resumed_from)
+  const progress = x.progress
+  if (progress.part_first != null)
+    check(
+      page(progress.part_first) &&
+        page(progress.part_last) &&
+        progress.part_first <= progress.part_last &&
+        page(progress.page_count),
+    )
+  if (progress.blocks_total != null)
+    check(
+      page(progress.blocks_total) &&
+        nonnegativeInteger(progress.blocks_done) &&
+        progress.blocks_done <= progress.blocks_total,
+    )
+  const metrics = x.usage.metrics
+  if (metrics != null)
+    check(
+      isObject(metrics) &&
+        isObject(metrics.seconds) &&
+        isObject(metrics.completed) &&
+        Object.entries(metrics.seconds).every(([k, v]) => /^[a-z_]{1,40}$/.test(k) && number(v)) &&
+        Object.entries(metrics.completed).every(
+          ([k, v]) => /^[a-z_]{1,40}$/.test(k) && nonnegativeInteger(v),
+        ),
+    )
   check(x.usage.reused == null || nonnegativeInteger(x.usage.reused))
   check(x.usage.retries == null || nonnegativeInteger(x.usage.retries))
   check(

@@ -33,11 +33,19 @@ export async function storeTranslation(paper: Paper, task: Task, text: TextArtif
     key,
     title: text.title,
     abstract: text.abstract,
-    created: Date.now(),
+    created: Date.parse(task.updated_at) || Date.now(),
     model,
     target: task.target_language,
   }
-  await change<Translation>('translations', key, () => item)
+  await change<Translation>('translations', key, (prior) =>
+    prior &&
+    (prior.created > item.created ||
+      (prior.title === item.title &&
+        prior.abstract === item.abstract &&
+        prior.retainedOnly === item.retainedOnly))
+      ? prior
+      : item,
+  )
 }
 export async function latestFor(paper: Paper, key?: string) {
   const hash = await sourceHash(paper)

@@ -105,6 +105,12 @@ export async function importUrl(owner: string, key: string, body: Body) {
   const id = randomUUID(),
     path = uploadPath(owner, id),
     destination = await grant(path, 'put', 210000)
+  // Retain a verifiable public identifier for arXiv. Arbitrary signed paths,
+  // query parameters and local filenames stay out of account metadata.
+  const origin =
+    url.hostname === 'arxiv.org' && /^\/pdf\/\d{4}\.\d{4,5}(v\d+)?(?:\.pdf)?$/.test(url.pathname)
+      ? url.hostname + url.pathname.replace(/\.pdf$/, '')
+      : url.hostname
   const result = inspected(
     await check('import', { url: url.href, publishers: [url.hostname], destination }, [
       url.href,
@@ -118,8 +124,8 @@ export async function importUrl(owner: string, key: string, body: Body) {
     if (prior) return publicUpload(await findUpload(tx, owner, prior))
     const [row] = await tx<
       StoredFile[]
-    >`insert into files(id,owner,kind,path,sha256,bytes,pages,expires_at)
-      values(${id},${owner},'upload',${path},${result.sha256},${result.bytes},${result.pages},${fileExpiry()}) returning *`
+    >`insert into files(id,owner,kind,path,sha256,bytes,pages,expires_at,origin)
+      values(${id},${owner},'upload',${path},${result.sha256},${result.bytes},${result.pages},${fileExpiry()},${origin}) returning *`
     await record(tx, owner, key, 'upload', fingerprint, id)
     return publicUpload(row!)
   })
