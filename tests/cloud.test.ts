@@ -285,9 +285,16 @@ test(
       await removeJob(owner, id)
       assert.equal((await operation(owner, key, 'translation')).state, 'removed')
       await assert.rejects(submit(owner, key, body, enqueue), /NOT_FOUND/)
-      const pref = await retention(owner, { revision: 0, retain: true })
+      const pref = await retention(owner, { revision: 0, base: false, retain: true })
       assert.equal(pref.preferences.retain, true)
-      await assert.rejects(retention(owner, { revision: 0, retain: false }), /PREFERENCES_CHANGED/)
+      await assert.rejects(
+        retention(owner, { revision: 0, base: false, retain: false }),
+        /PREFERENCES_CHANGED/,
+      )
+      await sql`update accounts set preference_revision=preference_revision+1,preferences=preferences||'{"pages":"all"}'::jsonb where id=${owner}`
+      const changed = await retention(owner, { revision: 1, base: true, retain: false })
+      assert.equal(changed.preferences.pages, 'all')
+      assert.equal(changed.preferences.retain, false)
       const exported = await exportRecords(pref).text()
       for (const hidden of [
         nextSecret,

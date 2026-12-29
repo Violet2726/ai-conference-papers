@@ -128,13 +128,17 @@ export async function logout(request: Request, cookies: string[]) {
   cookies.splice(0, cookies.length, cookie(session, '', 0), cookie(refresh, '', 0))
 }
 export async function retention(owner: string, data: Record<string, unknown>) {
-  const { revision, retain } = data
+  const { revision, retain, base } = data
   requireThat(
-    typeof revision === 'number' && Number.isSafeInteger(revision) && typeof retain === 'boolean',
+    typeof revision === 'number' &&
+      Number.isSafeInteger(revision) &&
+      typeof retain === 'boolean' &&
+      typeof base === 'boolean',
   )
   const [updated] = await database()<Account[]>`update accounts set
     preferences=preferences||jsonb_build_object('retain',${retain}::boolean),preference_revision=preference_revision+1
-    where id=${owner} and preference_revision=${revision}
+    where id=${owner} and (preference_revision=${revision} or
+       coalesce((preferences->>'retain')::boolean,false)=${base})
     returning id,email,name,preferences,preference_revision`
   requireThat(updated, 'PREFERENCES_CHANGED', 409)
   return updated
