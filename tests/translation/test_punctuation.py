@@ -3,21 +3,61 @@ import json
 import pytest
 
 from scisvc.errors import ServiceError
-from scisvc.translation.source import render_punctuation
+from scisvc.translation.source import render_inline_values
 from tests.translation.support import _batch_prompt, _batch_texts, _translator_with_completion
 
 
 def test_glyph_readings_own_commas_across_style_boundaries():
+    source = "See {v1} and the results {v3} and groups {v4}"
     translated = "参见 {v1}<style id='2'>，以及结果</style>{v3}、各组 {v4}。"
     assert (
-        render_punctuation(translated, {"{v1}": "[29, 31],", "{v3}": "β,", "{v4}": "[4],"})
+        render_inline_values(
+            source, translated, {"{v1}": "[29, 31],", "{v3}": "β,", "{v4}": "[4],"}
+        )
         == "参见 {v1}<style id='2'>以及结果</style>{v3}各组 {v4}"
     )
     assert (
-        render_punctuation(translated, {"{v1}": "[29, 31]", "{v3}": "β", "{v4}": "[4]"})
+        render_inline_values(source, translated, {"{v1}": "[29, 31]", "{v3}": "β", "{v4}": "[4]"})
         == translated
     )
-    assert render_punctuation(translated, None) == translated
+    assert render_inline_values(source, translated, None) == translated
+
+
+def test_only_strip_an_immediate_spelling_of_a_verified_glyph_label():
+    source = "The annotators compare {v1} and {v2} for each answer."
+    labels = {"{v1}": "INPUT", "{v2}": "CLASS"}
+    out = "标注员对每个回答的 {v1} INPUT 和 CLASS {v2} 进行比较。"
+    assert render_inline_values(source, out, labels) == "标注员对每个回答的 {v1} 和 {v2} 进行比较。"
+    assert render_inline_values(source + " INPUT and CLASS", out, labels) == out
+    for other in (
+        "保持 {v1} INPUTS 和 SUBCLASS {v2}",
+        "{v1}，即 INPUT 和 CLASS。{v2}",
+        "{v1} x = {v2}",
+    ):
+        assert render_inline_values(source, other, labels) == other
+    assert render_inline_values("rate {v1}", "{v1} x", {"{v1}": "x"}) == "{v1} x"
+    assert render_inline_values("rate {v1}", "{v1} INPUT", {"{v1}": "INPUT + 1"}) == "{v1} INPUT"
+
+
+def test_model_echoes_of_boxed_labels_are_not_printed_twice(monkeypatch):
+    requests = []
+
+    def complete(messages, **options):
+        requests.append(options["request_kind"])
+        return json.dumps({"0": "标注员识别 [[V1]] INPUT 和 [[V2]] CLASS 标签来决定相关性。"})
+
+    row = dict(
+        id=0,
+        input="The annotators identify {v1} and {v2} labels to determine relevance.",
+        layout_label="plain text",
+        formula_placeholders_hint=str({"{v1}": "INPUT", "{v2}": "CLASS"}),
+    )
+    translator = _translator_with_completion(monkeypatch, complete)
+    data = json.loads(
+        translator.do_llm_translate(_batch_prompt([row]), {"request_json_mode": True})
+    )
+    assert data == [{"id": 0, "output": "标注员识别 {v1} 和 {v2} 标签来决定相关性。"}]
+    assert requests == ["paragraph_batch"]
 
 
 def test_reused_text_renders_with_the_citation_in_each_row(monkeypatch):

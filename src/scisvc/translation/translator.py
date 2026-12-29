@@ -57,7 +57,7 @@ from scisvc.translation.routing import RowContext
 from scisvc.translation.source import (
     _restore_source_surface,
     _retained_source_text,
-    render_punctuation,
+    render_inline_values,
 )
 from scisvc.translation.terminology import DocumentGlossary
 
@@ -303,7 +303,9 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 )
             self.translations.remember(text, label, translated)
             context.preceding = None
-        return render_punctuation(translated, context.formulas) if translated != text else text
+        return (
+            render_inline_values(text, translated, context.formulas) if translated != text else text
+        )
 
     def _restore_input_spaces(self, value: str) -> str:
         # Undo line-break hyphenation and restore line-join spaces

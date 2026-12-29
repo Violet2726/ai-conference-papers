@@ -16,6 +16,18 @@ from scisvc.quality.fields import (
 from scisvc.quality.language import required_han_count, source_was_echoed
 
 
+def test_doubled_subject_and_lost_sentence_require_repair_not_silent_deletion():
+    source = "For each input, we compute a weighted sum. We assign the scores to the tokens."
+    with pytest.raises(ServiceError) as error:
+        validate_paragraph(
+            source, "对于每个输入，我们 我们将加权分数分配给各个词元。", required=True
+        )
+    assert error.value.code == "MODEL_OUTPUT_INCOMPLETE"
+    assert error.value.details == {"source_sentences": 2, "translated_sentences": 1}
+    validate_paragraph(source, "对每个输入，我们计算加权和并把分数分配给词元。", required=True)
+    validate_paragraph(source, "我们计算每个输入的加权和。我们将分数分配给词元。", required=True)
+
+
 def test_sentence_completeness_rejects_dropped_sentences_and_accepts_merging():
     source = (
         "The encoder reads the input sequence and builds contextual representations. "

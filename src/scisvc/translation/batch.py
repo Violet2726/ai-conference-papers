@@ -22,7 +22,7 @@ from scisvc.translation.prompts import (
     paper_context,
 )
 from scisvc.translation.roles import marker_guidance
-from scisvc.translation.source import render_punctuation
+from scisvc.translation.source import render_inline_values
 
 if TYPE_CHECKING:
     from scisvc.translation.translator import BoundedOpenAITranslator
@@ -215,6 +215,8 @@ def translate_batch(session: BoundedOpenAITranslator, prefix: str, source_rows: 
             else model_translations[row_id]
         )
         if translated != source_row["input"]:
-            translated = render_punctuation(translated, plan.contexts[row_id].formulas)
+            translated = render_inline_values(
+                source_row["input"], translated, plan.contexts[row_id].formulas
+            )
         output_rows.append({"id": row_id, "output": translated})
     return json.dumps(output_rows, ensure_ascii=False, separators=(",", ":"))

@@ -153,17 +153,24 @@ def _validate_sentence_completeness(source: str, translated: str, field: str) ->
     The Han-volume gate cannot see one dropped sentence inside a
     long paragraph, and a dropped sentence without numbers or
     citations leaves no structural trace. Sentence-unit parity is
-    the remaining signal, applied only to egregious deficits: at
-    least three source prose sentences and fewer than half as many
-    translated units. Legitimate merging stays well above that
-    line, and a false positive costs one bounded repair that
-    retranslates the whole paragraph rather than failing the task.
+    the remaining signal. Keep legitimate sentence merging unless
+    fewer than half the units remain or a doubled subject also shows
+    that two clauses collapsed together.
     """
     source_sentences = _source_prose_sentence_count(source)
-    if source_sentences < 3:
+    if source_sentences < 2:
         return
     translated_sentences = _translated_sentence_count(translated)
-    if translated_sentences * 2 < source_sentences:
+    # Deleting the second pronoun could conceal an omitted predicate.
+    # Let the existing paragraph repair see the deficit and both sentences.
+    doubled = (
+        translated_sentences < source_sentences
+        and re.search(
+            r"(?:^|[，。；：！？])\s*(我们|他们|她们|它们|你们)\s*\1(?=[\u3400-\u9fff])", translated
+        )
+        and not re.search(r"[\u3400-\u9fff]", source)
+    )
+    if doubled or (source_sentences >= 3 and translated_sentences * 2 < source_sentences):
         raise ServiceError(
             "MODEL_OUTPUT_INCOMPLETE",
             f"The translated {field} appears to omit whole sentences.",

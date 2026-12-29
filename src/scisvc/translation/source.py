@@ -9,6 +9,7 @@ from scisvc.classification.surface import (
 )
 from scisvc.literals import literal_source_values
 from scisvc.text_shape import ENGINE_PLACEHOLDER_PATTERN, RICH_TAG_PATTERN
+from scisvc.translation.markers import _drop_literal_marker_duplicates
 
 
 def punctuation_text(text: str) -> str:
@@ -21,7 +22,7 @@ _AFTER_EXPRESSION = re.compile(
 )
 
 
-def render_punctuation(translated: str, formulas: dict[str, str] | None) -> str:
+def render_inline_values(source: str, translated: str, formulas: dict[str, str] | None) -> str:
     """The engine prints every glyph in a slot, including an absorbed comma.
 
     Apply the current row's readings after reuse. Identical prose in two
@@ -29,6 +30,17 @@ def render_punctuation(translated: str, formulas: dict[str, str] | None) -> str:
     """
     if not formulas:
         return translated
+
+    # A boxed acronym can be printed twice when the model spells out
+    # its glyph hint next to the slot. Match complete uppercase labels
+    # only, never a variable, operator or a literal also in the source.
+    labels = {
+        slot: value.strip()
+        for slot, value in formulas.items()
+        if slot in source and re.fullmatch("[A-Z]{3,}", value.strip())
+    }
+    if labels:
+        translated = _drop_literal_marker_duplicates(translated, labels, source)
 
     def render(match: re.Match) -> str:
         slot, layout = match.groups()
