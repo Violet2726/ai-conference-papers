@@ -269,6 +269,21 @@ def _protected_spans(text: str, formulas: dict[str, str] | None) -> list[tuple[i
                     # fictitious identifier. The original runs disambiguate it.
                     if pattern is IDENTIFIER_WITH_DIGIT_PATTERN:
                         number = re.search(r"\d", match[0])
+                        # A caption can end a styled label with a colon
+                        # immediately before a separate dataset identifier.
+                        # Joining the runs would hide the label's last word
+                        # inside a synthetic identifier (e.g. "two:SA-1B").
+                        label, sep, identifier = match[0].partition(":")
+                        boundary = start + len(label) + 1
+                        if (
+                            sep
+                            and re.fullmatch("[a-z]{2,}", label)
+                            and re.search(r"[A-Za-z]\s+$", surface[max(0, start - 16) : start])
+                            and identifier[:1].isalpha()
+                            and IDENTIFIER_WITH_DIGIT_PATTERN.fullmatch(identifier)
+                            and visible_offsets[boundary] > visible_offsets[boundary - 1] + 1
+                        ):
+                            continue
                         if glued_prose_spans(match[0]) or any(
                             visible_offsets[i] > visible_offsets[i - 1] + 1
                             and precedes_quantity(surface[:i])

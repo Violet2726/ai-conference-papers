@@ -33,7 +33,7 @@ from scisvc.translation.source import punctuation_text
 from scisvc.translation.structure import template_rows
 
 
-def _document_labels(layouts) -> set[str]:
+def _document_labels(layouts) -> tuple[set[str], set[str]]:
     authors: set[str] = set()
     page_occurrences: dict[str, set[int]] = {}
     body_text: set[str] = set()
@@ -66,11 +66,10 @@ def _document_labels(layouts) -> set[str]:
                 page_occurrences.setdefault(key, set()).add(page_number)
             else:
                 body_text.add(key)
-    return authors | {
-        text
-        for text, pages in page_occurrences.items()
-        if len(pages) >= 2 and text not in body_text
-    }
+    margins = {text for text, pages in page_occurrences.items() if len(pages) >= 2}
+    # A title may also occur in the body. It needs one validated translation,
+    # unlike a running label found only in a margin.
+    return authors | (margins - body_text), margins & body_text
 
 
 type Line = tuple[int, str, float]
@@ -174,6 +173,7 @@ class DocumentContext:
 
     source: SourcePages
     labels: set[str]
+    repeated_titles: set[str]
     keywords: set[str]
     punctuation: str
     vocabulary: DocumentVocabulary
@@ -217,9 +217,11 @@ class DocumentContext:
             for number, (_, blocks) in enumerate(layouts, 1)
         ]
         full_text = "\n".join(pages.texts)
+        labels_only, repeated_titles = _document_labels(layouts)
         return cls(
             source=pages,
-            labels=_document_labels(layouts),
+            labels=labels_only,
+            repeated_titles=repeated_titles,
             keywords=_document_keyword_rows(layouts),
             punctuation=punctuation_text(full_text),
             vocabulary=DocumentVocabulary.from_document_text(full_text),

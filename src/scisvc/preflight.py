@@ -10,6 +10,7 @@ from difflib import SequenceMatcher
 
 import pymupdf
 
+from scisvc.channel import protocol_output
 from scisvc.links import _page_point, _restore_source_toc, web_link
 
 
@@ -185,8 +186,10 @@ def inspect(payload: dict) -> dict:
 
 
 if __name__ == "__main__":
+    output = protocol_output()
     try:
         result = inspect(json.loads(sys.stdin.readline(16384)))
     except Exception:
         result = {"error": "INVALID_PDF"}
-    print(json.dumps(result), flush=True)
+    print(json.dumps(result), file=output, flush=True)
+    output.close()

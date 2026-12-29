@@ -360,3 +360,19 @@ def test_progress_uses_actual_selected_pages_in_an_uneven_final_part():
     assert detail == dict(part_first=26, part_last=27, page_count=22)
     with pytest.raises(ServiceError):
         part_progress({"part": 3, "percent": 0}, pages)
+
+
+def test_native_parser_diagnostics_do_not_corrupt_worker_frames():
+    import subprocess
+    import sys
+
+    script = """
+import os
+from scisvc.channel import protocol_output
+with protocol_output() as stream:
+    os.write(1,b'native parser warning')
+    print('another diagnostic')
+    print('frame',file=stream)
+"""
+    output = subprocess.check_output([sys.executable, "-c", script])
+    assert output == b"frame\n"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 
 from babeldoc.translator.translator import BaseTranslator, OpenAITranslator
 from babeldoc.utils.atomic_integer import AtomicInteger
@@ -79,6 +80,8 @@ class BoundedOpenAITranslator(OpenAITranslator):
         self.fatal_provider_error: ServiceError | None = None
         self.heading_contexts: dict[str, str] = {}
         self.document_labels: set[str] = set()
+        self.repeated_titles: set[str] = set()
+        self._title_lock = threading.Lock()
         self.keyword_rows: set[str] = set()
         self.display_breaks: set[str] = set()
         self.document_text = ""
@@ -242,9 +245,16 @@ class BoundedOpenAITranslator(OpenAITranslator):
             return None
         return self._single_row(text)
 
-    def _single_row(self, text: str, *, titles: str = "") -> str:
+    def repeated_title(self, text: str) -> str:
+        # A fast replay changes the order in which concurrent callbacks fill
+        # the cache. Keep a repeated title out of every paragraph batch so it
+        # cannot change neighbouring row IDs, markers or checkpoint digests.
+        with self._title_lock:
+            return self._single_row(text, context=RowContext("title"))
+
+    def _single_row(self, text: str, *, titles: str = "", context: RowContext | None = None) -> str:
         """Apply the same ownership, reuse and validation policy to both callback forms."""
-        context = self._batch_rows.get(text) or RowContext("")
+        context = context or self._batch_rows.get(text) or RowContext("")
         label = context.label
         if self._is_keyword_row(text):
             label = KEYWORD_LIST_LABEL

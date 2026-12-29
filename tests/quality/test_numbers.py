@@ -380,3 +380,13 @@ def test_written_quantities_may_use_digits_without_loosening_attachment_checks()
     ]:
         with pytest.raises(ServiceError):
             _validate_preserved_numbers(original, wrong)
+
+
+def test_caption_label_and_separately_styled_identifier_are_distinct():
+    from scisvc.protection import protect, restore
+
+    src = "<style id='10'>Middle two:</style><style id='12'>SA-1B </style>{v14}"
+    masked, values = protect(src, translate_counts=True)
+    assert "Middle two:" in masked and "SA-1B" not in masked
+    assert restore(masked, values) == src
+    assert "two:SA-1B" in protect("two:SA-1B")[1].values()

@@ -158,3 +158,27 @@ def test_one_failing_row_does_not_discard_the_batch(monkeypatch):
     assert len(calls) == calls_after_batch
     assert translator.do_translate(bad) == "该方法显著提高了准确率。"
     assert len(calls) == calls_after_batch + 1
+
+
+def test_repeated_page_title_cannot_change_the_next_batch_digest(monkeypatch):
+    title = "Adaptive Feature Selection in Continual Learning"
+    body = "We study Bayesian models."
+    calls = []
+
+    def complete(messages, **kw):
+        calls.append(kw["request_kind"])
+        if calls[-1] == "paragraph_fallback":
+            return "持续学习中的自适应特征选择"
+        assert _batch_texts(messages[-1]["content"]) == {1: body}
+        return json.dumps({"1": "我们研究贝叶斯模型。"})
+
+    t = _translator_with_completion(monkeypatch, complete)
+    t.repeated_titles = {title.lower()}
+    rows = [
+        dict(id=0, input=title, layout_label="title"),
+        dict(id=1, input=body, layout_label="plain text"),
+    ]
+    for _ in range(2):
+        outputs = json.loads(t.do_llm_translate(_batch_prompt(rows), {"request_json_mode": True}))
+        assert outputs[0]["output"] == "持续学习中的自适应特征选择"
+    assert calls == ["paragraph_fallback", "paragraph_batch"]

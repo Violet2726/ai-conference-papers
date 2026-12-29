@@ -12,7 +12,7 @@ import threading
 import time
 from pathlib import Path
 
-from scisvc.channel import WorkerChannel
+from scisvc.channel import WorkerChannel, protocol_output
 from scisvc.errors import SAFE_ERRORS, ServiceError
 from scisvc.inspection.coverage import evaluate_coverage
 from scisvc.inspection.pages import invalid, read_outputs, within
@@ -24,12 +24,14 @@ from scisvc.translation.rules import repair_reflow
 from scisvc.translation.translator import BoundedOpenAITranslator
 
 _stdout_lock = threading.Lock()
+_pipe = None
 
 
 def emit(event: dict) -> None:
     with _stdout_lock:
-        sys.stdout.write(json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n")
-        sys.stdout.flush()
+        stream = _pipe or sys.stdout
+        stream.write(json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n")
+        stream.flush()
 
 
 def fail(
@@ -181,6 +183,7 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
         if not reference_prefix:
             translator.heading_contexts = heading_contexts(context.source)
         translator.document_labels = context.labels
+        translator.repeated_titles = context.repeated_titles
         translator.keyword_rows = context.keywords
         translator.document_text = context.punctuation
         translator.document_vocabulary = context.vocabulary
@@ -280,4 +283,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    with protocol_output() as _pipe:
+        raise SystemExit(main())

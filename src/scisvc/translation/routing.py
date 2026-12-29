@@ -11,6 +11,7 @@ from scisvc.classification.annotations import inline_annotation_parts
 from scisvc.classification.decision import classify_row
 from scisvc.classification.rows import (
     layout_label,
+    normalize_text,
     preserve_document_label,
     title_fragment_context,
 )
@@ -209,6 +210,14 @@ def plan_batch(session: BoundedOpenAITranslator, source_rows: list[dict]) -> Bat
             continue
         if classify_row(source, label).preserve:
             exact_preserved_rows.add(row_id)
+            continue
+        if (
+            session.repeated_titles
+            and not formulas
+            and "<" not in source
+            and normalize_text(source) in session.repeated_titles
+        ):
+            cached_translations[row_id] = session.repeated_title(source)
             continue
         cached = session.translations.lookup(source, label)
         if cached is not None:

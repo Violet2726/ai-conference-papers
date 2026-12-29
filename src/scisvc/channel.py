@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import threading
 from dataclasses import dataclass
@@ -11,6 +12,19 @@ from typing import Protocol
 from scisvc.errors import ServiceError
 
 PART_PAGES = 20
+
+
+def protocol_output():
+    """Reserve the pipe for framed responses before reading an untrusted PDF.
+
+    Native PDF and font libraries can write diagnostics straight to fd 1,
+    independently of Python logging. They must never become protocol frames.
+    """
+    sys.stdout.flush()
+    channel = os.fdopen(os.dup(1), "w", encoding="utf-8", buffering=1)
+    with open(os.devnull, "wb") as sink:
+        os.dup2(sink.fileno(), 1)
+    return channel
 
 
 @dataclass(frozen=True)
