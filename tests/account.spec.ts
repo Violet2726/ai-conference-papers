@@ -412,6 +412,7 @@ function paperPdf() {
 }
 test('a phone opens the right PDF edition, follows a citation and returns without losing its position', async ({
   page,
+  browserName,
 }) => {
   const file = paperPdf()
   const digest = createHash('sha256').update(file).digest('hex')
@@ -463,6 +464,13 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
     model: 'other',
   }
   await page.addInitScript((id) => localStorage.setItem('papers.account-id', id), identity.id)
+  // Independent of the worker, a transient PDF.js module failure should
+  // recover without a second PDF transfer. Older engines can cache a failed import.
+  let chunkRequests = 0
+  if (browserName === 'chromium')
+    await page.route(/\/assets\/pdf-[^/]+\.js$/, (r) =>
+      ++chunkRequests === 1 ? r.abort('failed') : r.continue(),
+    )
   // A failed worker load must not poison the page or download the private file again.
   await page.addInitScript(() => {
     let failures = 2
@@ -545,6 +553,7 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
   await open.click()
   const reader = page.locator('.pdf-reader')
   await button(page, '重新加载').click({ timeout: 12000 })
+  if (browserName === 'chromium') expect(chunkRequests).toBe(2)
   await expect(reader.locator('canvas[aria-label]')).toBeVisible()
   await expect(reader.locator('.pdf-context')).toContainText('2401.12345v2')
   await expect(reader.locator('.pdf-context')).toContainText('配置 v2')

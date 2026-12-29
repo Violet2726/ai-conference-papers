@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { loadModule } from './ui/assets.ts'
 import { documentView } from './translation/reader.ts'
 import {
   defineAsyncComponent,
@@ -49,12 +50,14 @@ import mark from './mark.svg'
 
 // Keep search and paper navigation immediately available, including offline.
 // Opening an optional tool loads its UI without delaying account or job sync.
-function panel<T extends Component>(loader: AsyncComponentLoader<T>) {
-  const cancel = () => {
+function panel<T extends Component>(
+  loader: AsyncComponentLoader<T>,
+  cancel = () => {
     sheet.value = ''
-  }
+  },
+) {
   return defineAsyncComponent({
-    loader,
+    loader: () => loadModule(loader),
     delay: 240,
     loadingComponent: () => h(Modal, { title: t('正在载入…', 'Loading…'), onClose: cancel }),
     errorComponent: () =>
@@ -72,7 +75,12 @@ const Account = panel(() => import('./account/Account.vue'))
 const Settings = panel(() => import('./views/Settings.vue'))
 const Compare = panel(() => import('./views/Compare.vue'))
 const Exchange = panel(() => import('./views/Exchange.vue'))
-const PdfReader = defineAsyncComponent(() => import('./translation/PdfReader.vue'))
+const PdfReader = panel(
+  () => import('./translation/PdfReader.vue'),
+  () => {
+    documentView.value = undefined
+  },
+)
 watch(offlineState, (next, previous) => {
   if (sheet.value === 'offline' || (previous !== 'downloading' && previous !== 'checking')) return
   if (next === 'ready') notify(t('离线目录已就绪', 'Offline copy ready'))

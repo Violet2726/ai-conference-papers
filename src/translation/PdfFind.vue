@@ -3,6 +3,7 @@ import { ref, watch, onBeforeUnmount, onMounted } from 'vue'
 import { ChevronDown, ChevronUp, Search, X } from '@lucide/vue'
 import type { PDFDocumentProxy, TextLayer } from 'pdfjs-dist'
 import type { EventBus, PDFFindController } from 'pdfjs-dist/web/pdf_viewer.mjs'
+import { loadModule } from '../ui/assets.ts'
 import { t } from '../ui/preferences.ts'
 
 const props = defineProps<{ doc: PDFDocumentProxy; page: number; layer: TextLayer | undefined }>()
@@ -106,7 +107,7 @@ watch(() => props.layer, paint, { flush: 'post' })
 onMounted(async () => {
   focus()
   try {
-    const lib = await import('pdfjs-dist/web/pdf_viewer.mjs')
+    const lib = await loadModule(() => import('pdfjs-dist/web/pdf_viewer.mjs'))
     if (closed) return
     events = new lib.EventBus()
     const links = new lib.PDFLinkService({ eventBus: events })

@@ -27,6 +27,7 @@ import PdfFind from './PdfFind.vue'
 import PdfNotes from './PdfNotes.vue'
 import { connection, getPDF, serviceIssue } from './client.ts'
 import { expired } from '../account/session.ts'
+import { loadModule } from '../ui/assets.ts'
 import { t, download, small } from '../ui/preferences.ts'
 import { recordPage, openDocument, type DocumentView } from './reader.ts'
 import { pdfName, editionRange, modelLabel } from './status.ts'
@@ -408,7 +409,7 @@ async function load(restarted = false): Promise<void> {
   error.value = false
   try {
     const [{ getDocument, PDFWorker }, bytes] = await Promise.all([
-      import('pdfjs-dist'),
+      loadModule(() => import('pdfjs-dist')),
       file.arrayBuffer(),
     ])
     if (closed) return
