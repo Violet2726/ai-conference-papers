@@ -461,7 +461,7 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
             </button>
             <div class="metadata">
               <span class="venue">
-                <mark v-if="localFilter?.test(card.venue + ' ' + card.year)">
+                <mark v-if="localFilter?.plain.test(card.venue + ' ' + card.year)">
                   {{ card.venue }} {{ card.year }}
                 </mark>
                 <template v-else>{{ card.venue }} {{ card.year }}</template>

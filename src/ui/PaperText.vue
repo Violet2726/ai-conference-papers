@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import type { Match } from '../data/types.ts'
-import { fragments, richText, mathSpans, texSelection } from './snippet.ts'
+import { fragments, richText, texSelection } from './snippet.ts'
+import { typeset } from './typeset.ts'
 import { topicLabel, t } from './preferences.ts'
 const props = defineProps<{
   text: string
@@ -22,13 +23,10 @@ const chunks = computed(() => {
 })
 watch(
   host,
-  async (el, _, onCleanup) => {
-    if (!el || !props.math || mathSpans(el.textContent ?? '').next().done) return
-    try {
-      const { typeset } = await import('./typeset.ts')
-      if (el === host.value && el.isConnected) onCleanup(typeset(el))
-    } catch {
-      /* Retain the original TeX if optional fonts or math code are unavailable. */
+  (el, _, onCleanup) => {
+    if (el && props.math) {
+      const dispose = typeset(el)
+      if (dispose) onCleanup(dispose)
     }
   },
   { flush: 'post' },

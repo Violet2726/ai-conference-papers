@@ -86,7 +86,7 @@ const lastRead = computed(() => {
 })
 const venue = computed(() => card.value.venue + ' ' + card.value.year)
 const noteMatch = computed(
-  () => route.value.view === 'library' && localFilter.value?.test(entry.value?.note || ''),
+  () => route.value.view === 'library' && localFilter.value?.plain.test(entry.value?.note || ''),
 )
 const el = ref<HTMLElement>()
 const data = shallowRef<Detail>()
@@ -97,7 +97,7 @@ const rich = computed(
 )
 const passage = computed(() => {
   const text = props.annotation || ''
-  const match = localFilter.value?.exec(text)
+  const match = localFilter.value?.plain.exec(text)
   const preview = (s: string) => {
     const units = Array.from(s.slice(0, 512))
     return units.length > 240 ? units.slice(0, 240).join('') + '…' : s
@@ -128,7 +128,7 @@ async function editNote() {
   const note = document.querySelector<HTMLTextAreaElement>('#paper-notes')
   if (!note) return
   note.focus({ preventScroll: true })
-  const match = localFilter.value?.exec(note.value)
+  const match = localFilter.value?.plain.exec(note.value)
   if (match) {
     note.setSelectionRange(match.index, match.index + match[0].length)
     if (note.scrollHeight > note.clientHeight) {
@@ -327,7 +327,7 @@ async function toggleAbstract() {
           </button>
         </span>
         <span v-if="showVenue" class="venue" lang="en">
-          <mark v-if="localFilter?.test(venue)">{{ venue }}</mark>
+          <mark v-if="localFilter?.plain.test(venue)">{{ venue }}</mark>
           <template v-else>
             {{ card.venue }}
             <span class="venue-year">{{ card.year }}</span>

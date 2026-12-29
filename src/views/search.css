@@ -758,6 +758,14 @@ button.row-note:hover {
   vertical-align: baseline;
   letter-spacing: normal;
 }
+.rich .tex.index {
+  display: inline;
+  letter-spacing: inherit;
+}
+.rich .tex.index :is(sup, sub) {
+  font-size: 0.69em;
+  line-height: 0;
+}
 .rich .tex:has(> .katex-display) {
   display: flex;
   margin-block: 0.5rem;

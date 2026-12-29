@@ -57,7 +57,8 @@ const matches = computed(() => {
     const paper = filter && items.get(id)?.card
     if (
       filter &&
-      ![id, entry.model, entry.title, entry.abstract].some((s) => filter.test(s)) &&
+      !filter.title.test(entry.title) &&
+      ![id, entry.model, entry.abstract].some((s) => filter.plain.test(s)) &&
       !(paper && inList(paper, filter))
     )
       continue

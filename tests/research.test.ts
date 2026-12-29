@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { parse, queryFrom } from '../src/data/query.ts'
+import { parse, queryFrom, scriptedName } from '../src/data/query.ts'
 import type { Card, Paper, Match } from '../src/data/types.ts'
 import { cardMarks, score, explain } from '../src/data/matching.ts'
 import { excerpt, fragments, richText, mathSpans } from '../src/ui/snippet.ts'
@@ -344,7 +344,7 @@ test('local search is literal and does not merge author boundaries, venues, or p
   assert.equal(inList(card, listFilter('private')!), false)
   assert.ok(inList(card, listFilter('PRIVATE')!, 'private note'))
   assert.ok(!inList(card, listFilter('.*')!))
-  assert.ok(listFilter('C# [a-z] \\')!.test('C# [a-z] \\'))
+  assert.ok(listFilter('C# [a-z] \\')!.plain.test('C# [a-z] \\'))
   const { titleHits } = listMarks(card, term)
   assert.deepEqual(
     fragments(card.title, titleHits)
@@ -557,4 +557,50 @@ test('styled paper phrases keep their original scalar matches and technical star
     'https://example.org/*ref*',
   ])
     assert.deepEqual(richText(value), fragments(value))
+})
+
+test('compact names require a marked exponent or index within one title', () => {
+  for (const [input, original] of [
+    ['K2VAE', '$K^2$VAE'],
+    ['k²vae', 'K$^{2}$VAE'],
+    ['abcd12', 'ABCD^{12}'],
+    ['D₁₀GS', 'D$_{10}$GS'],
+    ['A2dept', '$A_2$DEPT'],
+    ['3DGS2', '3DGS$^2$'],
+    ['Re³Syn', 'Re\\(^{3}\\)Syn'],
+    ['ML²RL', 'ML${^2}$RL'],
+  ] as const) {
+    const filter = listFilter(input)!
+    const card = { title: '🧠 ' + original + ': Testing', authors: [] } as unknown as Card
+    assert.equal(inList(card, filter), true)
+    const [mark] = listMarks(card, filter).titleHits
+    assert.deepEqual([mark?.start, mark?.text], [2, original])
+    assert.equal(inList({ ...card, title: 'Other', authors: [original] }, filter, original), false)
+  }
+  const name = scriptedName('K²VAE')!
+  assert.equal(name.parts, 'K 2 VAE')
+  for (const other of ['K 2 VAE', 'K-2-VAE', '$K_2$VAE', 'PK$^2$VAE', 'K$^2$VAEs', '\\K^{2}VAE'])
+    assert.equal(name.spelling.test(other), false, other)
+  for (const input of ['D2', 'R2D2', 'author:K2VAE', 'K2.*', 'k² vae', 'X'.repeat(500) + '12'])
+    assert.equal(scriptedName(input), undefined)
+})
+
+test('displayed names round-trip without changing literal searches or edits', () => {
+  for (const [raw, printed] of [
+    ['$K^2$VAE', 'K²VAE'],
+    ['X$_{10}$YN', 'X₁₀YN'],
+    ['Re\\(^{3}\\)Syn', 'Re³Syn'],
+    ['Row${^3}$', 'Row³'],
+    ['Run^2: Methods', 'Run^2: Methods'],
+    ['x_i', 'x_i'],
+    ['$t^2$', '$t^2$'],
+    ['$ML^12$RL', '$ML^12$RL'],
+  ] as const) {
+    const q = 'title:"' + raw + '"'
+    const draft = searchInput(q)
+    assert.equal(draft.text, printed)
+    assert.equal(searchText(draft.field, draft.text, draft.source), q)
+    assert.equal(searchText('title', 'changed', draft.source), 'title:"changed"')
+    assert.equal(searchText('abstract', draft.text, draft.source), 'abstract:"' + printed + '"')
+  }
 })

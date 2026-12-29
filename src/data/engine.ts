@@ -13,7 +13,15 @@ import type {
   Hit,
   Card,
 } from './types.ts'
-import { fieldPhrase, identifier, normalize, parse, queryFrom, titleCandidate } from './query.ts'
+import {
+  fieldPhrase,
+  identifier,
+  normalize,
+  parse,
+  queryFrom,
+  scriptedName,
+  titleCandidate,
+} from './query.ts'
 import { cardMarks, explain, prepare, promoteTitles, score } from './matching.ts'
 import type { Pattern } from './matching.ts'
 import { pooled } from './snapshot.ts'
@@ -260,6 +268,21 @@ export class Engine {
       }
       order.push(n)
       for (const f of facets) increment(counts[f], cols[f][n]!)
+    }
+    // Resolve only a manual miss. Once the source spelling is known, run the
+    // ordinary title search so links, highlights, replay and export all agree.
+    if (inBox && !q.explore && !order.length && single === undefined) {
+      const name = scriptedName(/^title:"([^"]+)"$/.exec(q.q)?.[1] ?? q.q)
+      if (name) {
+        const titleQuery = (text: string) => ({ ...q, q: fieldPhrase('title', text) })
+        const probe = await this.evaluate(titleQuery(name.parts), signal)
+        if (probe.order.length && probe.order.length <= this.store.manifest.page_size) {
+          const cards = await this.listCards(probe.order, probe.order.slice(0, 1), signal)
+          const forms = new Set(cards.map((c) => name.spelling.exec(c.title)?.[0]))
+          const [form] = forms
+          if (form && forms.size === 1) return this.evaluate(titleQuery(form), signal)
+        }
+      }
     }
     const warnings: string[] = []
     if (exact !== undefined && !order.length) warnings.push('OUTSIDE_SCOPE')

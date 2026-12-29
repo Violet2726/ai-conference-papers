@@ -345,6 +345,46 @@ async function pasteTitle(input: Locator, value: string) {
     el.dispatchEvent(event)
   }, value)
 }
+test('a compact typeset name can be read, shared and recovered in the private list', async ({
+  page,
+}) => {
+  test.skip(!full, 'Typeset names in the published catalog')
+  await page.setViewportSize({ width: 390, height: 844 })
+  const math: string[] = []
+  page.on('request', (r) => {
+    if (/\/(?:katex|typeset)[_-]/i.test(r.url())) math.push(r.url())
+  })
+  await lookup(page, 'K2VAE')
+  const id = 'icml-2025-71Mm8GDGYd'
+  await expect(title(page)).toHaveAttribute('data-open', id)
+  const search = page.locator('#query')
+  await expect(search).toHaveValue('K²VAE')
+  await expect(title(page).locator('sup')).toHaveText('2')
+  expect(await copyRange(title(page).locator('.rich'))).toMatch(/^\$K\^2\$VAE:/)
+  expect(math).toEqual([])
+  const found = page.url()
+  expect(new URLSearchParams(found.split('?')[1]).get('q')).toBe('title:"$K^2$VAE"')
+  await page.reload()
+  await expect(title(page)).toHaveAttribute('data-open', id)
+  await expect(search).toHaveValue('K²VAE')
+  await search.press('Enter')
+  await expect(search).toHaveValue('K²VAE')
+  await expect(page).toHaveURL(found)
+  await title(page).click()
+  await btn(page.locator('.reader-tools'), '收藏').click()
+  await expect(btn(page.locator('.reader-tools'), '已收藏')).toBeVisible()
+  await page.goto('/#/library')
+  const input = page.getByLabel('清单内查找')
+  await input.fill('K²VAE')
+  await expect(title(page)).toHaveAttribute('data-open', id)
+  await input.fill('K₂VAE')
+  await expect(title(page)).toHaveCount(0)
+  await page.goto(found.split('?')[0] + '?s=' + pin.snapshot + '&q=K2VAE')
+  await expect(page.locator('#query')).toHaveValue('K2VAE')
+  await expect(title(page)).toHaveCount(0)
+  await page.locator('#query').press('Enter')
+  await expect(title(page)).toHaveAttribute('data-open', id)
+})
 test('pasted title, scoped phrase, advanced query and an author pivot on a phone', async ({ page }) => {
   test.skip(!full, 'Real titles and counts in the pinned catalog')
   await page.setViewportSize({ width: 390, height: 844 })

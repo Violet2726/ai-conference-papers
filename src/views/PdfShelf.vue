@@ -47,7 +47,9 @@ const files = computed(() => {
     const model = modelLabel(job)
     if (
       filter &&
-      ![title, detail.join(' · '), model].some((x) => filter.test(x)) &&
+      !filter.title.test(title) &&
+      !filter.plain.test(detail.join(' · ')) &&
+      !filter.plain.test(model) &&
       !(card && inList(card, filter))
     )
       return []

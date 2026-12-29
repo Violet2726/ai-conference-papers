@@ -60,7 +60,7 @@ const placeholder = computed(() => {
 })
 function submit() {
   if (composing.value) return
-  const q = searchText(draft.value.field, draft.value.text)
+  const q = searchText(draft.value.field, draft.value.text, draft.value.source)
   emit('submit', q, Boolean(draft.value.wholePaste && draft.value.wholePaste === q))
   draft.value.wholePaste = ''
 }

@@ -4,6 +4,7 @@ import { NotebookPen, Quote } from '@lucide/vue'
 import { info } from '../workspace.ts'
 import { t } from '../ui/preferences.ts'
 import Modal from '../ui/Modal.vue'
+import PaperText from '../ui/PaperText.vue'
 import NotePad from '../views/NotePad.vue'
 import { editionLabel } from './status.ts'
 import type { Card } from '../data/types.ts'
@@ -85,7 +86,7 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', selected))
     {{ t('摘录到笔记', 'Add to notes') }}
   </button>
   <Modal v-if="editing && info" :title="t('论文笔记', 'Paper notes')" @close="editing = false">
-    <p lang="en" class="pdf-note-title">{{ card.title }}</p>
+    <p lang="en" class="pdf-note-title"><PaperText :text="card.title" math /></p>
     <NotePad ref="notes" inline :card="card" :source="undefined" :snapshot="info.snapshot" />
   </Modal>
 </template>

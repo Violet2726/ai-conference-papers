@@ -231,6 +231,32 @@ export function titleCandidate(q: Query, pasted = false): string | undefined {
     return value
 }
 
+// A printed model name can straddle a TeX run. The spaced form is
+// only a probe for the existing positional index, never proof of a name.
+export function scriptedName(value: string) {
+  const compact = value.normalize('NFKC')
+  // Leave room for the longest marked-up name and its title:"..." wrapper.
+  if (compact.length > 495) return
+  const parts = /^([0-9]*[a-z]+)([0-9]+)([a-z]*)$/i.exec(compact)
+  if (!parts) return
+  const [, prefix = '', number = '', suffix = ''] = parts
+  if (prefix.length === 1 && !suffix) return
+  const upper = /[⁰¹²³⁴⁵⁶⁷⁸⁹]/.test(value)
+  const lower = /[₀-₉]/.test(value)
+  if (upper && lower) return
+  const sign = upper ? '\\^' : lower ? '_' : '[\\^_]'
+  const group = '\\{' + number + '\\}'
+  const digits = sign + (number.length === 1 ? '(?:' + group + '|' + number + ')' : group)
+  const index = '(?:' + digits + '|\\{' + digits + '\\})'
+  const inline = (body: string) => '(?:\\$' + body + '\\$|\\\\\\(' + body + '\\\\\\))'
+  const marked = [inline(prefix + index), prefix + inline(index), prefix + index]
+  const spelling = new RegExp(
+    '(?<![\\p{L}\\p{N}$\\\\])(?:' + marked.join('|') + ')' + suffix + '(?![\\p{L}\\p{N}$])',
+    'iu',
+  )
+  return { parts: [prefix, number, suffix].filter(Boolean).join(' '), spelling, prefix, number, suffix }
+}
+
 export function fieldPhrase(field: 'title' | 'abstract', value: string) {
   const literal = value.replace(/[\s"]+/gu, ' ').trim()
   return `${field}:"${literal}"`
