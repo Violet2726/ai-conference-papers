@@ -3,13 +3,14 @@
 import re
 from bisect import bisect_left
 from collections import Counter
+from itertools import pairwise
 from math import dist, hypot
 
 import pymupdf as pdf
 from pymupdf import mupdf
 
 from scisvc.text_shape import CAPTION_PREFIX
-from scisvc.translation.accents import glyphs, reattachments, wide_accents
+from scisvc.translation.accents import glyphs, reattachments, traced_glyphs, wide_accents
 from scisvc.translation.formula_boxes import variable_accents
 
 
@@ -258,6 +259,10 @@ def _origin_lookup(positions):
     return lookup
 
 
+def _match_size(mark, base):
+    return mark.key[1] == "\ufffd" and abs(base.size - mark.size) > 0.01
+
+
 def _bind_marks(data, moves, dx, height):
     def key(point):
         return point[0] - dx, height - point[1]
@@ -292,6 +297,10 @@ def _bind_marks(data, moves, dx, height):
     for mark, (base, (x, y)) in moves.items():
         mf, draw = sites[mark]
         bf, anchor = sites[base]
+        # A verified fixed overlay retained the original font size while
+        # the paragraph changed scale. Match the actual base text operator.
+        if _match_size(mark, base):
+            mf = mf.split()[0] + b" " + bf.split()[1] + b" Tf"
         # Move the mark *before* its base in text order, not only in the
         # rendered image. Copying a formula must keep the two together.
         matrix = b" 1 0 0 1 %.6f %.6f Tm " % (x - dx, height - y)
@@ -311,45 +320,80 @@ def _same_glyphs(page, predicted):
 
 
 def move_glyph_runs(page, dx, shifts, uses):
-    """Move intact glyph runs, retaining the font, character codes and order."""
-    positions = {}
+    """Move complete glyphs. Split a text draw only at a verified CID boundary."""
+    original = []
+    gids = []
     predicted = []
-    for glyph in glyphs(page):
+    delta = []
+    for glyph, gid in traced_glyphs(page):
+        original.append(glyph)
+        gids.append(gid)
         x, y = glyph.at
-        for box, left, down in shifts:
-            if box.contains(pdf.Point(x, y)):
-                positions[x - dx, page.rect.height - y] = (
-                    x - dx + left,
-                    page.rect.height - y - down,
-                )
-                glyph = glyph._replace(at=(x + left, y + down))
-                break
-        predicted.append(glyph)
-    if not positions:
+        offset = next(((u, v) for box, u, v in shifts if box.contains(pdf.Point(x, y))), (0, 0))
+        delta.append(offset)
+        predicted.append(glyph._replace(at=(x + offset[0], y + offset[1])))
+    if not any(u or v for u, v in delta):
         return 0
-    locate = _origin_lookup(positions)
+    height = page.rect.height
+
+    def point(g):
+        return g.at[0] - dx, height - g.at[1]
+
+    index = {}
+    for i, g in enumerate(original):
+        if g.at[0] >= dx:
+            key = point(g)
+            index[key] = i if key not in index else None
+    locate = _origin_lookup(index)
     original_text = "".join(page.get_text().split())
-    matrix = re.compile(rb"\s*(1 0 0 1 ([-.\d]+) ([-.\d]+) Tm) <[A-Fa-f0-9]+> Tj\b")
-    for xr in [*page.get_contents(), *(item[0] for item in page.get_xobjects())]:
+    matrix = re.compile(rb"\s*(1 0 0 1 ([-.\d]+) ([-.\d]+) Tm) <([A-Fa-f0-9]+)> Tj\b")
+    for xr in [*page.get_contents(), *(x[0] for x in page.get_xobjects())]:
         if uses[xr] != 1:
             continue
         data = page.parent.xref_stream(xr)
         edits = []
         try:
-            offset = 0
-            for token, end in _tokens(data):
-                if token == b"Tm" and (m := matrix.match(data, offset)):
-                    if point := locate(float(m[2]), float(m[3])):
-                        edits.append((*m.span(1), b"1 0 0 1 %.6f %.6f Tm" % point))
-                offset = end
+            start = 0
+            for op, end in _tokens(data):
+                if op == b"Tm" and (m := matrix.match(data, start)):
+                    i = locate(float(m[2]), float(m[3]))
+                    code = m[4]
+                    # A line may be a single packed Tj. Only divide an
+                    # Identity-H run when every two-byte code matches
+                    # the actual traced glyph sequence. Preserve the
+                    # original bytes and reopen to verify every position.
+                    if i is not None:
+                        n = min(len(code) // 4, len(delta) - i)
+                        boundaries = [
+                            j
+                            for j in range(1, n)
+                            if i + j < len(delta) and delta[i + j] != delta[i + j - 1]
+                        ]
+                        if (
+                            boundaries
+                            and n * 4 == len(code)
+                            and gids[i : i + n]
+                            == [int(code[k : k + 4], 16) for k in range(0, len(code), 4)]
+                        ):
+                            chunks = [
+                                b"1 0 0 1 %.6f %.6f Tm <%s> Tj"
+                                % (*point(predicted[i + a]), code[a * 4 : b * 4])
+                                for a, b in pairwise([0, *boundaries, n])
+                            ]
+                            edits.append((m.start(1), m.end(), b"\n".join(chunks)))
+                        elif delta[i] != (0, 0):
+                            edits.append(
+                                (*m.span(1), b"1 0 0 1 %.6f %.6f Tm" % point(predicted[i]))
+                            )
+                start = end
         except ValueError:
             continue
         if not edits:
             continue
-        updated = bytearray(data)
-        for a, b, edit in reversed(edits):
-            updated[a:b] = edit
-        page.parent.update_stream(xr, bytes(updated))
+        target = bytearray(data)
+        for a, b, block in reversed(edits):
+            target[a:b] = block
+        page.parent.update_stream(xr, bytes(target))
         if _same_glyphs(page, predicted) and "".join(page.get_text().split()) == original_text:
             return 1
         page.parent.update_stream(xr, data)
@@ -367,7 +411,10 @@ def restore_accents(source, page, dx, expected, uses):
     if not moves or Counter((a.key[1], b.key[1]) for a, (b, _) in moves.items()) != absent:
         return 0
     # Neither the original half nor any unrelated glyph may change.
-    insert = {base: mark._replace(at=point) for mark, (base, point) in moves.items()}
+    insert = {
+        base: mark._replace(at=point, size=base.size if _match_size(mark, base) else mark.size)
+        for mark, (base, point) in moves.items()
+    }
     predicted = []
     for glyph in glyphs(page):
         if glyph in insert:

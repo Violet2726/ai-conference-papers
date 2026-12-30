@@ -14,7 +14,7 @@ import pymupdf
 from scisvc.classification.annotations import _is_pseudocode_instruction_line, is_code_fragment
 from scisvc.classification.decision import classify_row
 from scisvc.classification.figures import is_sentence_shaped_row
-from scisvc.text_shape import ENUMERATED_ROW
+from scisvc.text_shape import CAPTION_PREFIX, ENUMERATED_ROW, TEMPLATE_FIELD_PATTERN
 from scisvc.translation.contents import contents_rows
 from scisvc.translation.formula_boxes import accent_pairs, glyph_lines
 from scisvc.translation.geometry import layout_class, overlap_area, subtract_box
@@ -116,11 +116,9 @@ def formula_region(bounds, words, rules):
 
 
 def split_structured_rows(result, source_page, source_blocks, words, rules) -> None:
-    # Line-structured rows (enumerated steps, algorithm
-    # bodies, italic statement blocks) merged into one
-    # plain-text box lose their line structure: reflowed
-    # translation overprints retained formula glyphs, and a
-    # statement's formulas collapse into one placeholder.
+    # Enumerated steps and algorithms lose their row boundaries
+    # when treated as prose. Reflow can overprint retained glyphs.
+    # Formula wraps can also collapse into one placeholder.
     # Split such boxes into per-row bands; the block-text
     # prefilter keeps line geometry off pages without them.
     if source_page is not None and any(
@@ -132,9 +130,7 @@ def split_structured_rows(result, source_page, source_blocks, words, rules) -> N
             for line in str(block[4]).splitlines()
             if ENUMERATED_ROW.match(line.strip()) or _is_pseudocode_instruction_line(line.strip())
         )
-        # Statement blocks need the same line geometry; only
-        # pages carrying inline mathematics can contain one,
-        # so the span-level extraction stays off other pages.
+        # Candidate operator/operand wraps need both lines.
         math_lines = sum(
             1
             for block in source_blocks
@@ -167,28 +163,6 @@ def split_structured_rows(result, source_page, source_blocks, words, rules) -> N
                 ]
                 return sorted(origins)[len(origins) // 2]
 
-            def italic_fraction(line):
-                # Share of prose-font characters set in an
-                # italic face. Math fonts (CM*, MS*, and the
-                # other TeX symbol families) are not prose:
-                # their glyphs must not make a roman paragraph
-                # read as an italic statement, and subscript
-                # sizes are not the prose size either.
-                largest = max(span["size"] for span in line["spans"])
-                prose = italic = 0
-                for span in line["spans"]:
-                    font = str(span.get("font", "")).split("+")[-1]
-                    if span["size"] < largest - 0.5 or re.match(
-                        r"(CM|MS|EU|LA|RS|XY|MT|BL)[A-Z]|rsfs|txsy|wasy|stmary",
-                        font,
-                    ):
-                        continue
-                    chars = sum(char.isalpha() for char in span["text"])
-                    prose += chars
-                    if "ital" in font.casefold() or "oblique" in font.casefold():
-                        italic += chars
-                return italic / prose if prose else 0.0
-
             label_edges = {
                 (block_id, line_id): float(x1)
                 for _, _, x1, _, text, *position in words
@@ -204,7 +178,6 @@ def split_structured_rows(result, source_page, source_blocks, words, rules) -> N
                     float(line["bbox"][3]),
                     "".join(span["text"] for span in line["spans"]),
                     line_baseline(line),
-                    italic_fraction(line),
                     label_edges.get((block.get("number"), line_number)),
                 )
                 for block in source_page.get_text("dict", flags=pymupdf.TEXTFLAGS_TEXT)["blocks"]
@@ -585,6 +558,55 @@ def _listings(lines, fixed):
             for line in lines
         ):
             yield list(ink), tuple(text)
+
+
+def documented_templates(blocks, rules):
+    """A ruled specimen and its caption must declare the same named fields.
+
+    An experimental prompt can be in the paper's ordinary proportional
+    font. Translating its input/output examples can erase the very errors
+    being measured. Keep the whole specimen and translate the caption.
+    """
+
+    def fields(text):
+        return {s for s in TEMPLATE_FIELD_PATTERN.findall(text) if s.startswith("{") and len(s) > 3}
+
+    for x, y, r, b, caption, *_ in blocks:
+        if not CAPTION_PREFIX.match(caption.strip()) or "{" not in caption:
+            continue
+        declared = fields(caption)
+        if len(declared) < 2 or not any("_" in s for s in declared):
+            continue
+        height = (b - y) / max(1, len(caption.strip().splitlines()))
+        if height <= 0:
+            continue
+        edges = [
+            (a, z, h)
+            for a, z, h in rules
+            if 0 < y - h < 2 * height and min(z, r) - max(x, a) > 0.6 * (r - x)
+        ]
+        if not edges:
+            continue
+        left, right, bottom = max(edges, key=lambda q: q[2])
+        tops = sorted(
+            (h for a, z, h in rules if abs(a - left) < 1 and abs(z - right) < 1 and h < bottom),
+            reverse=True,
+        )
+        if not tops:
+            continue
+        top = tops[0]
+        if len(tops) > 1 and top - tops[1] < 2 * height:
+            top = tops[1]
+        items = [
+            text
+            for a, t, z, h, text, *_ in blocks
+            if left <= (a + z) / 2 <= right and top < (t + h) / 2 < bottom
+        ]
+        if fields("\n".join(items)) == declared:
+            yield (
+                [left, top, right, bottom],
+                tuple(line for t in items for line in t.splitlines() if line.strip()),
+            )
 
 
 def listing_rows(page, text):

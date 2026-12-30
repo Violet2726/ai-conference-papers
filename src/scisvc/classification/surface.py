@@ -9,6 +9,7 @@ from scisvc.classification.technical_terms import (
     word_offsets,
 )
 from scisvc.text_shape import (
+    BRACKET_PIECES,
     ENGINE_PLACEHOLDER_PATTERN,
     LAYOUT_TOKEN_PATTERN,
     MARKER_PATTERN,
@@ -190,6 +191,11 @@ _GLUED_SUFFIXES = (
 
 
 # Never repair word breaks inside addresses, markup or placeholders.
+# A single "name:1" or "item.2" can be an identifier. A colon
+# introducing consecutive sentence-sized items proves list structure.
+_ATTACHED_ITEM = re.compile(r"(?<=[a-z]{3})([:.])(\d{1,3})\.(?=\s+[A-Z][a-z])")
+
+
 _ROW_APPARATUS = re.compile(
     rf"{ENGINE_PLACEHOLDER_PATTERN.pattern}|{MARKER_PATTERN.pattern}|(?i:{URL_PATTERN.pattern})"
 )
@@ -231,9 +237,18 @@ class DocumentVocabulary:
 
     def __init__(self, spaced_text: str = "", words: frozenset[str] = frozenset()):
         self._spaced_text = spaced_text
+        # A tall matrix can separate the two prose halves of one printed
+        # sentence. Record both neighbours without flattening any entry.
+        self._matrix_edges = set()
+        if "⎡" in spaced_text or "\uf8ee" in spaced_text:
+            printed = spaced_text.translate(BRACKET_PIECES)
+            for matrix in re.finditer(r"⎡[^⎡⎤]{1,320}⎣[^⎡⎤]{1,320}⎤[^⎡⎤]{0,40}⎦", printed):
+                left = printed[max(0, matrix.start() - 80) : matrix.start()].rstrip()
+                right = printed[matrix.end() : matrix.end() + 80].lstrip(" ⊤ᵀ")
+                self._matrix_edges.add((left, right))
         self._words = words
         self._cache: dict[str, str] = {}
-        self._column_breaks: dict[str, tuple[str, str]] = {}
+        self._column_breaks: dict[str, tuple[str, str, str]] = {}
         self._compact = spaced_text.replace(" ", "")
         self._offsets = word_offsets(spaced_text)
         self._names: set[str] = set()
@@ -255,19 +270,49 @@ class DocumentVocabulary:
         words = frozenset(re.findall(r"[a-z]{2,}|\b[a-z]\b", spaced))
         return cls(spaced, words)
 
+    def matrix_between(self, first: str, second: str) -> bool:
+        """Both prose edges must touch the same fenced expression in the PDF."""
+        if not self._matrix_edges:
+            return False
+        left = re.search(r"\b(?:[a-zA-Z]+ ){1,3}[a-zA-Z]+$", MARKER_PATTERN.sub(" ", first).strip())
+        right = re.match(r"[a-z]+(?: [a-z]+){1,3}", MARKER_PATTERN.sub(" ", second).strip())
+        return bool(
+            left
+            and right
+            and any(
+                a.endswith(left[0].lower()) and b.startswith(right[0])
+                for a, b in self._matrix_edges
+            )
+        )
+
+    def matrix_lead(self, following: str) -> str | None:
+        """Only an unambiguous, bounded list introduction can cross a batch."""
+        edge = re.match(r"[a-z]+(?: [a-z]+){1,3}", following)
+        if not edge:
+            return None
+        leads = {
+            intro[1] if (intro := re.search(r"[•◦▪]\s+([a-z]+(?: [a-z]+){1,5})$", left)) else None
+            for left, right in self._matrix_edges
+            if right.startswith(edge[0])
+        }
+        return next(iter(leads)) if len(leads) == 1 else None
+
     def register_column_breaks(self, layouts) -> None:
         """A paragraph continuing from a previous page may also cross a column.
 
         The two edges can arrive in unrelated callbacks. Use unique line
         contexts, physical column order and a spelling independently attested
-        in this document. Put the complete word on the left, exactly once.
+        in this document. A new sentence starts with the complete name in
+        the next column. A word inside an open clause stays on the left.
         """
         for height, blocks in layouts:
             for x, y, r, b, body, *_ in blocks:
                 if b < height * 0.65 or not body.rstrip().endswith("-"):
                     continue
-                end = re.search(r"\b[a-z]+ [a-z]+ ([a-z]{3,})-$", body.rstrip())
-                if not end or self._spaced_text.count(end[0]) != 1:
+                end = re.search(
+                    r"\b[A-Za-z]+ [A-Za-z]+(?:[)]?[.!?])? ([A-Za-z]{3,})-$", body.rstrip()
+                )
+                if not end or self._spaced_text.count(end[0].lower()) != 1:
                     continue
                 matches = []
                 for u, v, w, _, other, *_ in blocks:
@@ -275,17 +320,50 @@ class DocumentVocabulary:
                         r <= u < r + (r - x) * 0.4 and v < y and 0.8 < (w - u) / (r - x) < 1.25
                     ):
                         continue
-                    start = re.match(r"([a-z]{2,}) [a-z]+ [a-z]+ [a-z]+\b", other)
+                    start = re.match(r"([A-Za-z]{2,}) [a-z]+ [a-z]+ [a-z]+\b", other)
                     if (
                         start
-                        and self._spaced_text.count(start[0]) == 1
+                        and self._spaced_text.count(start[0].lower()) == 1
                         and self.attests_joined(end[1] + start[1])
                         and not self.attests_hyphenated(end[1] + "-" + start[1])
                     ):
                         matches.append(start)
                 if len(matches) == 1:
                     start = matches[0]
-                    self._column_breaks[end[0]] = start[0], start[1]
+                    prefix, suffix = end[1], start[1]
+                    begins = end[0][: -len(prefix) - 1].rstrip().endswith((".", "?", "!"))
+                    self._column_breaks[end[0]] = (
+                        start[0],
+                        prefix if begins else "",
+                        "" if begins else suffix,
+                    )
+
+    def bind_overprint(self, text: str, readings: dict[str, str]) -> str:
+        """Recover a broken word when a detached accent lands inside it.
+
+        The PDF's independent text order must show the entire joined
+        phrase followed by that exact accent and operand, exactly once.
+        """
+        if not self._spaced_text or "-{" not in text:
+            return text
+
+        def bind(m):
+            prefix, mark, phrase, base = m.groups()
+            accent = readings.get(mark, "")
+            value = readings.get(base, "")
+            if (
+                len(accent) != 1
+                or unicodedata.category(accent) not in {"Lm", "Sk", "Mn"}
+                or not value
+            ):
+                return m[0]
+            proof = unicodedata.normalize("NFKC", prefix + phrase + " " + accent + value).lower()
+            if self._spaced_text.count(" ".join(proof.split())) != 1:
+                return m[0]
+            return prefix + phrase + " " + mark + base
+
+        slot = ENGINE_PLACEHOLDER_PATTERN.pattern
+        return re.sub(rf"\b([a-zA-Z]+)-({slot})\s*([a-z]+(?: [a-z]+)*)\s*({slot})", bind, text)
 
     def separate_expressions(self, text: str, readings: dict[str, str]) -> str:
         """Distinguish two clauses from the commas *within* their index lists."""
@@ -380,13 +458,18 @@ class DocumentVocabulary:
         # Google"). A lowercase continuation can be a word split
         # by the style boundary itself ("super</style>vision")
         # and stays welded.
-        for ending, (opening, tail) in self._column_breaks.items():
+        for ending, (opening, prefix, tail) in self._column_breaks.items():
             # Inside a single callback the ordinary continuation join has
             # already consumed the hyphen. Touch only independent outer edges.
             if restored.rstrip().removesuffix("</style>").endswith(ending):
-                restored = re.sub(r"-(?=(?:</style>)?\s*$)", tail, restored)
+                removed = " " + prefix + "-" if prefix else "-"
+                restored = re.sub(re.escape(removed) + r"(?=(?:</style>)?\s*$)", tail, restored)
             if re.match(r"^\s*(?:<style [^>]+>)?" + re.escape(opening) + r"\b", restored):
-                restored = re.sub(r"^(\s*(?:<style [^>]+>)?)" + tail + r" ", r"\1", restored)
+                restored = re.sub(
+                    r"^(\s*(?:<style [^>]+>)?)" + (tail + " " if tail else ""),
+                    r"\g<1>" + prefix,
+                    restored,
+                )
         return re.sub(
             r"(</(?:style|b|i|u|em|strong|span|a|sup|sub)\d*\s*>)(?=[A-Z])",
             r"\1 ",
@@ -406,6 +489,14 @@ class DocumentVocabulary:
         return pair[0]
 
     def _restore_segment(self, segment: str) -> str:
+        if ":1." in segment:
+            items = _ATTACHED_ITEM.findall(segment)
+            if (
+                len(items) >= 2
+                and items[0] == (":", "1")
+                and all(mark == "." and n == str(i) for i, (mark, n) in enumerate(items[1:], 2))
+            ):
+                segment = _ATTACHED_ITEM.sub(r"\1 \2.", segment)
         return self.restore_names(restore_spacing(segment, self._restore_token))
 
     def _is_document_word(self, lowered: str) -> bool:

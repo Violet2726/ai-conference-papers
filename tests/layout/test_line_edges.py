@@ -2,6 +2,7 @@
 
 from types import SimpleNamespace
 
+import pymupdf as pdf
 import pytest
 
 from scisvc.translation.layout import align_text_boxes
@@ -180,3 +181,130 @@ def test_numeric_reference_and_last_word_belong_to_the_same_sentence():
     for text in ("Module 27 shows", "Figure 27 Results", "Figure 27: Results"):
         words = _words(text + " the results for other tasks.")
         assert expand_prose(bounds, list(prose_lines(words)), [])[0] == bounds[0]
+
+
+def _sheet(path, rows, *, obstacle=False):
+    with pdf.open() as doc:
+        page = doc.new_page(width=540, height=360)
+        font = pdf.Font("cjk")
+        page.insert_font(fontname="CJK", fontbuffer=font.buffer)
+        page.insert_text((45, 75), "anchor")
+        commands = ["BT /CJK 10 Tf"]
+        for x, y, text in rows:
+            body = "".join(f"{font.has_glyph(ord(c)):04x}" for c in text)
+            commands.append(f"1 0 0 1 {x} {360 - y} Tm <{body}> Tj")
+        doc.update_stream(page.get_contents()[-1], ("\n".join(commands) + "\nET").encode())
+        if obstacle:
+            page.draw_rect((202, 53, 219, 64), fill=(1, 0, 0))
+        doc.save(path)
+
+
+@pytest.mark.parametrize("case", ["word", "no match", "blocked", "different case"])
+def test_grouped_font_codes_join_only_an_attested_acronym_in_clear_space(tmp_path, case):
+    from scisvc.translation.rules import repair_reflow
+
+    src, out = tmp_path / "source.pdf", tmp_path / "translated.pdf"
+    term = {"no match": "CCS", "different case": "Ccd"}.get(case, "CCD")
+    _sheet(src, [(52, 60, f"The {term} sensor records the signal.")])
+    rows = [
+        (52, 60, "图像质量会随输入特征发生变化，C"),
+        (52, 74, "CD 传感器记录了所有亮度和位置的变化。"),
+    ]
+    _sheet(out, rows, obstacle=case == "blocked")
+    original = out.read_bytes()
+    files = {"monolingual": out}
+    assert repair_reflow(src, files) == int(case == "word")
+    if case != "word":
+        assert original == out.read_bytes()
+        return
+    assert repair_reflow(src, files) == 0
+    with pdf.open(out) as doc:
+        a, b = doc[0].get_text().splitlines()
+        assert a.rstrip() == rows[0][2] + "CD"
+        assert b == rows[1][2][3:]
+
+
+@pytest.mark.parametrize("shift", [0, 6.05])
+def test_hanging_pair_cannot_take_a_glyph_from_the_opposite_column(tmp_path, shift):
+    from scisvc.translation.rules import repair_reflow
+
+    src, out = tmp_path / "source.pdf", tmp_path / "translated.pdf"
+    _sheet(
+        src,
+        [
+            (52, 60, "How the CCD setup works inside."),
+            (278 + shift, 160, "An independent experiment in column two."),
+        ],
+    )
+    left = "实验数据经过多轮计算得到这些结果（两次采样），"
+    right = "单独进行另外一组实验以验证假设。"
+    _sheet(out, [(52, 60, left), (278 + shift, 160, "分开"), (278 + shift, 60, right)])
+    with pdf.open(out) as doc:
+        before = doc[0].get_text("blocks")
+    assert before[0][2] + 5.4 > before[2][0]
+    assert repair_reflow(src, {"monolingual": out}) == 1
+    with pdf.open(out) as doc:
+        after = doc[0].get_text("blocks")
+        assert before[2] == after[2]
+        assert after[0][2] < before[0][2] and after[0][2] < after[2][0]
+        assert after[0][4].strip() == left
+
+
+def test_an_edge_inside_a_word_is_resolved_before_ownership_of_its_leading_phrase():
+    words = _words("Let the auxiliary variable represent the outcome for each sample")
+    end = words[-1][2]
+    # The detector starts inside the third word. Its left half completes
+    # the same line, allowing the previous words to be claimed as well.
+    box = SimpleNamespace(cls=1, xyxy=[157, 89, end, 104])
+    result = SimpleNamespace(names={1: "plain text"}, boxes=[box])
+    align_text_boxes(result, words, {1}, 612)
+    assert box.xyxy[0] == 64.5
+    box.xyxy = [157, 89, end, 104]
+    result.names[2] = "figure"
+    result.boxes.append(SimpleNamespace(cls=2, xyxy=[55, 86, 104, 110]))
+    align_text_boxes(result, words, {1}, 612)
+    assert box.xyxy[0] > 104
+
+
+def test_margin_fidelity_is_bound_to_one_physical_block():
+    from scisvc.inspection.coverage import _kept_margins
+    from scisvc.translation.document import DocumentContext
+    from scisvc.translation.layout import keep_margins
+
+    header = "On the Relation between Two Families of Models"
+    with pdf.open() as doc:
+        for _ in range(3):
+            pg = doc.new_page()
+            pg.insert_text((42, 32), header, fontsize=10)
+            pg.insert_text((42, 88), "Another short introduction.")
+        source = DocumentContext.read(doc).source
+        words = doc[0].get_text("words")
+    text, x, y, r, b = source.geometry[0][0]
+    assert _kept_margins(source, 1, [(text, x + 550, y, r + 550, b)], -550) == {0}
+    assert not _kept_margins(source, 1, [(text, x, 120, r, 132)], 0)
+    assert not _kept_margins(source, 1, [(text + " an omitted clause", x, y, r, b)], 0)
+    boxes = [
+        SimpleNamespace(cls=0, xyxy=bounds)
+        for bounds in [
+            (x, y, r, b),
+            (x, y, r - 65, b),
+            (x, y, r, 105),
+            (x, 80, r, 90),
+        ]
+    ]
+    result = SimpleNamespace(names={0: "abandon"}, boxes=boxes)
+    keep_margins(result, words, 800, {header.lower()})
+    assert [result.names[b.cls] for b in boxes] == ["number", "abandon", "abandon", "abandon"]
+
+
+def test_numbered_statement_with_attributed_name_must_not_bisect_a_surname():
+    line = _words(
+        "Lemma C.3 (Martinez et al., 2026). Every admissible trajectory has finite length."
+    )
+    bounds = (150, 89, 500, 104)
+    assert expand_prose(bounds, [line], [])[0] == 64.5
+    assert expand_prose(bounds, [line], [(60, 89, 130, 104)])[0] == 150
+    bare = _words(
+        "Lemma C.3 (Martinez et al., followup). Every admissible trajectory has finite length."
+    )
+    assert expand_prose(bounds, [bare], [])[0] == 150

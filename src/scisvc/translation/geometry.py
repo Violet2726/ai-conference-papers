@@ -9,7 +9,7 @@ from math import ceil, floor
 import pymupdf
 
 from scisvc.translation.continuations import _is_continuation_slice
-from scisvc.translation.line_edges import margin_counters, same_line_detection
+from scisvc.translation.line_edges import expand_prose, margin_counters, same_line_detection
 
 _WIDEN_POINTS = 24.0
 
@@ -215,7 +215,7 @@ def merge_source_regions(detector_bounds, regions):
     return sorted(clipped)
 
 
-def snap_edges(bounds, words, neighbour_bounds, page_width):
+def snap_edges(bounds, words, neighbour_bounds, page_width, *, lines=(), obstacles=()):
     """Expand box left/right edges that cut through a source word.
 
     A word qualifies when the edge passes through it, at least a
@@ -243,6 +243,11 @@ def snap_edges(bounds, words, neighbour_bounds, page_width):
             left = min(left, wx0 - 0.5)
         if wx0 < x1 < wx1 and x1 - wx0 >= word_width / 3 and wx1 - x1 <= _WIDEN_POINTS:
             right = max(right, wx1 + 0.5)
+    # First resolve the partially cut word. Only then measure how much
+    # of that same uninterrupted line the detector owns. Apply column
+    # boundaries last to constrain both kinds of expansion.
+    if lines:
+        left, right = expand_prose((left, y0, right, y1), lines, obstacles)
     for neighbour in neighbour_bounds:
         nx0, ny0, nx1, ny1 = (float(value) for value in neighbour)
         if min(y1, ny1) - max(y0, ny0) <= 0:

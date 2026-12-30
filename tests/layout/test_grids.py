@@ -285,3 +285,104 @@ def test_a_ruled_table_separates_calls_and_their_wrapped_descriptions():
     assert not list(
         ruled_cells(result, [*words, (85, 25, 120, 34, "Across")], horizontal, dividers)
     )
+
+
+def test_wrapped_prose_follows_labelled_rows_even_when_pdf_blocks_break_mid_sentence():
+    # Each right-hand line comes from a different extraction block. The
+    # label shares a baseline only with the first line of its answer.
+    rows = []
+    for i, y in enumerate((6, 37, 68)):
+        rows.append((6, y, 42, y + 8, f"R{i}", 3 * i, 0, 0))
+        for j, words in enumerate(("First part of", "the same cell")):
+            for k, word in enumerate(words.split()):
+                x, v = 66 + 38 * k, y + 10 * j
+                rows.append((x, v, x + 30, v + 8, word, 3 * i + j + 1, 0, k))
+
+    rules = [(2, 210, y) for y in (4, 35, 66, 97)]
+
+    def cells(words=rows, lines=rules):
+        layout = SimpleNamespace(
+            names={1: "table"}, boxes=[SimpleNamespace(cls=1, xyxy=[2, 0, 210, 100])]
+        )
+        align_tables(layout, words, [], rules=lines)
+        return [b.xyxy for b in layout.boxes if layout.names[b.cls] == "table_cell"]
+
+    expected = [[66, y, 172, y + 18] for y in (6, 37, 68)]
+    assert cells() == expected
+    assert cells(rows[7:14] + rows[:7] + rows[14:]) == expected
+    # Missing separator, spanning title, additional label or ragged
+    # short items cannot prove which row owns a line.
+    assert not cells(lines=rules[:1] + rules[2:])
+    assert not cells([*rows, (12, 9, 90, 17, "Header", 95, 0, 0)])
+    assert not cells([*rows, (6, 16, 45, 24, "Other", 99, 0, 0)])
+    assert not cells([w for w in rows if w[1] in (6, 37, 68)])
+
+
+def test_a_measurement_pair_stays_in_the_grid_and_no_glyph_leaks_into_its_caption():
+    from scisvc.translation.geometry import engine_bounds
+    from scisvc.translation.grids import clear_table_edges
+
+    words = [
+        (24, 12, 62, 19.6, "Description"),
+        (24, 20.5, 69, 29.5, "Method"),
+        (99, 20.5, 188, 29.5, "Time"),
+    ]
+    rows = [
+        (x, y, x + 9, y + 9, value)
+        for y in (31, 41)
+        for x, value in ((24, "Model"), (117, "12.4"), (151, "±"), (170, "0.5"))
+    ]
+    table = SimpleNamespace(cls=1, xyxy=[20, 19.8, 192, 51])
+    caption = SimpleNamespace(cls=2, xyxy=[10, 9, 202, 20.07])
+    duplicate = SimpleNamespace(cls=3, xyxy=list(caption.xyxy))
+    result = SimpleNamespace(
+        boxes=[table, caption, duplicate], names={1: "table", 2: "table_caption", 3: "plain text"}
+    )
+    assert not numeric_grid(table.xyxy, words + rows)
+    align_tables(result, words + rows, [])
+    assert result.names[table.cls] == "form_or_table_hybrid"
+    assert engine_bounds(caption.xyxy)[-1] > 20.5
+    clear_table_edges(result, words + rows)
+    for box in (caption, duplicate):
+        assert 19.6 <= engine_bounds(box.xyxy)[-1] < 20.5
+    caption.xyxy[-1] = 20.07
+    clear_table_edges(result, [*words, *rows, (38, 13, 70, 20.7, "overlap")])
+    assert caption.xyxy[-1] == 20.07
+
+
+def test_a_typeset_template_requires_matching_declarations_and_a_separate_frame():
+    from scisvc.translation.structure import documented_templates
+
+    body = "An original prompt.\nFrom {source_text} produce {label}."
+    caption = "Table 8: Template. {source_text} is the example. {label} is the prediction."
+    blocks = [(10, 18, 205, 78, body), (9, 88, 212, 101, caption)]
+    bounds = [(10, 210, 12), (10, 210, 81)]
+    ((box, rows),) = documented_templates(blocks, bounds)
+    assert box == [10, 12, 210, 81] and rows == tuple(body.splitlines())
+    assert not list(documented_templates(blocks, bounds[1:]))
+    for variant in (
+        caption.replace("Table", "See"),
+        caption.replace("label", "wrong"),
+        "Table 8: {source_text}",
+    ):
+        assert not list(documented_templates([blocks[0], (9, 88, 212, 101, variant)], bounds))
+
+
+def test_named_field_reserves_the_letters_beside_an_underscore_in_a_different_font():
+    from scisvc.translation.formula_boxes import _field_boxes
+
+    def run(text):
+        return [
+            (
+                {"c": c, "origin": (x * 5, 24), "bbox": (x * 5, 18, x * 5 + 5, 25)},
+                {"font": "code" if c == "_" else "roman", "size": 10},
+            )
+            for x, c in enumerate(text)
+        ]
+
+    line = run("Use {first_value} here.")
+    (box,) = _field_boxes(line)
+    assert box.x0 > 19 and box.x1 < 86 and box.width > 60
+    assert not list(_field_boxes(run("Not {v12} or {i}.")))
+    line[9][0]["origin"] = (35, 10)
+    assert not list(_field_boxes(line))

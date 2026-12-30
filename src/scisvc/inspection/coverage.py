@@ -32,6 +32,20 @@ def _translation_coverage_status(
     return "partial" if possible_untranslated_pages else "passed"
 
 
+def _kept_margins(source, number, output, dx):
+    """Only an identical block in the same page margin can be retained without tracking."""
+    matched = set()
+    for i in source.margins.get(number, ()):
+        text, x, y, r, b = source.geometry[number - 1][i]
+        if any(
+            s.strip() == text.strip()
+            and max(abs(u + dx - x), abs(v - y), abs(w + dx - r), abs(t - b)) < 0.5
+            for s, u, v, w, t in output
+        ):
+            matched.add(i)
+    return matched
+
+
 def _scan_alignment(
     source: SourcePages,
     outputs: dict[str, OutputPages],
@@ -83,14 +97,22 @@ def _scan_alignment(
             verbatim = Counter((literals or {}).get(number, ()))
             if names := source.script_names.get(number):
                 matched = names & outputs[kind].script_names.get(number, Counter())
-                verbatim.update({name: n for name, n in matched.items() if name.isalpha()})
+                verbatim.update(
+                    {name: n for name, n in matched.items() if len(name) >= 3 and name.isalpha()}
+                )
+            retained_blocks = reference_blocks_by_page[local_index] | outputs[
+                kind
+            ].retained_overlays.get(number, set())
+            if geometry_pages:
+                retained_blocks |= _kept_margins(
+                    source, number, geometry_pages[local_index], output_x_offset
+                )
             unchanged_words, *_ = _unchanged_english_run(
                 source_geometry_blocks_by_page[local_index],
                 output_geometry_blocks,
                 retained_texts=retained,
                 verbatim=verbatim,
-                reference_blocks=reference_blocks_by_page[local_index]
-                | outputs[kind].retained_overlays.get(number, set()),
+                reference_blocks=retained_blocks,
                 output_x_offset=output_x_offset,
                 alignment_status=alignment_status,
             )
@@ -283,6 +305,7 @@ def evaluate_coverage(
         "pdf_variable_accent_pages": accents,
         "pdf_math_delimiter_pages": delimiters,
         "pdf_listing_pages": listings,
+        "pdf_template_pages": sorted(source.templates.difference(listings)) if translator else [],
         "pdf_figure_overlay_pages": overlays,
         "incomplete_link_pages": incomplete_link_pages,
         "quality_flags": sorted(flags),

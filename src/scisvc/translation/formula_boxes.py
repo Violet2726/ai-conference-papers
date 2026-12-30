@@ -12,7 +12,13 @@ import pymupdf
 
 from scisvc.classification.decision import classify_row
 from scisvc.classification.figures import is_sentence_shaped_row
-from scisvc.text_shape import SIMPLE_TUPLE
+from scisvc.text_shape import (
+    AUTHOR_YEAR_CITATION,
+    BRACKET_PIECES,
+    NUMERIC_CITATION,
+    SIMPLE_TUPLE,
+    TEMPLATE_FIELD_PATTERN,
+)
 from scisvc.translation.continuations import _is_continuation_slice
 from scisvc.translation.geometry import (
     engine_bounds,
@@ -151,6 +157,20 @@ def coherent_slices(parts, label, source_blocks):
             if _contains(rect, (a + c) / 2, (b + d) / 2)
         )
 
+    def continues(first, following):
+        # These slices share one detector box. A separate link run can
+        # start a PDF text block at a parenthesised surname. Require the
+        # words *after* a complete citation to continue mid-sentence.
+        second = " ".join(following.split())
+        citation = AUTHOR_YEAR_CITATION.match(second) or NUMERIC_CITATION.match(second)
+        if citation:
+            second = second[citation.end() :].lstrip()
+            if not second or not second[0].islower() and second[0] not in ",;":
+                return False
+            if first.rstrip().endswith((".", "!", "?")):
+                return False
+        return _is_continuation_slice(first, label, second)
+
     if label not in {"title", "plain text"}:
         return parts
     ordered = sorted(parts, key=lambda rect: rect[1])
@@ -168,7 +188,7 @@ def coherent_slices(parts, label, source_blocks):
                     is_sentence_shaped_row(first := text(merged[-1]))
                     or re.search(r"[a-z][-\u00ad]$", first)
                 )
-                and _is_continuation_slice(first, label, text(rect))
+                and continues(first, text(rect))
             )
         ):
             merged[-1] = (min(left, a), top, max(right, c), d)
@@ -242,7 +262,40 @@ def variable_accents(page, *, left=0.0):
         yield from accent_groups(line, left)
 
 
-def _split_math_wraps(result, lines, scripts=()):
+def measured_lines(page):
+    # Accurate ink extents need quad corrections off only during extraction.
+    # This runs inside the isolated document worker.
+    previous = pymupdf.TOOLS.unset_quad_corrections()
+    try:
+        pymupdf.TOOLS.unset_quad_corrections(True)
+        return list(glyph_lines(page, ink=True))
+    finally:
+        pymupdf.TOOLS.unset_quad_corrections(bool(previous))
+
+
+def _separate_baselines(ink, left, right, baseline, next_y, size):
+    """Confirm a white band between the rows, including scripts and accents.
+
+    The paragraph builder scans horizontal ink in quarter-point bins.
+    With a clear gap, it assigns the two operands separate line IDs
+    inside the same paragraph, so the translator can move them together.
+    """
+    low, high = baseline - size * 0.1, next_y - size * 0.55
+    spans = sorted(
+        (y, b)
+        for line in ink
+        for c, _ in line
+        for x, y, r, b in [c["bbox"]]
+        if not c["c"].isspace() and left < (x + r) / 2 < right and low < b and y < high
+    )
+    for y, b in spans:
+        if y - low >= 0.75:
+            return True
+        low = max(low, b)
+    return high - low >= 0.75
+
+
+def _split_math_wraps(result, lines, scripts=(), page=None):
     """End a layout run where math crosses the right edge of the column.
 
     A formula continuing at the left margin would otherwise be assigned
@@ -264,6 +317,7 @@ def _split_math_wraps(result, lines, scripts=()):
             or any(_contains(rect, x, y - 0.3 * style["size"]) for rect in explicit)
         )
 
+    ink = None
     for upper, lower in pairwise(lines):
         before = next((pair for pair in reversed(upper) if not pair[0]["c"].isspace()), None)
         after = next((pair for pair in lower if not pair[0]["c"].isspace()), None)
@@ -302,6 +356,13 @@ def _split_math_wraps(result, lines, scripts=()):
                 or x - u < 0.75 * (right - left)
             ):
                 continue
+            # Preserve a relation with its right-hand operand in the
+            # translation unit unless ink actually bridges the two lines.
+            if page is not None and a["c"] in "=∈∉<>≤≥≠≈≡⊂⊆⊇⊃→∝" and math_b:
+                if ink is None:
+                    ink = measured_lines(page)
+                if _separate_baselines(ink, left, right, y, v, size):
+                    break
             cut = (a["bbox"][3] + b["bbox"][1]) / 2
             part = copy(box)
             box.xyxy = [left, top, right, cut]
@@ -310,7 +371,7 @@ def _split_math_wraps(result, lines, scripts=()):
             break
 
 
-def script_groups(chars):
+def script_groups(chars, stacked=()):
     """Group a base with both scripts, even if they occupy separate PDF lines."""
     for i, ((base, font), (_, style)) in enumerate(pairwise(chars)):
         if font is style or not base["c"].isalpha() or font["size"] <= 0:
@@ -340,12 +401,78 @@ def script_groups(chars):
                 break
             if not -0.28 * size <= char["bbox"][0] - edge[rise > 0] <= 0.37 * size:
                 break
+            # A measured fraction beyond a prose space owns its own
+            # numerator and denominator. They are not scripts of the
+            # preceding upright letter, even on a short fraction bar.
+            if (
+                end == i + 1
+                and not variable
+                and stacked
+                and char["bbox"][0] - rect.x1 > 0.16 * size
+                and any(f.contains(pymupdf.Rect(char["bbox"])) for f in stacked)
+            ):
+                break
             variable |= rise < 0 or value in "′″‴"
             end = j + 1
             edge[rise > 0] = char["bbox"][2]
             rect |= pymupdf.Rect(char["bbox"])
         if end > i + 1 and variable:
-            yield rect, "".join(char["c"] for char, _ in chars[i:end] if not char["c"].isspace())
+            yield rect, "".join(char["c"] for char, _ in chars[i:end] if not char["c"].isspace()), i
+
+
+def _operator_runs(line):
+    """A named operator may be set in the same upright face as normal text.
+
+    Require a preceding mathematical sign and a directly attached
+    subscript or argument fence. Do not rely on the operator's spelling.
+    """
+    for i, ((end, font), (argument, style)) in enumerate(pairwise(line)):
+        if not end["c"].isalpha() or not 0 < font["size"]:
+            continue
+        size = font["size"]
+        drop = (argument["origin"][1] - end["origin"][1]) / size
+        if not (
+            0.1 <= drop <= 0.7
+            and 0.48 * size <= style["size"] <= 0.9 * size
+            or argument["c"] in "([{"
+            and abs(drop) <= 0.1
+        ):
+            continue
+        if not -0.25 * size <= argument["bbox"][0] - end["bbox"][2] <= 0.35 * size:
+            continue
+        start = i
+        while start and line[start - 1][1] is font and line[start - 1][0]["c"].isalpha():
+            start -= 1
+        if start == i:
+            continue
+        prev = start - 1
+        while prev >= 0 and line[prev][0]["c"].isspace():
+            prev -= 1
+        if prev < 0 or unicodedata.category(line[prev][0]["c"]) != "Sm":
+            continue
+        yield pymupdf.Rect(line[start][0]["bbox"]) | pymupdf.Rect(end["bbox"])
+
+
+def _field_boxes(line):
+    """Protect a literal field as one glyph group even across font switches."""
+    text = "".join(g["c"] for g, _ in line)
+    if "{" not in text or len(line) != len(text):
+        return
+    for item in TEMPLATE_FIELD_PATTERN.finditer(text):
+        if not item[0].startswith("{") or len(item[0]) < 4:
+            continue
+        chars = line[item.start() : item.end()]
+        x, y = chars[0][0]["origin"]
+        em = chars[0][1]["size"]
+        last = chars[-1][0]["bbox"][2]
+        if (
+            last > x + 1
+            and em > 0
+            and all(
+                abs(c["origin"][1] - y) < 0.3 * em and x <= c["origin"][0] < last for c, _ in chars
+            )
+        ):
+            yield pymupdf.Rect(x + 0.5, y - 0.65 * em, last - 0.5, y + 0.05 * em)
 
 
 def _cited_names(line):
@@ -519,12 +646,10 @@ def _fraction_arguments(lines, stacked):
 
 def reserve_matrices(result, lines, scripts):
     """Keep tall, extensible brackets and their entries out of prose reflow."""
-    # TeX / Symbol and Unicode pieces for the same square brackets.
-    parts = str.maketrans("\uf8ee\uf8ef\uf8f0\uf8f9\uf8fa\uf8fb", "⎡⎢⎣⎤⎥⎦")
     stacks = {}
     for line in lines:
         for char, _ in line:
-            piece = char["c"].translate(parts)
+            piece = char["c"].translate(BRACKET_PIECES)
             if piece in "⎡⎢⎣⎤⎥⎦":
                 rect = pymupdf.Rect(char["bbox"])
                 stacks.setdefault(round(rect.x0, 1), []).append((piece, rect))
@@ -767,13 +892,13 @@ def split_display_leads(result, words, stacked):
         result.boxes.extend([label, formula, following])
 
 
-def protect_variable_groups(result, lines, stacked, urls=(), tokens=()) -> None:
+def protect_variable_groups(result, lines, stacked, urls=(), tokens=(), *, page=None) -> None:
     """Keep relative glyph positions intact as prose moves around the formula."""
     if not result.boxes:
         return
-    scripts = [rect for rect, _ in script_groups([g for line in lines for g in line])]
+    scripts = [rect for rect, _, _ in script_groups([g for line in lines for g in line], stacked)]
     reserve_matrices(result, lines, scripts)
-    _split_math_wraps(result, lines, scripts)
+    _split_math_wraps(result, lines, scripts, page)
     boxes = list(stacked)
     boxes.extend(_fraction_arguments(lines, stacked))
     boxes.extend(urls)
@@ -796,6 +921,8 @@ def protect_variable_groups(result, lines, stacked, urls=(), tokens=()) -> None:
             if not base["c"].isalpha():
                 overprints.add(tuple(rect))
             boxes.append(rect)
+        boxes.extend(_operator_runs(chars))
+        boxes.extend(_field_boxes(chars))
         boxes.extend(_annotated_identifiers(chars))
         boxes.extend(_cited_names(chars))
     if not boxes:
@@ -808,7 +935,15 @@ def protect_variable_groups(result, lines, stacked, urls=(), tokens=()) -> None:
         engine_bounds(b.xyxy)
         for b in result.boxes
         if result.names[int(b.cls)]
-        in {"title", "plain text", "list_item", "figure_caption", "table_caption", "table_cell"}
+        in {
+            "title",
+            "plain text",
+            "list_item",
+            "figure_caption",
+            "table_caption",
+            "table_cell",
+            "abandon",
+        }
     ]
     owned = []
     for rect in sorted(boxes, key=lambda r: -r.get_area()):

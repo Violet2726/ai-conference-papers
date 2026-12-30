@@ -17,6 +17,7 @@ from scisvc.classification.people import address_line, is_affiliation_line, is_a
 from scisvc.classification.provenance import BibliographyProvenance, bibliography_row_key
 from scisvc.classification.rows import normalize_text
 from scisvc.text_shape import URL_PATTERN
+from scisvc.translation.accents import floating_marks
 from scisvc.translation.callouts import framed_labels, reserve_legends, reserve_quoted_fields
 from scisvc.translation.continuations import display_boundaries
 from scisvc.translation.diagram import add_panel, prose_panels
@@ -41,6 +42,8 @@ from scisvc.translation.graphics import printed_caption, unpainted
 from scisvc.translation.grids import (
     GRID_LAYOUT,
     align_tables,
+    clear_table_edges,
+    label_candidates,
     reserve_annotated_tables,
     ruled_cells,
     split_caption_numbers,
@@ -48,6 +51,7 @@ from scisvc.translation.grids import (
 from scisvc.translation.line_edges import NOTE_SYMBOLS, expand_prose, prose_lines, raised_label
 from scisvc.translation.structure import (
     assign_steps,
+    documented_templates,
     recover_display_prose,
     replace_region,
     reserve_inline_images,
@@ -391,6 +395,21 @@ def register_figures(
             )
 
 
+def keep_margins(result, words, height, labels):
+    """Lock a complete running label even if the detector changes its role by page."""
+    for box in result.boxes:
+        if result.names[int(box.cls)] not in {"abandon", "title", "plain text"}:
+            continue
+        x, y, r, b = box.xyxy
+        if b > height * 0.08 and y < height * 0.92:
+            continue
+        text = " ".join(
+            w[4] for w in words if x <= (w[0] + w[2]) / 2 <= r and y <= (w[1] + w[3]) / 2 <= b
+        )
+        if normalize_text(text) in labels:
+            box.cls = layout_class(result, "number")
+
+
 def align_text_boxes(result, source_words, text_label_ids, page_width, running_labels=None) -> None:
     groups = {}
     for pos, box in enumerate(result.boxes):
@@ -443,9 +462,8 @@ def align_text_boxes(result, source_words, text_label_ids, page_width, running_l
             ]
             bounds = detector_bounds[index]
             obstacles = [b for i, b in enumerate(detector_bounds) if i != index]
-            left, right = expand_prose(bounds, lines, obstacles)
             box.xyxy[0], box.xyxy[2] = snap_edges(
-                (left, bounds[1], right, bounds[3]), source_words, neighbours, page_width
+                bounds, source_words, neighbours, page_width, lines=lines, obstacles=obstacles
             )
 
 
@@ -459,8 +477,12 @@ class TextBoxLayoutModel:
         display_breaks: set[str] | None = None,
         bibliography: BibliographyProvenance | None = None,
         running_labels: set[str] | None = None,
+        table_labels=None,
+        repeated_titles: set[str] | None = None,
     ):
-        self._running_labels = running_labels
+        self._table_labels = table_labels
+        self._running_labels = running_labels or set()
+        self._expand_labels = self._running_labels | (repeated_titles or set())
         self._bibliography = bibliography
         self._display_breaks = display_breaks
         self._model = model
@@ -527,7 +549,9 @@ class TextBoxLayoutModel:
                     )
                     if bibliography_row_key(text) in self._bibliography:
                         box.cls = layout_class(result, "plain text")
-            align_text_boxes(result, source_words, text_label_ids, page_width, self._running_labels)
+            align_text_boxes(result, source_words, text_label_ids, page_width, self._expand_labels)
+            if source_words and self._running_labels:
+                keep_margins(result, source_words, source_page.cropbox.height, self._running_labels)
             lines = (
                 list(glyph_lines(source_page, ink=True))
                 if hasattr(source_page, "get_textpage")
@@ -536,8 +560,18 @@ class TextBoxLayoutModel:
             rules = (
                 list(horizontal_rules(source_page)) if hasattr(source_page, "get_bboxlog") else []
             )
-            stacked = list(stacked_formulas(lines, rules))
-            align_tables(result, source_words, source_blocks, stacked)
+            drawings = source_page.get_bboxlog() if lines else []
+            short_rules = [
+                (x, r, (y + b) / 2)
+                for op, (x, y, r, b) in drawings
+                if op == "stroke-path" and b - y <= 1 and 1.5 < r - x < 8
+            ]
+            # A fraction with a one-letter numerator can have a shorter
+            # bar than any list, table or layout separator.
+            stacked = list(
+                stacked_formulas(lines, [*rules, *(s for s in short_rules if s[1] - s[0] < 4)])
+            )
+            align_tables(result, source_words, source_blocks, stacked, rules)
             if source_page is not None:
                 separate_formulas(result, source_blocks, source_words, text_label_ids)
             result.boxes = merge_text_fragments(
@@ -567,7 +601,6 @@ class TextBoxLayoutModel:
             split_structured_rows(result, source_page, source_blocks, source_words, rules)
             if lines:
                 split_caption_numbers(result, lines)
-                drawings = source_page.get_bboxlog()
                 reserve_inline_images(
                     result,
                     source_words,
@@ -575,11 +608,6 @@ class TextBoxLayoutModel:
                 )
                 reserve_legends(result, source_blocks, source_words, drawings)
                 split_footnotes(result, lines)
-                short_rules = [
-                    (x, r, (y + b) / 2)
-                    for op, (x, y, r, b) in drawings
-                    if op == "stroke-path" and b - y <= 1 and 1.5 < r - x < 8
-                ]
                 tokens = (
                     framed_labels(source_page.get_drawings(), lines)
                     if hasattr(source_page, "get_drawings")
@@ -601,9 +629,22 @@ class TextBoxLayoutModel:
                     stacked,
                     _wrapped_urls(source_page, source_blocks),
                     [ink for *_, ink in tokens],
+                    page=source_page,
                 )
+                prose = [b.xyxy for b in result.boxes if result.names[int(b.cls)] == "plain text"]
+                for region in floating_marks(source_page, lines, prose):
+                    mark = copy(result.boxes[0])
+                    mark.cls = layout_class(result, "number")
+                    mark.xyxy = region
+                    result.boxes.append(mark)
             if lines and hasattr(source_page, "get_drawings"):
                 reserve_annotated_tables(result, source_page, source_words, source_blocks, rules)
+            if result.boxes and rules:
+                for panel, _ in documented_templates(source_blocks, rules):
+                    replace_region(result, [(GRID_LAYOUT, panel)], source_words)
+            clear_table_edges(result, source_words)
+            if self._table_labels is not None:
+                self._table_labels.update(label_candidates(result, source_words))
             split_contents(result, source_words)
             if self._display_breaks is not None:
                 self._display_breaks.update(display_boundaries(result, source_words))

@@ -28,9 +28,10 @@ from scisvc.classification.surface import (
     plain_text,
 )
 from scisvc.inspection.pages import SourcePages, hidden_blocks
+from scisvc.translation.geometry import horizontal_rules
 from scisvc.translation.graphics import labels, printed_caption
 from scisvc.translation.source import punctuation_text
-from scisvc.translation.structure import listing_rows
+from scisvc.translation.structure import documented_templates, listing_rows
 
 
 def _document_labels(layouts) -> tuple[set[str], set[str]]:
@@ -193,7 +194,13 @@ class DocumentContext:
             layer = page.get_textpage(flags=pymupdf.TEXTFLAGS_TEXT)
             blocks = layer.extractBLOCKS()
             pages.add(page, layer.extractText(), blocks)
-            if listings := listing_rows(page, pages.texts[-1]):
+            listings = listing_rows(page, pages.texts[-1])
+            if "{" in pages.texts[-1]:
+                for _, body in documented_templates(blocks, list(horizontal_rules(page))):
+                    pages.templates.add(number)
+                    listings = [rows for rows in listings if " ".join(rows) not in " ".join(body)]
+                    listings.append(body)
+            if listings:
                 pages.listings[number] = listings
             if marks := pages.read_marks(page, comma_faces=pages.comma_faces):
                 pages.accents[number] = marks
@@ -222,6 +229,14 @@ class DocumentContext:
         ]
         full_text = "\n".join(pages.texts)
         labels_only, repeated_titles = _document_labels(layouts)
+        if labels_only:
+            for number, (height, blocks) in enumerate(layouts, 1):
+                pages.margins[number] = {
+                    i
+                    for i, block in enumerate(blocks)
+                    if (block[3] <= height * 0.08 or block[1] >= height * 0.92)
+                    and normalize_text(block[4]) in labels_only
+                }
         vocabulary = DocumentVocabulary.from_document_text(full_text)
         vocabulary.register_column_breaks(layouts)
         return cls(

@@ -6,6 +6,7 @@ import re
 from bisect import bisect_left
 from copy import copy
 from itertools import groupby, pairwise
+from math import ceil, floor
 from statistics import median
 
 from scisvc.classification.decision import classify_row
@@ -21,7 +22,7 @@ _NUMBER = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
 _VALUE = re.compile(rf"[+−-]?{_NUMBER}(?:[+−±-]{_NUMBER})?[%‰KMGTBx×]?[*†‡]?")
 
 
-def numeric_grid(bounds, words, stacked=()) -> bool:
+def numeric_grid(bounds, words, stacked=(), *, table=False) -> bool:
     """Recognize aligned measurement and presence columns, even when labelled prose."""
     left, top, right, bottom = bounds
     numbers = []
@@ -32,7 +33,13 @@ def numeric_grid(bounds, words, stacked=()) -> bool:
             continue
         # Binary indicators are cells too. Keep the alignment and density
         # checks below so a vertical checklist remains ordinary prose.
-        if text in {"✓", "✔", "✗", "✘"} or _VALUE.fullmatch(text) or MEASUREMENT.fullmatch(text):
+        if (
+            text in {"✓", "✔", "✗", "✘"}
+            or _VALUE.fullmatch(text)
+            or MEASUREMENT.fullmatch(text)
+            or table
+            and text == "±"
+        ):
             # Aligned numerators and denominators in a proof look like two
             # rows of measurements. Only discount them with matching ink
             # on both sides of a short rule, as for protected inline math.
@@ -161,7 +168,42 @@ def _unassigned_captions(result, blocks) -> None:
             result.boxes.append(caption)
 
 
-def _align_cells(result, table, words) -> None:
+def _ruled_prose(body, cuts, edges, gap):
+    """Resolve a short row label beside wrapped prose, independent of PDF block order.
+
+    Without vertical rules, use only uninterrupted gutters. A header and
+    multiple data rows between the same two rules are *not* a single cell.
+    Require one label per band and a shared baseline with its long text.
+    """
+    if len(cuts) != 1 or len(edges) < 3 or any(b - a <= gap for a, b in pairwise(edges)):
+        return {}
+    rows = [([], []) for _ in edges[1:]]
+    for w in body:
+        y = (w[1] + w[3]) / 2
+        band = bisect_left(edges, y)
+        if 0 < band < len(edges):
+            if w[1] < edges[band - 1] - gap or w[3] > edges[band] + gap:
+                return {}
+            rows[band - 1][int(w[0] > cuts[0])].append(w)
+    for col in (0, 1):
+        cells = {}
+        wrapped = 0
+        for row, pair in enumerate(rows):
+            text, stub = pair[col], pair[1 - col]
+            if not text or len({w[5:7] for w in stub}) != 1:
+                break
+            if abs(min(w[1] for w in text) - min(w[1] for w in stub)) > gap:
+                break
+            if len({w[5:7] for w in text}) > 1 and sum(w[4].isalpha() for w in text) >= 6:
+                wrapped += 1
+            cells[row, col] = text
+        else:
+            if wrapped >= 2:
+                return cells
+    return {}
+
+
+def _align_cells(result, table, words, rules) -> None:
     """Split PDF text blocks on the gutters of a prose table.
 
     A block can be one wrapped cell, a row of independent labels or several
@@ -175,6 +217,21 @@ def _align_cells(result, table, words) -> None:
     ]
     if not body:
         return
+    # A detector can overlap the bottom of the caption. Anchor its
+    # table extent on the printed rules before searching for gutters.
+    edges = sorted(
+        {
+            y
+            for x, r, y in rules
+            if abs(x - left) < 5 and abs(r - right) < 5 and top - 5 < y < bottom + 5
+        }
+    )
+    if len(edges) >= 3 and edges[0] - top < 12 and bottom - edges[-1] < 12:
+        body = [w for w in body if edges[0] < (w[1] + w[3]) / 2 < edges[-1]]
+        if not body:
+            return
+    else:
+        edges = []
     lines = []
     for _, line in groupby(body, key=lambda w: w[5:7]):
         spans = list(line)
@@ -191,7 +248,11 @@ def _align_cells(result, table, words) -> None:
     cells = []
     starts: dict[int, list[float]] = {}
     by_column: dict[int, list[str]] = {}
-    for (_, column), run in groupby(body, key=lambda w: (w[5], bisect_left(cuts, w[0]))):
+    bounded = _ruled_prose(body, cuts, edges, gap)
+    groups = (
+        bounded.items() if bounded else groupby(body, key=lambda w: (w[5], bisect_left(cuts, w[0])))
+    )
+    for (_, column), run in groups:
         cell = list(run)
         by_column.setdefault(column, []).append(" ".join(w[4] for w in cell))
         if len(cell) < 2 or not any(w[4].isalpha() for w in cell):
@@ -222,7 +283,7 @@ def _align_cells(result, table, words) -> None:
         )
     ):
         table.cls = layout_class(result, GRID_LAYOUT)
-    elif len(aligned) > 1:
+    elif len(aligned) > 1 or bounded and aligned:
         for column, bounds in cells:
             if column in aligned:
                 cell = copy(table)
@@ -284,7 +345,25 @@ def split_caption_numbers(result, lines) -> None:
             box, top = following, cut
 
 
-def align_tables(result, words, blocks, stacked=()) -> None:
+def label_candidates(result, words):
+    """Only short, freestanding labels in detected tables, never prose fragments."""
+    tables = [b.xyxy for b in result.boxes if result.names[int(b.cls)] == "table"]
+    if not tables:
+        return
+    for _, line in groupby(words, key=lambda w: w[5:7]):
+        spans = list(line)
+        text = " ".join(w[4] for w in spans)
+        if len(text) > 48 or not re.fullmatch(r"[A-Z][A-Za-z-]*(?: [A-Za-z-]+){0,3}", text):
+            continue
+        left, y, r, b = spans[0][0], spans[0][1], spans[-1][2], spans[0][3]
+        if any(
+            x <= left < r <= right and top < (y + b) / 2 < bottom
+            for x, top, right, bottom in tables
+        ):
+            yield text
+
+
+def align_tables(result, words, blocks, stacked=(), rules=()) -> None:
     # A single paragraph spanning several measurement columns would
     # typeset its labels through the rules separating the rows.
     graphic = next((i for i, name in result.names.items() if name == "figure"), None)
@@ -293,7 +372,7 @@ def align_tables(result, words, blocks, stacked=()) -> None:
         if label in {"figure_caption", "table_caption", "table_footnote"}:
             box.xyxy = caption_bounds(box.xyxy, blocks)
         if label in {"table", "plain text"} and numeric_grid(
-            box.xyxy, words, stacked if label == "plain text" else ()
+            box.xyxy, words, stacked if label == "plain text" else (), table=label == "table"
         ):
             box.cls = layout_class(result, GRID_LAYOUT)
             continue
@@ -311,8 +390,46 @@ def align_tables(result, words, blocks, stacked=()) -> None:
             box.xyxy = [left, top, edge, bottom]
             box.cls = graphic
         else:
-            _align_cells(result, box, words)
+            _align_cells(result, box, words, rules)
     _unassigned_captions(result, blocks)
+
+
+def clear_table_edges(result, words):
+    """Keep the renderer’s one-point padding out of a neighbouring cell.
+
+    Text regions outrank tables, even for a sliver of one capital letter.
+    Only move an edge when a whole-point boundary exists between all the
+    printed words. A caption detected again as prose needs the same cut.
+    """
+    tables = [b.xyxy for b in result.boxes if result.names[int(b.cls)] in {"table", GRID_LAYOUT}]
+    if not tables:
+        return
+    for box in result.boxes:
+        if result.names[int(box.cls)] not in {"plain text", "table_caption", "table_footnote"}:
+            continue
+        x, y, r, b = map(float, box.xyxy)
+        for left, top, right, bottom in tables:
+            if max(x, left) >= min(r, right) or min(abs(b - top), abs(bottom - y)) > 2:
+                continue
+            above = abs(b - top) < abs(bottom - y)
+            boundary = (b + top) / 2 if above else (bottom + y) / 2
+            # Distinguish the first and last printed lines by their
+            # centers. Empty margins cannot supply either side of the cut.
+            lines = [
+                (a, z)
+                for u, a, v, z, *_ in words
+                if x < (u + v) / 2 < r and abs((a + z) / 2 - boundary) < max(z - a, 1) * 1.6
+            ]
+            end = max((z for a, z in lines if (a + z) / 2 < boundary), default=None)
+            start = min((a for a, z in lines if (a + z) / 2 >= boundary), default=None)
+            if end is None or start is None or ceil(end) > floor(start):
+                continue
+            if above and ceil(b) + 1 > start:
+                b = min(b, floor(start) - 1.0)
+            elif not above and ceil(y) - 1 < end:
+                y = max(y, ceil(end) + 1.0)
+        if b - y >= 4 and (y != box.xyxy[1] or b != box.xyxy[3]):
+            box.xyxy = [x, y, r, b]
 
 
 def _closed(parts, start, end):

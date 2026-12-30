@@ -92,3 +92,38 @@ def test_framed_heading_does_not_move_over_graphics(tmp_path):
     before = target.read_bytes()
     assert repair_reflow(original, {"monolingual": target}) == 0
     assert before == target.read_bytes()
+
+
+@pytest.mark.parametrize("obstacle", [True, False])
+def test_heading_needs_two_matching_rules_and_clear_space(tmp_path, obstacle):
+    from scisvc.inspection.rendered import rule_collision_pages
+
+    source, out = tmp_path / "printed.pdf", tmp_path / "translated.pdf"
+    for path in (source, out):
+        with pdf.open() as doc:
+            page = doc.new_page(width=360, height=260)
+            for y in (42, 57):
+                page.draw_line((24, y), (331, y), width=0.75)
+            if path == source:
+                page.insert_text((25, 53), "Procedure for a sequence", fontsize=10)
+            else:
+                font = pdf.Font("cjk")
+                page.insert_font(fontname="Head", fontbuffer=font.buffer)
+                page.insert_text((25, 48), "x")
+                data = "".join(f"{font.has_glyph(ord(c)):04x}" for c in "求解过程")
+                doc.update_stream(
+                    page.get_contents()[-1],
+                    f"BT /Head 10 Tf 1 0 0 1 25 212 Tm <{data}> Tj ET".encode(),
+                )
+                if obstacle:
+                    page.draw_rect((42, 52, 62, 55), fill=(1, 0, 0))
+            doc.save(path)
+    with pdf.open(out) as doc:
+        assert rule_collision_pages(doc) == [1]
+        text = doc[0].get_text()
+    changes = repair_reflow(source, {"monolingual": out})
+    assert changes == (0 if obstacle else 1)
+    with pdf.open(out) as doc:
+        assert doc[0].get_text() == text
+        assert rule_collision_pages(doc) == ([1] if obstacle else [])
+    assert repair_reflow(source, {"monolingual": out}) == 0

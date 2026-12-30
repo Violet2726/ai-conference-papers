@@ -71,15 +71,15 @@ def test_enumerated_bands_absorb_leading_formula_fragments():
     # paragraph, reflow wraps the formula tail onto the "5:" line,
     # and "5:"/"6:" merge into it. Geometry is the real page's.
     lines = [
-        (311.8, 138.2, 318.7, 147.2, "4:", 145.0, 0.0),
-        (327.7, 138.0, 355.8, 148.0, "xt\u22121 =", 145.0, 0.0),
-        (364.8, 136.7, 368.4, 142.7, "1", 141.3, 0.0),
-        (359.5, 139.5, 373.1, 150.3, "\u221a\u03b1t", 148.1, 0.0),
-        (376.4, 134.5, 381.9, 143.5, "\x10", 135.1, 0.0),
-        (406.3, 136.5, 423.3, 143.5, "1\u2212\u03b1t", 141.2, 0.0),
-        (467.7, 138.0, 490.3, 147.3, "+ \u03c3tz", 145.0, 0.0),
-        (311.8, 151.1, 350.6, 160.2, "5: end for", 158.0, 0.0),
-        (311.8, 161.0, 359.3, 170.3, "6: return x0", 168.0, 0.0),
+        (311.8, 138.2, 318.7, 147.2, "4:", 145.0),
+        (327.7, 138.0, 355.8, 148.0, "xt\u22121 =", 145.0),
+        (364.8, 136.7, 368.4, 142.7, "1", 141.3),
+        (359.5, 139.5, 373.1, 150.3, "\u221a\u03b1t", 148.1),
+        (376.4, 134.5, 381.9, 143.5, "\x10", 135.1),
+        (406.3, 136.5, 423.3, 143.5, "1\u2212\u03b1t", 141.2),
+        (467.7, 138.0, 490.3, 147.3, "+ \u03c3tz", 145.0),
+        (311.8, 151.1, 350.6, 160.2, "5: end for", 158.0),
+        (311.8, 161.0, 359.3, 170.3, "6: return x0", 168.0),
     ]
     bands = structured_row_bands([311.3, 136.0, 490.8, 170.8], lines)
     assert bands is not None and len(bands) == 3
@@ -148,7 +148,7 @@ def test_row_band_boundary_keeps_hat_glyph_with_its_row():
         ("end while", 333.0),
     ]
     lines = [
-        (124.3, baseline - 8.9, 124.3 + len(text) * 3.6, baseline + 3.2, text, baseline, 0.0)
+        (124.3, baseline - 8.9, 124.3 + len(text) * 3.6, baseline + 3.2, text, baseline)
         for text, baseline in rows
     ]
     bands = structured_row_bands([103.2, 268.0, 489.3, 340.0], lines)
@@ -158,60 +158,17 @@ def test_row_band_boundary_keeps_hat_glyph_with_its_row():
     assert 300.9 + 1.5 < boundary < 304.1
 
 
-def test_italic_statement_block_splits_into_per_line_bands():
-    # A theorem-style statement (italic prose, inline mathematics,
-    # justified rows) reaches BabelDOC as one paragraph whose first
-    # two visual lines merge into one IL line; formula grouping then
-    # collects every formula glyph of the merged line into the first
-    # placeholder and the statement loses its conditions. One band
-    # per visual row keeps each formula with its own placeholder.
-    texts = [
-        "Theorem 4.1. Assume that the function ft has bounded ∥∇ft(θ)∥2 ≤ G,",
-        "for all θ ∈ Rd and distance between any θt is bounded, ∥θn − θm∥2 ≤ D,",
-        "and β1, β2 ∈ [0, 1) satisfy the stated bound for every step.",
-        "Adam achieves the following guarantee, for all T ≥ 1.",
+def test_math_prose_stays_contiguous_until_the_glyph_pass_proves_a_wrap():
+    lines = [
+        "Assume parameters α and β are nonnegative and let ε > 0.",
+        "Let the input θ ∈ R be arbitrary. Consider the sequence",
+        "of observations in X × Y for all N ≥ 1.",
     ]
-
-    def lines(italic):
-        return [
-            (
-                105.0,
-                100.0 + index * 11.0,
-                490.0,
-                109.0 + index * 11.0,
-                text,
-                108.0 + index * 11.0,
-                italic,
-            )
-            for index, text in enumerate(texts)
-        ]
-
-    bands = structured_row_bands([102.0, 98.0, 494.0, 146.0], lines(0.95))
-    assert bands is not None and len(bands) == len(texts)
-    assert bands[0][1] == 98.0 and bands[-1][3] == 146.0
-    assert all(upper[3] == lower[1] for upper, lower in zip(bands, bands[1:], strict=False))
-    # The same mathematics in roman prose is an ordinary paragraph:
-    # its lines do not merge and it must keep reflowing as one row.
-    assert structured_row_bands([102.0, 98.0, 494.0, 146.0], lines(0.05)) is None
-    # A statement cut by a page break can leave only its first two
-    # rows on the page; those are exactly the rows that merge, so
-    # two rows already qualify.
-    two = lines(0.95)[:2]
-    bands = structured_row_bands([102.0, 98.0, 494.0, 124.0], two)
-    assert bands is not None and len(bands) == 2
-    # Italic prose without inline mathematics (a quotation) also
-    # stays one paragraph.
-    quoted = [
-        (105.0, 100.0 + index * 11.0, 490.0, 109.0 + index * 11.0, text, 108.0 + index * 11.0, 0.95)
-        for index, text in enumerate(
-            [
-                "the method is straightforward to implement and is",
-                "computationally efficient, has little memory use,",
-                "and is well suited for problems with large data.",
-            ]
-        )
+    rows = [
+        (105.0, 100.0 + i * 11, 490.0, 109.0 + i * 11, text, 108.0 + i * 11)
+        for i, text in enumerate(lines)
     ]
-    assert structured_row_bands([102.0, 98.0, 494.0, 135.0], quoted) is None
+    assert structured_row_bands([102.0, 98.0, 494.0, 146.0], rows) is None
 
 
 def test_layout_model_splits_enumerated_text_box_on_real_page():
@@ -268,9 +225,9 @@ def test_layout_model_splits_enumerated_text_box_on_real_page():
 def test_a_right_aligned_number_gutter_keeps_step_ten_separate():
     bounds = [100, 80, 400, 119]
     lines = [
-        (113, 82, 350, 92, "8: select the next sample", 90, 0, 120),
-        (113, 94, 335, 104, "9: estimate the mean", 102, 0, 120),
-        (108.5, 106, 180, 116, "10: stop", 114, 0, 120),
+        (113, 82, 350, 92, "8: select the next sample", 90, 120),
+        (113, 94, 335, 104, "9: estimate the mean", 102, 120),
+        (108.5, 106, 180, 116, "10: stop", 114, 120),
     ]
     assert len(structured_row_bands(bounds, lines)) == 3
     lines[-1] = (*lines[-1][:-1], 136)
@@ -281,13 +238,13 @@ def test_a_right_aligned_number_gutter_keeps_step_ten_separate():
 
 def test_numerator_above_a_numbered_step_stays_with_its_own_label():
     lines = [
-        (113, 175.8, 120, 184.7, "8:", 182.6, 0, 120),
+        (113, 175.8, 120, 184.7, "8:", 182.6, 120),
         (140, 174.8, 229, 185.2, "for each row do", 182.6),
         (194, 185.5, 217, 192.5, "len(X)", 190.6),
-        (113, 187.8, 120, 196.7, "9:", 194.6, 0, 120),
+        (113, 187.8, 120, 196.7, "9:", 194.6, 120),
         (155, 186.6, 190, 197.2, "c[j] ←", 194.6),
         (192, 192.5, 219, 200.1, "len(Cj)", 198),
-        (108.5, 201, 120, 210, "10:", 207.8, 0, 120),
+        (108.5, 201, 120, 210, "10:", 207.8, 120),
     ]
     bands = structured_row_bands([107, 173, 410, 212], lines)
     assert len(bands) == 3
@@ -731,3 +688,59 @@ def test_a_standalone_qualified_call_preserves_only_its_own_cell():
         page.insert_text((32, 86), "A label (no call)", fontname="cour", fontsize=9)
         page.insert_text((32, 107), "ops.another_field(x)", fontsize=10)
         assert listing_rows(page, page.get_text()) == [("ops.extract_span(i, k)",)]
+
+
+def test_link_at_a_pdf_block_boundary_does_not_end_a_sentence():
+    from scisvc.translation.formula_boxes import coherent_slices
+
+    first, second = (50, 30, 240, 70), (50, 71, 240, 102)
+
+    def joined(left, right):
+        return coherent_slices([second, first], "plain text", [(*first, left), (*second, right)])
+
+    lead = "We compare the system to the one proposed by"
+    assert joined(lead, "(Davis et al., 2020), where a graph was used.") == [(50, 30, 240, 102)]
+    assert joined(lead, "[7] and evaluate all variants on the same data.") == [(50, 30, 240, 102)]
+    assert joined(lead + " others.", "(Davis et al., 2020), with further results.") == [
+        first,
+        second,
+    ]
+    assert joined(lead, "(Davis et al., 2020). A separate paragraph.") == [first, second]
+    assert joined(lead, "(Algorithm A) Comparison of training cost") == [first, second]
+
+
+def test_upright_named_operator_has_a_sign_and_attached_operand():
+    from scisvc.translation.formula_boxes import _operator_runs
+
+    def run(text, subscript=False):
+        font = {"size": 10}
+        chars = [
+            ({"c": c, "origin": (i * 5, 20), "bbox": (i * 5, 13, i * 5 + 5, 20)}, font)
+            for i, c in enumerate(text)
+        ]
+        if subscript:
+            c = chars[-1][0]
+            c["origin"] = (c["origin"][0], 22)
+            chars[-1] = (c, {"size": 7})
+        return [text[int(rect.x0 / 5) : int(rect.x1 / 5)] for rect in _operator_runs(chars)]
+
+    assert run("x = supi", True) == ["sup"]
+    assert run("x + custom{x}") == ["custom"]
+    assert not run("the minimum(x)")
+    assert not run("x = ordinary text")
+    assert not run("x = f(y)")
+
+
+def test_split_panel_caption_needs_following_prose_spanning_both_segments():
+    from scisvc.translation.diagram import prose_panels
+
+    lines = [
+        ((90, 120, 130, 129), "Sample A."),
+        ((147, 120, 302, 129), "The distribution of absolute model"),
+        ((90, 130, 304, 139), "error over many runs is similar in the two experiments."),
+        ((90, 140, 286, 149), "The bars represent standard deviation."),
+    ]
+    ((kind, box),) = prose_panels(lines)
+    assert kind == "plain text" and box[1] < 120 and box[0] < 90
+    # A legend and independent labels cannot establish paragraph ownership.
+    assert not list(prose_panels(lines[:2] + [((90, 130, 132, 139), "error bars")]))

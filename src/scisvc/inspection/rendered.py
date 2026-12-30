@@ -48,7 +48,7 @@ def _page_text_searchable(page, page_text: str, *, clip=None) -> bool:
 
 def rule_collision_pages(document, *, bilingual=False) -> list[int]:
     """Use the same glyph overlap test as the layout pass on the final file."""
-    from scisvc.translation.rules import crossed_rules
+    from scisvc.translation.rules import crossed_rules, ruled_headings
 
     return [
         page.number + 1
@@ -57,6 +57,7 @@ def rule_collision_pages(document, *, bilingual=False) -> list[int]:
             not bilingual or path["rect"].x1 > page.rect.width / 2
             for path, *_ in crossed_rules(page)
         )
+        or any(ruled_headings(page, page.rect.width / 2 if bilingual else 0))
     ]
 
 

@@ -65,6 +65,27 @@ def _notation_comma(chars, i):
     em = face["size"]
     for side in (-1, 1):
         other, font = chars[i + side]
+        # In a tuple of indexed variables the left neighbour can
+        # itself be a subscript. Require its base at the comma's
+        # baseline, with both glyphs in a mathematical face.
+        if (
+            side == -1
+            and i >= 2
+            and other["c"].isalnum()
+            and is_formulas_font(font["font"], None)
+            and 0.45 * em < font["size"] < 0.9 * em
+            and 0 < x - other["origin"][0] < em
+            and 0.07 * em < other["origin"][1] - y < 0.55 * em
+        ):
+            base, style = chars[i - 2]
+            if (
+                base["c"].isalpha()
+                and is_formulas_font(style["font"], None)
+                and abs(style["size"] - em) < 0.02
+                and abs(base["origin"][1] - y) < 0.02
+                and 0 < other["origin"][0] - base["origin"][0] < 1.2 * em
+            ):
+                continue
         if not (
             other["c"].isalnum()
             and abs(font["size"] - em) < 0.02
@@ -73,6 +94,40 @@ def _notation_comma(chars, i):
         ):
             return False
     return True
+
+
+def _prose_blocks(blocks, chars, paired, left):
+    """Mask exact attached glyphs only in the prose scan, not in the PDF text or math checks.
+
+    The extractor joins adjacent indexed products and can print a variable
+    like an English word. Equal lengths alone do not establish ownership:
+    verify the actual letters and the containing block for every occurrence.
+    """
+    glyphs = [
+        (i, c) for i, (c, _) in enumerate(chars) if c["origin"][0] >= left and not c["c"].isspace()
+    ]
+    if len(glyphs) != sum(len("".join(text.split())) for text, *_ in blocks):
+        return blocks
+    out = []
+    pos = 0
+    for text, *box in blocks:
+        letters = list(text)
+        offsets = [j for j, c in enumerate(text) if not c.isspace()]
+        rect = pymupdf.Rect(box)
+        for j in range(len(offsets)):
+            if name := paired.get(glyphs[pos + j][0]):
+                indices = offsets[j : j + len(name)]
+                segment = glyphs[pos + j : pos + j + len(name)]
+                if (
+                    "".join(text[k] for k in indices) == name
+                    and "".join(g["c"] for _, g in segment) == name
+                    and all(rect.contains(pymupdf.Point(g["origin"])) for _, g in segment)
+                ):
+                    for k in indices:
+                        letters[k] = " "
+        pos += len(offsets)
+        out.append(("".join(letters), *box))
+    return out
 
 
 @dataclass(slots=True)
@@ -85,7 +140,12 @@ class PageText:
     script_names: dict[int, Counter[str]] = field(default_factory=dict)
 
     def read_marks(
-        self, page, left: float = 0.0, *, comma_faces: dict[str, bool] | None = None
+        self,
+        page,
+        left: float = 0.0,
+        *,
+        comma_faces: dict[str, bool] | None = None,
+        original_scripts: Counter[str] | None = None,
     ) -> Counter[tuple[str, str]]:
         """Index attached marks and spelled-out subscripts from the same printed lines."""
         marks = wide_accents(page, left)
@@ -97,11 +157,18 @@ class PageText:
         # A PDF can put a raised and a lowered index into separate extraction
         # lines. Use the same physical script groups as the layout pass.
         indices = []
-        for rect, name in script_groups(chars):
+        positions = {}
+        for rect, name, start in script_groups(chars):
             if rect.x0 < left:
                 continue
-            if len(name) >= 3 and name.replace(",", "").isalnum():
+            if len(name) >= 2 and (name.replace(",", "").isalnum() or name[:2].isalpha()):
                 names[name] += 1
+                if (
+                    original_scripts
+                    and name in original_scripts
+                    and any(c.isalpha() for c in name[1:])
+                ):
+                    positions[start] = name
             if "," in name and not name.endswith(","):
                 indices.append(rect)
         if comma_faces is not None:
@@ -115,6 +182,9 @@ class PageText:
                     comma_faces[face] = False
         if names:
             self.script_names[len(self.texts)] = names
+        if positions:
+            paired = {i: v for i, v in positions.items() if names[v] == original_scripts[v]}
+            self.geometry[-1] = _prose_blocks(self.geometry[-1], chars, paired, left)
         return marks
 
     def add(self, page, text: str, blocks: list) -> None:
@@ -130,6 +200,8 @@ class SourcePages(PageText):
     overlays: dict[int, dict[int, str]] = field(default_factory=dict)
     references: list[set[int]] = field(default_factory=list)
     listings: dict[int, list[tuple[str, ...]]] = field(default_factory=dict)
+    templates: set[int] = field(default_factory=set)
+    margins: dict[int, set[int]] = field(default_factory=dict)
     oblique: dict[int, Counter[Label]] = field(default_factory=dict)
     accents: dict[int, Counter[tuple[str, str]]] = field(default_factory=dict)
 
@@ -192,7 +264,11 @@ class OutputPages(PageText):
                     if not parse_only and (
                         index + 1 in source.accents or index + 1 in source.script_names
                     ):
-                        rendered = pages.read_marks(page, clip.x0 if clip is not None else 0.0)
+                        rendered = pages.read_marks(
+                            page,
+                            clip.x0 if clip is not None else 0.0,
+                            original_scripts=source.script_names.get(index + 1),
+                        )
                         if (expected := source.accents.get(index + 1)) and expected - rendered:
                             pages.unverified_accents.append(index + 1)
                     number = index + 1

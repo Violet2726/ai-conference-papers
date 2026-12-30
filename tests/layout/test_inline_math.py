@@ -722,7 +722,7 @@ def test_a_synthetic_gap_must_still_have_an_attached_script():
     index = {"origin": (30, 52), "c": "j", "bbox": (30, 46, 34, 53)}
 
     def matched(gap, index):
-        return [name for _, name in script_groups([(base, body), (gap, small), (index, small)])]
+        return [name for _, name, _ in script_groups([(base, body), (gap, small), (index, small)])]
 
     assert matched(gap, index) == ["Kj"]
     assert not matched(dict(gap, synthetic=False), index)
@@ -932,3 +932,123 @@ def test_stacked_variable_marks_are_counted_and_reserved_at_the_top():
     assert any(box.xyxy[1] <= 9 and model.names[box.cls] == "formula" for box in model.boxes)
     row[0][0]["origin"] = (8, 17)
     assert len(list(accent_pairs(row))) == 1
+
+
+def test_repeated_overprints_are_separated_only_with_ink_and_ownership_proof(monkeypatch):
+    import numpy as np
+
+    from scisvc.translation import accents as a
+
+    # The detector supplies numeric arrays. A missing embedding, an
+    # unaccented copy, a second shape, or another glyph under the cut
+    # all make this layout intervention unsafe.
+    bounds = [np.array([10, 16, 170, 42], dtype=np.float32)]
+
+    def glyph(font, token, x, y):
+        return a.Glyph((font, token), (x, y), 10)
+
+    pairs = [(glyph("cap", "\ufffd", x + 1, 26), glyph("var", "F", x, 28)) for x in (16, 96)]
+    trace = {g: i + 3 for pair in pairs for i, g in enumerate(pair)}
+    fonts = {"cap": {b"marks"}, "var": {b"variables"}}
+    assert a._uniform_marks(trace, pairs, fonts) == {("var", "F")}
+    assert not a._uniform_marks({**trace, glyph("var", "F", 121, 28): 4}, pairs, fonts)
+    assert not a._uniform_marks({**trace, pairs[1][0]: 7}, pairs, fonts)
+    assert not a._uniform_marks(trace, pairs, {**fonts, "cap": set()})
+
+    def item(g, top, bot):
+        x, y = g.at
+        return (
+            {"c": g.key[1], "origin": (x, y), "bbox": (x, top, x + 5, bot)},
+            dict(font=g.key[0], size=g.size),
+        )
+
+    row = [c for m, b in pairs for c in [item(m, 17.2, 18.6), item(b, 20, 28)]]
+    monkeypatch.setattr(a, "_pairs", lambda page: pairs)
+    monkeypatch.setattr(a, "traced_glyphs", lambda page: trace.items())
+    monkeypatch.setattr(a, "_programs", lambda page, pairs: fonts)
+    ink = [row]
+    monkeypatch.setattr(a, "measured_lines", lambda page: [row])
+    previous = pymupdf.TOOLS.unset_quad_corrections()
+    assert len(list(a.floating_marks(None, ink, bounds))) == 2
+    assert pymupdf.TOOLS.unset_quad_corrections() == previous
+    assert not list(a.floating_marks(None, ink, []))
+    ink.append([item(glyph("text", "B", 17, 18), 15, 18)])
+    monkeypatch.setattr(a, "measured_lines", lambda page: ink)
+    assert not list(a.floating_marks(None, ink, bounds))
+
+
+def test_scale_of_a_fixed_mark_requires_the_original_glyph_and_font(monkeypatch):
+    from scisvc.translation import accents as a
+
+    mark = a.Glyph(("cap", "\ufffd"), (15, 26), 10)
+    base = a.Glyph(("math", "T"), (14, 28), 10)
+    new = base._replace(at=(34, 24), size=8)
+    trace = {mark: 42, base: 6}
+    target = {mark: 42, new: 6}
+    fonts = {"cap": {b"head"}, "math": {b"base"}}
+    monkeypatch.setattr(a, "traced_glyphs", lambda doc, *args: doc.items())
+    monkeypatch.setattr(a, "_programs", lambda page, pairs: fonts)
+
+    def moves():
+        return a._encoded_accents(trace, target, 0, [(mark, base)], [], {("\ufffd", "T")})
+
+    assert moves() == {mark: (new, (34.8, 22.4))}
+    target[mark] = 41
+    assert not moves()
+    target[mark] = 42
+    monkeypatch.setattr(
+        a, "_programs", lambda page, pairs: fonts if page is trace else {**fonts, "cap": {b"other"}}
+    )
+    assert not moves()
+
+
+def test_clear_gap_lets_a_wrapped_relation_keep_its_prose_and_operands_together(monkeypatch):
+    from scisvc.translation import formula_boxes as boxes
+
+    def glyph(c, x, y):
+        return (
+            {"c": c, "origin": (x, y), "bbox": (x, y - 7, x + 5, y + 2)},
+            {"font": "CMMI10", "size": 10},
+        )
+
+    upper = [glyph("x", 180, 30), glyph("∈", 189, 30)]
+    lower = [glyph("V", 14, 42)]
+    page = object()
+    lines = [upper, lower]
+
+    def count():
+        model = SimpleNamespace(
+            names={1: "plain text"}, boxes=[SimpleNamespace(cls=1, xyxy=[10, 15, 200, 46])]
+        )
+        boxes._split_math_wraps(model, lines, page=page)
+        return len(model.boxes)
+
+    monkeypatch.setattr(boxes, "measured_lines", lambda page: lines)
+    assert count() == 1
+    # An isolated tall script anywhere in this box can merge the
+    # physical rows. A mark in a neighbouring column cannot.
+    script = glyph("j", 254, 36)
+    monkeypatch.setattr(boxes, "measured_lines", lambda page: [*lines, [script]])
+    assert count() == 1
+    script[0]["bbox"] = (82, 30, 89, 37)
+    assert count() == 2
+    monkeypatch.setattr(boxes, "measured_lines", lambda page: lines)
+    upper[1][0]["c"] = "±"
+    assert count() == 2
+
+
+def test_a_fraction_at_a_measured_gap_is_not_a_pair_of_scripts():
+    import pymupdf
+
+    from scisvc.translation.formula_boxes import script_groups
+
+    regular = {"size": 10, "flags": 0}
+    small = {"size": 7, "flags": 0}
+    chars = [
+        ({"c": "a", "origin": (15, 30), "bbox": (15, 22, 20, 31)}, regular),
+        ({"c": " ", "synthetic": True, "origin": (20, 30), "bbox": (20, 24, 23, 31)}, small),
+        ({"c": "M", "origin": (23, 27), "bbox": (23, 21, 26, 28)}, small),
+        ({"c": "K", "origin": (23, 34), "bbox": (23, 28, 26, 35)}, small),
+    ]
+    assert [name for _, name, _ in script_groups(chars)] == ["aMK"]
+    assert not list(script_groups(chars, [pymupdf.Rect(23, 21, 26, 35)]))

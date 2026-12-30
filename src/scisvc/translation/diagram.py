@@ -15,7 +15,8 @@ from scisvc.classification.figures import (
 
 def _groups(lines):
     group = []
-    for rect, text in lines:
+    lines = list(lines)
+    for i, (rect, text) in enumerate(lines):
         if group:
             last = group[-1][0]
             height = max(last[3] - last[1], rect[3] - rect[1])
@@ -24,11 +25,22 @@ def _groups(lines):
             # baseline. Join within the source block before testing the
             # enumeration and indentation of the next physical line.
             new_panel = PANEL_DESIGNATOR.match(text)
+            # A separately printed panel letter may live in another
+            # block. The next line can prove that two justified runs
+            # belong together: it returns to the same left edge, spans
+            # both runs, and continues a sentence at normal line pitch.
+            following = lines[i + 1] if i + 1 < len(lines) else None
+            spanning = following and (
+                following[1][:1].islower()
+                and abs(following[0][0] - last[0]) < 0.5 * height
+                and following[0][2] > (rect[0] + rect[2]) / 2
+                and 0.6 * height < following[0][1] - last[1] < 1.65 * height
+            )
             if (
                 not new_panel
-                and PANEL_DESIGNATOR.match(group[0][1])
+                and (PANEL_DESIGNATOR.match(group[0][1]) or spanning)
                 and abs(distance) <= height / 4
-                and 0 <= rect[0] - last[2] <= 1.5 * height
+                and 0 <= rect[0] - last[2] <= (2.5 if spanning else 1.5) * height
             ):
                 group[-1] = (
                     (last[0], min(last[1], rect[1]), rect[2], max(last[3], rect[3])),

@@ -119,11 +119,10 @@ def _hanging_entry_lines():
                 baseline + 2.0,
                 f"Author{entry}, A. A reference entry title here.",
                 baseline,
-                0.0,
             )
         )
         lines.append(
-            (114.7, baseline + 0.7, 300.0, baseline + 11.7, "Venue, 2012.", baseline + 9.7, 0.0)
+            (114.7, baseline + 0.7, 300.0, baseline + 11.7, "Venue, 2012.", baseline + 9.7)
         )
         baseline += 27.0
     return lines
@@ -144,7 +143,7 @@ def test_body_prose_paragraph_is_not_hanging_indent_bands():
     # First-line indent is the opposite pattern; uniform margin with
     # no entry gaps is ordinary prose. Neither splits.
     lines = [
-        (114.7, 110.0, 490.0, 121.0, "First line of a body paragraph here.", 119.0, 0.0),
+        (114.7, 110.0, 490.0, 121.0, "First line of a body paragraph here.", 119.0),
     ] + [
         (
             105.0,
@@ -153,7 +152,6 @@ def test_body_prose_paragraph_is_not_hanging_indent_bands():
             131.0 + 10.6 * index,
             "Continuation of the same body paragraph text.",
             129.6 + 10.6 * index,
-            0.0,
         )
         for index in range(8)
     ]

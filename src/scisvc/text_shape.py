@@ -17,6 +17,9 @@ _PARTICLE = "(?:" + "|".join(sorted(NAME_PARTICLES)) + ")"
 _NAME = r"[A-ZÀ-ÖØ-Þ](?:[\w'’.-]|\{[vf]\d+\}(?=[^\W\d_]))+"
 _PERSON = rf"(?:{_PARTICLE}\s+){{0,2}}{_NAME}(?:\s+{_NAME})?"
 _AUTHORS = rf"{_PERSON}(?:(?:,\s*(?:and\s+)?|\s+(?:&|and)\s+){_PERSON})*(?:\s+et al\.)?"
+# TeX Symbol private-use code points and their Unicode equivalents.
+BRACKET_PIECES = str.maketrans("\uf8ee\uf8ef\uf8f0\uf8f9\uf8fa\uf8fb", "⎡⎢⎣⎤⎥⎦")
+
 # Numeric coordinates and enumerated symbols can be plain roman text.
 # A pair of numbers already merges in _notation_glue_merges. With
 # three or more values neither adjacent pair sees both outer brackets.

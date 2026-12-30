@@ -11,7 +11,7 @@ import pymupdf as pdf
 
 from scisvc.inspection.pages import invalid
 
-type IndexMaps = dict[tuple[str, str, bytes], bytes]
+type IndexMaps = dict[tuple[str, str, bytes], bytes | None]
 
 # An isolated comma gets lifted out as prose even in a formula region when
 # the paragraph parser inserted a synthetic space. In an engine-only copy,
@@ -47,6 +47,32 @@ def _maps(document: pdf.Document):
                 yield ref, face, kind
 
 
+def _encoded_comma(document, ref):
+    """A simple font can declare /comma without a ToUnicode stream."""
+    kind, array = document.xref_get_key(ref, "Encoding/Differences")
+    if kind != "array" or not re.fullmatch(r"\[(?:\s*(?:\d{1,3}|/[A-Za-z0-9_.]+))*\s*\]", array):
+        return None
+    codes = {}
+    index = None
+    for token in re.findall(r"\d+|/[A-Za-z0-9_.]+", array):
+        if token.isdecimal():
+            index = int(token)
+        else:
+            if index is None or index > 255 or index in codes:
+                return None
+            codes[index] = token
+            index += 1
+    found = [i for i, name in codes.items() if name == "/comma"]
+    if len(found) != 1:
+        return None
+    # Only supplement the one explicit mapping. The font's encoding
+    # continues to supply every other character.
+    return (
+        b"1 begincodespacerange\n<00> <FF>\nendcodespacerange\n"
+        b"1 beginbfchar\n<%02X> <FF0C>\nendbfchar\n" % found[0]
+    )
+
+
 def prepare_indices(source: Path, copy: Path, faces: dict[str, bool]) -> IndexMaps:
     """Only project a face when all its commas have notation evidence."""
     if not any(faces.values()):
@@ -61,6 +87,19 @@ def prepare_indices(source: Path, copy: Path, faces: dict[str, bool]) -> IndexMa
                 continue
             originals[face, kind, alternate] = data
             doc.update_stream(ref, alternate)
+        for ref, _, kind, name, *_ in {f for p in doc for f in p.get_fonts() if f[0]}:
+            face = name.split("+", 1)[-1]
+            if (
+                kind == "Type1"
+                and faces.get(face)
+                and doc.xref_get_key(ref, "ToUnicode")[0] == "null"
+                and (alternate := _encoded_comma(doc, ref))
+            ):
+                added = doc.get_new_xref()
+                doc.update_object(added, "<<>>")
+                doc.update_stream(added, alternate)
+                doc.xref_set_key(ref, "ToUnicode", f"{added} 0 R")
+                originals[face, kind, alternate] = None
         if originals:
             doc.save(copy, deflate=True)
     return originals
@@ -71,14 +110,24 @@ def restore_indices(document: pdf.Document, originals: IndexMaps) -> int:
     if not originals:
         return 0
     restored = set()
+    temporary = set()
     wanted = {(face, kind) for face, kind, _ in originals}
     for ref, face, kind in _maps(document):
         if (face, kind) not in wanted:
             continue
         key = face, kind, document.xref_stream(ref)
         if key in originals:
-            document.update_stream(ref, originals[key])
+            original = originals[key]
+            if original is None:
+                temporary.add(ref)
+            else:
+                document.update_stream(ref, original)
             restored.add(key)
+    if temporary:
+        for font in {f[0] for p in document for f in p.get_fonts() if f[0]}:
+            tp, value = document.xref_get_key(font, "ToUnicode")
+            if tp == "xref" and int(value.split()[0]) in temporary:
+                document.xref_set_key(font, "ToUnicode", "null")
     if restored != originals.keys():
         raise invalid("OUTPUT_INVALID")
     return len(restored)
@@ -92,5 +141,5 @@ def restore_index_files(paths, originals: IndexMaps) -> None:
         temporary = path.with_suffix(".index.pdf")
         with pdf.open(path) as doc:
             restore_indices(doc, originals)
-            doc.save(temporary, deflate=True)
+            doc.save(temporary, garbage=1, deflate=True)
         os.replace(temporary, path)

@@ -14,8 +14,10 @@ import pymupdf as pdf
 from scisvc.inspection.pages import SourcePages
 from scisvc.translation.callouts import callout_repairs
 from scisvc.translation.citation_layout import joined_citations
+from scisvc.translation.formula_boxes import measured_lines
 from scisvc.translation.geometry import background_rects
 from scisvc.translation.graphics import move_glyph_runs, restore_accents, restore_labels, unpaint
+from scisvc.translation.line_edges import prose_spacing
 
 
 def _spans(page, *, ink=False):
@@ -123,6 +125,65 @@ def _plain_stroke(drawing, offset):
         and drawing.get("lineCap") == (0, 0, 0)
         and rule.x0 >= offset
     )
+
+
+def ruled_headings(page, offset, paths=None):
+    """A short heading can hit the top rule with only one or two glyphs.
+
+    A parallel rule below it establishes the bounds of the whole row.
+    Require one common baseline and actual ink across the upper stroke.
+    """
+    if paths is None:
+        paths = page.get_drawings()
+    bars = sorted(
+        (p["rect"] for p in paths if _plain_stroke(p, offset) and p["rect"].width > 100),
+        key=lambda r: (round(r.x0), round(r.x1), r.y0),
+    )
+    ink = None
+    for upper, lower in pairwise(bars):
+        if (
+            abs(upper.x0 - lower.x0) > 0.5
+            or abs(upper.x1 - lower.x1) > 0.5
+            or not 6 < lower.y0 - upper.y0 < 32
+        ):
+            continue
+        if ink is None:
+            ink = [(g, s) for line in measured_lines(page) for g, s in line if not g["c"].isspace()]
+        area = pdf.Rect(upper.x0 - 1, upper.y0, upper.x1 + 1, lower.y0)
+        row = [g for g, _ in ink if area.contains(pdf.Point(g["origin"]))]
+        if not row or not any("\u3400" <= g["c"] <= "\u9fff" for g in row):
+            continue
+        y = row[0]["origin"][1]
+        if any(abs(g["origin"][1] - y) > 0.05 for g in row):
+            continue
+        top = min(g["bbox"][1] for g in row)
+        bottom = max(g["bbox"][3] for g in row)
+        if top + 0.15 < area.y0 < bottom and bottom < area.y1:
+            yield area, (area.height - (bottom - top)) / 2, area.y0 - top
+
+
+def _center_headings(source, page, dx, paths):
+    for area, clearance, overlap in ruled_headings(page, dx, paths):
+        if clearance < 1 or overlap > area.height / 3:
+            continue
+        original = area + (-dx, 0, -dx, 0)
+
+        def same_row(rect, original=original):
+            return abs(rect.x0 - original.x0 - 1) < 0.6 and abs(rect.x1 - original.x1 + 1) < 0.6
+
+        bars = [
+            p["rect"] for p in source.get_drawings() if _plain_stroke(p, 0) and same_row(p["rect"])
+        ]
+        if not all(any(abs(b.y0 - y) < 0.2 for b in bars) for y in [area.y0, area.y1]):
+            continue
+        if any(
+            op != "fill-text" and pdf.Rect(box).intersects(area + (0, 1, 0, -1))
+            for op, box in page.get_bboxlog()
+        ):
+            continue
+        if any(link["from"].intersects(area) for link in page.get_links()):
+            continue
+        yield area, 0.0, clearance + overlap
 
 
 def _position(source, page, offset, drawing, crossed, spans, paths):
@@ -571,6 +632,9 @@ def _adjust(document, original, offset, context):
         shifts = joined_citations(source, page, dx, paths)
         shifts.extend(spacing)
         shifts.extend(_wrapped_labels(source, page, dx, paths))
+        shifts.extend(prose_spacing(source, page, dx))
+        if not moves:
+            shifts.extend(_center_headings(source, page, dx, paths))
         if title and not moves:
             shifts.extend(title)
         if not moves and not detached and not accents and not shifts:

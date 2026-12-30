@@ -458,3 +458,16 @@ def test_cited_dataset_names_require_the_same_identity_and_leave_prose_visible()
     assert ("GroundData", "2") not in overlap
     assert ("TargetSet", "7") in overlap
     assert ("Cardin", "1") not in overlap
+
+
+def test_only_matched_physical_indices_leave_the_prose_scan():
+    from scisvc.inspection.pages import _prose_blocks
+
+    blocks = [("At atbt at", 51, 15, 100, 30)]
+    glyphs = [({"c": c, "origin": (55 + i * 4, 22)}, None) for i, c in enumerate("Atatbtat")]
+    proven = {0: "At", 2: "at", 4: "bt"}
+    assert _prose_blocks(blocks, glyphs, proven, 50)[0][0].strip() == "at"
+    assert _prose_blocks(blocks, glyphs, {0: "ax"}, 50) == blocks
+    assert _prose_blocks(blocks, glyphs, proven, 56) == blocks
+    glyphs[2][0]["origin"] = (75, 42)
+    assert _prose_blocks(blocks, glyphs, proven, 50)[0][0].split() == ["at", "at"]

@@ -356,3 +356,19 @@ def test_literal_url_breaks_are_independent_of_the_prose_vocabulary():
     assert rejoin_line_break_hyphens(text, vocab) == (
         "Read the evaluation at https://example.org/Public-Results-Data."
     )
+
+
+def test_numbered_items_are_separate_from_prose_but_not_from_identifiers():
+    from scisvc.classification.surface import DocumentVocabulary
+
+    read = DocumentVocabulary().restore_glued_spaces
+    assert read("Consider two cases:1. The first has no noise.2. The next has noise.") == (
+        "Consider two cases: 1. The first has no noise. 2. The next has noise."
+    )
+    for text in (
+        "Set field:1. The limit is low.",
+        "Run namespace:1. The other version is beta.8. Compare the results.",
+        "Read https://example.org/model:1. The current entry is stable.2. Compare.",
+        "We test v1.2. Nothing else changes.",
+    ):
+        assert read(text) == text

@@ -8,7 +8,8 @@ from typing import NamedTuple
 import pymupdf as pdf
 from pymupdf import mupdf
 
-from scisvc.translation.formula_boxes import accent_pairs, glyph_lines
+from scisvc.translation.formula_boxes import accent_pairs, glyph_lines, measured_lines
+from scisvc.translation.geometry import engine_bounds
 
 
 class Glyph(NamedTuple):
@@ -17,13 +18,15 @@ class Glyph(NamedTuple):
     size: float
 
 
+def traced_glyphs(page, left=0.0):
+    for span in page.get_texttrace():
+        for code, gid, at, _ in span["chars"]:
+            if at[0] >= left and 0 <= code <= 0x10FFFF:
+                yield Glyph((span["font"], chr(code)), at, span["size"]), gid
+
+
 def glyphs(page, left=0.0):
-    return [
-        Glyph((span["font"], chr(code)), at, span["size"])
-        for span in page.get_texttrace()
-        for code, _, at, _ in span["chars"]
-        if at[0] >= left and 0 <= code <= 0x10FFFF
-    ]
+    return [glyph for glyph, _ in traced_glyphs(page, left)]
 
 
 def _wide_pairs(page, left=0.0):
@@ -141,6 +144,86 @@ def _pairs(page, left=0):
     ]
 
 
+def _programs(page, pairs):
+    programs = defaultdict(set)
+    faces = {g.key[0] for pair in pairs for g in pair}
+    for ref, _, kind, name, *_ in page.get_fonts():
+        face = name.split("+")[-1]
+        if ref and face in faces and kind == "Type1":
+            data = page.parent.extract_font(ref)[3]
+            if data:
+                programs[face].add(data)
+    return {face: programs[face] for face in faces}
+
+
+def _uniform_marks(trace, pairs, programs):
+    """Only reserve a mark if every occurrence of its base has that same glyph."""
+    counts = Counter(g.key for g in trace)
+    seen = Counter()
+    shapes = defaultdict(set)
+    for a, b in pairs:
+        if a not in trace or b not in trace or b.size <= 0 or abs(a.size - b.size) > 0.01:
+            continue
+        if any(len(programs[g.key[0]]) != 1 for g in (a, b)):
+            continue
+        seen[b.key] += 1
+        shapes[b.key].add(
+            (
+                a.key,
+                trace[a],
+                trace[b],
+                *(round((x - y) / b.size, 2) for x, y in zip(a.at, b.at, strict=True)),
+            )
+        )
+    return {k for k in seen if counts[k] == seen[k] and len(shapes[k]) == 1}
+
+
+def floating_marks(page, lines, prose):
+    """Prevent distant overprints from occupying the space between them.
+
+    The paragraph builder groups by horizontal bands of ink. Repeated
+    marks on their own scan line become one paragraph-wide expression
+    before the sentence. Reserve just the floating ink as fixed glyphs.
+    The verified post-layout pass binds each to its own variable.
+    """
+    if not any(sum(m["c"] == "\ufffd" for (m, _), _ in accent_pairs(line)) >= 2 for line in lines):
+        return
+    pairs = [(m, b) for m, b in _pairs(page) if m.key[1] == "\ufffd"]
+    allowed = _uniform_marks(dict(traced_glyphs(page)), pairs, _programs(page, pairs))
+    if not allowed:
+        return
+    ink = measured_lines(page)
+    for row in ink:
+        marks = [(m, b) for m, b in accent_pairs(row) if m[0]["c"] == "\ufffd"]
+        if len(marks) < 2 or not all((f["font"], b["c"]) in allowed for _, (b, f) in marks):
+            continue
+        marks_only = {id(m) for (m, _), _ in marks}
+        top = min(
+            (c["bbox"][1] for c, _ in row if not c["c"].isspace() and id(c) not in marks_only),
+            default=0,
+        )
+        if max(m["bbox"][3] for (m, _), _ in marks) >= top - 0.3:
+            continue
+        boxes = []
+        for (m, _), (b, _) in marks:
+            bx, by = b["origin"]
+            if not any(x0 <= bx <= x1 and y0 <= by <= y1 for x0, y0, x1, y1 in prose):
+                break
+            x, y, r, t = m["bbox"]
+            u, v = (x + r) / 2, int((y + t) / 2)
+            cut = [u - 0.25, v - 0.25, u + 0.25, v]
+            band = pdf.Rect(engine_bounds(cut))
+            if not band.intersects(m["bbox"]) or any(
+                c is not m and not c["c"].isspace() and band.intersects(c["bbox"])
+                for line in ink
+                for c, _ in line
+            ):
+                break
+            boxes.append(cut)
+        else:
+            yield from boxes
+
+
 def reattachments(source, page, dx, absent=None):
     """Prove displaced marks by the ordered glyphs in each original font.
 
@@ -161,7 +244,68 @@ def reattachments(source, page, dx, absent=None):
             ordinary = _scripted_accents(old, new, pairs, attached, absent)
             if not ordinary:
                 ordinary = _context_accents(old, new, pairs, attached, absent)
+        if any(mark == "\ufffd" for mark, _ in absent):
+            # The same replacement character can represent a hat, an
+            # operator or several different delimiters in an extension font.
+            ordinary = _encoded_accents(source, page, dx, pairs, attached, absent)
     return ordinary | _accent_moves(old, new, list(_wide_pairs(source)), absent, True)
+
+
+def _encoded_accents(source, page, dx, pairs, attached, absent):
+    """Distinguish unencoded marks by glyph ID in the same embedded program."""
+    wanted = [(a, b) for a, b in pairs if (a.key[1], b.key[1]) in absent]
+    if not wanted:
+        return {}
+    old, new = dict(traced_glyphs(source)), dict(traced_glyphs(page, dx))
+    if any(g not in old for pair in wanted for g in pair):
+        return {}
+    programs = _programs(source, wanted)
+    if any(len(v) != 1 for v in programs.values()) or programs != _programs(page, wanted):
+        return {}
+    # A base may also occur without a mark. Require matching neighbours
+    # in its own mathematical alphabet, irrespective of translated prose.
+    for key in {b.key for _, b in wanted}:
+
+        def context(trace, key=key):
+            alphabet = [g.key for g in trace if g.key[0] == key[0] and g.key[1].isalpha()]
+            return [alphabet[max(0, i - 2) : i + 3] for i, k in enumerate(alphabet) if k == key]
+
+        before, after = context(old), context(new)
+        if len(before) != len(after):
+            return {}
+        required = {b for _, b in wanted if b.key == key}
+        if len(before) != len(required):
+            bases = [g for g in old if g.key == key]
+            for index, b in enumerate(bases):
+                if b in required and (
+                    before[index] != after[index]
+                    or before.count(before[index]) != after.count(after[index])
+                ):
+                    return {}
+
+    # A hat and tilde may have the same Unicode fallback. Match each
+    # shape independently and require a bijection within that shape.
+    by_mark = defaultdict(list)
+    for a, b in wanted:
+        by_mark[a.key, old[a]].append((a, b))
+    moves = {}
+    uniform = _uniform_marks(old, wanted, programs)
+    for mark, sequence in by_mark.items():
+        if mark[0][1] == "\ufffd" and any(abs(a.size - b.size) > 0.01 for a, b in sequence):
+            return {}
+        identities = {mark, *((b.key, old[b]) for _, b in sequence)}
+        before = [g for g, gid in old.items() if (g.key, gid) in identities]
+        after = [g for g, gid in new.items() if (g.key, gid) in identities]
+        changed = _accent_moves(before, after, sequence, absent, False, uniform)
+        if any(g in moves for g in changed):
+            return {}
+        moves.update(changed)
+    targets = {b for b, _ in moves.values()}
+    if len(targets) != len(moves):
+        return {}
+    if any(mark in moves or base in targets for mark, base in attached):
+        return {}
+    return moves
 
 
 def _scripted_accents(old, new, pairs, attached, absent):
@@ -280,7 +424,7 @@ def _context_accents(old, new, pairs, attached, absent):
     return moves
 
 
-def _accent_moves(old, new, pairs, absent, wide):
+def _accent_moves(old, new, pairs, absent, wide, uniform=()):
     if absent is not None:
         pairs = [(a, b) for a, b in pairs if (a.key[1], b.key[1]) in absent]
     if not pairs:
@@ -323,7 +467,9 @@ def _accent_moves(old, new, pairs, absent, wide):
             return {}
         a, b = mapping[mark], mapping[base]
         scale = b.size / base.size
-        if abs(a.size - mark.size * scale) > 0.01:
+        if abs(a.size - mark.size * scale) > 0.01 and not (
+            mark.key[1] == "\ufffd" and base.key in uniform and abs(a.size - mark.size) < 0.01
+        ):
             return {}
         pos = tuple(t + (x - y) * scale for t, x, y in zip(b.at, mark.at, base.at, strict=True))
         if dist(pos, a.at) > 0.2:

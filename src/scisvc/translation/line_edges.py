@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import re
-from itertools import groupby
+from itertools import groupby, pairwise
 
 import pymupdf
 
-from scisvc.vocabulary import REFERENCE_LABEL_WORDS
+from scisvc.vocabulary import REFERENCE_LABEL_WORDS, REFERENCE_NAMES
 
 _HYPHENS = str.maketrans("", "", "-‐‑–")
 
@@ -63,10 +63,20 @@ def expand_prose(bounds, lines, obstacles):
             continue
         # A numbered reference followed by lower-case body text is
         # part of the sentence, even if the label itself was clipped.
+        name = line[0][4].casefold().rstrip(".")
         locator = (
-            line[0][4].casefold().rstrip(".") in REFERENCE_LABEL_WORDS
+            (name in REFERENCE_LABEL_WORDS or name in REFERENCE_NAMES)
             and re.fullmatch(r"(?:[A-Z]\.\d+|\d+)(?:\.\d+)*", line[1][4])
-            and line[2][4][:1].islower()
+            and (
+                line[2][4][:1].islower()
+                # A numbered statement can open with an author citation.
+                # Require the body in this detection and a closed citation.
+                or (
+                    line[2][0] < x0 < line[2][2]
+                    and re.match(r"\(+[A-Z]", line[2][4])
+                    and re.search(r"\b(?:19|20)\d{2}[a-z]?\)", " ".join(w[4] for w in line[2:8]))
+                )
+            )
         )
         covered = min(end, x1) - max(start, x0)
         if covered < width * 0.72 and not (locator and x0 <= line[2][2] and covered >= width / 2):
@@ -146,3 +156,189 @@ def same_line_detection(a, b):
         and width >= 0.72 * max(a[2] - a[0], b[2] - b[0])
         and height >= 0.8 * max(a[3] - a[1], b[3] - b[1])
     )
+
+
+def _side_bearings(page, line, span):
+    """Measure available whitespace at punctuation, excluding ink above or below it."""
+    em = span["size"]
+    if not 5 <= em <= 24:
+        return
+    rect = pymupdf.Rect(line["bbox"])
+    baseline = span["origin"][1]
+    rect.y0, rect.y1 = baseline - 0.91 * em, baseline + 0.18 * em
+    if rect.width > 1400 or not page.rect.contains(rect):
+        return
+    scale = 4
+    pix = page.get_pixmap(
+        matrix=pymupdf.Matrix(scale, scale), clip=rect, colorspace=pymupdf.csGRAY, annots=False
+    )
+    data = pix.samples
+    for prev, char in pairwise(span["chars"]):
+        if prev["c"] not in "，。！？：；、）】》」』" and char["c"] not in "（【《「『":
+            continue
+        x = char["origin"][0]
+        low = high = round(scale * x) - pix.x
+        if not 0 < low < pix.width:
+            continue
+        while low > 0 and min(data[low - 1 :: pix.width]) > 246:
+            low -= 1
+        while high < pix.width and min(data[high :: pix.width]) > 246:
+            high += 1
+        # Keep a visible gap. A small typeface or the next glyph's
+        # left bearing alone must not release a whole em.
+        free = (high - low) / scale - 0.1 * em
+        if free > 0:
+            yield x, min(0.45 * em, free)
+
+
+def _tighten(gaps, amount, end, baseline):
+    if amount <= 0 or not gaps:
+        return
+    ratio = min(1.0, amount / sum(g for _, g in gaps))
+    offset = 0.0
+    for (start, available), (stop, _) in pairwise([*gaps, (end, 0.0)]):
+        offset += available * ratio
+        yield (
+            pymupdf.Rect(start - 0.01, baseline - 0.05, stop - 0.02, baseline + 0.05),
+            -offset,
+            0.0,
+        )
+
+
+def _same_type(span, other):
+    return all(span[key] == other[key] for key in ("size", "font", "color"))
+
+
+def _join_word(source, page, dx, block, first, second, links):
+    """Keep a source-attested acronym together without changing its glyphs."""
+    if len(second["spans"]) != 1 or first["dir"] != (1.0, 0.0) or second["dir"] != first["dir"]:
+        return
+    prev, span = first["spans"][-1], second["spans"][0]
+    x, y = span["origin"]
+    em = span["size"]
+    baseline = prev["origin"][1]
+    if (
+        not _same_type(prev, span)
+        or not 5 <= em <= 20
+        or not em < y - baseline < 2 * em
+        or abs(first["bbox"][0] - x) > 0.1 * em
+    ):
+        return
+    left = "".join(c["c"] for c in prev["chars"])
+    chars = span["chars"]
+    right = "".join(c["c"] for c in chars)
+    head = re.search(r"(?:^|[\s（、，。；])([A-Za-z]{1,11})$", left)
+    tail = re.match(r"([A-Za-z]{1,11})[）：；，。！？、】]*\s*(?=[\u3400-\u9fff])", right)
+    if not head or not tail or not re.search(r"[\u3400-\u9fff]", left):
+        return
+    term = head[1] + tail[1]
+    if (
+        sum(c.isupper() for c in term) < 2
+        or not re.search(rf"(?<![a-zA-Z]){term}(?![a-zA-Z])", source)
+        or any(r.intersects(second["bbox"]) or r.intersects(prev["bbox"]) for r in links)
+        or any(abs(c["origin"][1] - y) > 0.01 for c in chars)
+    ):
+        return
+    # Only use clear space inside this paragraph. Leave the column
+    # gap, links, different fonts and neighbouring line starts alone.
+    end = prev["bbox"][2]
+    rest = chars[tail.end()]["origin"][0]
+    next_end = end + chars[tail.end() - 1]["bbox"][2] - x
+    edge = block["bbox"][2]
+    width = page.rect.width - dx
+    if x - dx < width * 0.5 and edge - dx <= width * 0.63:
+        edge = min(edge, dx + width * 0.49)
+    trim = max(0.0, next_end - edge)
+    gaps = list(_side_bearings(page, first, prev)) if trim else []
+    if trim > sum(g for _, g in gaps) or edge <= end:
+        return
+    blank = pymupdf.Rect(end, baseline - em * 0.93, next_end - trim, baseline + em * 0.16)
+    mask = page.get_pixmap(
+        matrix=pymupdf.Matrix(2, 2), clip=blank, colorspace=pymupdf.csGRAY, annots=False
+    )
+    if not mask.width or not mask.height or min(mask.samples) < 247:
+        return
+    yield from _tighten(gaps, trim, end, baseline)
+    yield pymupdf.Rect(x - 0.01, y - 0.05, rest - 0.02, y + 0.05), end - trim - x, baseline - y
+    yield pymupdf.Rect(rest - 0.01, y - 0.05, second["bbox"][2], y + 0.05), x - rest, 0
+
+
+def prose_spacing(source, page, dx):
+    """Keep short words and hanging marks clear of the next column.
+
+    Use side bearings only when the white space is visible. The PDF
+    writer independently checks glyph identity, order and coordinates.
+    """
+    pair = re.compile(r"[）】》」』][，。！？：；、]")
+    text = page.get_text()
+    split = re.search(r"[A-Za-z]\n[A-Za-z]", text)
+    if not split and not pair.search(text):
+        return
+    w = source.rect.width
+    blocks = page.get_text("rawdict", flags=pymupdf.TEXTFLAGS_TEXT)["blocks"]
+    links = [link["from"] for link in page.get_links()]
+    used = set()
+    if split:
+        reference = source.get_text()
+        for block in blocks:
+            if block["bbox"][0] < dx or block["bbox"][2] - block["bbox"][0] < 0.19 * w:
+                continue
+            for first, second in pairwise(block["lines"]):
+                if id(first) in used:
+                    continue
+                changes = list(_join_word(reference, page, dx, block, first, second, links))
+                if changes:
+                    used.update([id(first), id(second)])
+                    yield from changes
+    if not pair.search(text):
+        return
+    columns = [
+        (x, r)
+        for x, _, r, *_ in source.get_text("blocks", flags=pymupdf.TEXTFLAGS_TEXT)
+        if 0.18 * w < r - x < 0.48 * w
+    ]
+    right = [x + dx for x, _ in columns if 0.5 * w < x < 0.58 * w]
+    if not right:
+        return
+    lines = [
+        line
+        for block in blocks
+        for line in block["lines"]
+        if line["dir"] == (1.0, 0.0) and id(line) not in used
+    ]
+    opposite = [
+        line["bbox"]
+        for line in lines
+        if 0.5 * w < line["bbox"][0] - dx < 0.58 * w
+        and line["bbox"][2] - line["bbox"][0] > 0.17 * w
+    ]
+    for line in lines:
+        x, y, r, b = line["bbox"]
+        if not (
+            0.04 * w < x - dx < 0.26 * w
+            and 0.49 * w < r - dx < 0.56 * w
+            and len(line["spans"]) == 1
+        ):
+            continue
+        span = line["spans"][0]
+        chars = span["chars"]
+        if not pair.fullmatch("".join(c["c"] for c in chars[-2:])):
+            continue
+        em = span["size"]
+        neighbor = min(
+            (u for u, v, _, z in opposite if min(b, z) - max(y, v) > 0.55 * em), default=None
+        )
+        if (
+            not neighbor
+            or r + 0.54 * em <= neighbor
+            or chars[-1]["origin"][0] >= neighbor - 0.02
+            or not any(abs(u - neighbor) < em * 0.35 for u in right)
+            or not any(abs(x - dx - lx) < em and end < w / 2 for lx, end in columns)
+            or any(rect.intersects(line["bbox"]) for rect in links)
+        ):
+            continue
+        baseline = span["origin"][1]
+        if any(abs(c["origin"][1] - baseline) > 0.01 for c in chars):
+            continue
+        gaps = list(_side_bearings(page, line, span))
+        yield from _tighten(gaps, r - neighbor + 0.54 * em, neighbor, baseline)

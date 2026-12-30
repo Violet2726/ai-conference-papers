@@ -144,3 +144,40 @@ def test_tight_index_in_a_math_font_can_share_an_affiliation_separator(monkeypat
     page.read_marks([line("text, text")], comma_faces=flags)
     page.read_marks([x, idx], comma_faces=flags)
     assert flags == {"math": False}
+
+
+@pytest.mark.parametrize("differences", ["44 /comma", "44 /comma 91 /comma", "44 /comma 44 /comma"])
+def test_explicit_type1_comma_projection_is_sparse_and_reversible(tmp_path, differences):
+    from scisvc.translation.indices import restore_index_files
+
+    src, projected = tmp_path / "source.pdf", tmp_path / "projected.pdf"
+    with pdf.open() as doc:
+        page = doc.new_page()
+        font = page.insert_font(fontname="helv")
+        page.insert_text((20, 50), "x", fontname="tiit", fontsize=12)
+        page.insert_text((26, 52), "j,i", fontname="helv", fontsize=8)
+        doc.xref_set_key(
+            font,
+            "Encoding",
+            f"<</Type/Encoding/BaseEncoding/WinAnsiEncoding/Differences[{differences}]>>",
+        )
+        doc.save(src)
+    with pdf.open(src) as doc:
+        assert doc.xref_get_key(font, "ToUnicode")[0] == "null"
+        faces = DocumentContext.read(doc).source.comma_faces
+        assert faces == {"Helvetica": True}
+        text = doc[0].get_text()
+        ink = doc[0].get_pixmap().samples
+    maps = prepare_indices(src, projected, faces)
+    if differences.count("/comma") > 1:
+        assert not maps and not projected.exists()
+        return
+    assert len(maps) == 1
+    with pdf.open(projected) as doc:
+        assert "xj，i" in doc[0].get_text()
+        assert doc[0].get_pixmap().samples == ink
+    restore_index_files([projected], maps)
+    with pdf.open(projected) as doc:
+        assert doc.xref_get_key(font, "ToUnicode")[0] == "null"
+        assert doc[0].get_text() == text
+        assert doc[0].get_pixmap().samples == ink
