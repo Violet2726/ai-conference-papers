@@ -17,7 +17,7 @@ from scisvc.classification.figures import is_sentence_shaped_row
 from scisvc.text_shape import CAPTION_PREFIX, ENUMERATED_ROW, TEMPLATE_FIELD_PATTERN
 from scisvc.translation.contents import contents_rows
 from scisvc.translation.formula_boxes import accent_pairs, glyph_lines
-from scisvc.translation.geometry import layout_class, overlap_area, subtract_box
+from scisvc.translation.geometry import background_rects, layout_class, overlap_area, subtract_box
 from scisvc.translation.grids import GRID_LAYOUT
 from scisvc.translation.line_groups import structured_row_bands
 
@@ -619,13 +619,58 @@ def _listings(lines, fixed):
             yield list(ink), tuple(text)
 
 
-def documented_templates(blocks, rules):
-    """A ruled specimen and its caption must declare the same named fields.
+def _field_panels(blocks, page):
+    """An inset specimen can declare its own labelled substitution slots.
+
+    Require multiple distinct labelled fields, each on a line of its own
+    within one text block. A shared tint or one inline variable cannot
+    reserve the surrounding paragraph.
+    """
+    frames = None
+    for block in blocks:
+        x, y, r, b, text, *_ = block
+        if ":" not in text or text.count("<") + text.count("{") < 2:
+            continue
+        rows = tuple(line for line in text.splitlines() if line.strip())
+        pairs = set()
+        for row in rows:
+            label, sep, field = row.strip().partition(":")
+            if (
+                sep
+                and 0 < len(label.split()) <= 5
+                and label[0].isalpha()
+                and TEMPLATE_FIELD_PATTERN.fullmatch(field.strip())
+                and len(field.strip()) > 3
+                and not field.strip().startswith("</")
+            ):
+                pairs.add((label.casefold(), field.strip()))
+        if len({key for key, _ in pairs}) < 2 or len({value for _, value in pairs}) < 2:
+            continue
+        if frames is None:
+            frames = [rect for (rect, _), _ in background_rects(page.get_drawings())]
+        for frame in frames:
+            left, top, right, bottom = frame
+            if not (
+                left < x < r < right
+                and top < y < b < bottom
+                and (r - x) * (b - y) > 0.6 * (right - left) * (bottom - top)
+            ):
+                continue
+            if not any(other is not block and overlap_area(frame, other[:4]) for other in blocks):
+                yield list(frame), rows
+                break
+
+
+def documented_templates(blocks, rules, page=None):
+    """A specimen must declare fields internally or share them with its caption.
 
     An experimental prompt can be in the paper's ordinary proportional
     font. Translating its input/output examples can erase the very errors
     being measured. Keep the whole specimen and translate the caption.
     """
+
+    if hasattr(page, "get_drawings"):
+        yield from _field_panels(blocks, page)
 
     def fields(text):
         return {s for s in TEMPLATE_FIELD_PATTERN.findall(text) if s.startswith("{") and len(s) > 3}

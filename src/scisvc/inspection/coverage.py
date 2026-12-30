@@ -32,10 +32,10 @@ def _translation_coverage_status(
     return "partial" if possible_untranslated_pages else "passed"
 
 
-def _kept_margins(source, number, output, dx):
-    """Only an identical block in the same page margin can be retained without tracking."""
+def _kept_labels(source, number, output, dx):
+    """Verify contact details and running labels in their original physical positions."""
     matched = set()
-    for i in source.margins.get(number, ()):
+    for i in source.fixed_blocks.get(number, ()):
         text, x, y, r, b = source.geometry[number - 1][i]
         if any(
             s.strip() == text.strip()
@@ -104,7 +104,7 @@ def _scan_alignment(
                 kind
             ].retained_overlays.get(number, set())
             if geometry_pages:
-                retained_blocks |= _kept_margins(
+                retained_blocks |= _kept_labels(
                     source, number, geometry_pages[local_index], output_x_offset
                 )
             unchanged_words, *_ = _unchanged_english_run(

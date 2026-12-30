@@ -647,8 +647,8 @@ class TextBoxLayoutModel:
                     result.boxes.append(mark)
             if lines and hasattr(source_page, "get_drawings"):
                 reserve_annotated_tables(result, source_page, source_words, source_blocks, rules)
-            if result.boxes and rules:
-                for panel, _ in documented_templates(source_blocks, rules):
+            if result.boxes:
+                for panel, _ in documented_templates(source_blocks, rules, source_page):
                     replace_region(result, [(GRID_LAYOUT, panel)], source_words)
             clear_table_edges(result, source_words)
             if self._table_labels is not None:

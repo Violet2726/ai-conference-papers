@@ -420,3 +420,30 @@ def test_physical_cells_take_priority_over_coincident_illustration_predictions()
         strokes + [pictures[0], ("fill-image", (110, 200, 361, 385))],
     ):
         assert not list(ruled_cells(result, words, horizontal, damaged))
+
+
+def test_template_requires_independent_fields_in_a_separate_filled_panel():
+    import pymupdf
+
+    from scisvc.translation.structure import documented_templates
+
+    body = "Compare the following two items.\nFirst: <item_a>\nSecond: <item_b>\nChoose [a,b]."
+    entry = (25, 25, 238, 115, body)
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        assert not list(documented_templates([entry], [], page))
+        page.draw_rect((20, 20, 248, 122), color=None, fill=(0.9, 0.9, 0.9))
+        ((box, lines),) = documented_templates([entry], [], page)
+        assert box == [20, 20, 248, 122] and lines == tuple(body.splitlines())
+        # A background behind inline notation, a repeated mention, or
+        # another text block cannot establish the scope of a specimen.
+        for text in (
+            body.replace("item_b", "item_a"),
+            body.replace("Second: ", ""),
+            body.replace("Second:", "First:"),
+            body.replace("<item_a>", "<x>"),
+        ):
+            assert not list(documented_templates([(*entry[:4], text)], [], page))
+        assert not list(
+            documented_templates([entry, (26, 119, 222, 134, "An explanation.")], [], page)
+        )

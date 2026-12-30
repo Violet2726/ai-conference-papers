@@ -18,7 +18,13 @@ from scisvc.classification.decision import classify_row
 from scisvc.classification.figures import (
     FigureTextProvenance,
 )
-from scisvc.classification.people import address_line, has_readable_prose, is_author_line
+from scisvc.classification.people import (
+    address_line,
+    has_readable_prose,
+    is_affiliation_line,
+    is_author_line,
+    is_contact_block,
+)
 from scisvc.classification.provenance import BibliographyProvenance, bibliography_row_key
 from scisvc.classification.rows import (
     normalize_text,
@@ -71,6 +77,24 @@ def _document_labels(layouts) -> tuple[set[str], set[str]]:
     # A title may also occur in the body. It needs one validated translation,
     # unlike a running label found only in a margin.
     return authors | (margins - body_text), margins & body_text
+
+
+def _contact_panel(text, labels):
+    """An unchanged contact block needs independent line and address evidence."""
+    if "@" not in text or not is_contact_block(text, labels):
+        return False
+    rows = [s.strip() for s in text.splitlines() if s.strip()]
+    return (
+        any(address_line(s) for s in rows)
+        and any(is_affiliation_line(s) for s in rows)
+        and all(
+            address_line(s)
+            or is_affiliation_line(s)
+            or is_author_line(s)
+            or re.match(r"^\d{1,2}\s*[A-Z]", s)
+            for s in rows
+        )
+    )
 
 
 type Line = tuple[int, str, float]
@@ -195,8 +219,8 @@ class DocumentContext:
             blocks = layer.extractBLOCKS()
             pages.add(page, layer.extractText(), blocks)
             listings = listing_rows(page, pages.texts[-1])
-            if "{" in pages.texts[-1]:
-                for _, body in documented_templates(blocks, list(horizontal_rules(page))):
+            if "{" in pages.texts[-1] or "<" in pages.texts[-1]:
+                for _, body in documented_templates(blocks, list(horizontal_rules(page)), page):
                     pages.templates.add(number)
                     listings = [rows for rows in listings if " ".join(rows) not in " ".join(body)]
                     listings.append(body)
@@ -231,11 +255,18 @@ class DocumentContext:
         labels_only, repeated_titles = _document_labels(layouts)
         if labels_only:
             for number, (height, blocks) in enumerate(layouts, 1):
-                pages.margins[number] = {
+                pages.fixed_blocks[number] = {
                     i
                     for i, block in enumerate(blocks)
-                    if (block[3] <= height * 0.08 or block[1] >= height * 0.92)
-                    and normalize_text(block[4]) in labels_only
+                    if (
+                        (block[3] <= height * 0.08 or block[1] >= height * 0.92)
+                        and normalize_text(block[4]) in labels_only
+                    )
+                    or (
+                        number == 1
+                        and block[3] < height / 2
+                        and _contact_panel(block[4], labels_only)
+                    )
                 }
         vocabulary = DocumentVocabulary.from_document_text(full_text)
         vocabulary.register_column_breaks(layouts)

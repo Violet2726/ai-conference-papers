@@ -267,7 +267,7 @@ def test_an_edge_inside_a_word_is_resolved_before_ownership_of_its_leading_phras
 
 
 def test_margin_fidelity_is_bound_to_one_physical_block():
-    from scisvc.inspection.coverage import _kept_margins
+    from scisvc.inspection.coverage import _kept_labels
     from scisvc.translation.document import DocumentContext
     from scisvc.translation.layout import keep_margins
 
@@ -280,9 +280,9 @@ def test_margin_fidelity_is_bound_to_one_physical_block():
         source = DocumentContext.read(doc).source
         words = doc[0].get_text("words")
     text, x, y, r, b = source.geometry[0][0]
-    assert _kept_margins(source, 1, [(text, x + 550, y, r + 550, b)], -550) == {0}
-    assert not _kept_margins(source, 1, [(text, x, 120, r, 132)], 0)
-    assert not _kept_margins(source, 1, [(text + " an omitted clause", x, y, r, b)], 0)
+    assert _kept_labels(source, 1, [(text, x + 550, y, r + 550, b)], -550) == {0}
+    assert not _kept_labels(source, 1, [(text, x, 120, r, 132)], 0)
+    assert not _kept_labels(source, 1, [(text + " an omitted clause", x, y, r, b)], 0)
     boxes = [
         SimpleNamespace(cls=0, xyxy=bounds)
         for bounds in [
@@ -308,3 +308,21 @@ def test_numbered_statement_with_attributed_name_must_not_bisect_a_surname():
         "Lemma C.3 (Martinez et al., followup). Every admissible trajectory has finite length."
     )
     assert expand_prose(bounds, [bare], [])[0] == 150
+
+
+def test_institution_and_email_require_a_whole_fixed_block_on_the_title_page():
+    from scisvc.inspection.coverage import _kept_labels
+    from scisvc.translation.document import DocumentContext
+
+    header = "1Example University, City\n2Data Tools Ltd., City\neditor@example.org"
+    with pdf.open() as doc:
+        for _ in range(2):
+            page = doc.new_page()
+            page.insert_text((42, 106), header, fontsize=11)
+            page.insert_text((42, 256), header + "\nWe describe the annotations.", fontsize=11)
+        source = DocumentContext.read(doc).source
+    assert _kept_labels(source, 1, source.geometry[0], 0) == {0}
+    assert not _kept_labels(source, 2, source.geometry[1], 0)
+    text, x, y, r, b = source.geometry[0][0]
+    assert not _kept_labels(source, 1, [(text, x, y + 1, r, b + 1)], 0)
+    assert not _kept_labels(source, 1, [(text.replace("editor", "writer"), x, y, r, b)], 0)

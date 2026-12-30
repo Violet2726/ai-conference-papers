@@ -201,7 +201,7 @@ class SourcePages(PageText):
     references: list[set[int]] = field(default_factory=list)
     listings: dict[int, list[tuple[str, ...]]] = field(default_factory=dict)
     templates: set[int] = field(default_factory=set)
-    margins: dict[int, set[int]] = field(default_factory=dict)
+    fixed_blocks: dict[int, set[int]] = field(default_factory=dict)
     oblique: dict[int, Counter[Label]] = field(default_factory=dict)
     accents: dict[int, Counter[tuple[str, str]]] = field(default_factory=dict)
 
