@@ -1,6 +1,7 @@
 """Recognize URLs, citations, structured notation and joined prose in extracted text."""
 
 import re
+from itertools import pairwise
 
 from scisvc.vocabulary import (
     COMMON_HEADINGS,
@@ -27,6 +28,24 @@ _SCALAR = r"[+−-]?(?:\d+(?:\.\d+)?|\.\d+)"
 _LABEL = r"(?:[A-Z]+|[a-z])"
 _VECTOR = rf"(?:{_SCALAR}(?:\s*[,;]\s*{_SCALAR}){{2,}}|{_LABEL}(?:\s*[,;]\s*{_LABEL})+)"
 SIMPLE_TUPLE = re.compile(rf"\(\s*{_VECTOR}\s*\)|\[\s*{_VECTOR}\s*\]")
+_SERIES = re.compile(rf"(?<![\w.,/]){_SCALAR}(?:,\s+{_SCALAR})+(?![\w%‰/]|[.,]\d)")
+
+
+def paired_series(text: str):
+    """Keep each of two coordinated numeric sequences in its printed order.
+
+    Missing parentheses are common in prose. Both sides must contain
+    comma-separated measurements. A single list with a final conjunction
+    and independent quantities in different clauses stay editable.
+    """
+    if "," not in text:
+        return
+    for a, b in pairwise(_SERIES.finditer(text)):
+        if re.fullmatch(r",?\s+(?:and|or|versus|vs\.?)\s+", text[a.end() : b.start()], re.I):
+            yield a.span()
+            yield b.span()
+
+
 NUMERIC_CITATION = re.compile(
     r"\[(?P<ids>\d+(?:\s*[,;–-]\s*\d+)*)(?:\s*[,;]\s*§\s*\d+(?:\.\d+)*)?\]"
 )

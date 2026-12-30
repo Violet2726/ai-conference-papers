@@ -29,6 +29,7 @@ from scisvc.text_shape import (
     formula_calls,
     glued_prose_spans,
     is_uppercase_heading,
+    paired_series,
     uppercase_styled_ranges,
 )
 from scisvc.vocabulary import FUNCTION_WORDS, REFERENCE_LABEL_WORDS, RESIDUAL_ENGLISH_WORDS
@@ -348,6 +349,9 @@ def _protected_spans(
     spans.extend(
         (visible_offsets[a], visible_offsets[b - 1] + 1)
         for a, b in formula_calls(visible_text, formulas)
+    )
+    spans.extend(
+        (visible_offsets[a], visible_offsets[b - 1] + 1) for a, b in paired_series(visible_text)
     )
     for pattern in (_CURRENCY, MEASUREMENT, _SECTION, SIMPLE_TUPLE):
         spans.extend(

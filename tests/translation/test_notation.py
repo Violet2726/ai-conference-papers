@@ -2,6 +2,7 @@ import json
 import re
 
 from scisvc.protection import protect, restore
+from scisvc.text_shape import paired_series
 from scisvc.translation.translator import BoundedOpenAITranslator
 from tests.translation.support import _batch_context, _batch_texts, _translator_with_completion
 
@@ -369,3 +370,23 @@ def test_dotted_values_across_clusters_keep_the_point_but_not_the_next_sentence(
     for glyphs in ({}, {"{v1}": "D", "{v2}": "24"}, {"{v1}": "45", "{v2}": "[9]"}):
         marked, _ = protect("Use {v1}.{v2} here.", formulas=glyphs)
         assert "." in marked
+
+
+def test_two_printed_sequences_keep_independent_group_boundaries():
+    for left, join, right in [
+        ("5, 6, 7", ", and ", "13, 17, 23, 31"),
+        ("1.2, −0.4", " versus ", "0.2, −1.4"),
+        ("12, <style id='8'>16</style>, 24", " or ", "24, 20"),
+    ]:
+        source = f"Use {left}{join}{right}, respectively."
+        masked, markers = protect(source)
+        assert list(markers.values()) == [left, right]
+        assert masked == "Use [[V1]]" + join + "[[V2]], respectively."
+        assert restore(masked, markers) == source
+    for source in (
+        "The values are 11, 12 and 13.",
+        "In 2019, 20 experiments ran and in 2020, 45 more followed.",
+        "We use 2,000, 3,000 and 4,000 examples.",
+        "See [2, 5] and [6, 9] for the details.",
+    ):
+        assert not list(paired_series(source))
