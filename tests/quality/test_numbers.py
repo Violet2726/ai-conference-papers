@@ -398,6 +398,10 @@ def test_multiplier_bound_keeps_its_scale_and_its_actual_value():
     )
     _validate_preserved_numbers("It increases by at most a factor of 2.", "它最多增至 2 倍。")
     _validate_preserved_numbers("A decay factor of 0.8.", "衰减因子为 0.8。")
+    _validate_preserved_numbers("They agree up to a factor 2.", "二者至多相差 2 倍。")
+    _validate_preserved_numbers("Within a factor of 5.", "在 5 倍以内。")
+    with pytest.raises(ServiceError):
+        _validate_preserved_numbers("Up to a factor 2 for each of 5 items.", "对 2 项至多为 5 倍。")
     with pytest.raises(ServiceError):
         _validate_preserved_numbers("Less than a factor of 4 in 2 steps.", "在 4 步内小于 2 倍。")
 

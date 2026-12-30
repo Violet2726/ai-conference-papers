@@ -121,9 +121,11 @@ _MULTIPLIER = re.compile(
 
 
 # A comparative bound can supply the scale without "by". A coefficient
-# such as a decay factor carries no multiplicative comparison.
+# such as a decay factor carries no multiplicative comparison. The
+# preposition between the factor and its value is optional in a bound.
 FACTOR_OF = re.compile(
-    r"\b(?:by|(?:more|less)\s+than|at\s+(?:most|least)|up\s+to)\s+(?:a\s+)?factor\s+of\s*[~≈]?\s*$",
+    r"\b(?:by|within|(?:more|less)\s+than|at\s+(?:most|least)|up\s+to)\s+"
+    r"(?:a\s+)?factor\b(?:\s+of)?\s*[~≈]?\s*$",
     re.IGNORECASE,
 )
 
