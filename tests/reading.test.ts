@@ -1,4 +1,4 @@
-import { glyphs, reflow, divide } from '../src/translation/page-lines.ts'
+import { glyphs, reflow, divide, sideNote } from '../src/translation/page-lines.ts'
 import { pageLayout, regions } from '../src/translation/page-layout.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -333,6 +333,38 @@ test('wide prose wraps only between verified glyphs and never through a citation
   assert.equal(frame.tileAt({ x: 0.62, y: 0.22 }), frame.tiles[1])
   assert.equal(reflow(image, whole, runs, at, [{ x: 0.33, r: 0.72, y: 0, b: 1 }]), undefined)
   assert.equal(reflow(image, whole, runs, glyphs({ fnArray: [], argsArray: [] }, ops), []), undefined)
+  // Repeated cells are safe only when the relative advances agree,
+  // even if the final width is the same.
+  const copies = {
+    fnArray: [...list.fnArray, 3, 4],
+    argsArray: [...list.argsArray, [[1, 0, 0, 1, 40, 400]], list.argsArray[2]!],
+  }
+  assert.equal([...glyphs(copies, ops)(runs[0]!)].length, [...at(runs[0]!)].length)
+  const repeated = [...item.str].map((unicode, k) => ({
+    unicode,
+    width: k === 0 ? 900 : k === 1 ? 1100 : 1000,
+  }))
+  copies.argsArray[copies.argsArray.length - 1] = [repeated]
+  assert.equal([...glyphs(copies, ops)(runs[0]!)].length, 0)
+  // A real vertical imprint must stay selectable without fastening
+  // unrelated rows of text into a single band.
+  for (let y = 134; y < 295; y++) {
+    const pos = 4 * (y * width + 18)
+    data.fill(0, pos, pos + 4 * 10)
+  }
+  const stamp = { x: 0.03, r: 0.05, y: 134 / height, b: 295 / height }
+  const printed = { ...whole, x: 0.02 }
+  const note = sideNote(image, runs, [], stamp)!
+  assert(note)
+  const adapted = reflow(image, { ...printed, x: note.r }, runs, at, [])!
+  assert(adapted)
+  const frameWithNote = pageLayout(390, 4 / 3, [[...adapted.areas, note]])
+  const p = { x: 0.036, y: 0.26 }
+  const where = frameWithNote.onScreen(p)
+  assert(where.x > 0 && where.x < 14)
+  assert(Math.abs(frameWithNote.onPage(where).y - p.y) < 0.001)
+  assert.equal(adapted.divs.length, runs.length)
+  assert.equal(sideNote(image, runs, [stamp], stamp), undefined)
   // An overlaid line is ink even if both text objects have valid advances.
   for (const r of runs) {
     const position = 4 * ((Math.round(r.y * height) - 3) * width + 100)
@@ -356,4 +388,91 @@ test('an artifact grant carries just its matching bookmark and respects an offli
   const clipped = savePdfPage(range, 'monolingual', 3, 1020, unrelated)!
   assert.equal(readingPlace(range, clipped)?.page, 6)
   assert.equal(readingPlace(full, clipped)?.page, 5)
+})
+
+test('multiple prose columns stay aligned under their shared header and zoom on the tapped cell', () => {
+  const width = 600,
+    height = 800
+  const data = new Uint8ClampedArray(width * height * 4).fill(255)
+  const at = (x: number, r: number, y: number) => data.fill(0, 4 * (y * width + x), 4 * (y * width + r))
+  const run = (str: string, x: number, right: number, y: number) => {
+    for (let k = y - 8; k < y; k++) at(x, right, k)
+    const item = {
+      str,
+      dir: 'ltr',
+      fontName: 'Serif',
+      height: 10,
+      width: right - x,
+      transform: [10, 0, 0, 10, x, height - y],
+      hasEOL: true,
+    }
+    return { item, x: x / width, r: right / width, em: 10 / height, y: y / height }
+  }
+  for (const y of [110, 133, 215]) at(60, 540, y)
+  const runs = [run('分类', 65, 82, 124), run('记录', 165, 194, 124), run('说明', 350, 384, 124)]
+  for (const y of [149, 165, 181, 197]) {
+    runs.push(
+      run('样本', 65, 90, y),
+      run('这是完整的观测记录', 165, 334, y),
+      run('这一列是样本的说明', 350, 528, y),
+    )
+  }
+  const grid = reflow(
+    { width, height, data } as ImageData,
+    { x: 0.09, r: 0.91, y: 0, b: 1 },
+    runs,
+    function* () {},
+    [],
+  )!
+  assert(grid)
+  assert.equal(grid.areas.length, 1)
+  assert.equal(grid.divs.length, 0)
+  for (const spread of [false, true]) {
+    const layout = pageLayout(
+      spread ? 780 : 390,
+      spread ? 2 / 3 : 4 / 3,
+      spread ? [grid.areas, grid.areas] : [grid.areas],
+    )
+    const point = { x: spread ? 0.65 : 0.3, y: 0.2 }
+    const cell = layout.columnAt(point)!
+    assert(cell)
+    assert(Math.abs(cell.width - 185 / 600 / (spread ? 2 : 1)) < 1e-5)
+    assert(Math.abs(cell.center - (spread ? 0.71458 : 0.42916)) < 0.001)
+    assert.equal(layout.columnAt({ ...point, y: 0.5 }), undefined)
+  }
+})
+
+test('two printed captions can identify independent plates but never cross spanning ink', () => {
+  const w = 432,
+    h = 592
+  const data = new Uint8ClampedArray(w * h * 4).fill(255)
+  const image = { data, width: w, height: h } as ImageData
+  const bar = (x: number, y: number, end: number) => data.fill(0, (y * w + x) * 4, (y * w + end) * 4)
+  for (let i = 80; i < 460; i++) {
+    bar(34, i, 196)
+    bar(225, i, 383)
+  }
+  bar(35, 478, 164)
+  bar(225, 478, 375)
+  const labels = (a: string, b: string) =>
+    [a, b].map((str, i) => ({
+      x: i ? 0.52 : 0.08,
+      y: 478 / h,
+      n: str.length,
+      height: 0.01,
+      width: 0.07,
+      item: { str },
+    }))
+  for (const [a, b] of [
+    ['Figure 4.', 'Figure 5.'],
+    ['图 4.', '图 5：'],
+  ] as const) {
+    const parts = regions(image, labels(a, b))
+    assert.equal(parts.length, 2)
+    assert.equal(parts[0]!.r, parts[1]!.x)
+  }
+  assert.equal(regions(image, labels('Model 4.', 'Model 5.')).length, 1)
+  assert.equal(regions(image, labels('Figure 4.', 'Figure 4.')).length, 1)
+  for (let y = 80; y < 460; y++) bar(190, y, 232)
+  assert.equal(regions(image, labels('图 4.', '图 5.')).length, 1)
 })

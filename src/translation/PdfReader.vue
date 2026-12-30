@@ -27,7 +27,7 @@ import { expired } from '../account/session.ts'
 import { loadModule } from '../ui/assets.ts'
 import { t, download } from '../ui/preferences.ts'
 import { recordPage, documentView, type DocumentView } from './reader.ts'
-import { pdfName, editionRange, modelLabel, copyTime, outputName } from './status.ts'
+import { pdfName, editionParts, editionRange, modelLabel, copyTime, outputName } from './status.ts'
 import { availablePdfs } from './matching.ts'
 import { linkLayer, outline, resolveDestination, type Chapter, type Destination } from './navigation.ts'
 import { mirrorPoint } from '../library/pdf-position.ts'
@@ -46,9 +46,8 @@ const editions = computed(() =>
 const selectedTime = computed(() => copyTime(task, editions.value))
 const url = ref(URL.createObjectURL(view.value.file))
 const alternate = computed<DocumentView['kind']>(() => (spread.value ? 'monolingual' : 'bilingual'))
-const switching = ref(false)
+const switching = shallowRef<AbortController>()
 const switchIssue = ref('')
-const life = new AbortController()
 const dialog = ref<HTMLDialogElement>(),
   viewport = ref<HTMLElement>(),
   surface = ref<HTMLElement>()
@@ -56,9 +55,19 @@ const pages = ref(0),
   page = ref(1),
   busy = ref(true),
   error = ref(false)
-const sourcePage = computed(
-  () => page.value + (task.pages && task.pages !== 'all' ? task.pages.first - 1 : 0),
-)
+const firstPage = task.pages && task.pages !== 'all' ? task.pages.first : 1
+const sourcePage = computed(() => page.value + firstPage - 1)
+const contextLabel = computed(() => {
+  if (!small.value || firstPage === 1 || pages.value <= 1) return editionRange(task)
+  const parts = editionParts(task)
+  const at = t('原文第 ', 'Source p. ') + sourcePage.value + t(' 页', '')
+  // The footer already shows the PDF number. Keep the source position
+  // visible even if a long upload name takes up the rest of the row.
+  parts.pop()
+  const last = firstPage + pages.value - 1
+  parts.splice(1, 0, at + ' (' + firstPage + '–' + last + ')')
+  return parts.join(' · ')
+})
 const chapters = ref<Chapter[]>([])
 const finding = ref(false),
   searchBox = ref<InstanceType<typeof PdfFind>>(),
@@ -84,6 +93,7 @@ type Spot = Point & { page: number; zoom: number }
 const back = ref<Spot[]>([])
 let findOrigin: Spot | undefined
 let retrySpot: Spot | undefined, lastAnchor: Spot | undefined
+let pendingSpot: Spot | undefined, beforeDetail: Spot | undefined
 let renderedWidth = 0
 let placed: Point | undefined
 let layout: PageLayout | undefined
@@ -275,15 +285,36 @@ async function draw(spot: Spot, fy = 0.35, fx = 0.5, copy?: Replacement) {
   if (!cached) forget()
   const nextKind = copy?.view.kind ?? kind.value
   const wide = nextKind === 'bilingual'
+  // Until activation, the incoming coordinates belong to a different
+  // edition. A resize or worker restart still owns the visible one.
+  pendingSpot = copy ? undefined : spot
   busy.value = true
   error.value = navigationError.value = false
   try {
-    const sheet = cached ? undefined : await doc.getPage(spot.page)
+    // A failed worker may leave getPage, annotations or text content
+    // pending forever. Abandon the whole frame, including a pending swap.
+    const interrupted = new Promise<never>((_, reject) => {
+      if (!cached) signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+    })
+    const sheet = cached ? undefined : await Promise.race([doc.getPage(spot.page), interrupted])
     if (signal.aborted) return
     const frame = sheet
-      ? await paintPage(sheet, v.clientWidth - (spot.zoom === reading ? 0 : 12), spot.zoom, wide, signal)
+      ? await Promise.race([
+          paintPage(
+            sheet,
+            v.clientWidth - (spot.zoom === reading ? 0 : 12),
+            spot.zoom,
+            wide,
+            signal,
+            firstPage === 1 && spot.page === 1,
+          ),
+          interrupted,
+        ])
       : undefined
-    if (signal.aborted) return
+    if (signal.aborted) {
+      if (frame) frame.canvas.width = frame.canvas.height = 0
+      return
+    }
     const oldCanvas = root.querySelector('canvas')
     if (root.contains(document.activeElement)) dialog.value?.focus({ preventScroll: true })
     // The file, page, annotation layer and download target change together,
@@ -307,6 +338,7 @@ async function draw(spot: Spot, fy = 0.35, fx = 0.5, copy?: Replacement) {
     } else return
     if (oldCanvas && oldCanvas !== opposite?.canvas) oldCanvas.width = oldCanvas.height = 0
     const changed = page.value !== spot.page || !!copy
+    if (changed || spot.zoom <= 1) beforeDetail = undefined
     page.value = spot.page
     zoom.value = spot.zoom
     v.classList.toggle('reading', spot.zoom === reading)
@@ -346,11 +378,16 @@ async function draw(spot: Spot, fy = 0.35, fx = 0.5, copy?: Replacement) {
       retrySpot = spot
       error.value = true
     }
+  } finally {
+    if (painting === drawing) pendingSpot = undefined
   }
 }
 function jump(n: number) {
   if (!pages.value || !Number.isInteger(n) || n === page.value || n < 1 || n > pages.value) return
-  void draw({ page: n, x: zoom.value > 1 ? currentView().x : center(), y: 0, zoom: zoom.value })
+  // A double tap inspects the current page only. Manual scale choices
+  // still carry over when paging through a series of similar figures.
+  const scale = beforeDetail?.zoom ?? zoom.value
+  void draw({ page: n, x: scale > 1 ? currentView().x : center(), y: 0, zoom: scale })
 }
 function enter(e: Event) {
   const field = e.target as HTMLInputElement
@@ -358,12 +395,12 @@ function enter(e: Event) {
   field.value = String(page.value)
 }
 function focusSide(to: 'left' | 'right') {
-  if (!layout || busy.value) return
-  const spot = currentView(),
+  if (!layout || switching.value || !current) return
+  const spot = pendingSpot ?? currentView(),
     v = viewport.value!
   const x = spread.value ? (spot.x % 0.5) + (to === 'right' ? 0.5 : 0) : spot.x
   const next = { ...spot, x, y: v.scrollTop ? spot.y : 0, zoom: reading }
-  if (zoom.value === reading) {
+  if (zoom.value === reading && !busy.value) {
     scrollToPoint(next)
     dirty = true
     remember()
@@ -376,18 +413,20 @@ function localScale(spot: Point) {
   return tile.width / ((tile.r - tile.x) * viewport.value.clientWidth)
 }
 function magnify(change: 'out' | 'in' | 'full') {
-  if (!pages.value || busy.value) return
-  const spot = currentView()
-  const currentScale = zoom.value === reading ? localScale(spot) : zoom.value
+  // A second gesture can supersede a slow high-resolution paint.
+  // Base it on the requested scale, while keeping the visible frame.
+  if (!pages.value || !current || switching.value) return
+  const spot = pendingSpot ?? currentView()
+  const currentScale = spot.zoom === reading ? localScale(spot) : spot.zoom
   const stops = scales(spread.value)
   const step =
     change === 'in'
       ? (stops.find((v) => v > currentScale + 0.12) ?? stops.at(-1)!)
-      : change === 'full' || zoom.value === reading
+      : change === 'full' || spot.zoom === reading
         ? 1
         : (stops.findLast((v) => v < currentScale - 0.12) ?? 1)
-  if (step === zoom.value) return
-  void draw({ ...spot, zoom: step, y: viewport.value?.scrollTop ? spot.y : 0 })
+  if (step === spot.zoom) return
+  void draw({ ...spot, zoom: step, y: pendingSpot || viewport.value?.scrollTop ? spot.y : 0 })
 }
 function doubleClick(e: MouseEvent) {
   if (performance.now() - lastTapZoom < 450) return
@@ -400,12 +439,26 @@ function zoomAt(el: EventTarget | null, x: number, y: number) {
   if (window.getSelection()?.toString().trim()) return
   const bounds = v.getBoundingClientRect()
   const spot = currentView((x - bounds.left) / bounds.width, (y - bounds.top) / bounds.height)
+  if (zoom.value > 1 && beforeDetail && beforeDetail.page === page.value) {
+    void draw(beforeDetail)
+    return
+  }
+  if (zoom.value <= 1) beforeDetail = currentView()
+  const column = small.value && zoom.value === reading && layout?.columnAt(spot)
+  if (column) {
+    const scale = Math.min(scales(spread.value).at(-1)!, 0.92 / column.width)
+    void draw({ ...spot, x: column.center, zoom: scale }, 0.5)
+    return
+  }
+  // Small table cells need a larger first jump than body type. A
+  // bilingual sheet packs two physical pages into the same width.
+  const detail = small.value ? 2.8 * (spread.value ? 2 : 1) : 2
   const scale =
     zoom.value > 1
       ? small.value
         ? reading
         : 1
-      : Math.min(scales(spread.value).at(-1)!, Math.max(2, localScale(spot) * 1.8))
+      : Math.min(scales(spread.value).at(-1)!, Math.max(detail, localScale(spot) * 1.8))
   void draw({ ...spot, zoom: scale }, 0.5)
 }
 
@@ -486,7 +539,7 @@ function finishTouch(e: TouchEvent) {
       now - start.time < 300 &&
       Math.hypot(dx, dy) < 10 &&
       e.target instanceof Element &&
-      !e.target.closest('a,button,.pdf-selection span')
+      !e.target.closest('a,button')
     ) {
       if (tap && now - tap.time < 360 && Math.hypot(start.x - tap.x, start.y - tap.y) < 30) {
         lastTapZoom = now
@@ -551,18 +604,41 @@ function release() {
       .finally(finish)
   else finish()
 }
-async function prepare(file: Blob) {
+async function prepare(file: Blob, signal?: AbortSignal) {
   const [{ getDocument, PDFWorker }, bytes] = await Promise.all([
     loadModule(() => import('pdfjs-dist')),
     file.arrayBuffer(),
   ])
+  signal?.throwIfAborted()
   if (closed) throw Error('closed')
   // One private worker per open reader. The two editions share the worker
   // during a switch, but each owns its PDF.js document and can fail independently.
-  port ??= new Worker(workerUrl, { type: 'module' })
+  if (!port) {
+    const created = new Worker(workerUrl, { type: 'module' })
+    port = created
+    // PDF.js cannot resolve an outstanding paint after the worker dies.
+    // Preserve the last frame and retry the verified in-memory file.
+    const lost = () => {
+      if (closed || port !== created || !current) return
+      retrySpot = pendingSpot ?? lastAnchor ?? currentView()
+      switching.value?.abort()
+      painting?.abort()
+      pendingSpot = undefined
+      resize?.disconnect()
+      forget()
+      current = undefined
+      bridge?.destroy()
+      bridge = port = undefined
+      created.terminate()
+      busy.value = false
+      error.value = true
+    }
+    created.addEventListener('error', lost)
+    created.addEventListener('messageerror', lost)
+  }
   const worker = port
   const startup = new Promise<never>((_, reject) => {
-    worker.onerror = () => reject(Error('worker'))
+    worker.onerror = worker.onmessageerror = () => reject(Error('worker'))
   })
   bridge ??= PDFWorker.create({ port: worker, verbosity: 0 })
   const load = getDocument({
@@ -580,19 +656,19 @@ async function prepare(file: Blob) {
     void load.destroy().catch(() => {})
     throw e
   } finally {
-    worker.onerror = null
+    worker.onerror = worker.onmessageerror = null
   }
 }
 async function swap() {
   const session = connection.value
   const next = alternate.value
   if (switching.value || busy.value || !session?.cloud || !task.available_outputs.includes(next)) return
-  switching.value = true
+  const controller = (switching.value = new AbortController())
   switchIssue.value = ''
   let pending: PDFDocumentLoadingTask | undefined
   try {
-    const { file } = await getPDF(task.id, next, life.signal)
-    if (closed || connection.value !== session) return
+    const { file } = await getPDF(task.id, next, controller.signal)
+    if (closed || controller.signal.aborted || connection.value !== session) return
     const target = matchingSpot(currentView(), spread.value)
     if (
       opposite &&
@@ -606,15 +682,15 @@ async function swap() {
       return
     }
     forget()
-    const opened = await prepare(file)
+    const opened = await prepare(file, controller.signal)
     pending = opened.load
-    if (closed || connection.value !== session) return
+    if (closed || controller.signal.aborted || connection.value !== session) return
     if (opened.doc.numPages !== pages.value) throw Error('PDF_RENDER_FAILED')
     const copy = { ...view.value, file, kind: next, name: outputName(task, undefined, next) }
     await draw(matchingSpot(currentView(), spread.value), 0.35, 0.5, { ...opened, view: copy })
   } catch (e) {
     forget()
-    if (!closed)
+    if (!closed && !controller.signal.aborted)
       switchIssue.value =
         e instanceof Error && e.message === 'PDF_RENDER_FAILED'
           ? t(
@@ -624,7 +700,7 @@ async function swap() {
           : (e instanceof Error && serviceMessage(e.message)) || serviceIssue(e)
   } finally {
     if (pending && pending !== current?.load) void pending.destroy().catch(() => {})
-    switching.value = false
+    switching.value = undefined
   }
 }
 async function load(restarted = false): Promise<void> {
@@ -638,20 +714,23 @@ async function load(restarted = false): Promise<void> {
     }
     pages.value = current.doc.numPages
     setOutline(current.doc)
-    page.value = start <= pages.value ? start : 1
+    page.value = retrySpot?.page ?? (start <= pages.value ? start : 1)
     let width = viewport.value!.clientWidth
     resize = new ResizeObserver(() => {
       if (viewport.value && width !== viewport.value.clientWidth) {
-        const spot = { ...(lastAnchor ?? currentView()) }
+        const spot = { ...(pendingSpot ?? lastAnchor ?? currentView()) }
         width = viewport.value.clientWidth
         if (!small.value && handheld.matches && spot.zoom === 1) spot.zoom = reading
         if (!handheld.matches && spot.zoom === reading) spot.zoom = 1
         small.value = handheld.matches
+        if (!small.value) beforeDetail = undefined
         void draw(spot)
       }
     })
     resize.observe(viewport.value!)
-    await draw({ x: center(), y: 0, ...view.value.point, page: page.value, zoom: zoom.value })
+    await draw(
+      retrySpot ?? { x: center(), y: 0, ...view.value.point, page: page.value, zoom: zoom.value },
+    )
   } catch (e) {
     release()
     if (!closed) {
@@ -710,7 +789,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('pagehide', remember)
   document.removeEventListener('visibilitychange', onVisibility)
   closed = true
-  life.abort()
+  switching.value?.abort()
   navigation++
   resize?.disconnect()
   painting?.abort()
@@ -779,7 +858,7 @@ onBeforeUnmount(() => {
               class="link change-copy"
               v-if="task.available_outputs.includes(alternate)"
               :aria-label="t('切换到', 'Switch to ') + pdfName(alternate)"
-              :disabled="switching || !pages || busy"
+              :disabled="!!switching || !pages || busy || error"
               @click="swap"
             >
               <LoaderCircle v-if="switching" class="activity-indicator" />
@@ -801,8 +880,8 @@ onBeforeUnmount(() => {
               <ListChecks />
               {{ t('核对', 'Review') }}
             </button>
-            <span :title="modelLabel(task)">
-              {{ editionRange(task) }}
+            <span :title="editionRange(task) + ' · ' + modelLabel(task)">
+              {{ contextLabel }}
               <template v-if="!small">· {{ modelLabel(task) }}</template>
               <template v-else-if="task.profile_version && editions.length > 1">
                 ·
@@ -811,9 +890,6 @@ onBeforeUnmount(() => {
               <template v-if="selectedTime">
                 ·
                 <time :datetime="task.created_at">{{ selectedTime }}</time>
-              </template>
-              <template v-if="small && pages > 1 && sourcePage !== page">
-                · {{ t('原文第 ', 'Source p. ') }}{{ sourcePage }}{{ t(' 页', '') }}
               </template>
             </span>
           </div>

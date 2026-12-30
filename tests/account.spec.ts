@@ -5,7 +5,13 @@ import { sync } from '../server/library.ts'
 import { listModels, updateModel } from '../server/models.ts'
 import { features, initial, orderFor } from '../server/policy.ts'
 
-test.use({ trace: 'off', screenshot: 'off', video: 'off' })
+test.use({
+  trace: 'off',
+  screenshot: 'off',
+  video: 'off',
+  // A classic scrollbar changes clientWidth. Exercise this even in headless Chromium.
+  launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] },
+})
 test.skip(
   !process.env.ACP_TEST_DATABASE_URL || process.env.VITE_ACCOUNTS !== '1',
   'Requires the account build and a disposable PostgreSQL database.',
@@ -501,13 +507,32 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
     )
   // A failed worker load must not poison the page or download the private file again.
   await page.addInitScript(() => {
-    let failures = 2
+    let failures = 2,
+      interrupt = false
+    window.addEventListener('interrupt-next-page', () => {
+      interrupt = true
+    })
     window.Worker = class extends Worker {
       constructor(url: string | URL, options?: WorkerOptions) {
         super(
           String(url).includes('pdf.worker') && failures-- > 0 ? '/assets/missing-test-worker.mjs' : url,
           options,
         )
+        if (String(url).includes('pdf.worker')) {
+          const send = this.postMessage.bind(this)
+          this.postMessage = (msg, transfer?: Transferable[] | StructuredSerializeOptions) => {
+            if (interrupt && msg?.action === 'GetPage') {
+              interrupt = false
+              queueMicrotask(() => this.dispatchEvent(new Event('messageerror')))
+              return
+            }
+            if (Array.isArray(transfer)) send(msg, transfer)
+            else send(msg, transfer)
+          }
+          window.addEventListener('lose-renderer', () => this.dispatchEvent(new Event('messageerror')), {
+            once: true,
+          })
+        }
       }
     }
   })
@@ -677,6 +702,16 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
     return { state, observer }
   })
   const verified = downloads
+  // Lose GetPage for the incoming edition without a PDF.js reply.
+  // Retry must release the swap lock and retain the visible edition.
+  const switchPDF = button(page, '切换到双语 PDF')
+  await page.evaluate(() => window.dispatchEvent(new Event('interrupt-next-page')))
+  await switchPDF.click()
+  await expect(button(page, '重新加载')).toBeVisible()
+  await expect(reader.locator('canvas')).toHaveAttribute('aria-label', '译文 PDF · 2')
+  await button(page, '重新加载').click()
+  await expect(switchPDF).toBeEnabled()
+  await expect(reader.locator('.pdf-viewport')).toHaveAttribute('aria-busy', 'false')
   await button(page, '切换到双语 PDF').click()
   await expect(reader.locator('canvas[aria-label]')).toHaveAttribute('aria-label', '双语 PDF · 2')
   await expect(reader.getByRole('button', { name: '译文', exact: true })).toHaveAttribute(
@@ -688,7 +723,7 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
   // A denied grant must leave the active edition usable even on a cache hit.
   deny = true
   await button(page, '切换到译文 PDF').click()
-  await expect.poll(() => fetched.length).toBe(transfers + 2)
+  await expect.poll(() => fetched.length).toBe(transfers + 3)
   await expect(reader.locator('canvas')).toHaveAttribute('aria-label', '双语 PDF · 2')
   unblock()
   await expect(reader.getByRole('alert')).toContainText('文件已删除')
@@ -717,6 +752,7 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
     preprint.id,
     preprint.id,
     preprint.id,
+    preprint.id,
     full.id,
   ])
   await expect(reader.locator('.pdf-context time')).toHaveAttribute('datetime', full.created_at)
@@ -731,6 +767,46 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
   await resume.click()
   await expect(reader.locator('canvas')).toHaveAttribute('aria-label', '译文 PDF · 2')
   expect(fetched.at(-1)).toBe(full.id)
+  const scrollBox = reader.locator('.pdf-viewport')
+  await page.setViewportSize({ width: 390, height: 940 })
+  await button(page, '适应宽度').click()
+  await expect(button(page, '整页')).toHaveAttribute('aria-pressed', 'true')
+  // A 1.4x page just fits when a vertical scrollbar is present but
+  // overflows as soon as it disappears. The old two-width loop would
+  // replace the canvas and erase the text layer every animation frame.
+  const chrome = await scrollBox.evaluate((v) => innerHeight - v.clientHeight)
+  await page.setViewportSize({
+    width: 390,
+    height: chrome + 12 + Math.ceil(((390 - 12) * 1.4 * 480) / 310),
+  })
+  await button(page, '放大').click()
+  await expect.poll(() => reader.locator('canvas').evaluate((c) => c.clientWidth)).toBeGreaterThan(440)
+  await expect(scrollBox).toHaveAttribute('aria-busy', 'false')
+  expect(
+    await scrollBox.evaluate(async (v) => {
+      const canvas = v.querySelector('canvas')
+      for (let i = 0; i < 12; i++) await new Promise(requestAnimationFrame)
+      return (
+        canvas === v.querySelector('canvas') &&
+        v.getAttribute('aria-busy') === 'false' &&
+        !!v.querySelector('.pdf-selection span')
+      )
+    }),
+  ).toBe(true)
+  await button(page, '适应宽度').click()
+  await expect(button(page, '整页')).toHaveAttribute('aria-pressed', 'true')
+
+  // A late worker failure keeps the page visible. Retry needs no
+  // second grant or transfer and restores the same page and scale.
+  const grants = fetched.length
+  await page.evaluate(() => window.dispatchEvent(new Event('lose-renderer')))
+  await expect(reader.locator('canvas')).toHaveAttribute('aria-label', '译文 PDF · 2')
+  await button(page, '重新加载').click()
+  await expect(scrollBox).toHaveAttribute('aria-busy', 'false')
+  await expect(reader.getByRole('alert')).toHaveCount(0)
+  await expect(page.getByLabel('PDF 页码')).toHaveValue('2')
+  expect(fetched.length).toBe(grants)
+
   await page.setViewportSize({ width: 1370, height: 900 })
   await expect(reader.locator('h2')).toBeVisible()
   const surface = reader.locator('.pdf-surface')

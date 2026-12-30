@@ -109,6 +109,7 @@
   white-space: nowrap;
 }
 .pdf-context span {
+  text-wrap: balance;
   min-width: 0;
   overflow-wrap: anywhere;
   display: -webkit-box;
@@ -224,6 +225,11 @@
   height: 16px;
 }
 .pdf-viewport {
+  /* Canvas height depends on clientWidth. A classic scrollbar must not
+     change the input of the ResizeObserver when that height crosses the
+     viewport edge. Overlay scrollbars don't reserve any space. */
+  scrollbar-gutter: stable;
+  overflow-anchor: none;
   touch-action: pan-x pan-y;
   align-content: start;
   background: color-mix(in srgb, var(--bg) 86%, #4a566b);
@@ -232,6 +238,11 @@
   min-width: 0;
   position: relative;
   padding: 6px;
+}
+@supports not (scrollbar-gutter: stable) {
+  .pdf-viewport {
+    overflow-y: scroll;
+  }
 }
 .pdf-surface {
   margin: 0 auto;

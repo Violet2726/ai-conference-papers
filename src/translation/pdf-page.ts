@@ -1,7 +1,7 @@
 import type { PDFPageProxy, TextLayer } from 'pdfjs-dist'
 import { pageLayout, regions, type PageLayout, type Point } from './page-layout.ts'
 
-import { glyphs, reflow, divide } from './page-lines.ts'
+import { glyphs, reflow, divide, sideNote } from './page-lines.ts'
 type List = Awaited<ReturnType<PDFPageProxy['getOperatorList']>>
 type Content = Awaited<ReturnType<PDFPageProxy['getTextContent']>>
 type Viewport = ReturnType<PDFPageProxy['getViewport']>
@@ -12,6 +12,7 @@ async function measure(
   viewport: Viewport,
   content: Content | undefined,
   spread: boolean,
+  front: boolean,
 ) {
   const sample = document.createElement('canvas')
   const count = spread ? 2 : 1
@@ -42,15 +43,28 @@ async function measure(
       .map((i) => ({ ...i, x: i.x - side }))
     return regions(ctx.getImageData(0, 0, sample.width, sample.height), items)
   })
-  const candidates = halves.map(
-    (areas, side) =>
-      areas.length === 1 &&
-      text.filter(
-        (i) =>
-          Math.floor(i.x + i.width / 2) === side && i.width > 0.46 && i.item.dir === 'ltr' && i.n >= 19,
-      ).length >= 4,
+  // A multi-column sheet may still have a full-width title, plot
+  // and caption. Only the wide bands need high-resolution evidence.
+  const candidates = halves.map((areas, side) =>
+    areas.filter(
+      (area) =>
+        area.r - area.x > 0.56 &&
+        area.b - area.y > 0.03 &&
+        text.some(
+          (t) =>
+            Math.floor(t.x + t.width / 2) === side &&
+            t.y >= area.y &&
+            t.y <= area.b &&
+            t.item.dir === 'ltr' &&
+            t.width > 0.21 &&
+            t.n >= 5,
+        ),
+    ),
   )
-  if (!list || !content || !candidates.some(Boolean)) return { halves, content }
+  if (!list || !content || !candidates.some((group) => group.length)) {
+    sample.width = sample.height = 0
+    return { halves, content }
+  }
   try {
     const [{ OPS }, annotations] = await Promise.all([
       import('pdfjs-dist'),
@@ -74,29 +88,58 @@ async function measure(
         }
       })
     for (const [side, eligible] of candidates.entries()) {
-      if (!eligible) continue
+      if (!eligible.length) continue
       const runs = text
         .filter(
           (i) =>
             Math.floor(i.x + i.width / 2) === side && i.item.dir === 'ltr' && i.item.transform[1] === 0,
         )
         .map((i) => ({ x: i.x - side, y: i.y, r: i.x + i.width - side, em: i.height, item: i.item }))
-      const hitboxes = links.map((a) => ({ ...a, x: a.x - side, r: a.r - side }))
+      const hitboxes = links
+        .filter((a) => a.r >= side && a.x <= side + 1)
+        .map((a) => ({ ...a, x: a.x - side, r: a.r - side }))
       ctx.drawImage(canvas, side * w, 0, w, canvas.height, 0, 0, sample.width, sample.height)
-      const result = reflow(
-        ctx.getImageData(0, 0, sample.width, sample.height),
-        halves[side]![0]!,
-        runs,
-        marks,
-        hitboxes,
-        sheet.pageNumber === 1,
+      const image = ctx.getImageData(0, 0, sample.width, sample.height)
+      // A rotated imprint has a vertical advance. Its horizontal
+      // measure is the font height, irrespective of the length of the ID.
+      const mark = text.find(
+        (t) => t.item.transform[0] === 0 && t.item.transform[1] > 0 && t.x > side && t.x < side + 0.08,
       )
-      if (!result) continue
-      arranged[side] = result.areas
-      for (const d of result.divs) {
-        const x = viewport.convertToViewportPoint(d.item.transform[4], d.item.transform[5])[0]
-        breaks.set(d.item, { at: d.offset, width: ((d.x + side) * part - x) / viewport.userUnit })
+      const stamp = mark && {
+        x: mark.x - side - (mark.item.height * viewport.userUnit) / part,
+        r: mark.x - side,
+        y: mark.y - (mark.item.width * viewport.userUnit) / viewport.height,
+        b: mark.y,
       }
+      // A tall imprint can hide the column break under a spanning
+      // figure. Resolve its physical bounds before finding that gutter.
+      const note = sideNote(image, runs, hitboxes, stamp)
+      const areas = note
+        ? regions(
+            image,
+            runs.map((t) => ({
+              x: t.x,
+              y: t.y,
+              width: t.r - t.x,
+              height: t.em,
+              n: t.item.str.length,
+              item: t.item,
+            })),
+            note.r,
+          )
+        : halves[side]!
+      arranged[side] = areas.flatMap((area) => {
+        if (note ? area.r - area.x <= 0.56 || area.b - area.y <= 0.03 : !eligible.includes(area))
+          return [area]
+        const result = reflow(image, area, runs, marks, hitboxes, front)
+        if (!result) return [area]
+        for (const d of result.divs) {
+          const x = viewport.convertToViewportPoint(d.item.transform[4], d.item.transform[5])[0]
+          breaks.set(d.item, { at: d.offset, width: ((d.x + side) * part - x) / viewport.userUnit })
+        }
+        return result.areas
+      })
+      if (note) arranged[side]!.push(note)
     }
     return { halves: arranged, content: divide(content, breaks) }
   } catch {
@@ -190,6 +233,7 @@ export async function paintPage(
   scale: number,
   spread: boolean,
   signal: AbortSignal,
+  front: boolean,
 ) {
   const normal = sheet.getViewport({ scale: 1 })
   const read = scale < 0 && normal.rotation === 0
@@ -228,7 +272,15 @@ export async function paintPage(
     signal.throwIfAborted()
     content = result[1]
     if (read) {
-      const measured = await measure(sheet, printed, raw, normal, columns ? content : undefined, spread)
+      const measured = await measure(
+        sheet,
+        printed,
+        raw,
+        normal,
+        columns ? content : undefined,
+        spread,
+        front,
+      )
       signal.throwIfAborted()
       if (measured.content) content = measured.content
       const { halves } = measured
@@ -274,8 +326,16 @@ export async function paintPage(
           for (const item of content.items) {
             if (!('str' in item)) continue
             const div = layer.textDivs[index++]
-            if (!div || !item.str || item.dir !== 'ltr' || item.transform[1] !== 0) continue
+            if (!div || !item.str || item.dir !== 'ltr') continue
             const [a, b] = normal.convertToViewportPoint(item.transform[4], item.transform[5])
+            if (item.transform[1] !== 0) {
+              if (item.transform[0] === 0 && item.transform[1] > 0)
+                centers.set(div, {
+                  x: (a - (item.height * normal.userUnit) / 2) / normal.width,
+                  y: (b - (item.width * normal.userUnit) / 2) / normal.height,
+                })
+              continue
+            }
             centers.set(div, {
               x: (a + (item.width * normal.userUnit) / 2) / normal.width,
               y: (b - item.height * normal.userUnit * 0.36) / normal.height,
