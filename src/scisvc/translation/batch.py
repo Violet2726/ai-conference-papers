@@ -35,6 +35,7 @@ if TYPE_CHECKING:
 
 from scisvc.translation.fragments import translate_continuation, translate_title
 from scisvc.translation.headings import heading_hint
+from scisvc.translation.markers import resolve_acronym_copies
 from scisvc.translation.paragraphs import validate_candidate
 from scisvc.translation.recovery import restore_model_text
 from scisvc.translation.routing import plan_batch
@@ -152,7 +153,19 @@ def _complete_rows(
         for key in list(parsed):
             if _MATRIX in parsed[key] and _MATRIX not in inputs.get(key, ""):
                 del parsed[key]
-    return {row["id"]: parsed[str(row["id"])] for row in model_rows if str(row["id"]) in parsed}
+    literals = {
+        k: v
+        for row in model_rows
+        for k, v in markers[row["id"]].items()
+        if v.isascii() and v.isalpha() and v.isupper() and len(v) > 1
+    }
+    return {
+        row["id"]: resolve_acronym_copies(
+            parsed[str(row["id"])], row["input"], markers[row["id"]], literals
+        )
+        for row in model_rows
+        if str(row["id"]) in parsed
+    }
 
 
 def translate_batch(session: BoundedOpenAITranslator, prefix: str, source_rows: list[dict]) -> str:

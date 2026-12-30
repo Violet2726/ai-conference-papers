@@ -170,3 +170,27 @@ def test_glyph_above_a_variable_cannot_split_a_word_in_the_preceding_line():
     for source in ("The representative estimator has a different role.", raw + " " + raw):
         assert DocumentVocabulary.from_document_text(source).bind_overprint(text, hints) == text
     assert vocabulary.bind_overprint(text, {**hints, "{v2}": "Ω"}) == text
+
+
+def test_acronym_copies_must_belong_to_an_explicit_plural_in_this_row():
+    from scisvc.translation.markers import resolve_acronym_copies as recover
+
+    first, second = "[[V1]]", "[[V3]]"
+    batch = {first: "CNN", second: "CNN", "[[V9]]": "4"}
+    source = "The shallow CNNs differ from both [[V1]] and [[V3]]."
+    text = "浅层 [[V1]] 与 [[V1]] 和 [[V3]] 均有差异。"
+    batch_own = {first: "CNN", second: "CNN"}
+    assert (
+        restore(recover(text, source, batch_own, batch), batch_own)
+        == "浅层 CNN 与 CNN 和 CNN 均有差异。"
+    )
+    assert recover("使用 [[V1]]。", "Use CNNs.", {}, batch) == "使用 CNN。"
+    for invalid in (
+        "使用 [[V9]]。",
+        "使用 [[V2]]。",
+        "使用 [[V1]] [[V1]]。",
+        "使用 CNN 和 [[V1]]。",
+    ):
+        assert recover(invalid, "Use CNNs.", {}, batch) == invalid
+    assert recover(text, source, batch, batch) == text
+    assert recover("使用 [[V1]]。", "Use RNNs.", {}, batch) == "使用 [[V1]]。"

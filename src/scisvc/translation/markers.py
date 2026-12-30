@@ -2,6 +2,8 @@
 
 import re
 import unicodedata
+from collections import Counter
+from itertools import pairwise
 
 from scisvc.protection import ACRONYM
 from scisvc.text_shape import IDENTIFIER_WITH_DIGIT_PATTERN, MARKER_PATTERN, RICH_TAG_PATTERN
@@ -20,29 +22,52 @@ def restore_marker_labels(candidate: str, markers: dict[str, str]) -> str:
     return MARKER_PATTERN.sub(lambda m: aliases.get(m[0], m[0]), candidate)
 
 
-def resolve_acronym_copies(text: str, source: str, markers: dict[str, str]) -> str:
-    """Chinese may use one acronym for both singular and plural mentions.
+def resolve_acronym_copies(
+    text: str,
+    source: str,
+    markers: dict[str, str],
+    batch: dict[str, str] | None = None,
+) -> str:
+    """Recover explicit plural mentions represented by repeated acronym IDs.
 
-    Only a plain, unstyled name can account for an extra marker, with
-    exactly as many distinct uses as the paper. Preserve every occurrence
-    at its reported position. Never consume a number or a decorated value.
+    One batch can have several slots for the same name. Never borrow a
+    slot: keep each owned ID once and expand only surplus uses to plain
+    letters when the current source accounts for them exactly.
     """
-    for slot, word in markers.items():
-        if not re.fullmatch("[A-Z]{2,}", word) or text.count(slot) < 2:
-            continue
-        plural = len(re.findall(rf"\b{word}s\b", source))
-        if (
-            not plural
-            or text.count(slot) != 1 + plural
-            or any(k != slot and word in v for k, v in markers.items())
-        ):
-            continue
+    if not re.search(r"\b[A-Z]{2,}s\b", source):
+        return text
+    occurrences = Counter(MARKER_PATTERN.findall(text))
+    expected = Counter(markers.keys())
+    if expected - occurrences or not (extra := occurrences - expected):
+        return text
+    values = (batch or {}) | markers
+    names = Counter()
+    for token, count in extra.items():
+        word = values.get(token, "")
+        if not re.fullmatch("[A-Z]{2,}", word):
+            return text
+        names[word] += count
+    for word, count in names.items():
+        if count != len(re.findall(rf"(?<![\w/-]){word}s(?![\w/-])", source)):
+            return text
+        if any(v != word and word in v for v in markers.values()):
+            return text
         if re.search(rf"(?<![A-Za-z0-9]){word}s?(?![A-Za-z0-9])", MARKER_PATTERN.sub("", text)):
-            continue
-        uses = text.split(slot)
-        if all(re.search(r"[\u3400-\u9fff]", s) for s in uses[1:-1]):
-            text = uses[0] + slot + word.join(uses[1:])
-    return text
+            return text
+        mentions = [m for m in MARKER_PATTERN.finditer(text) if values.get(m[0]) == word]
+        if any(
+            not re.search(r"[\u3400-\u9fff]", text[a.end() : b.start()])
+            for a, b in pairwise(mentions)
+        ):
+            return text
+
+    def expand(match):
+        if expected[match[0]]:
+            expected[match[0]] -= 1
+            return match[0]
+        return values[match[0]]
+
+    return MARKER_PATTERN.sub(expand, text)
 
 
 def _literal_variants(plain: str) -> list[str]:
