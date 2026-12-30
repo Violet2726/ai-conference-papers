@@ -416,6 +416,30 @@ def test_separate_consecutive_raised_notes_only_in_a_footnote_box():
             assert all(b.cls == 0 for b in result.boxes)
 
 
+def test_link_on_a_shared_baseline_belongs_to_the_note_in_either_drawing_order():
+    from scisvc.translation.formula_boxes import glyph_lines
+    from scisvc.translation.layout import split_footnotes
+
+    def bands(x):
+        with pymupdf.open() as doc:
+            p = doc.new_page()
+            p.insert_text((20, 50), "1", fontsize=6)
+            p.insert_text((24, 53), "The code may be downloaded", fontsize=9)
+            p.insert_text((90, 65), "https://example.org/files/", fontname="cour", fontsize=9)
+            p.insert_text((x, 65.1), "from", fontsize=9)
+            p.insert_text((20, 76), "archive.txt", fontname="cour", fontsize=9)
+            lines = list(glyph_lines(p, ink=True))
+        assert any(row[0][0]["c"] == "h" for row in lines)
+        result = SimpleNamespace(
+            names={0: "abandon"}, boxes=[SimpleNamespace(cls=0, xyxy=[16, 39, 230, 80])]
+        )
+        split_footnotes(result, lines)
+        return [b.xyxy for b in result.boxes]
+
+    assert bands(24) == [[16, 39, 230, 80]]
+    assert len(bands(300)) == 2
+
+
 def test_unnumbered_algorithm_wraps_an_instruction_but_not_the_next_step():
     from scisvc.translation.formula_boxes import glyph_lines
     from scisvc.translation.geometry import horizontal_rules

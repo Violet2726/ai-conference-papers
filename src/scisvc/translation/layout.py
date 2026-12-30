@@ -158,7 +158,7 @@ def split_footnotes(result, lines):
                 number = int(label) if label.isdecimal() else None
                 markers.append((y, x, lead["bbox"][1], number, end))
         elif c["c"] in "hH" and URL_PATTERN.fullmatch("".join(ch["c"] for ch, _ in line).strip()):
-            addresses.append((x, lead["bbox"][1]))
+            addresses.append((line, x, y, lead["bbox"][1], lead["size"]))
     if not markers:
         return
     regions = []
@@ -178,7 +178,21 @@ def split_footnotes(result, lines):
                 x = min(x, min(m[1] for m in marks))
                 r = max(r, max(m[4] for m in marks))
                 cuts = [m[2] for m in marks[1:]]
-                cuts.extend(cut for u, cut in addresses if x <= u < r and marks[0][0] < cut < z)
+                # Justification or a monospaced link can split ONE
+                # physical line into several extraction rows. A URL is
+                # standalone only if no other text shares its baseline
+                # in this column, regardless of PDF drawing order.
+                for address, u, baseline, cut, size in addresses:
+                    if not (x <= u < r and marks[0][0] < cut < z):
+                        continue
+                    if not any(
+                        row
+                        and row is not address
+                        and x <= row[0][0]["origin"][0] < r
+                        and abs(row[0][0]["origin"][1] - baseline) < size * 0.35
+                        for row in lines
+                    ):
+                        cuts.append(cut)
                 # Keep the detector label: adjacent bands then resolve by
                 # glyph overlap, even when ink from two lines touches.
                 for cut in sorted(cuts):
