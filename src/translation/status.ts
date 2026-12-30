@@ -305,8 +305,8 @@ export function reasonText(x: Reason) {
       'Experimental templates or marked examples remain in the source language.',
     ),
     pdf_figure_overlay: t(
-      '插图内的文字按原文保留。',
-      'Text inside illustrations is preserved with the original artwork.',
+      '此页有按原文保留的图内文字。',
+      'Some text is preserved with the original artwork.',
     ),
     pdf_listing_fidelity: t(
       '未能确认代码、模板或示例完整保留，请对照原文',

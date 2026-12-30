@@ -40,6 +40,7 @@ const example = {
 const order = orderFor(example, p)
 
 test('public projection has no provider URL, source content or expiration on the history record', () => {
+  assert.match(features.engine, /^[0-9a-f]{40}$/)
   assert.equal(capabilities(features).pdf, true)
   const t = task(initial(randomUUID(), order, Date.now()))
   assert.equal(
