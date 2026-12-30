@@ -575,7 +575,7 @@ class TextBoxLayoutModel:
             if source_page is not None:
                 separate_formulas(result, source_blocks, source_words, text_label_ids)
             result.boxes = merge_text_fragments(
-                result.boxes, result.names, source_blocks, source_words
+                result.boxes, result.names, source_blocks, source_words, rules
             )
 
             # Text recovered inside figures follows the same paragraph and

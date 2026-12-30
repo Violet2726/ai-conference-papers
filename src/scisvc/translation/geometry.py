@@ -8,6 +8,7 @@ from math import ceil, floor
 
 import pymupdf
 
+from scisvc.text_shape import CAPTION_PREFIX
 from scisvc.translation.continuations import _is_continuation_slice
 from scisvc.translation.line_edges import expand_prose, margin_counters, same_line_detection
 
@@ -360,7 +361,54 @@ def dedupe_text_boxes(entries, words, *, paragraphs=True):
                 kept.remove(child)
 
 
-def merge_text_fragments(boxes, names, source_blocks, words):
+def _caption_end(box, label, runs, source_blocks, boxes, rules):
+    """Recover a final line too short to receive a detection of its own.
+
+    A full-width box would also own the top of the following table. Leave
+    the renderer's one-point margin on the inside of the last line and
+    require that no other printed content would be picked up.
+    """
+    block = runs[0]
+    x, _, r, bottom = box.xyxy
+    left, top, right, end, text, *_ = block
+    line = (end - top) / max(1, len(text.strip().splitlines()))
+    if (
+        line <= 0
+        or abs(bottom - end) > line / 2
+        or right - left < 0.9 * (r - x)
+        or not CAPTION_PREFIX.match(text.strip())
+    ):
+        return
+    for candidate in source_blocks:
+        a, b, c, d, tail, *_ = candidate
+        if not (
+            x - 1 <= a < c < right
+            and abs(a - left) < line / 2
+            and 0 <= b - end <= 0.4 * line
+            and 0.8 * line <= d - b <= 1.2 * line
+            and tail.strip().endswith((".", "!", "?"))
+            and _is_continuation_slice(text, label, tail)
+        ):
+            continue
+        edge = floor(d) - 1
+        if edge <= (b + d) / 2 or any(
+            max(u, x) < min(v, r) and end <= y <= (b + d) / 2 for u, v, y in rules
+        ):
+            return
+        if any(other is not box and overlap_area(other.xyxy, candidate[:4]) for other in boxes):
+            return
+        band = (floor(x) - 1, bottom, floor(r) + 1, edge + 1)
+        if any(
+            other is not candidate and other is not block and overlap_area(band, other[:4])
+            for other in source_blocks
+        ):
+            return
+        box.xyxy = [x, box.xyxy[1], r, edge]
+        runs.append(candidate)
+        return
+
+
+def merge_text_fragments(boxes, names, source_blocks, words, rules=()):
     """Rejoin contiguous detections before a batch can divide a sentence.
 
     Prose fragments must share a source text block. A caption often has
@@ -386,6 +434,8 @@ def merge_text_fragments(boxes, names, source_blocks, words):
             if any(len(w) < 8 or w[5] != runs[0][5] for w in runs):
                 continue
             block = runs[0][5]
+        elif len(runs) == 1:
+            _caption_end(box, label, runs, source_blocks, boxes, rules)
         texts[position] = " ".join(w[4].strip() for w in runs)
         groups.setdefault((label, block), []).append(position)
     absorbed: set[int] = set()

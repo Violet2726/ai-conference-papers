@@ -4,6 +4,30 @@ from scisvc.translation.geometry import merge_text_fragments
 from scisvc.translation.layout import TextBoxLayoutModel
 
 
+def test_only_an_unowned_final_line_can_complete_a_numbered_caption():
+    first = (12, 10, 284, 19, "Figure 8. Relative errors across the held-out")
+    last = (12.5, 21, 44, 30, "splits.")
+    header = (80, 30, 212, 40, "Name      Mean      Accuracy")
+
+    def edge(start=first, end=last, *, other=header, owner=None, rules=()):
+        caption = SimpleNamespace(cls=1, xyxy=(11, 9, 285, 19.5))
+        boxes = [caption]
+        if owner:
+            boxes.append(SimpleNamespace(cls=0, xyxy=owner))
+        merge_text_fragments(
+            boxes, {0: "plain text", 1: "figure_caption"}, [start, end, other], [], rules
+        )
+        return caption.xyxy[3]
+
+    assert edge(rules=[(75, 221, 30)]) == 29
+    assert edge(start=(*first[:4], "Figure 8. Test results.")) == 19.5
+    assert edge(end=(*last[:4], "Results.")) == 19.5
+    assert edge(end=(130, 21, 164, 30, "splits.")) == 19.5
+    assert edge(other=(85, 23, 213, 30, "0.43     85%")) == 19.5
+    assert edge(owner=[10, 20, 55, 35]) == 19.5
+    assert edge(rules=[(10, 275, 20)]) == 19.5
+
+
 def test_caption_slices_merge_only_across_an_open_sentence():
     # A caption sliced after its first line (source-region
     # shrinking over per-block regions, CLIP Figure 2 / Table 1)
