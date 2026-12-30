@@ -390,3 +390,20 @@ def test_caption_label_and_separately_styled_identifier_are_distinct():
     assert "Middle two:" in masked and "SA-1B" not in masked
     assert restore(masked, values) == src
     assert "two:SA-1B" in protect("two:SA-1B")[1].values()
+
+
+def test_multiplier_bound_keeps_its_scale_and_its_actual_value():
+    _validate_preserved_numbers(
+        "It cannot grow more than a factor of 4.", "它至多变为原来的 4 倍。"
+    )
+    _validate_preserved_numbers("It increases by at most a factor of 2.", "它最多增至 2 倍。")
+    _validate_preserved_numbers("A decay factor of 0.8.", "衰减因子为 0.8。")
+    with pytest.raises(ServiceError):
+        _validate_preserved_numbers("Less than a factor of 4 in 2 steps.", "在 4 步内小于 2 倍。")
+
+
+def test_compact_label_tuples_keep_their_delimiters_together():
+    masked, slots = protect("Groups (A, B, AB) and [u, v].")
+    assert "(A, B, AB)" in slots.values() and "[u, v]" in slots.values()
+    assert "AB" not in masked
+    assert not protect("Some labels (large, small) are prose.")[1]

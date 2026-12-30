@@ -158,3 +158,13 @@ def test_a_gerund_can_reverse_a_comparison_or_qualify_an_attribute():
         "The change is reducing the need for a higher resolution.",
         "这项改动降低了采用更高分辨率的必要性。",
     )
+
+
+def test_compare_the_level_and_the_increment_only_for_a_corresponding_growth_factor():
+    source = "The upper bound cannot increase more than a factor of 4."
+    assert needs_claim_review(source, "上界增幅不超过 4 倍。")
+    assert not needs_claim_review(source, "上界至多增至原来的 4 倍。")
+    assert not needs_claim_review(source, "实际增幅不到 2 倍。")
+    assert not needs_claim_review(
+        "We increase the decay factor of 4 inputs.", "输入的增幅不超过 4 倍。"
+    )

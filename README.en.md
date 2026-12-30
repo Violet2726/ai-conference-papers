@@ -72,7 +72,7 @@ The worker checks each translation layer independently. It can translate a sente
 
 When a table has clear rules and column boundaries, its long answers are translated as complete cells. A framed template whose named fields are defined by the caption stays in the source language along with its experimental examples. The caption is translated. A sentence can span multiple text boxes. Each formula must return to the box that owns its glyphs. The service can request one targeted correction for an unfinished clause at a link. Compare flagged fragments with the source.
 
-Terminology counts measure literal matches. A longer expression owns its span. A shorter term is assessed separately when it also appears outside that expression. A consistent translation in a heading and in all matching passages can establish an alternative rendering within the document.
+Terminology counts measure literal matches. A longer expression owns its span. A shorter term is assessed separately when it also appears outside that expression. A consistent translation in a heading and in all matching passages can establish an alternative rendering within the document. For a multiplicative bound, verify which value is the baseline and whether the translation describes the final level or the change.
 
 Some illustrations consist of vector outlines with a hidden text layer. The illustration stays intact and the caption is translated. The `pdf_figure_overlay` note identifies pages where the hidden text was matched in every translation layer. The worker checks the surrounding prose separately.
 

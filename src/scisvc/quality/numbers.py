@@ -120,10 +120,12 @@ _MULTIPLIER = re.compile(
 )
 
 
-# "shrunk by a factor of 6" is a multiplier with the marker before
-# the value; "decay factor of 0.9999" is a coefficient, so only the
-# "by a factor of" construction counts.
-_FACTOR_OF = re.compile(r"\bby\s+(?:a\s+)?factor\s+of\s*[~≈]?\s*$", re.IGNORECASE)
+# A comparative bound can supply the scale without "by". A coefficient
+# such as a decay factor carries no multiplicative comparison.
+FACTOR_OF = re.compile(
+    r"\b(?:by|(?:more|less)\s+than|at\s+(?:most|least)|up\s+to)\s+(?:a\s+)?factor\s+of\s*[~≈]?\s*$",
+    re.IGNORECASE,
+)
 
 
 _TIMES = re.compile(r"\s+times\b", re.IGNORECASE)
@@ -173,7 +175,7 @@ def _numeric_attachments(text: str) -> Counter:
                     or _CV_SUFFIX.match(rest, fold.end())
                 )
                 attachment = "folds" if partition else "multiplier"
-            elif _MULTIPLIER.match(rest) or _FACTOR_OF.search(text[: match.start()]):
+            elif _MULTIPLIER.match(rest) or FACTOR_OF.search(text[: match.start()]):
                 attachment = "multiplier"
             elif _TIMES.match(rest):
                 attachment = "times"

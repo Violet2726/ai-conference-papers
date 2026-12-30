@@ -24,7 +24,8 @@ BRACKET_PIECES = str.maketrans("\uf8ee\uf8ef\uf8f0\uf8f9\uf8fa\uf8fb", "⎡⎢�
 # A pair of numbers already merges in _notation_glue_merges. With
 # three or more values neither adjacent pair sees both outer brackets.
 _SCALAR = r"[+−-]?(?:\d+(?:\.\d+)?|\.\d+)"
-_VECTOR = rf"(?:{_SCALAR}(?:\s*[,;]\s*{_SCALAR}){{2,}}|[A-Za-z](?:\s*[,;]\s*[A-Za-z])+)"
+_LABEL = r"(?:[A-Z]+|[a-z])"
+_VECTOR = rf"(?:{_SCALAR}(?:\s*[,;]\s*{_SCALAR}){{2,}}|{_LABEL}(?:\s*[,;]\s*{_LABEL})+)"
 SIMPLE_TUPLE = re.compile(rf"\(\s*{_VECTOR}\s*\)|\[\s*{_VECTOR}\s*\]")
 NUMERIC_CITATION = re.compile(
     r"\[(?P<ids>\d+(?:\s*[,;–-]\s*\d+)*)(?:\s*[,;]\s*§\s*\d+(?:\.\d+)*)?\]"

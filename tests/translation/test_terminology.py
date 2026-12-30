@@ -434,3 +434,15 @@ def test_repeated_table_labels_are_validated_and_isolated_from_prose(monkeypatch
     assert session.terminology.label("Batch size in tokens") is None
     assert session.terminology.context("The batch size depends on memory.") == {}
     assert session.terminology.adherence() is None
+
+
+def test_factor_context_keeps_relative_values_distinct_from_a_decay_coefficient(monkeypatch):
+    t = _translator_with_completion(monkeypatch, lambda *a, **kw: "[]")
+
+    def note(source):
+        text, markers = t._protect_engine_input(source)
+        return t.terminology.context(text, markers).get("notation", {})
+
+    assert "原值" in note("It cannot increase more than a factor of 4.")["V1"]
+    assert not note("Use a decay factor of 4.")
+    assert not note("Costs fall by a factor of 2.")

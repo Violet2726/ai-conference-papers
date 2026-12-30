@@ -278,14 +278,13 @@ class BoundedOpenAITranslator(OpenAITranslator):
         classification = classify_row(text, label)
         if classification.preserve:
             return _retained_source_text(text)
-        if classification.allows_unchanged:
-            # BabelDOC retries unchanged batch rows one by one. A
-            # bibliographic row already offered to the model in the
-            # batch and retained on positive evidence must not cost a
-            # redundant fallback request.
-            return rejoin_line_break_hyphens(text)
         translated = self.translations.lookup(text, label, context.formulas)
         if translated is None:
+            # A failed sibling can trigger a whole-batch fallback.
+            # Keep a validated short translation before deciding that
+            # returning its original wording is permissible.
+            if classification.allows_unchanged:
+                return rejoin_line_break_hyphens(text)
             if parts := context.annotation or inline_annotation_parts(text):
                 translated = self._translate_inline_annotation(parts, label)
             else:

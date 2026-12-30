@@ -25,6 +25,7 @@ from scisvc.glossary import (
 from scisvc.json_input import model_json
 from scisvc.paragraph_validation import validate_paragraph
 from scisvc.quality.adherence import _glossary_adherence
+from scisvc.quality.claims import growth_factor
 from scisvc.text_shape import MARKER_PATTERN
 from scisvc.translation.roles import readings
 from scisvc.translation.term_candidates import _mine_term_candidates, row_terms
@@ -244,6 +245,14 @@ class DocumentGlossary:
             if notation
             else {}
         )
+        if "factor" in source.casefold():
+            for slot in MARKER_PATTERN.finditer(source):
+                if (markers or {}).get(slot[0], "").isdecimal() and growth_factor(
+                    source[: slot.start()]
+                ):
+                    context.setdefault("notation", {})[slot[0][2:-2]] = (
+                        "新值相对于原值的倍数。请明确与原值比较，保留适用的上下限，不要写成增量。"
+                    )
         terms = self.build()
         if terms:
             visible = MARKER_PATTERN.sub(lambda m: notation.get(m[0], " "), source)

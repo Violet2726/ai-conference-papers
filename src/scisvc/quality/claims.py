@@ -3,6 +3,8 @@
 import re
 import unicodedata
 
+from scisvc.quality.numbers import FACTOR_OF
+
 _SENTENCE = re.compile(r"[。!?！？]+|(?<!\d)\.|\.(?!\d)|[\n\r]{2,}")
 _NEGATED_CAUSALITY = re.compile(
     r"\b(?:(?:does|do|did|can|could|would|is|are|has|have)\s+not|cannot|"
@@ -146,6 +148,14 @@ _BASE_SHARE = re.compile(
 )
 
 
+def growth_factor(prefix: str) -> bool:
+    """A scalar after a growth verb can describe the new level rather than a gain."""
+    if not (factor := FACTOR_OF.search(prefix)):
+        return False
+    clause = re.split(r"[.;:,!?]", prefix[: factor.start()].casefold())[-1]
+    return bool(_UP.search(clause) and not _DOWN.search(clause))
+
+
 def _quantity_role_changed(source: str, target: str) -> bool:
     """Flag a change in what a preserved value measures, even across sentence breaks."""
     if not any(c.isdecimal() for c in source):
@@ -154,6 +164,15 @@ def _quantity_role_changed(source: str, target: str) -> bool:
         return True
     if any(re.search(rf"(?<!\d){r}\s*次", target) for r in _TRAIN_FRACTION.findall(source.lower())):
         return True
+    if "倍" in target and "factor" in source.casefold():
+        for amount in re.finditer(_NUMBER, source):
+            if growth_factor(source[: amount.start()]) and re.search(
+                r"增(?:幅|加|长)(?:的幅度)?\s*(?:不超过|最多|至少|超过|低于|了|约)?\s*"
+                + re.escape(amount[0])
+                + r"\s*倍",
+                target,
+            ):
+                return True
     for value in _BASE_SHARE.findall(source.lower()):
         amount = re.escape(value.rstrip("%").rstrip())
         if re.search(rf"(?:减少|降低|节省|少|低)(?:了|约|大约)?\s*{amount}\s*%", target):

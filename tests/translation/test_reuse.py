@@ -229,3 +229,22 @@ def test_same_local_slot_numbers_with_different_math_are_distinct_rows(monkeypat
     cache.remember_continuation(rows[:2], {0: "当{v1}时成立，", 1: "当{v1}时也成立。"})
     assert cache.continuation(rows[:2])
     assert cache.continuation(rows[1:]) is None
+
+
+def test_an_optional_wording_must_not_replace_a_validated_short_translation(monkeypatch):
+    rows = [
+        {"id": 0, "input": "as desired.", "layout_label": "plain text"},
+        {
+            "id": 1,
+            "input": "This paragraph contains a complete argument.",
+            "layout_label": "plain text",
+        },
+    ]
+
+    def answer(messages, **kw):
+        return json.dumps({0: "如所需。", 1: "这段话包含一项完整论证。"})
+
+    t = _translator_with_completion(monkeypatch, answer)
+    out = json.loads(t.do_llm_translate(_batch_prompt(rows), {"request_json_mode": True}))
+    assert out[0]["output"] == "如所需。"
+    assert t.do_translate(rows[0]["input"]) == "如所需。"
