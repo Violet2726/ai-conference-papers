@@ -144,7 +144,7 @@ REFERENCE_ABBREVIATIONS = frozenset({"eq", "fig", "figs", "sec", "tab"})
 REFERENCE_NAMES = {
     "figure": ("图",),
     "fig": ("图",),
-    "table": ("表",),
+    "table": ("表", "表格"),
     "equation": ("方程", "公式", "式"),
     "eq": ("方程", "公式", "式"),
     "theorem": ("定理",),

@@ -1014,3 +1014,211 @@ def test_author_anchor_can_cross_a_hanging_indent_but_not_a_column():
         find = PageSearch(page, page.rect)
         assert len(find._matches("Yu and Cheng")) == 1
         assert not find._matches("2024 Elsewhere")
+
+
+def test_wrapped_coauthors_include_punctuation_but_still_require_the_year(tmp_path):
+    src, dst = tmp_path / "src.pdf", tmp_path / "out.pdf"
+    with pymupdf.open() as a, pymupdf.open() as b:
+        for doc in (a, b):
+            doc.new_page(width=310, height=360)
+            doc.new_page(width=310, height=360)
+        source = a[0]
+        source.insert_text((30, 50), "Prior work on this task (Mey-")
+        source.insert_text((30, 64), "er and Zhou, 2021; Roe, 2022)")
+        for name in ("(Mey-", "er and Zhou,"):
+            source.insert_link(
+                {
+                    "kind": pymupdf.LINK_GOTO,
+                    "page": 1,
+                    "to": pymupdf.Point(32, 116),
+                    "from": source.search_for(name)[0],
+                }
+            )
+        a.save(src)
+        b[0].insert_text((30, 50), "(Meyer and Zhou, 2020)")
+        b[0].insert_text((30, 92), "(Meyer and Zhou, 2021)")
+        b.save(dst)
+    report = restore_source_links(src, {"monolingual": dst}, first_source_page=0)
+    assert report["monolingual"]["incomplete_pages"] == []
+    with pymupdf.open(dst) as doc:
+        page = doc[0]
+        (jump,) = page.get_links()
+        assert jump["page"] == 1 and jump["from"].y0 > 70
+        assert page.get_textbox(jump["from"]).strip() == "Meyer and Zhou"
+
+
+def test_table_reference_can_use_a_long_noun_or_wrap_at_the_number():
+    from scisvc.translation.anchors import PageSearch
+
+    with pymupdf.open() as doc:
+        p = doc.new_page()
+        p.insert_text((50, 80), "查阅表格", fontname="china-s")
+        p.insert_text((50, 94), "4 的结果", fontname="china-s")
+        p.insert_text((50, 148), "表格 4. 标题", fontname="china-s")
+        search = PageSearch(p, p.rect)
+        assigned = search.anchor({"page": 0}, p.rect, "Table 4", set(), ("Consult ", " above.", ""))
+        assert len(assigned.matches) == 1
+        assert len(next(iter(assigned.matches))) == 2
+
+
+def test_a_repeated_coauthor_can_be_identified_when_only_the_year_wraps():
+    from scisvc.translation.anchors import PageSearch, assign
+
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        for y, s in [
+            (62, "See (Brown & Jones,"),
+            (76, "2024) for details."),
+            (186, "See (Brown & Jones, 2024)."),
+            (260, "(Brown & Jones, 2023)."),
+            (286, "(Brown &"),
+            (300, "Jones, 2026)."),
+        ]:
+            page.insert_text((45, y), s)
+        search = PageSearch(page, page.rect)
+        matches = [
+            search.anchor({"page": 1}, rect, "Brown", set(), ("(", " & Jones, 2024)", ""))
+            for rect in page.search_for("Brown")[:2]
+        ]
+        assert all(len(e.matches) == 2 for e in matches)
+        wrapped = search.anchor(
+            {"page": 1}, page.rect, "Brown", set(), ("(", " & Jones, 2026)", "")
+        )
+        assert len(wrapped.matches) == 1 and next(iter(wrapped.matches))[0][1] > 270
+        assigned = assign(matches, page.rect, page.rect)
+        assert len(assigned) == 2 and assigned[0][0][1] < 100 < assigned[1][0][1]
+
+
+def test_standalone_accent_and_its_letter_can_rejoin_a_wrapped_author():
+    from scisvc.translation.anchors import PageSearch
+
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        page.insert_text((45, 75), "Earlier work (D´")
+        page.insert_text((45, 88), "iaz et al., 2025).")
+        search = PageSearch(page, page.rect)
+        hit = search.anchor(
+            {"page": 1}, page.rect, "D \u0301iaz et al.", set(), ("(", ", 2025)", "")
+        )
+        assert len(hit.matches) == 1 and len(next(iter(hit.matches))) == 2
+        assert not search.anchor(
+            {"page": 1}, page.rect, "D \u0301iaz et al.", set(), ("(", ", 2024)", "")
+        ).matches
+
+
+def test_a_wrapped_web_address_can_be_followed_by_chinese_after_its_matching_fence():
+    from scisvc.translation.anchors import PageSearch
+
+    with pymupdf.open() as document:
+        page = document.new_page()
+        page.insert_text((30, 80), "见链接（", fontname="china-s")
+        page.insert_text((76, 80), "https://example.org/data/")
+        page.insert_text((30, 94), "run")
+        page.insert_text((48, 94), "）中的实验。", fontname="china-s")
+        search = PageSearch(page, page.rect)
+        assert search.url_boxes("https://example.org/data/run")
+        assert not search.url_boxes("https://example.org/data/ru")
+
+
+def test_adjacent_years_share_only_their_own_authors_and_complete_year_sequence():
+    from scisvc.translation.anchors import PageSearch
+
+    with pymupdf.open() as document:
+        page = document.new_page()
+        page.insert_text((30, 60), "(Lewis et al., 2021,2023)")
+        page.insert_text((30, 120), "(Lee et al., 2021,2023)")
+        page.insert_text((30, 150), "The result is 2021,2023.")
+        search = PageSearch(page, page.rect)
+        rect = page.search_for("2021")[0]
+        label, _, ctx = search.source_anchor(rect)
+        assert ctx[2]
+        anchor = search.anchor({"page": 3}, rect, label, set(), ctx)
+        assert len(anchor.matches) == 1
+        assert next(iter(anchor.matches))[0][1] < 90
+
+
+def test_changed_page_of_a_reference_needs_one_new_occurrence_at_the_seam(tmp_path):
+    for label, number in (("Table", "7"), ("Rossi et al.,", "2024")):
+        for case in ("moved", "duplicate", "already present", "middle", "different", "both edges"):
+            src = tmp_path / "s.pdf"
+            out = tmp_path / "t.pdf"
+            with pymupdf.open() as s, pymupdf.open() as t:
+                for _ in range(3):
+                    s.new_page(width=350, height=450)
+                    t.new_page(width=350, height=450)
+                original = f"See {label} {number} for details."
+                if case == "already present":
+                    s[0].insert_text((40, 400), original)
+                p = s[1]
+                p.insert_text((40, 90), original)
+                p.insert_link(
+                    {
+                        "kind": pymupdf.LINK_GOTO,
+                        "page": 2,
+                        "to": pymupdf.Point(20, 42),
+                        "from": p.search_for(number)[0],
+                    }
+                )
+                target = t[0]
+                target.insert_text(
+                    (42, 215 if case == "middle" else 393),
+                    f"Figure {number} is different." if case == "different" else original,
+                )
+                if case == "duplicate":
+                    target.insert_text((42, 410), original)
+                if case == "both edges":
+                    t[2].insert_text((42, 46), original)
+                s.save(src)
+                t.save(out)
+            report = restore_source_links(src, {"monolingual": out}, first_source_page=0)[
+                "monolingual"
+            ]
+            with pymupdf.open(out) as t:
+                if case == "moved":
+                    [link] = t[0].get_links()
+                    assert link["page"] == 2 and t[0].get_textbox(link["from"]).strip() == number
+                    assert report["incomplete_pages"] == []
+                else:
+                    assert not any(p.get_links() for p in t)
+                    assert report["incomplete_pages"] == [2]
+
+
+def test_equation_callout_after_a_variable_is_distinct_from_the_equation_label(tmp_path):
+    src, dst = tmp_path / "s.pdf", tmp_path / "t.pdf"
+    with pymupdf.open() as a, pymupdf.open() as b:
+        a.new_page(width=500, height=620)
+        b.new_page(width=500, height=620)
+        p = a[0]
+        p.insert_text((343, 80), "input matrix X (8a)")
+        p.insert_link(
+            {
+                "kind": pymupdf.LINK_GOTO,
+                "page": 0,
+                "to": pymupdf.Point(12, 20),
+                "from": p.search_for("8a")[0],
+            }
+        )
+        p = b[0]
+        p.insert_text((410, 80), "(8a)")
+        p.insert_text((50, 142), "Y (8a)")
+        p.insert_text((50, 410), "X (8a)")
+        a.save(src)
+        b.save(dst)
+    restore_source_links(src, {"monolingual": dst}, first_source_page=0)
+    with pymupdf.open(dst) as doc:
+        [link] = doc[0].get_links()
+        assert link["from"].y0 > 365
+
+
+def test_equivalent_anchors_leave_the_constrained_one_its_only_nearby_match():
+    from scisvc.translation.anchors import Anchor, assign
+
+    page = pymupdf.Rect(0, 0, 600, 800)
+    nearby = ((360.0, 630.0, 368.0, 641.0),)
+    far = ((560.0, 645.0, 568.0, 656.0),)
+    anchors = [
+        Anchor({"page": 1}, pymupdf.Rect(100, 638, 108, 649), {nearby, far}, True, 1),
+        Anchor({"page": 1}, pymupdf.Rect(355, 648, 363, 659), {nearby, far}, True, 1),
+    ]
+    assert assign(anchors, page, page) == {0: nearby, 1: far}
+    assert assign(anchors[:1], page, page) == {0: nearby}

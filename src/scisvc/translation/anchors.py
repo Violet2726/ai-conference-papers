@@ -2,6 +2,7 @@
 
 import re
 import unicodedata
+from collections import Counter
 from dataclasses import dataclass
 from functools import cached_property
 from itertools import accumulate
@@ -37,10 +38,16 @@ _IDENTIFIER = r"(?:[A-Z]|\d+)(?:\.\d+)*[a-z]?"
 
 
 _YEAR = re.compile(CITATION_YEAR + r"(?![0-9A-Za-z])")
+_YEARS = re.compile(
+    rf"(?:^|[(;])([A-ZÀ-ÖØ-Þ][\w.'’-]+?)(?:etal\.?|等人?),({CITATION_YEAR}(?:,{CITATION_YEAR})+)(?=[);])"
+)
+
+
+_AUTHOR_TAIL = r"(?:et\s*al\.?|等(?:\s*人)?|(?:&|and)\s+[A-ZÀ-ÖØ-Þ][\w’'.-]+)"
 
 
 def _following_year(text: str) -> str:
-    text = re.sub(r"^\s*(?:et\s*al\.?|等(?:\s*人)?)\s*", "", text)
+    text = re.sub(rf"^\s*{_AUTHOR_TAIL}\s*", "", text)
     match = _YEAR.match(text.lstrip(" ,.(\t\n"))
     return match[0] if match else ""
 
@@ -59,16 +66,23 @@ def _referrer(label: str, before: str, after: str, *, colored: bool = False) -> 
         if not author:
             author = re.search(r"([a-z]{2,})\s*(?:et\s+al\.?|等(?:\s*人)?)\s*[,(、\[]*\s*$", before)
         return author[1] if author else ""
+    # A symbol immediately before a parenthesized equation number
+    # identifies the callout even if it wrapped before the bracket.
+    # A printed equation label has the same digits, but no such prefix.
+    if after.lstrip().startswith(")") and (
+        subject := re.search(r"(?<![A-Za-z0-9_])([A-Z]+)\s*\(\s*$", before)
+    ):
+        return "(" + subject[1] + ")"
     # A line can wrap in the middle of the reference noun.
     before = re.sub(r"(?<=[A-Za-z])-\s+(?=[a-z])", "", before)
     # A repeated noun is often elided in paired references.
     before = re.sub(
-        r"(Figures?|Tables?|Sections?)\s+\d+(?:\.\d+)*(?:\s+(?:and|or)\s+|,\s*)$",
+        r"(Figures?|Tables?|Sections?|Algorithms?|Theorems?|Equations?)\s+\d+(?:\.\d+)*(?:\s+(?:and|or)\s+|,\s*)$",
         r"\1 ",
         before,
         flags=re.I,
     )
-    before = re.sub(r"([图表])\s*\d+(?:\.\d+)*\s*[和与及或、]\s*$", r"\1", before)
+    before = re.sub(r"(图|表格?|算法|定理|公式)\s*\d+(?:\.\d+)*\s*[和与及或、]\s*$", r"\1", before)
     prefix = before.rstrip(" .(")
     if (
         after.lstrip().startswith("节")
@@ -99,13 +113,26 @@ def _referrer(label: str, before: str, after: str, *, colored: bool = False) -> 
     return ""
 
 
+def identified_reference(word: str, context: tuple[str, str, str]) -> bool:
+    """A named internal reference or a full author/year, never a bare number."""
+    before, after, _ = context
+    owner = _referrer(word, before, after)
+    if owner:
+        return owner in _NOUNS or bool(_YEAR.fullmatch(word) and len(owner) >= 3)
+    return bool(
+        _following_year(after)
+        and re.fullmatch(r"[A-ZÀ-ÖØ-Þ][\w’'.-]+(?:\s+et\s+al\.?)?", word)
+        and len(word) >= 4
+    )
+
+
 def _evidence(before: str, after: str) -> tuple[str, str]:
     return re.sub("[^a-zA-Z0-9]", "", before)[::-1], re.sub("[^a-zA-Z0-9]", "", after)
 
 
 def _translated_refs(original: str, label: str) -> tuple[str, ...]:
     """Only fixed reference words change language. Names and identifiers survive."""
-    if author := re.fullmatch(r"(.+)\s+et\s+al\.?", original):
+    if author := re.fullmatch(r"(.+)\s+et\s+al\.?", original.strip(".,;:)]}([{")):
         # Spaces permit line breaks at these boundaries, never inside the surname.
         return tuple(author[1] + s for s in (" 等 人", " 等"))
     if pair := re.fullmatch(r"([A-Z][^\W\d_]+)\s+and\s+([A-Z][^\W\d_]+)", original):
@@ -117,7 +144,10 @@ def _translated_refs(original: str, label: str) -> tuple[str, ...]:
     nouns = REFERENCE_NAMES.get(name.casefold(), ())
     if "节" in nouns:
         return (f"第{number}节", f"{number}节", f"§{number}")
-    return tuple(noun + number for noun in nouns)
+    # A translated reference may wrap between the noun and number.
+    # _occurrences uses a space as a permitted visual break, never
+    # as permission to split a name, identifier or subsection.
+    return tuple(f"{noun} {number}" for noun in nouns)
 
 
 def _embedded(text: str, start: int, end: int) -> bool:
@@ -231,6 +261,8 @@ class PageSearch:
         """Follow one exact spelling across adjacent lines without linking the gap."""
         boxes = []
         rest = uri
+        _, original, indices, _ = self.lines[line]
+        wrapper = original[: indices[start][0]].rstrip()[-1:]
         while rest and line < len(self.lines):
             text, raw, positions, bounds = self.lines[line]
             if boxes and not (
@@ -251,7 +283,10 @@ class PageSearch:
             if not rest:
                 tail = raw[positions[end - 1][0] + 1 :]
                 # Chinese sentence punctuation often touches the next word.
-                if not re.match(r"(?:[）】」]*[。！？、，；：]|[.,;:!?)\]）】」]*(?:\s|$))", tail):
+                enclosed = {"（": "）", "【": "】", "「": "」"}.get(wrapper)
+                if not (enclosed and tail.startswith(enclosed)) and not re.match(
+                    r"(?:[）】」]*[。！？、，；：]|[.,;:!?)\]）】」]*(?:\s|$))", tail
+                ):
                     return ()
             box = pymupdf.Rect()
             for _, glyph, _ in positions[start:end]:
@@ -365,6 +400,14 @@ class PageSearch:
                 ):
                     for part in (1, 2):
                         groups[i, *span.span(part)] = f"lines {span[1]}-{span[2]}"
+            # Adjacent years can lose their separating space after
+            # reflow. Match only inside the same complete author/year
+            # sequence, without treating general comma numbers as links.
+            for authors in _YEARS.finditer(text):
+                owner = authors[1] + ":" + authors[2]
+                for year in re.finditer(CITATION_YEAR, authors[2]):
+                    position = authors.start(2)
+                    groups[i, position + year.start(), position + year.end()] = owner
             if "[" not in text:
                 continue
             run = text
@@ -411,14 +454,14 @@ class PageSearch:
             before = self.lines[index - 1][1] + " " + before
         if (
             index + 1 < len(self.lines)
-            and re.fullmatch(r"\s*(?:(?:et\s*al\.?|等(?:\s*人)?)\s*)?[,，(（]?\s*", after)
+            and re.fullmatch(rf"\s*(?:(?:{_AUTHOR_TAIL}|&|and)\s*)?[,，(（]?\s*", after)
             and adjacent(bounds, self.lines[index + 1][3])
         ):
             after = after + " " + self.lines[index + 1][1]
         first, last = start, end
         while first < last and text[first] in "[,":
             first += 1
-        while last > first and text[last - 1] in ",]":
+        while last > first and text[last - 1] in ",])":
             last -= 1
         return (
             unicodedata.normalize("NFKC", before[-36:]),
@@ -465,7 +508,15 @@ class PageSearch:
         """One clickable area per printed line, with the original word boundary at a wrap."""
         words = [_compact(word) for word in label.split()]
         needle = "".join(words)
-        breaks = tuple(accumulate(map(len, words[:-1])))
+        breaks = list(accumulate(map(len, words[:-1])))
+        # PDF extraction may insert a space immediately before a
+        # separately painted combining accent. Reflow can put the
+        # physical break immediately after that same mark.
+        breaks.extend(
+            i + 1
+            for i in list(breaks)
+            if i + 1 < len(needle) and unicodedata.combining(needle[i]) and needle[i + 1].isalpha()
+        )
         for index, (text, _, _, box) in enumerate(self.lines):
             start = 0
             while (at := text.find(needle, start)) >= 0:
@@ -672,8 +723,14 @@ def assign(entries: list[Anchor], source_rect, target_rect) -> dict[int, tuple]:
             if entry.weak and distance > limit_sq:
                 continue
             candidates.append((entry.weak, -entry.length, distance, i, boxes))
+    # With two equivalent callouts the nearest occurrence may be
+    # the other one's only valid match after a line wrap. Prefer the
+    # more constrained anchor within each specificity class.
+    choices = Counter(index for _, _, _, index, _ in candidates)
     result = {}
-    for _, _, _, index, boxes in sorted(candidates):
+    for _, _, _, index, boxes in sorted(
+        candidates, key=lambda c: (c[0], c[1], choices[c[3]], c[2])
+    ):
         if index in result:
             continue
         # A short anchor inside an assigned marker, such as 4 in 3.4,

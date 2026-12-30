@@ -112,7 +112,9 @@ def joined_citations(source, page, dx, paths):
         if upper is moved or id(upper) in touched or id(lower) in touched or len(upper) != len(a):
             continue
         part = re.match(r"([a-z]+)(,?)\s*(?=et al\b|[12]\d{3})", b)
-        if not part or not (start := re.search(r"([A-Z][A-Za-z]+[" + _MARKS + r"]?) ?$", a)):
+        if not part or not (
+            start := re.search(r"(?<![A-Za-z])([A-Z][A-Za-z]*[" + _MARKS + r"]?) ?$", a)
+        ):
             continue
         word = start[1] + part[1]
         if not re.search(r"(?<!\w)" + re.escape(word) + r"(?=\s+et al\b|,\s*[12]\d{3})", evidence):

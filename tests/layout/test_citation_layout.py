@@ -67,3 +67,12 @@ def test_an_accent_needs_the_original_overprint_and_letter_context(tmp_path, ove
         accent = next(x for char, x in glyphs if char == "¨")
         letter = next(x for char, x in glyphs if char == "u" and x > 104)
         assert (abs(accent - letter) < 0.05) == overlaid
+
+
+def test_the_first_initial_of_a_verified_surname_can_end_the_line(tmp_path):
+    src, dst = tmp_path / "src.pdf", tmp_path / "out.pdf"
+    _document(src, ["Work by Morgan et al., 2026"])
+    _document(dst, ["Experimental results from (M", "organ et al., 2026) were recently confirmed."])
+    assert repair_reflow(src, {"monolingual": dst}) == 1
+    with pdf.open(dst) as doc:
+        assert doc[0].get_text().splitlines()[0].rstrip().endswith("Morgan")

@@ -8,7 +8,13 @@ from urllib.parse import urlsplit
 
 import pymupdf
 
-from scisvc.translation.anchors import PageSearch, _rect_overlap_fraction, assign, same_link
+from scisvc.translation.anchors import (
+    PageSearch,
+    _rect_overlap_fraction,
+    assign,
+    identified_reference,
+    same_link,
+)
 
 
 def web_link(uri: str | None) -> bool:
@@ -179,18 +185,75 @@ def _wrapped_author(first, second, printed, search):
     right, more, b = printed.source_anchor(other)
     if not (left and right and a[1].strip().startswith(right) and b[0].rstrip().endswith(left)):
         return None
-    if re.fullmatch(r"[^\W\d_]+-", left) and re.fullmatch(
-        r"[a-z][^\W\d_]*(?:\s+&\s+[^\W\d_]+|\s+et\s+al\.?)?", right
+    # Author links can include the outside bracket and the comma
+    # before the year. Strip only after proving source adjacency.
+    left = left.removeprefix("(")
+    right = right.removesuffix(",")
+    if not left or not right:
+        return None
+    if re.fullmatch(r"(?:[^\W\d_]+\s+(?:and|&)\s+)*[^\W\d_]+-", left) and re.fullmatch(
+        r"[a-z][^\W\d_]*(?:\s+(?:&|and)\s+[^\W\d_]+|\s+et\s+al\.?)?", right
     ):
         name = left[:-1] + right
     elif left.endswith("-") and re.fullmatch(r"[A-Z][^\W\d_]+", right):
         name = left + right
     elif re.fullmatch(r"et\s+al\.?", right) and left[-1].isalpha():
         name = left + " " + right
+    elif re.fullmatch(r"[A-Z][^\W\d_]+", left) and re.fullmatch(
+        r"(?:&|and)\s+[A-Z][^\W\d_]+", right
+    ):
+        name = left + " " + right
     else:
         return None
     found = search.anchor(target, rect, name, ink | more, (a[0], b[1], ""))
     return found if found.matches else None
+
+
+def _one_position(matches):
+    # A terminal full stop can be inside or outside an author annotation.
+    # Permit both spellings at the very same origin, never two occurrences.
+    if not matches or len({boxes[0][:2] for boxes in matches}) != 1:
+        return None
+    return max(matches, key=lambda boxes: sum(b[2] - b[0] for b in boxes))
+
+
+def _across_break(entry, printed, output, offset, bilingual, adjacent):
+    """Translation may move a citation across the page break inside a sentence."""
+    if entry.matches or "uri" in entry.target:
+        return None
+    word, colors, edges = printed.source_anchor(entry.source)
+    if not identified_reference(word, edges):
+        return None
+    args = (entry.target, entry.source, word, colors, edges)
+    if not _one_position(printed.anchor(*args).matches):
+        return None
+    found = []
+    for delta in (-1, 1):
+        n = output.number + delta
+        if n < 0 or n >= len(output.parent):
+            continue
+        if n not in adjacent:
+            src = printed.page.parent[n + offset]
+            dst = output.parent[n]
+            clip = dst.rect
+            if bilingual:
+                if abs(clip.width / 2 - src.rect.width) >= 0.5:
+                    continue
+                clip.x0 = clip.width / 2
+            adjacent[n] = PageSearch(src, src.rect), PageSearch(dst, clip), dst.get_links()
+        original, translated, existing = adjacent[n]
+        # The neighbour must have acquired this reference. It may not
+        # already cite the same source, even at an unlinked position.
+        match = translated.anchor(*args)
+        if not match.matches or original.anchor(*args).matches:
+            continue
+        boxes = _one_position(match.matches)
+        if match.weak or not boxes:
+            return None
+        y = boxes[0][1] / max(translated.page.rect.height, 1)
+        if (delta < 0 and y >= 0.75) or (delta > 0 and y <= 0.25):
+            found.append((translated.page, boxes, existing))
+    return found[0] if len(found) == 1 else None
 
 
 def _restore_page(source, output, offset: int, count: int, bilingual: bool, metrics: dict) -> bool:
@@ -261,8 +324,14 @@ def _restore_page(source, output, offset: int, count: int, bilingual: bool, metr
                 continue
         entries.append(search.anchor(destination, rect, visible, colors, context))
     assigned = assign(entries, source.rect, translated)
+    adjacent = {}
     for i, entry in enumerate(entries):
-        if i not in assigned:
+        where = (
+            (output, assigned[i], existing)
+            if i in assigned
+            else _across_break(entry, printed, output, offset, intact, adjacent)
+        )
+        if where is None:
             if intact:
                 # Its source anchor is already handled above.
                 continue
@@ -277,7 +346,8 @@ def _restore_page(source, output, offset: int, count: int, bilingual: bool, metr
             width = source.parent[target["page"] + offset].rect.width
             if abs(output.parent[target["page"]].rect.width / 2 - width) < 0.5:
                 target = {**target, "to": target["to"] + pymupdf.Point(width, 0)}
-        changed |= _put(output, target, assigned[i], existing, metrics, mirror=intact)
+        page, boxes, overlaps = where
+        changed |= _put(page, target, boxes, overlaps, metrics, mirror=intact)
     return changed
 
 
