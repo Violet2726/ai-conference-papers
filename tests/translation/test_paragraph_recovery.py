@@ -411,3 +411,61 @@ def test_relative_clause_repair_keeps_the_subject_and_its_description(monkeypatc
         {"[[V1]]": "QC-NET"},
     )
     assert answer == "我们测评 [[V1]]。该模型包括两个模块。"
+
+
+@pytest.mark.parametrize(
+    "reply, expected",
+    [
+        ({"replacement": "减小"}, "减小"),
+        ({"replacement": "增大"}, "增大"),
+        ({"replacement": "降至"}, "增大"),
+        ({"replacement": "大幅减小"}, "增大"),
+        ({"replacement": "另一个值减少了 3 倍"}, "增大"),
+        ({"replacement": "减少", "comment": "replace whole sentence"}, "增大"),
+        ({"replacement": ""}, "增大"),
+        (None, "增大"),
+    ],
+)
+def test_review_one_reversed_verb_without_changing_its_sentence_or_neighbours(
+    monkeypatch, reply, expected
+):
+    from scisvc.quality.claims import needs_claim_review
+    from scisvc.translation.paragraphs import validate_candidate
+
+    calls = []
+
+    def complete(messages, **opts):
+        calls.append(opts)
+        data = json.loads(messages[-1]["content"])
+        assert data == {
+            "source": "We stop when the error starts to decrease",
+            "translation": "当误差开始增大时停止",
+            "verb": "增大",
+        }
+        return json.dumps(reply) if reply is not None else "invalid"
+
+    session = _translator_with_completion(monkeypatch, complete)
+    src = "We use 16 bins. We stop when the error starts to decrease. We then evaluate the model."
+    masked, markers = session._protect_engine_input(src)
+    claim = "我们使用 [[V1]] 个区间。当误差开始增大时停止。随后评估模型。"
+    result = validate_candidate(session, src, masked, claim, markers)
+    assert result == f"我们使用 16 个区间。当误差开始{expected}时停止。随后评估模型。"
+    assert needs_claim_review(src, result) == (expected == "增大")
+    assert calls == [{"request_kind": "paragraph_repair", "json_mode": True}]
+
+
+def test_only_one_unambiguous_unqualified_movement_is_eligible_for_review():
+    from scisvc.quality.claims import reversed_predicate
+
+    for original, candidate in (
+        ("The error may decrease.", "误差可能升高。"),
+        ("The score did not decrease.", "分数提高了。"),
+        ("Duration fell as accuracy rose.", "准确率提高，时长上升。"),
+        ("Yield is non-decreasing.", "产量递增。"),
+        ("Revenue is higher than the baseline.", "基准低于这一收入。"),
+        ("Output decreases with delay.", "输出随延迟的增加而变化。"),
+        ("One rose. Two fell.", "第一个降低。第二个提高。"),
+        ("The error fell. We retested.", "我们复测后误差升高。"),
+        ("The error fell. The error rose.", "误差升高。误差升高。"),
+    ):
+        assert reversed_predicate(original, candidate) is None

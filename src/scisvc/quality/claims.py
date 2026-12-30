@@ -216,6 +216,43 @@ def _quantity_role_changed(source: str, target: str) -> bool:
     return False
 
 
+def reversed_predicate(source: str, target: str):
+    """Find one opposed movement, with aligned sentences and a unique target span.
+
+    Comparatives can switch subjects. Coupled trends, negation, uncertainty
+    and ambiguous alignment need context beyond a single verb.
+    """
+    if not (_UP_ZH.search(target) or _DOWN_ZH.search(target)):
+        return None
+    en = [s.strip() for s in _SENTENCE.split(source) if s.strip()]
+    zh = [s.strip() for s in _SENTENCE.split(target) if s.strip()]
+    if len(en) != len(zh):
+        return None
+    found = None
+    for original, translated in zip(en, zh, strict=True):
+        lower = original.casefold()
+        if not _opposed(lower, translated, _UP, _DOWN, _UP_ZH, _DOWN_ZH):
+            continue
+        verbs = [m for pattern in (_UP, _DOWN) for m in pattern.finditer(lower)]
+        edits = _UP_ZH.findall(translated) + _DOWN_ZH.findall(translated)
+        if (
+            found
+            or len(verbs) != 1
+            or len(edits) != 1
+            or target.count(translated) != 1
+            or verbs[0][0] in {"higher", "lower", "growth", "reduction"}
+            or lower[: verbs[0].start()].endswith(("-", "‐", "‑"))
+            or _QUALIFIED.search(lower)
+            or _NEGATIVE_ZH.search(translated)
+            or _UNCERTAIN.search(lower)
+            or "随" in translated
+            or edits[0].endswith(("于", "至"))
+        ):
+            return None
+        found = original, translated, edits[0], _UP_ZH if _UP.fullmatch(verbs[0][0]) else _DOWN_ZH
+    return found
+
+
 def needs_claim_review(source: str, translated: str) -> bool:
     """Flag clear reversals for inspection and abstain on ambiguous sentence alignment."""
     if not source or not translated:

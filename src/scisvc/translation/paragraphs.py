@@ -14,7 +14,7 @@ from scisvc.classification.surface import (
 from scisvc.errors import ServiceError
 from scisvc.paragraph_validation import validate_paragraph
 from scisvc.protection import restore
-from scisvc.quality.claims import needs_claim_review
+from scisvc.quality.claims import needs_claim_review, reversed_predicate
 from scisvc.quality.language import incomplete_clause, unfinished_link
 from scisvc.quality.rich_text import fit_formula_styles, space_rich_boundaries
 from scisvc.translation.contents import _render_dotted_leaders
@@ -32,7 +32,7 @@ from scisvc.translation.source import _restore_source_surface
 if TYPE_CHECKING:
     from scisvc.translation.translator import BoundedOpenAITranslator
 
-from scisvc.translation.recovery import repair_translation, restore_model_text
+from scisvc.translation.recovery import repair_translation, restore_model_text, review_predicate
 from scisvc.translation.sentence_repair import repair_short_line, translate_by_sentence
 
 
@@ -124,17 +124,23 @@ def validate_candidate(
 
     # An ellipsis alone is reviewable, not proof of an omission. In
     # quoted model answers the source itself may end mid-sentence.
-    if translated and unfinished_link(source, translated):
+    unfinished = translated and unfinished_link(source, translated)
+    conflict = translated and not unfinished and reversed_predicate(protected_source, candidate)
+    if unfinished or (conflict and needs_claim_review(source, translated)):
         # The first candidate passed every structural check. Try once,
         # keeping it for review if the edit loses content or introduces
         # a new warning. Never start a cascade of speculative repairs.
         try:
-            revision = repair_translation(
-                session,
-                protected_source,
-                candidate,
-                markers,
-                validation_details={"incomplete_clause": True},
+            revision = (
+                review_predicate(session, candidate, conflict)
+                if conflict
+                else repair_translation(
+                    session,
+                    protected_source,
+                    candidate,
+                    markers,
+                    validation_details={"incomplete_clause": True},
+                )
             )
             revised = restore(_space_glued_markers(revision, protected_source, markers), markers)
             validate_paragraph(
