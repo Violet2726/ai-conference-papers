@@ -168,8 +168,9 @@ function pageList(pages?: number[]) {
   return ranges.join(t('、', ', '))
 }
 export function evidenceLabel(x: Reason) {
-  if (['upstream_fallback_used', 'pdf_figure_overlay'].includes(x.code))
+  if (['upstream_fallback_used', 'pdf_figure_overlay', 'pdf_template_preserved'].includes(x.code))
     return t('处理记录', 'Processing note')
+  if (x.code === 'terminology_inconsistent') return t('用词参考', 'Terminology')
   if (x.code === 'alignment_unverified' || x.code === 'pdf_listing_fidelity')
     return t('未能自动确认', 'Unverified')
   if (
@@ -268,6 +269,10 @@ export function sourceLabel(item: Task) {
 }
 export function reasonText(x: Reason) {
   const reasons: Record<string, string> = {
+    incomplete_clause: t(
+      '请对照原文核对链接或省略号附近的句子是否完整',
+      'Compare the wording near links or ellipses with the source',
+    ),
     claim_direction: t(
       '检查否定、增减、限定词和因果方向',
       'Check negation, comparison and causal claims',
@@ -286,6 +291,10 @@ export function reasonText(x: Reason) {
     pdf_links_not_fully_preserved: t('部分原文链接未完整保留', 'Some source links were not preserved'),
     pdf_text_not_fully_searchable: t('部分文字无法检索', 'Some text may not be searchable'),
     pdf_variable_accents: t('核对变量上方的符号', 'Check marks above variables'),
+    pdf_template_preserved: t(
+      '模板和其中的示例按原文保留，可对照译后的表注阅读。',
+      'Templates and their examples retain their original wording. See the translated captions.',
+    ),
     pdf_figure_overlay: t(
       '插图内的文字按原文保留。',
       'Text inside illustrations is preserved with the original artwork.',
@@ -298,8 +307,8 @@ export function reasonText(x: Reason) {
       '公式或下标的分隔符与原文不一致，请对照核验',
       'Compare formula and index separators with the original PDF.',
     ),
-    pdf_rule_collision: t('核对横线与文字是否重叠', 'Check text and rule overlaps'),
-    terminology_inconsistent: t('术语译法可能不一致', 'Check terminology consistency'),
+    pdf_rule_collision: t('核对文字是否压到表线或分隔线', 'Check text near table borders and rules'),
+    terminology_inconsistent: t('对照术语建议检查上下文', 'Compare suggested terms with the text'),
   }
   return [
     Object.hasOwn(reasons, x.code) ? reasons[x.code] : x.code,

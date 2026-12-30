@@ -748,7 +748,7 @@ function downloadText() {
             <dd>{{ count(task.usage.reused) }}</dd>
           </template>
           <template v-if="task.usage.retries">
-            <dt>{{ t('连接或限流重试', 'Safe retries') }}</dt>
+            <dt>{{ t('请求重试', 'Request retries') }}</dt>
             <dd>{{ count(task.usage.retries) }}</dd>
           </template>
           <dt>{{ t('输入 Token', 'Input tokens') }}</dt>

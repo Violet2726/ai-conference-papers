@@ -65,7 +65,7 @@ function reviewTitle(page: number) {
             <bdi>{{ term.src }}</bdi>
             →
             <bdi>{{ term.tgt }}</bdi>
-            · {{ t('译文采用', 'Rendered') }} {{ term.rendered_rows }} / {{ term.source_rows }}
+            · {{ t('字面匹配', 'Literal matches') }} {{ term.rendered_rows }} / {{ term.source_rows }}
           </p>
         </div>
         <component

@@ -459,7 +459,7 @@ test('matched measurements retain failures and missing observations without mixi
     ...base,
     usage: {
       ...base.usage,
-      metrics: { seconds: { translate: 12 }, completed: { paragraph_repair: 1 } },
+      metrics: { seconds: { translate: 12, parse: 3, render: 7 }, completed: { paragraph_repair: 1 } },
     },
   }
   const next = { ...one, id: randomUUID(), engine: 'b'.repeat(40), outputs: [...one.outputs].reverse() }
@@ -493,5 +493,10 @@ test('matched measurements retain failures and missing observations without mixi
   assert.equal(b.acceptedToReadySeconds!.median, 18)
   assert.equal(b.repairs!.median, 2)
   assert.equal(b.tokens, null)
+  assert.equal(b.inputTokens, null)
+  assert.equal(b.outputTokens, null)
+  assert.equal(b.parseSeconds!.n, 1)
+  assert.equal(b.renderSeconds!.median, 7)
+  assert.equal(b.verifySeconds, null)
   assert(!JSON.stringify(result).includes(one.provider_id))
 })

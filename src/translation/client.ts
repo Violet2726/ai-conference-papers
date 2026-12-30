@@ -391,8 +391,8 @@ export function serviceMessage(code: string) {
       )
     case 'MODEL_OUTPUT_TRUNCATED':
       return t(
-        '模型回复被截断。请选用支持更长输出的模型。',
-        'Model response truncated. Choose a model with longer output.',
+        '模型回复在生成完成前达到长度上限。请检查输出预算和服务商支持的回复长度。',
+        'The model reached its output limit. Check your budget and the provider’s response length.',
       )
     case 'MODEL_REFUSED':
       return t(
@@ -1009,7 +1009,9 @@ function dropPdf() {
   verified.clear()
 }
 function rememberPdf(sha: string, file: Blob, owner: string) {
-  if (file.size > pdfCacheBytes) return dropPdf()
+  // An oversize spread is never cached. A previously verified
+  // translation can still fit, subject to a fresh grant on return.
+  if (file.size > pdfCacheBytes) return
   const existing = verified.get(sha)
   if (existing) {
     clearTimeout(existing.timer)

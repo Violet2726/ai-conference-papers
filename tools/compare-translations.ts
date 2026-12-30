@@ -14,11 +14,18 @@ function distribution(values: (number | null | undefined)[]) {
 }
 function summarize(rows: Task[]) {
   const ready = rows.filter((j) => j.status === 'succeeded')
+  const seconds = (stage: string) => distribution(ready.map((j) => j.usage.metrics?.seconds[stage]))
+  const tokens = (kind: 'total_tokens' | 'prompt_tokens' | 'completion_tokens') =>
+    distribution(ready.map((j) => (j.usage_state === 'known' ? j.usage[kind] : null)))
   return {
     attempts: rows.length,
     ready: ready.length,
     review: ready.filter((j) => j.quality?.level === 'review').length,
-    modelSeconds: distribution(ready.map((j) => j.usage.metrics?.seconds.translate)),
+    preflightSeconds: seconds('preflight'),
+    parseSeconds: seconds('parse'),
+    modelSeconds: seconds('translate'),
+    renderSeconds: seconds('render'),
+    verifySeconds: seconds('verify'),
     acceptedToReadySeconds: distribution(ready.map(publicationSeconds)),
     requests: distribution(ready.map((j) => j.usage.model_requests)),
     repairs: distribution(
@@ -31,7 +38,10 @@ function summarize(rows: Task[]) {
           ),
       ),
     ),
-    tokens: distribution(ready.map((j) => (j.usage_state === 'known' ? j.usage.total_tokens : null))),
+    retries: distribution(ready.map((j) => j.usage.retries)),
+    inputTokens: tokens('prompt_tokens'),
+    outputTokens: tokens('completion_tokens'),
+    tokens: tokens('total_tokens'),
   }
 }
 
