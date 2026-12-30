@@ -387,22 +387,39 @@ def _folded_run(translated: str, rows: list[dict], target: int, widths: list[flo
     return None
 
 
-def _locator_break(source, translated, target, widths):
+def _locator_break(previous, source, translated, target, widths):
     """Prefer the original side of a seam for a nearby, unambiguous locator."""
     plain = RICH_TAG_PATTERN.sub("", source).strip()
-    label = re.match(r"(?:[a-z]+ +)?([A-Z][a-z]+)\.? +(\d+(?:\.\d+)*)\b", plain)
+    if plain[:1].islower() and (
+        head := re.search(r"([A-Za-z]+)[-\u00ad]$", RICH_TAG_PATTERN.sub("", previous).rstrip())
+    ):
+        plain = head[1] + plain
+    label = re.match(r"(?:[a-z]+ +)?([A-Z][a-z]+)\.? *(\d+(?:\.\d+)*)\b", plain)
     names = REFERENCE_NAMES.get(label[1].casefold()) if label else None
     if names:
         noun = "|".join(names)
-        pattern = rf"(?:如|参?见)?(?:{noun})\s*{re.escape(label[2])}(?![\d.])"
+        number = re.escape(label[2])
+        pattern = (
+            rf"[（(]?第\s*{number}\s*节"
+            if "节" in names
+            else rf"(?:如|参?见)?(?:{noun})\s*{number}(?![\d.])"
+        )
     elif match := re.match(rf"et al\.?\s*\(({CITATION_YEAR})\)", plain):
         pattern = rf"(?<!\w)[A-Z][^\W\d_]*(?:-[^\W\d_]+)*\s+et\s+al\.\s*\({match[1]}\)"
     else:
         return
+    visible, offsets, _ = _visible_stream(translated)
     matches = [
-        m.start() for m in re.finditer(pattern, translated) if abs(widths[m.start()] - target) <= 24
+        offsets[m.start()]
+        for m in re.finditer(pattern, visible)
+        if abs(widths[offsets[m.start()]] - target) <= 24
     ]
-    return matches[0] if len(matches) == 1 else None
+    if len(matches) != 1:
+        return None
+    edge = matches[0]
+    if tag := re.search(r"<style [^<>]+>$", translated[:edge]):
+        return tag.start()
+    return edge
 
 
 def _citation_cut(rows, i, text, cut, widths):
@@ -484,15 +501,22 @@ def _split_continuation_translation(
             taken = end
         cut = _weighted_cut(translated, target, lower, upper, atomic_spans, widths, term_interiors)
         if rows and cut:
-            edge = _locator_break(rows[index + 1]["input"], translated, target, widths)
+            edge = _locator_break(
+                rows[index]["input"], rows[index + 1]["input"], translated, target, widths
+            )
             if edge is None:
                 edge = _citation_cut(rows, index, translated, cut, widths)
-            if (
-                edge is not None
-                and lower <= edge <= upper
-                and not any(a < edge < b for a, b in atomic_spans)
-            ):
-                cut = edge
+            if edge is not None and lower <= edge <= upper:
+                crossing = [(a, b) for a, b in atomic_spans if a < edge < b]
+                if not crossing:
+                    cut = edge
+                elif folded := _folded_run(translated, rows, widths[edge], widths):
+                    # A hyphenated reference noun can straddle the page.
+                    # Restore its original style boundary only when the
+                    # number and every protected value remain intact.
+                    run, closing, opening = folded
+                    if closing and crossing == [run.span()] and run.start(1) < edge < run.end(1):
+                        return [translated[:edge] + closing, opening + translated[edge:]]
         # The collapsed run can otherwise push a full paragraph into the
         # second column. Keep every other atomic value and formula constraint.
         # A reference noun and its styled identifier must stay together.

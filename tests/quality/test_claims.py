@@ -171,3 +171,32 @@ def test_compare_the_level_and_the_increment_only_for_a_corresponding_growth_fac
     assert not needs_claim_review(
         "We increase the decay factor of 4 inputs.", "输入的增幅不超过 4 倍。"
     )
+
+
+@pytest.mark.parametrize(
+    ("source", "good", "bad"),
+    [
+        (
+            "The error decreases with sample size.",
+            "误差随样本量增加而递减。",
+            "误差随样本量的减少而下降。",
+        ),
+        ("The cost rises with depth.", "随着深度减小，成本下降。", "随着深度减小，成本上升。"),
+        (
+            "This can be <style id='2'>decreasing</style> with time.",
+            "随时间的<style id='7'>增加而</style> 递减。",
+            "随时间增加而递增。",
+        ),
+        ("The estimate increases.", "估计值递增。", "估计值递减。"),
+    ],
+)
+def test_independent_and_dependent_changes(source, good, bad):
+    assert not needs_claim_review(source, good)
+    assert needs_claim_review(source, bad)
+
+
+def test_directional_relations_require_an_unqualified_claim():
+    assert not needs_claim_review(
+        "The rate does not increase with scale.", "比率不随规模增加而上升。"
+    )
+    assert not needs_claim_review("Costs rise and errors fall.", "成本递增，误差递减。")

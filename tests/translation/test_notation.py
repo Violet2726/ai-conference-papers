@@ -349,3 +349,23 @@ def test_reordering_a_series_cannot_hide_a_formula_inside_a_style_run():
     # renderer consumes a style as one text run and drops any nested slot.
     with pytest.raises(ServiceError, match="rich-text"):
         _validate_rich_tags(source, series.replace(", </style>", "，应用 {v1}</style>"))
+
+
+def test_dotted_values_across_clusters_keep_the_point_but_not_the_next_sentence():
+    glyphs = {"{v1}": "[1403", "{v2}": "2351], [1508", "{v3}": "22030]", "{v4}": "42"}
+    source = "See {v1}.{v2}.{v3}. {v4} examples follow."
+    marked, values = protect(source, formulas=glyphs)
+    assert list(values.values()) == ["{v1}.{v2}.{v3}", "{v4}"]
+    assert restore(marked, values) == source
+    for text, rules in [
+        ("{v1}.{v2}%", {"{v1}": "−2", "{v2}": "80"}),
+        ("{v1}<style id='1'>.</style>{v2}", {"{v1}": "6", "{v2}": "13"}),
+    ]:
+        marked, values = protect(text, formulas=rules)
+        assert len(values) == 1 and "." not in marked
+        assert restore(marked, values) == text
+
+    # No geometry reading, an initial, or an explicit sentence boundary.
+    for glyphs in ({}, {"{v1}": "D", "{v2}": "24"}, {"{v1}": "45", "{v2}": "[9]"}):
+        marked, _ = protect("Use {v1}.{v2} here.", formulas=glyphs)
+        assert "." in marked

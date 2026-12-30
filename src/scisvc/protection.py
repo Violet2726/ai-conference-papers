@@ -314,13 +314,17 @@ def _protected_spans(
     if formulas:
         for start, end in _typeset_references(visible_text, formulas):
             spans.append((visible_offsets[start], visible_offsets[end - 1] + 1))
-        # The last digit of a decimal can share a slot with its citation.
-        # Join the point only when the renderer attests the digit.
+        # A glyph cluster can span two adjacent references. The only
+        # editable characters in a list of dotted identifiers may be
+        # its decimal points. Bind each point to the digits on both
+        # sides, including pairs of opaque clusters across style runs.
+        previous_digit = None
         for slot in ENGINE_PLACEHOLDER_PATTERN.finditer(visible_text):
+            glyph = formulas.get(slot[0], "").strip()
             # The integer can be an opaque signed glyph while the
             # fraction starts the following prose style. A style
             # boundary must not separate the two halves of the value.
-            if re.fullmatch(r"[+−-]?\d+", formulas.get(slot[0], "").strip()) and (
+            if re.fullmatch(r"[+−-]?\d+", glyph) and (
                 fraction := re.match(r"\.\d+", visible_text[slot.end() :])
             ):
                 last = slot.end() + fraction.end() - 1
@@ -328,11 +332,12 @@ def _protected_spans(
             i = slot.start()
             if (
                 i >= 2
-                and visible_text[i - 2].isdigit()
                 and visible_text[i - 1] == "."
-                and formulas.get(slot[0], "")[:1].isdigit()
+                and (visible_text[i - 2].isdecimal() or previous_digit == i - 1)
+                and glyph[:1].isdecimal()
             ):
                 spans.append((visible_offsets[i - 1], visible_offsets[slot.end() - 1] + 1))
+            previous_digit = slot.end() if glyph[-1:].isdecimal() else None
     if marker := ENUMERATED_ROW.match(visible_text):
         spans.append((visible_offsets[0], visible_offsets[marker.end() - 1] + 1))
     spans.extend(_split_delimiters(text))

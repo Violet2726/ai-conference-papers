@@ -4,6 +4,7 @@ import re
 import unicodedata
 
 from scisvc.quality.numbers import FACTOR_OF
+from scisvc.text_shape import RICH_TAG_PATTERN
 
 _SENTENCE = re.compile(r"[。!?！？]+|(?<!\d)\.|\.(?!\d)|[\n\r]{2,}")
 _NEGATED_CAUSALITY = re.compile(
@@ -27,8 +28,8 @@ _DOWN = re.compile(
     r"\b(?:decreas(?:e|es|ed|ing)|declin(?:e|es|ed|ing)|"
     r"fell|fall(?:s|ing)?|reduc(?:e|es|ed|ing|tion)|drop(?:s|ped|ping)?|lower)\b(?![-‐‑][a-z])"
 )
-_UP_ZH = re.compile(r"增大|增加|增长|上升|升高|提升|提高|高于|升至|涨至")
-_DOWN_ZH = re.compile(r"减少|降低|下降|下跌|降至|跌至|缩减|减小|低于")
+_UP_ZH = re.compile(r"递增|增大|增加|增长|上升|升高|提升|提高|高于|升至|涨至")
+_DOWN_ZH = re.compile(r"递减|减少|降低|下降|下跌|降至|跌至|缩减|减小|低于")
 _UNCERTAIN = re.compile(r"\b(?:may|might|possibly|uncertain|potentially|inconclusive)\b")
 _CERTAIN_ZH = re.compile(r"必然|一定会|确凿|肯定会|必定")
 _QUALIFIED = re.compile(r"\b(?:never|not|no|neither|without|cannot|fail(?:s|ed)? to)\b|n['’]t\b")
@@ -117,6 +118,36 @@ def _opposed(source, target, up, down, up_zh, down_zh) -> bool:
     return signs[0] != signs[1] and rendered == signs[::-1]
 
 
+def _slope(source: str, target: str) -> bool | None:
+    """Compare the dependency, not the sign of its independent variable.
+
+    In 'Y decreases with X' either variable may fall in the Chinese
+    rendering. Require one English trend and an explicit pair of
+    linked Chinese movements. Leave unrelated comparisons alone.
+    """
+    if "随" not in target:
+        return None
+    trends = [(m, sign) for p, sign in ((_UP, 1), (_DOWN, -1)) for m in p.finditer(source)]
+    if len(trends) != 1:
+        return None
+    verb, sign = trends[0]
+    if not re.match(r"\s+with\b", source[verb.end() :]) or source[: verb.start()].endswith("non-"):
+        return None
+    changes = sorted(
+        (m.start(), m.end(), s)
+        for p, s in ((_UP_ZH, 1), (_DOWN_ZH, -1))
+        for m in p.finditer(target)
+    )
+    if len(changes) != 2:
+        return None
+    (start, end, driver), (next_start, _, response) = changes
+    if re.search(r"随[^，,；;。]{0,32}$", target[:start]) and re.fullmatch(
+        r"\s*(?:而|时|[,，])[^，,；;。]{0,16}", target[end:next_start]
+    ):
+        return sign != driver * response
+    return None
+
+
 def _suspicious(source: str, target: str) -> bool:
     if _measurement_changed(source, target):
         return True
@@ -134,6 +165,8 @@ def _suspicious(source: str, target: str) -> bool:
         return False
     if _UNCERTAIN.search(source) and _CERTAIN_ZH.search(target):
         return True
+    if (reversed_trend := _slope(source, target)) is not None:
+        return reversed_trend
     return _opposed(source, target, _UP, _DOWN, _UP_ZH, _DOWN_ZH)
 
 
@@ -187,8 +220,10 @@ def needs_claim_review(source: str, translated: str) -> bool:
     """Flag clear reversals for inspection and abstain on ambiguous sentence alignment."""
     if not source or not translated:
         return False
-    source = unicodedata.normalize("NFKC", source)
-    target = unicodedata.normalize("NFKC", translated)
+    # Style IDs are not numbers from the experiment. A word or its
+    # preposition may change font without changing the relationship.
+    source = unicodedata.normalize("NFKC", RICH_TAG_PATTERN.sub("", source))
+    target = unicodedata.normalize("NFKC", RICH_TAG_PATTERN.sub("", translated))
     if _quantity_role_changed(source, target):
         return True
     source = source.casefold()

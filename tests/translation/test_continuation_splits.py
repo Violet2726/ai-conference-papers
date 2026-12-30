@@ -604,3 +604,28 @@ def test_ambiguous_or_damaged_repair_cannot_replace_the_original_merged_draft(mo
     ):
         assert _fit_sentence(session, source, draft, markers, {}, owners) == draft
     assert calls == ["paragraph_sentence_repair"]
+
+
+def test_a_line_broken_locator_retains_its_entire_styled_reference():
+    rows = [
+        {"input": "<style id='5'>We give the setup (Sec-</style>"},
+        {
+            "input": (
+                "<style id='1'>tion </style><style id='3'>5.4</style>"
+                "<style id='7'>) and the results.</style>"
+            )
+        },
+    ]
+    text = (
+        "<style id='5'>这里给出设置（第 </style>"
+        "<style id='3'>5.4</style><style id='7'> 节）以及实验结果。</style>"
+    )
+    parts = _split_continuation_translation(text, [7, 4], _atomic_value_spans(text, {}), rows=rows)
+    assert parts[0] == "<style id='5'>这里给出设置</style>"
+    assert parts[1].startswith("<style id='1'>（第 </style><style id='3'>5.4</style>")
+    assert re.sub("<[^>]+>", "", "".join(parts)) == re.sub("<[^>]+>", "", text)
+
+    # A literal can span the desirable seam. Never slice inside it.
+    spans = _atomic_value_spans(text, {"x": "设置（第"})
+    first, second = _split_continuation_translation(text, [7, 4], spans, rows=rows)
+    assert "设置（第" in first or "设置（第" in second
