@@ -25,8 +25,9 @@ BRACKET_PIECES = str.maketrans("\uf8ee\uf8ef\uf8f0\uf8f9\uf8fa\uf8fb", "⎡⎢�
 # A pair of numbers already merges in _notation_glue_merges. With
 # three or more values neither adjacent pair sees both outer brackets.
 _SCALAR = r"[+−-]?(?:\d+(?:\.\d+)?|\.\d+)"
-_LABEL = r"(?:[A-Z]+|[a-z])"
-_VECTOR = rf"(?:{_SCALAR}(?:\s*[,;]\s*{_SCALAR}){{2,}}|{_LABEL}(?:\s*[,;]\s*{_LABEL})+)"
+_LABEL = r"(?:[A-Z]+|[a-z])\d*"
+_CODES = r"[A-Za-z]\s*=\s*[A-Za-z]{1,2}(?:\s*[,;]\s*[A-Za-z]{1,2})+"
+_VECTOR = rf"(?:{_SCALAR}(?:\s*[,;]\s*{_SCALAR}){{2,}}|{_LABEL}(?:\s*[,;]\s*{_LABEL})+|{_CODES})"
 SIMPLE_TUPLE = re.compile(rf"\(\s*{_VECTOR}\s*\)|\[\s*{_VECTOR}\s*\]")
 _SERIES = re.compile(rf"(?<![\w.,/]){_SCALAR}(?:,\s+{_SCALAR})+(?![\w%‰/]|[.,]\d)")
 

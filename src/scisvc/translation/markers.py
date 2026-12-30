@@ -102,6 +102,25 @@ def _drop_literal_marker_duplicates(
     protected source itself contains no unprotected copy of it, so
     genuinely unprotected text is never touched.
     """
+    # Models sometimes write the name in place, then append its ID
+    # *after* the sentence. Both texts must have the same terminal
+    # punctuation. Rebind only an exact, unique bare spelling.
+    if protected_source and candidate.rstrip().endswith("]]"):
+        end = re.search(r"([。！？])\s*(" + MARKER_PATTERN.pattern + r")\s*$", candidate)
+        if end and protected_source.rstrip().endswith({"。": ".", "！": "!", "？": "?"}[end[1]]):
+            token = end[2]
+            word = markers.get(token, "")
+            if (
+                re.fullmatch(r"[A-Z]{2,}", word)
+                and candidate.count(token) == protected_source.count(token) == 1
+                and sum(value == word for value in markers.values()) == 1
+            ):
+                sentence = candidate[: end.start(2)].rstrip()
+                rebound = restore_spelled_identifiers(
+                    sentence, protected_source, {token: word}, markers
+                )
+                if rebound is not None:
+                    candidate = rebound
     for marker, original in markers.items():
         plain = original.strip()
         if not plain or "<" in plain or marker not in candidate:

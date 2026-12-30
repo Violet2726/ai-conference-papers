@@ -185,7 +185,7 @@ def _typeset_references(text: str, formulas: dict[str, str]):
 
 
 def _typeset_literals(text: str, formulas: dict[str, str] | None):
-    """Match literal fields and addresses across typeset punctuation."""
+    """Match literal fields, tuples and addresses across typeset punctuation."""
     if not formulas:
         return
     pieces, offsets = [], []
@@ -200,7 +200,15 @@ def _typeset_literals(text: str, formulas: dict[str, str] | None):
         elif glyph.startswith(">"):
             glyph = ">"
         elif not (
-            len(glyph) == 1 and (address and glyph in "_-./%~?#&=" or glyph in "_-" and "{" in text)
+            len(glyph) == 1
+            and (
+                address
+                and glyph in "_-./%~?#&="
+                or glyph in "_-"
+                and "{" in text
+                or glyph == "="
+                and "," in text
+            )
         ):
             continue
         # Ignore spaces inserted around placeholders by text normalization.
@@ -213,7 +221,7 @@ def _typeset_literals(text: str, formulas: dict[str, str] | None):
         pieces.append(text[last:])
         offsets.extend(range(last, len(text) + 1))
         surface = "".join(pieces)
-        for pattern in (TEMPLATE_FIELD_PATTERN, URL_PATTERN):
+        for pattern in (TEMPLATE_FIELD_PATTERN, URL_PATTERN, SIMPLE_TUPLE):
             for token in pattern.finditer(surface):
                 start, end = offsets[token.start()], offsets[token.end()]
                 yield start, end - text[end - 1].isspace()
@@ -344,7 +352,7 @@ def _protected_spans(
     spans.extend(_split_delimiters(text))
     # Literal markup and syntax are read from the original. Measurements
     # and split operators depend on the visible order across style boundaries.
-    for pattern in (MARKER_PATTERN, CODE_PATTERN, _FRACTION, DOTTED_LEADERS_PATTERN):
+    for pattern in (MARKER_PATTERN, CODE_PATTERN, _FRACTION, DOTTED_LEADERS_PATTERN, _LABEL_LIST):
         spans.extend(match.span() for match in pattern.finditer(text))
     spans.extend(
         (visible_offsets[a], visible_offsets[b - 1] + 1)
@@ -641,6 +649,13 @@ def localized_counts(text: str) -> str:
     return restore(*protect(text, translate_counts=True))
 
 
+# A number elsewhere in the sentence can quantify the entire series.
+# Only parallel labels with the same stem form a single referent.
+_LABEL_LIST = re.compile(
+    r"(?<![\w/-])(?P<stem>[A-Za-z]+)\d+(?:,\s*(?P=stem)\d+)+,?\s+(and|or)\s+(?P=stem)\d+(?![\w/-]|\.\d)"
+)
+
+
 def protect(
     text: str,
     *,
@@ -674,6 +689,10 @@ def protect(
             rendered = _render_count(count)
             if rendered != count[0]:
                 value, right = rendered, count.end()
+        if translate_counts and (group := _LABEL_LIST.fullmatch(value)):
+            join = " 和 " if group[2] == "and" else " 或 "
+            labels = re.findall(re.escape(group[1]) + r"\d+", value)
+            value = "、".join(labels[:-1]) + join + labels[-1]
         tokens[token] = value
         cursor = right
     parts.append(text[cursor:])

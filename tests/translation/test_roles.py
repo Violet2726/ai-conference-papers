@@ -194,3 +194,23 @@ def test_acronym_copies_must_belong_to_an_explicit_plural_in_this_row():
         assert recover(invalid, "Use CNNs.", {}, batch) == invalid
     assert recover(text, source, batch, batch) == text
     assert recover("使用 [[V1]]。", "Use RNNs.", {}, batch) == "使用 [[V1]]。"
+
+
+def test_bare_identifier_with_a_stranded_id_after_terminal_punctuation():
+    from scisvc.translation.markers import _drop_literal_marker_duplicates as recover
+
+    source = "When can a [[V1]] help?"
+    reply = "CNN 何时有帮助？[[V1]]"
+    plain = {"[[V1]]": "CNN"}
+    assert recover(reply, plain, source) == "[[V1]] 何时有帮助？"
+    for malformed in (
+        "CNN 与 CNN 何时有帮助？[[V1]]",
+        "何时有帮助？[[V1]]",
+        "CNN 何时有帮助？[[V1]] 也许。",
+        "CNN 何时有帮助？[[V1]]。",
+        "CNN 何时有帮助？[[V1]] [[V1]]",
+    ):
+        assert recover(malformed, plain, source) == malformed
+    assert recover(reply, plain, source + " CNN?") == reply
+    assert recover(reply, plain, source.rstrip("?")) == reply
+    assert recover(reply, {"[[V1]]": "<style>CNN</style>"}, source) == reply

@@ -390,3 +390,35 @@ def test_two_printed_sequences_keep_independent_group_boundaries():
         "See [2, 5] and [6, 9] for the details.",
     ):
         assert not list(paired_series(source))
+
+
+def test_fenced_identifiers_and_finite_assignments_keep_their_delimiters():
+    from scisvc.protection import protect
+
+    for group in ("(x2, y7, z3)", "[A1, B2, C1]", "(X = af, de, nl)"):
+        text = "We compare " + group + " across runs."
+        masked, slots = protect(text)
+        assert masked == "We compare [[V1]] across runs."
+        assert list(slots.values()) == [group]
+    label = "(K</style>{v2}<style id='2'>aa, ff, hh)"
+    original = f"<style id='1'>Compare {label} below.</style>"
+    _, slots = protect(original, formulas={"{v2}": "="})
+    assert label in slots.values()
+    assert label not in protect(original, formulas={"{v2}": "+"})[1].values()
+    for prose in ("(we, they)", "(a first, then b)", "(X = red, blue)"):
+        assert prose not in protect(prose)[1].values()
+
+
+def test_coordinated_labels_keep_their_count_scope_and_conjunction():
+    for enumeration, rendered in (
+        ("L1, L2 and L3", "L1、L2 和 L3"),
+        ("Run2, Run4, Run6, or Run8", "Run2、Run4、Run6 或 Run8"),
+    ):
+        source = "A total of 12 errors in " + enumeration + "."
+        assert restore(*protect(source)) == source
+        masked, slots = protect(source, translate_counts=True)
+        assert masked == "A total of [[V1]] errors in [[V2]]."
+        assert slots["[[V2]]"] == rendered
+    for ordinary in ("L1, K4 and L2", "A1, A2 and A3.2", "T1, T2 or T3-test", "CNN, RNN and LSTM"):
+        masked, _ = protect(ordinary, translate_counts=True)
+        assert " and " in masked or " or " in masked
