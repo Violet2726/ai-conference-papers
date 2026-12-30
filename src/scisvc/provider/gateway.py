@@ -191,13 +191,8 @@ class ModelGateway:
         json_mode: bool = False,
     ) -> tuple[str, CompletionUsage]:
         estimate = self.budget.estimate(messages, request_kind)
-        options = {
-            "model": self.provider.model,
-            "messages": messages,
-            (
-                "max_tokens" if self.provider.legacy_max_tokens else "max_completion_tokens"
-            ): estimate[1],
-        }
+        field = "max_tokens" if self.provider.legacy_max_tokens else "max_completion_tokens"
+        options = {"model": self.provider.model, "messages": messages, field: estimate[1]}
         if self.provider.supports_reasoning_effort:
             # Reserve medium effort for prose. Structure-only work and
             # glossary selection use the smaller reasoning setting.
@@ -219,9 +214,43 @@ class ModelGateway:
         if json_mode and self.provider.json_mode:
             options["response_format"] = {"type": "json_object"}
 
+        choice, request_usage = await self._dispatch(options, estimate)
+        if choice.finish_reason == "length":
+            # This is a completed, metered request. Never put its partial
+            # text in a checkpoint. One larger request goes through the
+            # normal rate and cost gates and is charged independently.
+            larger = self.budget.after_truncation(estimate, request_usage)
+            if larger is not None:
+                choice, extra = await self._dispatch(
+                    {**options, field: larger[1]}, larger, retry=True
+                )
+                request_usage = _combined_usage(request_usage, extra)
+        if choice.finish_reason == "length":
+            raise ServiceError("MODEL_OUTPUT_TRUNCATED", "The model response was truncated.", 422)
+        if not isinstance(choice.message.content, str):
+            raise ServiceError("MODEL_OUTPUT_INVALID", "The model returned no text.", 502)
+        content = choice.message.content.strip()
+        key = self.provider.api_key.get_secret_value()
+        if len(key) >= 8 and key in content:
+            raise ServiceError("MODEL_OUTPUT_INVALID", "Invalid provider response.", 502)
+        if not content:
+            raise ServiceError("MODEL_OUTPUT_INVALID", "The model returned an empty response.", 502)
+        if "<think>" in content.casefold() or "</think>" in content.casefold():
+            raise ServiceError(
+                "MODEL_OUTPUT_INVALID",
+                "The model returned reasoning text instead of the result.",
+                422,
+            )
+        return content, request_usage
+
+    async def _dispatch(
+        self, options: dict, estimate: tuple[int, int], *, retry: bool = False
+    ) -> tuple[_Choice, CompletionUsage]:
         reservation = await self._gate.acquire(sum(estimate))
         try:
             self.budget.begin(estimate)
+            if retry:
+                self.budget.retried()
         except BaseException:
             self._gate.cancel(reservation)
             raise
@@ -243,26 +272,12 @@ class ModelGateway:
         finally:
             self._gate.finish(reservation, tokens)
 
-        if not response.choices or not isinstance(response.choices[0].message.content, str):
+        if not response.choices:
             raise ServiceError("MODEL_OUTPUT_INVALID", "The model returned no text.", 502)
         choice = response.choices[0]
-        if choice.finish_reason == "length":
-            raise ServiceError("MODEL_OUTPUT_TRUNCATED", "The model response was truncated.", 422)
-        if getattr(choice.message, "refusal", None):
+        if choice.message.refusal:
             raise ServiceError("MODEL_REFUSED", "The model refused this request.", 422)
-        content = choice.message.content.strip()
-        key = self.provider.api_key.get_secret_value()
-        if len(key) >= 8 and key in content:
-            raise ServiceError("MODEL_OUTPUT_INVALID", "Invalid provider response.", 502)
-        if not content:
-            raise ServiceError("MODEL_OUTPUT_INVALID", "The model returned an empty response.", 502)
-        if "<think>" in content.casefold() or "</think>" in content.casefold():
-            raise ServiceError(
-                "MODEL_OUTPUT_INVALID",
-                "The model returned reasoning text instead of the result.",
-                422,
-            )
-        return content, request_usage
+        return choice, request_usage
 
     async def aclose(self) -> None:
         try:
@@ -291,4 +306,19 @@ def _usage(response) -> CompletionUsage:
         "complete" if complete else "partial" if partial else "unknown",
         1,
         0 if complete else 1,
+    )
+
+
+def _combined_usage(first: CompletionUsage, last: CompletionUsage) -> CompletionUsage:
+    # The first bill is complete. Preserve any uncertainty in the second.
+    def add(a, b):
+        return None if a is None or b is None else a + b
+
+    return CompletionUsage(
+        add(first.prompt_tokens, last.prompt_tokens),
+        add(first.completion_tokens, last.completion_tokens),
+        "partial" if last.unreported_requests else "complete",
+        2,
+        last.unreported_requests,
+        1,
     )

@@ -511,3 +511,100 @@ async def test_provider_retry_after_pauses_sibling_rows_before_reserving_usage(m
         assert gateway.budget.usage().retries == 1
     assert sorted(x for x, _ in calls) == ["first", "first", "second"]
     assert min(t for _, t in calls[1:]) - calls[0][1] >= 0.98
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "expanded",
+        "again",
+        "legacy",
+        "unknown usage",
+        "unused space",
+        "disconnect",
+        "partial bill",
+        "request budget",
+        "output budget",
+        "small ceiling",
+        "cost budget",
+        "rate ceiling",
+    ],
+)
+async def test_only_metered_size_exhaustion_can_expand_an_estimate_once(monkeypatch, case):
+    from scisvc.renderer import SavedCompletions, _complete
+
+    sent = []
+    limits = {
+        "request budget": {"max_model_requests": 1},
+        "output budget": {"max_completion_tokens": 8100},
+        "small ceiling": {"max_output_tokens_per_request": 3450},
+        "cost budget": {
+            "input_usd_per_million_tokens": 1,
+            "output_usd_per_million_tokens": 1,
+            "max_cost_usd": 0.006,
+        },
+        "rate ceiling": {"max_tokens_per_minute": 4096 + 32 + len("abc")},
+        "legacy": {"legacy_max_tokens": True},
+    }
+    config = P.model_copy(update=limits.get(case, {}))
+    field = "max_tokens" if config.legacy_max_tokens else "max_completion_tokens"
+
+    async def handler(req):
+        limit = json.loads(req.content)[field]
+        sent.append(limit)
+        if len(sent) == 1 or case == "again":
+            msg = {"content": "partial"}
+            usage = {"completion_tokens": limit - int(case == "unused space"), "prompt_tokens": 17}
+            if case == "unknown usage":
+                del usage["prompt_tokens"]
+            return httpx.Response(
+                200, json={"choices": [{"finish_reason": "length", "message": msg}], "usage": usage}
+            )
+        if case == "disconnect":
+            raise httpx.ReadTimeout("unknown after dispatch")
+        usage = {} if case == "partial bill" else {"completion_tokens": 20, "prompt_tokens": 18}
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"finish_reason": "stop", "message": {"content": "whole"}}],
+                "usage": usage,
+            },
+        )
+
+    monkeypatch.setattr(
+        "scisvc.provider.gateway.make_client",
+        lambda _: httpx.AsyncClient(
+            base_url=config.base_url + "/", transport=httpx.MockTransport(handler)
+        ),
+    )
+    event = {
+        "number": 1,
+        "messages": [{"role": "user", "content": "abc"}],
+        "json_mode": False,
+        "request_kind": "paragraph_batch",
+    }
+    first = min(4096, config.max_output_tokens_per_request)
+    memory = SavedCompletions("digest", {}, {})
+    async with ModelGateway(config) as gw:
+        if case in {"expanded", "legacy", "partial bill"}:
+            result = await _complete(gw, event, 1, memory)
+            assert result["content"] == "whole"
+            assert list(memory.saved.values()) == ["whole"]
+            if case == "partial bill":
+                assert gw.budget.usage().status == "partial" and result["output"] is None
+            else:
+                assert result["input"] == 35 and result["output"] == first + 20
+                assert gw.budget.reserved_tokens == (35, first + 20)
+            restored = SavedCompletions("digest", memory.checkpoint(), {})
+            assert (await _complete(gw, event, 1, restored))["content"] == "whole"
+            assert gw.budget.usage().reused == 1
+        else:
+            with pytest.raises(ServiceError) as err:
+                await _complete(gw, event, 1, memory)
+            expected = "PROVIDER_TIMEOUT" if case == "disconnect" else "MODEL_OUTPUT_TRUNCATED"
+            assert err.value.code == expected
+            assert not memory.saved
+        expanded = case in {"expanded", "again", "legacy", "disconnect", "partial bill"}
+        assert sent == ([first, 8192] if expanded else [first])
+        assert gw.budget.usage().model_requests == len(sent)
+        assert gw.budget.usage().retries == len(sent) - 1

@@ -76,6 +76,31 @@ class RequestBudget:
         )
         return prompt, min(self.output_limit, max(floor, prompt))
 
+    def after_truncation(
+        self, estimate: tuple[int, int], usage: CompletionUsage
+    ) -> tuple[int, int] | None:
+        """Only an acknowledged hit on our smaller estimate can use spare capacity."""
+        prompt, cap = estimate
+        p = self.provider
+        if (
+            usage.status != "complete"
+            or usage.completion_tokens != cap
+            or self._requests >= p.max_model_requests
+            or self._prompt_budget_used + prompt > p.max_prompt_tokens
+        ):
+            return None
+        larger = min(
+            2 * cap, self.output_limit, p.max_completion_tokens - self._completion_budget_used
+        )
+        if p.max_tokens_per_minute is not None:
+            larger = min(larger, p.max_tokens_per_minute - prompt)
+        if larger <= cap or (
+            p.max_cost_usd is not None
+            and self._cost_budget_used + self._price(prompt, larger) > p.max_cost_usd
+        ):
+            return None
+        return prompt, larger
+
     def _price(self, prompt: int, completion: int) -> float:
         return (
             prompt * (self.provider.input_usd_per_million_tokens or 0)
