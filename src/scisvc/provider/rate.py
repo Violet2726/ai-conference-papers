@@ -21,6 +21,7 @@ class _ModelRequestGate:
         owner_id: str,
     ):
         self.provider = provider
+        self.retry_at: float | None = 0.0
         self.owner_id = owner_id
         self.lease_seconds = provider.timeout_seconds + 30
         self.account_hash = hashlib.sha256(
@@ -38,6 +39,27 @@ class _ModelRequestGate:
         self.connection.row_factory = sqlite3.Row
         self.connection.executescript(MODEL_RATE_SCHEMA)
 
+    def defer(self, delay: float | None):
+        # Only this active gateway shares an explicit upstream refusal.
+        # An exhausted retry budget or excessive wait ends this attempt.
+        if delay is None:
+            self.retry_at = None
+        elif self.retry_at is not None:
+            self.retry_at = max(self.retry_at, time.monotonic() + delay)
+
+    async def ready(self):
+        while self.retry_at is not None:
+            remaining = self.retry_at - time.monotonic()
+            if remaining <= 0:
+                return
+            await asyncio.sleep(remaining)
+        raise ServiceError(
+            "PROVIDER_RATE_LIMITED",
+            "The provider refused additional work.",
+            502,
+            details={"http_status": 429},
+        )
+
     async def acquire(self, reserved_tokens: int) -> str:
         own_tpm = self.provider.max_tokens_per_minute
         if own_tpm is not None and reserved_tokens > own_tpm:
@@ -48,6 +70,7 @@ class _ModelRequestGate:
             )
 
         while True:
+            await self.ready()
             now = time.time()
             connection = self.connection
             try:

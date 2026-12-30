@@ -10,7 +10,7 @@ from scisvc.json_input import strict_json
 from scisvc.provider.budget import CompletionUsage, RequestBudget
 from scisvc.provider.profile import ProviderInput
 from scisvc.provider.rate import _ModelRequestGate
-from scisvc.retry import backoff
+from scisvc.retry import backoff, retry_delay
 from scisvc.security import PinnedTransport
 
 
@@ -96,6 +96,7 @@ async def _exchange(
     provider: ProviderInput,
     options: dict | None,
     budget: RequestBudget | None = None,
+    gate: _ModelRequestGate | None = None,
 ) -> dict:
     # Single logical model request. A connect failure happens before dispatch.
     # A 429 is an explicit refusal. A read/write timeout or a 5xx after a POST
@@ -115,8 +116,15 @@ async def _exchange(
         details = error.details or {}
         retry = details.pop("retry_after", None)
         error.details = {**details, "attempts": attempt}
-        if not await backoff(attempt, retry):
+        if gate and details.get("http_status") == 429:
+            delay = retry_delay(attempt, retry)
+            gate.defer(delay)
+            if delay is None:
+                raise error from None
+        elif not await backoff(attempt, retry):
             raise error from None
+        if gate:
+            await gate.ready()
         if budget:
             budget.retried()
     raise AssertionError("retry bound")
@@ -146,10 +154,14 @@ async def list_models(provider: ProviderInput) -> list[str]:
 
 
 async def _request(
-    client: httpx.AsyncClient, provider: ProviderInput, options: dict, budget: RequestBudget
+    client: httpx.AsyncClient,
+    provider: ProviderInput,
+    options: dict,
+    budget: RequestBudget,
+    gate: _ModelRequestGate,
 ) -> _Completion:
     try:
-        return _Completion.model_validate(await _exchange(client, provider, options, budget))
+        return _Completion.model_validate(await _exchange(client, provider, options, budget, gate))
     except ValueError:
         raise ServiceError("MODEL_OUTPUT_INVALID", "Invalid response envelope.", 502) from None
 
@@ -218,7 +230,9 @@ class ModelGateway:
         tokens = None
         try:
             async with asyncio.timeout(self.provider.timeout_seconds):
-                response = await _request(self.client, self.provider, options, self.budget)
+                response = await _request(
+                    self.client, self.provider, options, self.budget, self._gate
+                )
             request_usage = _usage(response)
             tokens = request_usage.total_tokens
             self.budget.complete(estimate, request_usage)

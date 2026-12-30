@@ -466,3 +466,48 @@ async def test_ambiguous_request_also_wins_over_an_unrelated_rejection():
     with pytest.raises(ServiceError) as error:
         await _reply(pending, None)
     assert not pending and error.value.code == "PROVIDER_TIMEOUT"
+
+
+async def test_provider_retry_after_pauses_sibling_rows_before_reserving_usage(monkeypatch):
+    import asyncio
+    from time import monotonic
+
+    calls = []
+    refused = asyncio.Event()
+
+    async def reply(req):
+        calls.append((json.loads(req.content)["messages"][0]["content"], monotonic()))
+        if len(calls) == 1:
+            refused.set()
+            return httpx.Response(429, headers={"Retry-After": "1"})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    monkeypatch.setattr(
+        "scisvc.provider.gateway.make_client",
+        lambda p: httpx.AsyncClient(
+            base_url=p.base_url + "/", transport=httpx.MockTransport(reply)
+        ),
+    )
+    async with ModelGateway(P) as gateway:
+
+        def send(value):
+            return gateway.complete(
+                [{"role": "user", "content": value}], request_kind="paragraph_batch"
+            )
+
+        first = asyncio.create_task(send("first"))
+        await asyncio.wait_for(refused.wait(), 2)
+        second = asyncio.create_task(send("second"))
+        try:
+            await asyncio.sleep(0.1)
+            pending = gateway.budget.usage().model_requests
+            await asyncio.wait_for(asyncio.gather(first, second), 3)
+        finally:
+            for task in (first, second):
+                task.cancel()
+            await asyncio.gather(first, second, return_exceptions=True)
+        assert pending == 1
+        assert gateway.budget.usage().model_requests == 2
+        assert gateway.budget.usage().retries == 1
+    assert sorted(x for x, _ in calls) == ["first", "first", "second"]
+    assert min(t for _, t in calls[1:]) - calls[0][1] >= 0.98

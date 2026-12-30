@@ -6,9 +6,9 @@ import time
 from email.utils import parsedate_to_datetime
 
 
-async def backoff(attempt: int, retry_after: str | None = None) -> bool:
+def retry_delay(attempt: int, retry_after: str | None = None) -> float | None:
     if attempt >= 3:
-        return False
+        return None
     delay = 0.6 * 2 ** (attempt - 1) + random.uniform(0, 0.3)
     if retry_after:
         try:
@@ -21,7 +21,12 @@ async def backoff(attempt: int, retry_after: str | None = None) -> bool:
         except (ValueError, OverflowError, TypeError, OSError):
             pass
     # If Retry-After is longer, leave the decision to the reader. Never retry earlier.
-    if delay > 12:
+    return delay if delay <= 12 else None
+
+
+async def backoff(attempt: int, retry_after: str | None = None) -> bool:
+    delay = retry_delay(attempt, retry_after)
+    if delay is None:
         return False
     await asyncio.sleep(delay)
     return True
