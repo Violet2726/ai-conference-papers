@@ -12,6 +12,7 @@ from scisvc.literals import literal_source_values
 from scisvc.text_shape import ENGINE_PLACEHOLDER_PATTERN, RICH_TAG_PATTERN
 from scisvc.translation.markers import _drop_literal_marker_duplicates
 from scisvc.translation.term_candidates import row_terms
+from scisvc.vocabulary import REFERENCE_NAMES
 
 
 def punctuation_text(text: str) -> str:
@@ -274,22 +275,47 @@ def _prose_punctuation(source: str, translated: str) -> str:
     return "".join(chars)
 
 
+_ECHOED_REFERENCE = re.compile(
+    r"(?P<noun>[\u3400-\u9fff]{2,4})\s*(?=</style>\s*"
+    r"(?P<opening><style id=['\"]\d+['\"]>)\s*(?P=noun)\s*"
+    r"(?P<number>(?:[A-Z]|\d+)(?:\.\d+)*[a-z]?)\s*</style>)"
+)
+
+
+def _reference_echo(source: str, translated: str) -> str:
+    """Keep a numbered link when its noun was also added just before it."""
+
+    def resolve(match):
+        tag, number = match["opening"], match["number"]
+        # Style IDs can recur after joining physical paragraphs.
+        if source.count(tag) != 1 or translated.count(tag) != 1:
+            return match[0]
+        left, _, right = source.partition(tag)
+        original = re.match(r"\s*([A-Za-z]+)\.?\s*" + re.escape(number) + r"\s*</style>", right)
+        if not original or match["noun"] not in REFERENCE_NAMES.get(original[1].lower(), ()):
+            return match[0]
+        if re.search(r"\b" + re.escape(original[1]) + r"\b", RICH_TAG_PATTERN.sub("", left), re.I):
+            return match[0]
+        return ""
+
+    return _ECHOED_REFERENCE.sub(resolve, translated) if "</style>" in translated else translated
+
+
 def _restore_source_surface(source: str, translated: str, document_text: str = "") -> str:
     """Restore source surface forms the model routinely mangles.
 
-    Two deterministic repairs, both keyed to the source layout rather
-    than to any paper: a section heading's numbering punctuation
+    Preserve styled references, a section heading's numbering punctuation
     ("1. Introduction" rendered "1。引言" or "1引言" keeps the source
     "1. " form), and separation inside a capitalized name the source
     writes as separate words ("Machine Learning" glued to
-    "MachineLearning" in a half-translated venue footer). Neither is
-    content the model may reinterpret, so neither should cost a
-    repair request or reach the reader mangled.
+    "MachineLearning" in a venue footer). The original layout supplies
+    the evidence for these corrections without another model request.
     """
     # An optional row the model echoes back (affiliation footnote)
     # still carries the extraction's line-break split; the finished
     # surface never should.
     translated = rejoin_line_break_hyphens(translated)
+    translated = _reference_echo(source, translated)
     translated = _restore_misdecoded_defined_as(source, translated, document_text)
     # Extraction sometimes glues the citation itself ("Ziebartetal.,
     # 2008" in the source row, so the protected value the model

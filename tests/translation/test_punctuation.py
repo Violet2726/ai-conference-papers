@@ -332,3 +332,22 @@ def test_a_typeset_field_owns_the_underscore_and_surrounding_letters(monkeypatch
     value = restore("输入为 [[V1]]。", markers)
     assert render_inline_values(raw, value, hints) == "输入为 {text{v1}in}。"
     assert render_inline_values(raw, value, {"{v1}": "+"}) == value
+
+
+def test_a_reference_noun_cannot_be_echoed_outside_its_unique_styled_locator():
+    from scisvc.translation.source import _restore_source_surface
+
+    src = "<style id='1'>As shown in </style><style id='4'>Theorem 3.2</style>"
+    text = "<style id='1'>如定理 </style><style id='4'>定理 3.2</style>"
+    expected = "<style id='1'>如</style><style id='4'>定理 3.2</style>"
+    assert _restore_source_surface(src, text) == expected
+    for other in [
+        src.replace("3.2", "3.1"),
+        src.replace("Theorem", "Lemma"),
+        src + src,
+        src.replace("As shown", "The main theorem is proved"),
+    ]:
+        assert _restore_source_surface(other, text) == text
+    # A short noun can also be the end of the preceding word.
+    short = text.replace("如定理", "示意图").replace("定理", "图")
+    assert _restore_source_surface(src.replace("Theorem", "Figure"), short) == short
