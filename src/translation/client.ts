@@ -1008,6 +1008,20 @@ function dropPdf() {
   for (const entry of verified.values()) clearTimeout(entry.timer)
   verified.clear()
 }
+function expirePdf(sha: string) {
+  return setTimeout(() => verified.delete(sha), 120000)
+}
+// A visible document already owns the same Blob. Start the short
+// retention window on departure, without pinning any additional file.
+export function holdVerifiedPdf(file: Blob) {
+  for (const [sha, entry] of verified) {
+    if (entry.file !== file) continue
+    clearTimeout(entry.timer)
+    return () => {
+      if (verified.get(sha) === entry) entry.timer = expirePdf(sha)
+    }
+  }
+}
 function rememberPdf(sha: string, file: Blob, owner: string) {
   // An oversize spread is never cached. A previously verified
   // translation can still fit, subject to a fresh grant on return.
@@ -1025,7 +1039,7 @@ function rememberPdf(sha: string, file: Blob, owner: string) {
     clearTimeout(entry.timer)
     verified.delete(digest)
   }
-  verified.set(sha, { file, owner, timer: setTimeout(() => verified.delete(sha), 120000) })
+  verified.set(sha, { file, owner, timer: expirePdf(sha) })
 }
 async function signedFile(
   spec: unknown,

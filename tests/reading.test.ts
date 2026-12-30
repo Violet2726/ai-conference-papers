@@ -333,6 +333,18 @@ test('wide prose wraps only between verified glyphs and never through a citation
   assert.equal(frame.tileAt({ x: 0.62, y: 0.22 }), frame.tiles[1])
   assert.equal(reflow(image, whole, runs, at, [{ x: 0.33, r: 0.72, y: 0, b: 1 }]), undefined)
   assert.equal(reflow(image, whole, runs, glyphs({ fnArray: [], argsArray: [] }, ops), []), undefined)
+  // A form can uniformly scale a table. A font factor independent
+  // of the measured line must account for its whole printed width.
+  const firstRow = runs[0]!
+  const scaled = {
+    ...firstRow,
+    r: firstRow.x + 0.8 * (firstRow.r - firstRow.x),
+    item: { ...firstRow.item, width: firstRow.item.width * 0.8, transform: [8, 0, 0, 8, 100, 600] },
+  }
+  const atScale = [...at(scaled)]
+  assert.equal(atScale.length, [...at(firstRow)].length)
+  assert(Math.abs((atScale[0]!.x - firstRow.x) / ([...at(firstRow)][0]!.x - firstRow.x) - 0.8) < 0.0001)
+  assert.equal([...at({ ...scaled, item: { ...scaled.item, width: scaled.item.width + 1 } })].length, 0)
   // Repeated cells are safe only when the relative advances agree,
   // even if the final width is the same.
   const copies = {
@@ -475,4 +487,73 @@ test('two printed captions can identify independent plates but never cross spann
   assert.equal(regions(image, labels('Figure 4.', 'Figure 4.')).length, 1)
   for (let y = 80; y < 460; y++) bar(190, y, 232)
   assert.equal(regions(image, labels('图 4.', '图 5.')).length, 1)
+})
+
+test('a ruled glossary needs one label and one definition per row, plus an uninterrupted gutter', () => {
+  const width = 1000,
+    height = 1200,
+    data = new Uint8ClampedArray(width * height * 4).fill(255)
+  const image = { data, width, height } as ImageData
+  const area = { x: 0.08, y: 0.1, r: 0.92, b: 0.6 }
+  const ink = (l: number, t: number, r: number, b: number, shade = 0) => {
+    for (let y = t; y < b; y++) data.fill(shade, (y * width + l) * 4, (y * width + r) * 4)
+  }
+  const line = (x: number, r: number, y: number, str: string) => {
+    ink(x, y - 11, r, y)
+    return {
+      x: x / width,
+      r: r / width,
+      em: 12 / height,
+      y: y / height,
+      item: {
+        str,
+        dir: 'ltr',
+        fontName: 'font',
+        height: 12,
+        width: r - x,
+        transform: [12, 0, 0, 12, x, height - y],
+        hasEOL: true,
+      },
+    }
+  }
+  const rows = ['标题', '图注', '定义', '结论', '索引'].flatMap((key, i) => {
+    const y = 180 + i * 30
+    ink(100, y + 9, 840, y + 10)
+    return [line(104, 158, y, key), line(240, 575, y, '这是这一行对应的说明文字')]
+  })
+  ink(215, 169, 216, 310)
+  const cuts = glyphs(
+    { fnArray: [], argsArray: [] },
+    { setFont: 1, moveText: 2, setTextMatrix: 3, showText: 4 },
+  )
+  const read = () => reflow(image, area, rows, cuts, [])
+  const parts = read()
+  assert(parts)
+  const placed = pageLayout(390, 1.2, [parts.areas])
+  for (let i = 0; i < rows.length; i += 2) {
+    const y = rows[i]!.y - 0.005
+    assert(placed.onScreen({ x: 0.12, y }).y < placed.onScreen({ x: 0.27, y }).y)
+  }
+  assert.equal(reflow(image, area, rows, cuts, [{ x: 0.18, r: 0.38, y: 0.15, b: 0.21 }]), undefined)
+  // A pale edge from resizing the translation half of a spread
+  // doesn't turn two cells into one. Actual strokes still do.
+  ink(121, 180, 122, 189, 245)
+  assert(read())
+  ink(121, 180, 122, 189)
+  assert.equal(read(), undefined)
+  ink(121, 180, 122, 189, 255)
+  const end = rows[3]!.r
+  rows[3]!.r = 0.72
+  assert.equal(read(), undefined)
+  // A continuous wide definition without a verifiable word gap.
+  ink(575, 199, 720, 210)
+  assert.equal(read(), undefined)
+  ink(575, 199, 720, 210, 255)
+  rows[3]!.r = end
+  const original = rows[3]!.item.str
+  rows[3]!.item.str = '1.28 ± 0.04'
+  assert.equal(read(), undefined)
+  rows[3]!.item.str = original
+  ink(215, 169, 221, 310)
+  assert.equal(read(), undefined)
 })

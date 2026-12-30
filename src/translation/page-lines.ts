@@ -3,7 +3,7 @@ import type { PDFPageProxy } from 'pdfjs-dist'
 type PageText = Awaited<ReturnType<PDFPageProxy['getTextContent']>>
 type List = Awaited<ReturnType<PDFPageProxy['getOperatorList']>>
 type Item = Extract<PageText['items'][number], { str: string }>
-type Glyph = { x: number; end: number }
+type Glyph = { x: number; end: number; em: number; run: number }
 type Run = { x: number; y: number; r: number; em: number; item: Item }
 type Divider = { x: number; offset: number; item: Item }
 type Box = Region
@@ -34,7 +34,7 @@ export function glyphs(list: List, ops: Ops) {
         }
         const end = x + (g.width * size * scale) / 1000
         if (typeof g.unicode === 'string' && g.unicode.trim()) {
-          for (let n = 0; n < g.unicode.length; n++) marks.push({ x, end })
+          for (let n = 0; n < g.unicode.length; n++) marks.push({ x, end, em: size * scale, run: i })
           text += g.unicode
         }
         x = end
@@ -50,7 +50,21 @@ export function glyphs(list: List, ops: Ops) {
     for (let at = text.indexOf(key); at >= 0; at = text.indexOf(key, at + 1)) {
       const start = marks[at]!.x
       const width = marks[at + key.length - 1]!.end - start
-      if (!Number.isFinite(width) || width <= 0 || Math.abs(width - t.item.width) > 0.2) continue
+      if (!Number.isFinite(width) || width <= 0) continue
+      if (Math.abs(width - t.item.width) > 0.2) {
+        // A PDF form can scale a whole table. For a single showText,
+        // its reported text matrix gives an independent scale check.
+        // Never stretch the advances to fit the observed width.
+        const first = marks[at]!
+        const factor = t.item.transform[0]! / first.em
+        if (
+          marks[at + key.length - 1]!.run !== first.run ||
+          !Number.isFinite(factor) ||
+          factor <= 0 ||
+          Math.abs(width * factor - t.item.width) > 0.2
+        )
+          continue
+      }
       if (i >= 0) {
         for (let j = 1; j < key.length; j++)
           if (Math.abs(marks[at + j]!.x - start - (marks[i + j]!.x - base)) > 0.05) return
@@ -82,6 +96,7 @@ type Band = {
   busy: Uint8Array
   row: Run[]
   body: boolean
+  cell?: ReturnType<typeof wrap>
   columns?: Region['columns']
 }
 
@@ -89,19 +104,28 @@ const measure = 0.345
 const single = measure + 0.035
 const prose = (r: Run) => !/^https?:/i.test(r.item.str) && /\p{Script=Han}|[a-z]{3}/u.test(r.item.str)
 
+function pixels({ data, width }: ImageData, threshold = 247) {
+  return (x: number, y: number) => {
+    const i = 4 * (y * width + x)
+    return data[i]! < threshold || data[i + 1]! < threshold || data[i + 2]! < threshold
+  }
+}
+
 // Only split at white scan lines or at the edge of a long horizontal rule.
 // A table's top stroke can touch its first line of type. A rule through a
 // glyph is not a safe cut, so require a clear text baseline below it.
-function bands(img: ImageData, whole: Box, runs: Run[]): Band[] {
-  const { data, width: w, height: h } = img
+function bands(img: ImageData, whole: Box, runs: Run[], from = 0, to = 0): Band[] {
+  const { width: w, height: h } = img
   const top = Math.max(0, Math.floor(whole.y * h)),
     bottom = Math.min(h, Math.ceil(whole.b * h))
   const rows: Band[] = []
   const margin = Math.max(0, Math.round(whole.x * w))
-  const ink = (x: number, y: number) => {
-    const i = 4 * (y * w + x)
-    return data[i]! < 247 || data[i + 1]! < 247 || data[i + 2]! < 247
-  }
+  const pixel = pixels(img)
+  const ink = to > from ? (x: number, y: number) => (x < from || x >= to) && pixel(x, y) : pixel
+  // When rechecking an aligned two-column glossary, antialiasing
+  // alone can touch the next rule. Keep the original pixels in
+  // the previous band. Only its last, nearly white fringe is optional.
+  const stem = to > from ? pixels(img, 240) : ink
   const rule = new Uint8Array(h)
   for (let y = top; y < bottom; y++) {
     let x = w >> 2
@@ -111,7 +135,7 @@ function bands(img: ImageData, whole: Box, runs: Run[]): Band[] {
     // the ink above it in the same band, including strikethroughs.
     if (y > top && !rule[y - 1]) {
       let u = margin
-      while (u < w && !ink(u, y - 1)) u++
+      while (u < w && ((u >= from && u < to) || !stem(u, y - 1))) u++
       if (u < w) continue
     }
     rule[y] = 1
@@ -157,6 +181,70 @@ function bands(img: ImageData, whole: Box, runs: Run[]): Band[] {
     rows.push({ start, end, l, r, busy, row, body })
   }
   return rows
+}
+
+// A single vertical rule can connect an entire glossary into one
+// bitmap. Treat labels and definitions as reading pairs only when
+// each key has its own ruled row and a matching prose baseline.
+function glossary(img: ImageData, band: Band, links: Box[], cuts: ReturnType<typeof glyphs>) {
+  const { row, start, end } = band
+  if (row.length < 8 || end - start < 0.06 || links.some((l) => l.y < end && l.b > start)) return
+  const keys = row.filter((t) => t.x < row[0]!.x + 0.012)
+  const values = row.slice(keys.length)
+  if (
+    keys.length < 4 ||
+    values.length < keys.length ||
+    values.filter((t) => t.r - t.x > 0.21).length < 3 ||
+    keys.some((t) => !prose(t) || t.r - t.x > 0.14) ||
+    values.some((t) => !prose(t) || t.x - values[0]!.x > 0.012)
+  )
+    return
+  const w = img.width,
+    h = img.height
+  const gap = keys.reduce((x, t) => Math.max(x, t.r), 0) + 0.003
+  const ink = pixels(img)
+  // Find a single, continuous hairline in the text-free gutter.
+  // Suppress it only during segmentation. No pixels of a word
+  // or a horizontal rule should be needed to connect the rows.
+  let left = w,
+    right = 0
+  for (let x = Math.ceil(gap * w); x < Math.floor((values[0]!.x - 0.002) * w); x++) {
+    let y = Math.round(start * h) + 1
+    while (y < end * h - 1 && ink(x, y)) y++
+    if (y >= end * h - 1) {
+      left = Math.min(left, x)
+      right = x + 1
+    }
+  }
+  if (right <= left || right - left > 0.004 * w) return
+  // One antialiased edge pixel may remain where two rules meet.
+  // Stay inside the verified gap, clear of the actual letter bounds.
+  left = Math.max(Math.ceil(w * gap), left - 1)
+  right = Math.min(Math.floor((values[0]!.x - 0.002) * w), right + 1)
+  const split = bands(img, { x: band.l, y: start, r: band.r, b: end }, row, left, right)
+  let pairs = 0,
+    ruled = true
+  for (const s of split) {
+    if (!s.row.length) {
+      if (s.end - s.start > 0.004 || s.r - s.l < 0.46) return
+      ruled = true
+      continue
+    }
+    if (!s.body) return
+    const key = s.row[0]!.x < gap
+    if (key) {
+      if (!ruled || s.row.length !== 2) return
+      if (Math.abs(s.row[0]!.y - s.row[1]!.y) > Math.max(s.row[0]!.em, s.row[1]!.em) * 0.45) return
+      pairs++
+      ruled = false
+    } else if (ruled || s.row.length !== 1) return
+    // Either the full column reads in order or the entire grid stays intact.
+    // A single unmeasurable row must not shrink between two large ones.
+    if (Math.abs(s.row.at(-1)!.r - s.r) > 0.012) return
+    s.cell = wrap(s, key ? 1 : undefined, links, cuts, left / w)
+    if (!s.cell) return
+  }
+  if (pairs === keys.length && split.reduce((n, s) => n + s.row.length, 0) === row.length) return split
 }
 
 // Keep a chart or table intact, including its axes. Enlarge its own ink
@@ -265,7 +353,13 @@ function labelGutters(rows: Band[]) {
   return aligned
 }
 
-function wrap(s: Band, label: number | undefined, links: Box[], cuts: ReturnType<typeof glyphs>) {
+function wrap(
+  s: Band,
+  label: number | undefined,
+  links: Box[],
+  cuts: ReturnType<typeof glyphs>,
+  divider = 1,
+) {
   const { start: y, end: b, r, busy, row } = s
   const w = busy.length
   const throughLink = (x: number) => links.some((t) => t.y < b && y < t.b && t.x < x && x < t.r)
@@ -279,7 +373,7 @@ function wrap(s: Band, label: number | undefined, links: Box[], cuts: ReturnType
     const next = busy.indexOf(1, k)
     if (next < 0) return
     items = row.slice(label)
-    areas.push({ x: l, r: mid, y, b, fit: 0.4 })
+    areas.push({ x: l, r: Math.min(mid, divider), y, b, fit: 0.4 })
     l = next / w
   }
   if (
@@ -376,7 +470,7 @@ export function reflow(
   links: Box[],
   front = false,
 ) {
-  const rows = bands(img, whole, runs)
+  const rows = bands(img, whole, runs).flatMap((band) => glossary(img, band, links, cuts) ?? [band])
   if (!rows.length) return
   reserveTables(rows)
   // Consecutive numbered lines belong to a code block, not a paragraph.
@@ -415,7 +509,7 @@ export function reflow(
     if (!s.body || first < 0 || i < first) continue
     const prev = rows[i - 1],
       next = rows[i + 1]
-    if (!strong(s) && !mixed(s)) {
+    if (!s.cell && !strong(s) && !mixed(s)) {
       if (s.r - s.l > 0.42) continue
       if (
         Math.abs(s.l - rail) > 0.02 &&
@@ -424,7 +518,7 @@ export function reflow(
       )
         continue
     }
-    const line = wrap(s, labels.get(s), links, cuts)
+    const line = s.cell ?? wrap(s, labels.get(s), links, cuts)
     if (!line) continue
     if (line.split) divs.push(line.split)
     if (line.wrapped) wrapped++
@@ -438,7 +532,8 @@ export function reflow(
   if (pending < rows.length) out.push(...blocks(rows.slice(pending), links, front))
   const masthead = front && whole.y < 0.2 && whole.b < 0.45 && out.length > 1
   const wanted = rows.filter((s) => strong(s) && s.r - s.l > single).length
-  if (!masthead && (!wrapped || wrapped < wanted * 0.78) && !rows.some((s) => s.columns)) return
+  if (!masthead && (!wrapped || wrapped < wanted * 0.78) && !rows.some((s) => s.columns || s.cell))
+    return
   return { areas: out, divs }
 }
 

@@ -605,6 +605,7 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
     }
     return r.fulfill({ status: 404, json: { code: 'NOT_FOUND' } })
   })
+  await page.clock.install()
   await page.setViewportSize({ width: 320, height: 740 })
   await openPaper(page)
   const versions = page.getByLabel('选择译稿版本'),
@@ -713,6 +714,9 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
     return { state, observer }
   })
   const verified = downloads
+  // Reading a section can take longer than the idle window. The visible
+  // copy still has its verified bytes, even if the next grant is denied.
+  await page.clock.fastForward(125000)
   // Lose GetPage for the incoming edition without a PDF.js reply.
   // Retry must release the swap lock and retain the visible edition.
   const switchPDF = button(page, '切换到双语 PDF')
@@ -777,6 +781,7 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
   await expect(reader.getByRole('alert')).toHaveCount(0)
   await button(page, '关闭译稿').click()
   await expect(page.locator('#paper-notes')).toHaveValue(/机器译文.*原文第 3 页/)
+  await page.clock.fastForward(125000)
   await versions.selectOption(full.id)
   await open.click()
   await expect(page.getByLabel('PDF 页码')).toHaveValue('1')
@@ -790,6 +795,7 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
     preprint.id,
     full.id,
   ])
+  expect(downloads).toBe(verified + 1)
   await expect(reader.locator('.pdf-context time')).toHaveAttribute('datetime', full.created_at)
   expect(await reader.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBeTruthy()
   await button(page, '下一页').click()

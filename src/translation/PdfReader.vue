@@ -22,7 +22,15 @@ import Modal from '../ui/Modal.vue'
 import QualityReview from './QualityReview.vue'
 import PdfFind from './PdfFind.vue'
 import PdfNotes from './PdfNotes.vue'
-import { connection, getPDF, pdfCacheBytes, serviceIssue, serviceMessage, cloudJobs } from './client.ts'
+import {
+  connection,
+  getPDF,
+  holdVerifiedPdf,
+  pdfCacheBytes,
+  serviceIssue,
+  serviceMessage,
+  cloudJobs,
+} from './client.ts'
 import { expired } from '../account/session.ts'
 import { loadModule } from '../ui/assets.ts'
 import { t, download } from '../ui/preferences.ts'
@@ -46,6 +54,14 @@ const props = defineProps<{ view: DocumentView }>()
 const emit = defineEmits<{ close: [] }>()
 const { task, start, trigger: parent } = props.view
 const view = shallowRef(props.view)
+watch(
+  () => view.value.file,
+  (file, _, cleanup) => {
+    const release = holdVerifiedPdf(file)
+    if (release) cleanup(release)
+  },
+  { immediate: true },
+)
 const kind = computed(() => view.value.kind)
 const spread = computed(() => kind.value === 'bilingual')
 const editions = computed(() =>
@@ -105,7 +121,7 @@ let findOrigin: Spot | undefined
 let retrySpot: Spot | undefined, lastAnchor: Spot | undefined
 let pendingSpot: Spot | undefined, beforeDetail: Spot | undefined
 let renderedWidth = 0
-let placed: Point | undefined
+let placed: (Point & { height: number }) | undefined
 let layout: PageLayout | undefined
 let current: { doc: PDFDocumentProxy; load: PDFDocumentLoadingTask } | undefined
 let bridge: PDFWorker | undefined, port: Worker | undefined
@@ -114,6 +130,20 @@ let navigation = 0
 let previous = 0
 let closed = false
 const center = () => (spread.value ? (side.value === 'left' ? 0.25 : 0.75) : 0.5)
+function atPlacement(v: HTMLElement) {
+  return (
+    placed &&
+    placed.height === v.clientHeight &&
+    Math.abs(placed.x - v.scrollLeft) < 1 &&
+    Math.abs(placed.y - v.scrollTop) < 1
+  )
+}
+// Mapping a rounded scroll offset back to PDF coordinates on every
+// comparison gradually moves the paragraph, even without a gesture.
+function comparisonSpot() {
+  const v = viewport.value
+  return lastAnchor && v && atPlacement(v) ? lastAnchor : currentView()
+}
 function currentView(fx = 0.5, fy = 0.35): Spot {
   const v = viewport.value
   const box = surface.value?.getBoundingClientRect()
@@ -141,7 +171,7 @@ function scrollToPoint(point: Point, fy = 0.35, fx = 0.5) {
   v.scrollTo(Math.max(0, x), point.y === 0 ? 0 : Math.max(0, where.y - v.clientHeight * fy))
   // A fitted landscape page has two columns in view. Its centre lies
   // in the gutter. Never project that back over a known column anchor.
-  placed = { x: v.scrollLeft, y: v.scrollTop }
+  placed = { x: v.scrollLeft, y: v.scrollTop, height: v.clientHeight }
 }
 function toggleSearch() {
   if (!pages.value) return
@@ -330,7 +360,7 @@ async function draw(spot: Spot, fy = 0.35, fx = 0.5, copy?: Replacement) {
     // The file, page, annotation layer and download target change together,
     // after the first successful paint of the requested edition.
     if (copy) {
-      spot = matchingSpot(currentView(), spread.value)
+      spot = matchingSpot(comparisonSpot(), spread.value)
       clearTimeout(releaseTimer)
       opposite = undefined
       park(root, oldCanvas, v.clientWidth, copy.view.file)
@@ -406,10 +436,11 @@ function enter(e: Event) {
 }
 function focusSide(to: 'left' | 'right') {
   if (!layout || switching.value || !current) return
-  const spot = pendingSpot ?? currentView(),
-    v = viewport.value!
+  const spot = pendingSpot ?? comparisonSpot()
   const x = spread.value ? (spot.x % 0.5) + (to === 'right' ? 0.5 : 0) : spot.x
-  const next = { ...spot, x, y: v.scrollTop ? spot.y : 0, zoom: reading }
+  // The other half can fit completely. A clamped scrollTop of zero
+  // there must not erase a point in the longer side of the spread.
+  const next = { ...spot, x, zoom: reading }
   if (zoom.value === reading && !busy.value) {
     scrollToPoint(next)
     dirty = true
@@ -679,7 +710,7 @@ async function swap() {
   try {
     const { file } = await getPDF(task.id, next, controller.signal)
     if (closed || controller.signal.aborted || connection.value !== session) return
-    const target = matchingSpot(currentView(), spread.value)
+    const target = matchingSpot(comparisonSpot(), spread.value)
     if (
       opposite &&
       opposite.view.file === file &&
@@ -697,7 +728,7 @@ async function swap() {
     if (closed || controller.signal.aborted || connection.value !== session) return
     if (opened.doc.numPages !== pages.value) throw Error('PDF_RENDER_FAILED')
     const copy = { ...view.value, file, kind: next, name: outputName(task, undefined, next) }
-    await draw(matchingSpot(currentView(), spread.value), 0.35, 0.5, { ...opened, view: copy })
+    await draw(matchingSpot(comparisonSpot(), spread.value), 0.35, 0.5, { ...opened, view: copy })
   } catch (e) {
     forget()
     if (!closed && !controller.signal.aborted)
@@ -770,12 +801,12 @@ function remember() {
   // Keep the original point when the entire page fits on a larger display.
   // Quantize tiny subpixel differences between rendering engines.
   const v = viewport.value!
-  recordPage(task, kind.value, previous, bookmark({ x, y: v.scrollTop > 1 ? y : 0 }))
+  recordPage(task, kind.value, previous, bookmark({ x, y: atPlacement(v) || v.scrollTop > 1 ? y : 0 }))
 }
 function scrolled() {
   const v = viewport.value
   if (!v || v.clientWidth !== renderedWidth || !previous || busy.value || error.value || closed) return
-  if (placed && Math.abs(placed.x - v.scrollLeft) < 1 && Math.abs(placed.y - v.scrollTop) < 1) return
+  if (atPlacement(v)) return
   placed = undefined
   switchIssue.value = ''
   lastAnchor =
