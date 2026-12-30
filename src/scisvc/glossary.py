@@ -1,6 +1,7 @@
 """Select source evidence, validate proposed terminology and merge document parts."""
 
 import re
+from collections.abc import Iterable
 
 from scisvc.classification.annotations import _is_legal_notice, is_code_fragment
 from scisvc.classification.people import is_affiliation_line, is_author_line
@@ -90,6 +91,41 @@ def _term_occurs(source: str, term: str) -> bool:
         and normalized_term
         and re.search(rf"(?<!\w){re.escape(normalized_term)}(?!\w)", normalized_source)
     )
+
+
+def source_phrases(source: str, terms: Iterable[str]) -> set[str]:
+    """The longest complete expression owns its span, not the entire row.
+
+    A shorter term can carry a different translation when used on its
+    own. Keep it if even one such occurrence remains. Partial overlaps
+    cannot establish ownership and retain both expressions.
+    """
+    text = normalize_text(source)
+    spans = []
+    for term in terms:
+        key = normalize_text(term)
+        if key and key in text:
+            for hit in re.finditer(rf"(?<!\w){re.escape(key)}(?!\w)", text):
+                spans.append((hit.start(), -hit.end(), term))
+    found = set()
+    right = -1
+    for _, end, term in sorted(spans):
+        if -end > right:
+            found.add(term)
+            right = -end
+    return found
+
+
+def term_rows(glossary: list[dict[str, str]], rows: list[tuple[str, str]]):
+    """Use the same alignment for late glossary decisions and final review."""
+    mentions: dict[str, list[tuple[str, str]]] = {item["src"]: [] for item in glossary}
+    for src, dst in rows:
+        if src == dst:
+            continue
+        pair = _plain_row_text(src), _plain_row_text(dst)
+        for term in source_phrases(pair[0], mentions):
+            mentions[term].append(pair)
+    return mentions
 
 
 def _supported_glossary_terms(
@@ -233,3 +269,33 @@ def _term_excerpts(source: str, terms: list[str]) -> str:
 
 def _plain_row_text(text: str) -> str:
     return MARKER_PATTERN.sub(" ", RICH_TAG_PATTERN.sub(" ", text))
+
+
+_SECTION = re.compile(r"^(?:\d+|[A-Z](?=\.\d))(?:\.\d+)*[.。]?\s+")
+
+
+def attested_rendering(mentions: list[tuple[str, str]], term: str) -> str | None:
+    """Find a self-contained translation confirmed in independent running prose.
+
+    A section label or a table entry can establish the *whole* equivalent.
+    Shared characters between arbitrary sentences cannot. Require the same
+    rendering at every occurrence, including a non-label occurrence. This
+    establishes document consistency only, not semantic correctness.
+    """
+    if len(mentions) < 2:
+        return None
+    key = normalize_text(term)
+    isolated = set()
+    prose = []
+    for src, dst in mentions:
+        if normalize_text(_SECTION.sub("", src.strip())) != key:
+            prose.append(dst)
+            continue
+        equivalent = _SECTION.sub("", dst.strip()).strip()
+        if not 2 <= len(equivalent) <= 32 or not all(_HAN.fullmatch(c) for c in equivalent):
+            return None
+        isolated.add(equivalent)
+    if not prose or len(isolated) != 1:
+        return None
+    target = isolated.pop()
+    return target if all(_term_occurs(row, target) for row in prose) else None

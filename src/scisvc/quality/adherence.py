@@ -1,6 +1,6 @@
 """Measure agreement between source-backed terms and validated translations."""
 
-from scisvc.glossary import _HAN, _plain_row_text, _term_occurs
+from scisvc.glossary import _HAN, _term_occurs, attested_rendering, term_rows
 
 # When does low adherence ask a human to look? A faithful row may
 # pronominalise a repeated mention or use a synonym, so the aggregate
@@ -20,6 +20,33 @@ LOW_ADHERENCE_MAX_RATIO = 0.5
 LOW_ADHERENCE_REPORT_LIMIT = 20
 
 
+def _inflected_phrase(term, glossary, mentions):
+    """A participle can reuse an independently established verb.
+
+    Require the matching English stem, an ordinary Chinese aspect
+    construction, and the same complete lexical core in *all* its rows.
+    The literal reference score remains separate.
+    """
+    src, target = term["src"], term["tgt"]
+    if not src.endswith("ed") or len(src) < 6:
+        return False
+    sibling = src[:-2] + "ing"
+    for other in glossary:
+        core = other["tgt"]
+        if (
+            other["src"] != sibling
+            or len(core) < 2
+            or target.removesuffix(core) not in {"经", "经过", "已", "已经", "被", "进行过"}
+            or not target.endswith(core)
+        ):
+            continue
+        witness = mentions[sibling]
+        return len(witness) >= 2 and all(
+            _term_occurs(dst, core) for _, dst in witness + mentions[src]
+        )
+    return False
+
+
 def _glossary_adherence(
     glossary: list[dict[str, str]], rows: list[tuple[str, str]]
 ) -> dict[str, object] | None:
@@ -30,11 +57,7 @@ def _glossary_adherence(
     """
     if not glossary:
         return None
-    translated_rows = [
-        (_plain_row_text(source), _plain_row_text(translated))
-        for source, translated in rows
-        if translated != source
-    ]
+    mentions = term_rows(glossary, rows)
     terms_evaluated = 0
     source_rows = 0
     rendered_rows = 0
@@ -45,14 +68,10 @@ def _glossary_adherence(
     never_rendered_frequent = 0
     low_adherence_terms: list[dict[str, object]] = []
     for term in glossary:
-        containing = [
-            translated
-            for source, translated in translated_rows
-            if _term_occurs(source, term["src"])
-        ]
+        containing = mentions[term["src"]]
         if not containing:
             continue
-        rendered = sum(1 for translated in containing if _term_occurs(translated, term["tgt"]))
+        rendered = sum(1 for _, translated in containing if _term_occurs(translated, term["tgt"]))
         terms_evaluated += 1
         source_rows += len(containing)
         rendered_rows += rendered
@@ -67,6 +86,10 @@ def _glossary_adherence(
             if (
                 len(containing) >= LOW_ADHERENCE_MIN_ROWS
                 and rendered / len(containing) < LOW_ADHERENCE_MAX_RATIO
+                # Keep the exact reference counts above. A document-wide
+                # alternative supported by aligned text is not variation.
+                and not (rendered == 0 and attested_rendering(containing, term["src"]))
+                and not _inflected_phrase(term, glossary, mentions)
             ):
                 low_adherence_terms.append(
                     {

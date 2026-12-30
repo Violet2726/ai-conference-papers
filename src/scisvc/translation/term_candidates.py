@@ -3,7 +3,7 @@
 import re
 from collections import Counter, defaultdict
 
-from scisvc.glossary import _HAN, _plain_row_text, _term_occurs
+from scisvc.glossary import _HAN, _plain_row_text, source_phrases
 
 # Rank by frequency and spread with a small bonus for technical forms.
 # The model decides which recurring expressions need one rendering.
@@ -96,9 +96,7 @@ def row_terms(source: str, terms: list[dict[str, str]]) -> dict[str, str]:
         src, tgt = term["src"], term["tgt"]
         if src == tgt or not _HAN.search(tgt):
             continue
-        if _term_occurs(source, src):
-            hints[src] = tgt
-            continue
+        hints[src] = tgt
         # Vary just the last word. Require a singular and its attested
         # plural, not two words that happen to share a stem.
         prefix, space, head = src.rpartition(" ")
@@ -108,9 +106,9 @@ def row_terms(source: str, terms: list[dict[str, str]]) -> dict[str, str]:
         for word in sorted(forms.get(root, ())):
             variant = prefix + space + word
             if root in {word, head.lower()} and variant.casefold() not in known:
-                if _term_occurs(source, variant):
-                    hints[variant] = tgt
-    return hints
+                hints[variant] = tgt
+    matched = source_phrases(source, hints)
+    return {src: tgt for src, tgt in hints.items() if src in matched}
 
 
 def _mine_term_candidates(

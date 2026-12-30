@@ -241,3 +241,75 @@ def test_historical_author_references_have_the_same_identity_protection():
         text = "An example from " + value + " is given below."
         protected, slots = protect(text)
         assert value in slots.values() and restore(protected, slots) == text
+
+
+def test_distinguish_reference_misses_from_variation_using_whole_aligned_terms():
+    glossary = [{"src": "Error analysis", "tgt": "误差分析"}]
+    rows = [
+        ("3. Error analysis", "3. 错误分析"),
+        ("We conduct error analysis.", "我们开展错误分析。"),
+        ("A.2. Error analysis", "A.2. 错误分析"),
+    ]
+    report = _glossary_adherence(glossary, rows)
+    assert report["rendered_rows"] == 0 and report["terms_never_rendered"] == 1
+    assert report["low_adherence_terms"] == []
+    for change in (
+        ("A.2. Error analysis", "A.2. 误差剖析"),
+        ("An error analysis", "这类分析"),
+        ("3. Error analysis", "错误"),
+    ):
+        report = _glossary_adherence(glossary, [*rows, change])
+        assert report["low_adherence_term_count"] == 1
+
+
+def test_nested_terms_are_checked_where_they_actually_stand_alone():
+    from scisvc.glossary import source_phrases
+    from scisvc.translation.term_candidates import row_terms
+
+    terms = [
+        {"src": "latent state", "tgt": "隐状态"},
+        {"src": "latent state model", "tgt": "潜在状态模型"},
+    ]
+    rows = [
+        ("A latent state model.", "一种潜在状态模型。"),
+        ("We fit the latent state model.", "我们拟合潜在状态模型。"),
+        ("Results for the latent state model.", "潜在状态模型的结果。"),
+    ]
+    assert row_terms(rows[0][0], terms) == {"latent state model": "潜在状态模型"}
+    assert row_terms("The latent state models.", terms) == {"latent state models": "潜在状态模型"}
+    combined = ("A latent state model with a latent state.", "具有隐状态的潜在状态模型。")
+    assert len(row_terms(combined[0], terms)) == 2
+    assert source_phrases("one two three", ["one two", "two three"]) == {"one two", "two three"}
+    review = _glossary_adherence(terms, [*rows, combined])
+    assert review["source_rows"] == review["rendered_rows"] == 5
+    assert review["low_adherence_terms"] == []
+    mismatch = [(f"Latent state of process {n}.", "另一种状态。") for n in range(3)]
+    review = _glossary_adherence(terms, [*rows, *mismatch])
+    assert review["low_adherence_terms"][0]["src"] == "latent state"
+
+
+def test_aspect_only_variation_needs_an_independent_source_term_and_exact_shared_core():
+    terms = [{"src": "calibrating", "tgt": "校准"}, {"src": "calibrated", "tgt": "经过校准"}]
+    rows = [
+        ("While calibrating.", "校准期间。"),
+        ("Try calibrating.", "试试校准。"),
+        ("A calibrated device.", "经过校准的设备。"),
+        ("Calibrated data.", "校准后的数据。"),
+        ("Each is calibrated.", "分别对其进行校准。"),
+    ]
+    stats = _glossary_adherence(terms, rows)
+    assert stats["rendered_rows"] == 3 and stats["source_rows"] == 5
+    assert stats["low_adherence_terms"] == []
+    assert _glossary_adherence(terms, rows[1:])["low_adherence_term_count"] == 1
+    assert (
+        _glossary_adherence([*terms[:1], {"src": "calibrated", "tgt": "尚未校准"}], rows)[
+            "low_adherence_term_count"
+        ]
+        == 1
+    )
+    assert (
+        _glossary_adherence(terms, rows + [("A calibrated sensor.", "纠正后的传感器。")])[
+            "low_adherence_term_count"
+        ]
+        == 1
+    )
