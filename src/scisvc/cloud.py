@@ -6,6 +6,7 @@ capabilities and the provider credential, through a single stdin frame.
 """
 
 import asyncio
+import base64
 import hashlib
 import json
 import logging
@@ -31,6 +32,7 @@ from scisvc.models import PaperSource, TaskResponse, TranslationRequest, UploadS
 from scisvc.provider.gateway import ModelGateway, list_models
 from scisvc.provider.profile import ProviderInput
 from scisvc.provider.summary import translate_summary
+from scisvc.publication import archive, deliver, send
 from scisvc.renderer import SavedCompletions
 from scisvc.retry import backoff
 from scisvc.sandbox import failure
@@ -116,41 +118,6 @@ async def _download(client: httpx.AsyncClient, manager: TaskManager, owner: str,
         return receipt
 
 
-async def send(client: httpx.AsyncClient, url: str, body: bytes | Path, mime: str):
-    # Signed PUTs target one immutable object. A lost response is never
-    # permission to overwrite it, and never causes another model request.
-    for attempt in range(1, 4):
-        retry = None
-        try:
-            response = await _put(client, url, body, mime)
-            if response.is_success:
-                return
-            if response.status_code not in (408, 429, 500, 502, 503, 504):
-                break
-            retry = response.headers.get("retry-after")
-        except httpx.TransportError:
-            pass
-        if not await backoff(attempt, retry):
-            break
-    raise failure("CLOUD_PUBLICATION_FAILED")
-
-
-async def _put(client: httpx.AsyncClient, url: str, body: bytes | Path, mime: str):
-    async def stream(path: Path):
-        with path.open("rb") as src:
-            while chunk := src.read(256 * 1024):
-                yield chunk
-
-    size = len(body) if isinstance(body, bytes) else body.stat().st_size
-    async with client.stream(
-        "PUT",
-        url,
-        content=body if isinstance(body, bytes) else stream(body),
-        headers={"content-type": mime, "content-length": str(size)},
-    ) as response:
-        return response
-
-
 class _CloudCatalog(PaperCatalog):
     """Keep the full paper outside the workspace that preflight replaces with selected pages."""
 
@@ -183,6 +150,7 @@ class _CloudCatalog(PaperCatalog):
 # This file is separate from the task record and never exposed as a downloadable
 # artifact. Only an explicit continuation of the same source, pages and profile
 # is issued a read capability. It contains no prompts, headers or failed replies.
+INLINE_CHECKPOINT = 512 * 1024
 MAX_SAVED = 24 * MiB
 LOCAL_CHECKPOINT = Path("/tmp/translation-checkpoint.json")
 MAX_COUNTER = 2_147_483_647
@@ -205,16 +173,21 @@ async def restore(client: httpx.AsyncClient, previous: dict | None) -> SavedComp
     if previous is None:
         return SavedCompletions(None, {}, {})
     try:
-        async with client.stream(
-            "GET", previous["url"], headers={"accept-encoding": "identity"}
-        ) as r:
-            if r.status_code != 200:
+        if "content" in previous:
+            if "url" in previous or previous["bytes"] > INLINE_CHECKPOINT:
                 raise failure("RESUME_UNAVAILABLE")
-            raw = bytearray()
-            async for chunk in r.aiter_bytes(64 * 1024):
-                if len(raw) + len(chunk) > MAX_SAVED:
+            raw = bytearray(base64.b64decode(previous["content"], validate=True))
+        else:
+            async with client.stream(
+                "GET", previous["url"], headers={"accept-encoding": "identity"}
+            ) as r:
+                if r.status_code != 200:
                     raise failure("RESUME_UNAVAILABLE")
-                raw.extend(chunk)
+                raw = bytearray()
+                async for chunk in r.aiter_bytes(64 * 1024):
+                    if len(raw) + len(chunk) > MAX_SAVED:
+                        raise failure("RESUME_UNAVAILABLE")
+                    raw.extend(chunk)
         if len(raw) != previous["bytes"] or hashlib.sha256(raw).hexdigest() != previous["sha256"]:
             raise failure("RESUME_UNAVAILABLE")
         rows = json.loads(raw)
@@ -229,7 +202,7 @@ async def restore(client: httpx.AsyncClient, previous: dict | None) -> SavedComp
         ):
             raise failure("RESUME_UNAVAILABLE")
         return SavedCompletions(previous["source_sha256"], rows, {})
-    except (httpx.HTTPError, ValueError, KeyError):
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
         raise failure("RESUME_UNAVAILABLE") from None
 
 
@@ -240,12 +213,15 @@ async def checkpoint(client: httpx.AsyncClient, url: str, memory: SavedCompletio
     body = encode(rows).encode()
     if len(body) > MAX_SAVED:
         return None
+    info = {"bytes": len(body), "sha256": hashlib.sha256(body).hexdigest(), "count": len(rows)}
+    if len(body) <= INLINE_CHECKPOINT:
+        return {**info, "content": base64.b64encode(body).decode("ascii")}
     try:
         async with asyncio.timeout(25):
             await send(client, url, body, "application/json")
     except (ServiceError, httpx.HTTPError, OSError):
         return None
-    return {"bytes": len(body), "sha256": hashlib.sha256(body).hexdigest(), "count": len(rows)}
+    return info
 
 
 async def import_pdf(
@@ -263,8 +239,12 @@ async def import_pdf(
     item = await manager.upload(owner, str(uuid4()), chunks(), size)
     if item["sha256"] != checksum:
         raise failure("INVALID_PDF")
+    info = {"pages": item["pages"], "sha256": checksum, "bytes": size}
+    # A locator can change in place. Always download and inspect again.
+    if info == data.get("known"):
+        return {**info, "matched": True}
     await send(client, data["destination"], path, "application/pdf")
-    return {"pages": item["pages"], "sha256": checksum, "bytes": size}
+    return info
 
 
 async def execute(data: dict, client: httpx.AsyncClient, key: str) -> dict:
@@ -273,10 +253,11 @@ async def execute(data: dict, client: httpx.AsyncClient, key: str) -> dict:
     latest = None
     memory = None
 
-    async def archive(path: Path, checksum: str, size: int):
+    async def save_original(path: Path, checksum: str, size: int):
         nonlocal original_file
-        await send(client, data["output"]["original"], path, "application/pdf")
-        original_file = {"sha256": checksum, "bytes": size}
+        info = {"sha256": checksum, "bytes": size}
+        await archive(client, data.get("delivery", {}), data["output"]["original"], path, info)
+        original_file = info
 
     def persist(rows: dict[str, str]):
         nonlocal latest
@@ -330,7 +311,7 @@ async def execute(data: dict, client: httpx.AsyncClient, key: str) -> dict:
     source_catalog = _CloudCatalog(settings)
     source_catalog.mark = mark
     if catalog:
-        source_catalog.archive = archive
+        source_catalog.archive = save_original
     manager = TaskManager(settings, db, source_catalog)
     owner = str(uuid4())
     await manager.start()
@@ -357,10 +338,8 @@ async def execute(data: dict, client: httpx.AsyncClient, key: str) -> dict:
             item = await receive(client, manager, owner, data["input"])
             original_file = {"sha256": item["sha256"], "bytes": item["bytes"]}
             if "original" in data["output"]:
-                # A separate repair or continuation owns its copy, so deleting
-                # either history entry cannot invalidate the other.
                 path = settings.upload_root / str(item["upload_id"]) / "input.pdf"
-                await archive(path, item["sha256"], item["bytes"])
+                await save_original(path, item["sha256"], item["bytes"])
             order.source = UploadSource(type="upload", upload_id=UUID(str(item["upload_id"])))
         elif catalog:
             mark("source")
@@ -419,13 +398,13 @@ async def execute(data: dict, client: httpx.AsyncClient, key: str) -> dict:
             )
             _, files = db.read_task(owner, rid)
             try:
-                for kind in files:
-                    await send(
-                        client,
-                        data["output"][kind],
-                        settings.task_root / rid / kind,
-                        "application/json" if kind == "text" else "application/pdf",
-                    )
+                for kind, info in files.items():
+                    path = settings.task_root / rid / kind
+                    if kind == "text":
+                        # Keep the checked original JSON bytes, including escape sequences.
+                        info["content"] = base64.b64encode(path.read_bytes()).decode("ascii")
+                    else:
+                        await send(client, data["output"][kind], path, "application/pdf")
             except (ServiceError, httpx.HTTPError, OSError):
                 row.update(
                     status="failed",
@@ -497,7 +476,13 @@ async def main():
     logging.disable(logging.CRITICAL)
     os.umask(0o077)
     signal.alarm(60)
-    data = json.loads(sys.stdin.buffer.readline(256 * 1024))
+    # A 512 KiB checkpoint expands to ~683 KiB. Only a complete, bounded
+    # stdin frame authorizes a run, even if the sender disconnects mid-write.
+    frame = sys.stdin.buffer.readline(MiB)
+    if not frame.endswith(b"\n"):
+        raise ValueError("Incomplete input frame")
+    data = json.loads(frame)
+    del frame
     signal.alarm(0)
     sys.stdin.close()
     async with httpx.AsyncClient(timeout=60, follow_redirects=False, trust_env=False) as client:
@@ -505,14 +490,12 @@ async def main():
         if data["action"] != "translate":
             save(result)
             return
-        # The queue consumer collects the terminal manifest independently of the browser.
-        final = encode(result).encode()
-        # The Function can also collect the same bounded terminal result
-        # from the isolated process if the final PUT response is lost.
-        save({"terminal": result})
-        async with asyncio.timeout(40):
-            await send(client, data["finish"], final, "application/json")
-        save({"finished": True})
+        # Wait for durable delivery first. A host that sees the last-resort local
+        # terminal state must commit it before tearing down this instance.
+        if await deliver(client, data.get("delivery", {}), data.get("finish"), result):
+            save({"finished": True})
+        else:
+            save({"terminal": result})
 
 
 if __name__ == "__main__":

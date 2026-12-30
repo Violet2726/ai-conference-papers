@@ -1,5 +1,6 @@
 """Cloud entry: no operator capabilities or untrusted provider responses cross the boundary."""
 
+import base64
 import json
 import socket
 
@@ -221,8 +222,10 @@ async def test_explicit_resume_replays_only_exact_completed_inputs(tmp_path):
     url = "https://blob.example.org/test"
     async with httpx.AsyncClient(transport=httpx.MockTransport(storage)) as c:
         saved = await checkpoint(c, url, state)
-        assert "Private original" not in blob.read_text() and KEY not in blob.read_text()
-        ref = dict(saved, url=url, source_sha256="a" * 64)
+        assert not blob.exists()
+        payload = base64.b64decode(saved["content"]).decode()
+        assert "Private original" not in payload and KEY not in payload
+        ref = dict(saved, source_sha256="a" * 64)
         loaded = await restore(c, ref)
         assert (await _complete(g, event, 1, loaded))["output"] == 0
         assert g.calls == 1 and g.budget.usage().reused == 1
@@ -246,6 +249,18 @@ async def test_explicit_resume_replays_only_exact_completed_inputs(tmp_path):
         glossary["messages"][1]["content"] = "B A"
         assert (await _complete(g, glossary, 1, second))["output"] == 0
         assert g.calls == 3
+        with pytest.raises(ServiceError):
+            await restore(c, {**ref, "content": "corrupt"})
+        with pytest.raises(ServiceError):
+            await restore(c, {**ref, "count": ref["count"] + 1})
+        with pytest.raises(ServiceError):
+            await restore(c, {**ref, "url": url})
+
+        state.saved["b" * 64] = "word" * (512 * 1024 // 4)
+        large = await checkpoint(c, url, state)
+        assert "content" not in large and blob.stat().st_size == large["bytes"]
+        ref = dict(large, url=url, source_sha256="a" * 64)
+        assert (await restore(c, ref)).previous == state.saved
         blob.write_bytes(b"corrupt")
         with pytest.raises(ServiceError) as err:
             await restore(c, ref)
