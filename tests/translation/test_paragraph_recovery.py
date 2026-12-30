@@ -141,7 +141,7 @@ def test_caption_decomposition_keeps_style_pair_in_one_piece(monkeypatch):
     translator = _translator_with_completion(monkeypatch, completion)
     result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
     assert len(piece_calls) == 2
-    assert result[0]["output"].startswith("<style id='1'>表 4。 </style>种族、性别、")
+    assert result[0]["output"].startswith("<style id='1'>表 4. </style>种族、性别、")
     assert "以及年龄分类的准确率百分比" in result[0]["output"]
 
 
@@ -323,3 +323,91 @@ def test_single_sentence_repair_failure_still_fails_closed(monkeypatch):
         translator.do_llm_translate(prompt, {"request_json_mode": True})
     assert raised.value.code == "MODEL_OUTPUT_INCOMPLETE"
     assert sentence_calls == []
+
+
+@pytest.mark.parametrize("response", ["corrected", "same", "dropped", "empty", "provider_error"])
+def test_link_copy_does_not_prove_the_sentence_is_complete(monkeypatch, response):
+    from scisvc.quality.language import incomplete_clause
+    from scisvc.translation.paragraphs import validate_candidate
+
+    calls = []
+    src = "All model weights and assessment scripts will be released at https://example.org/test."
+    initial = "所有模型权重和评估脚本将在 [[V1]]。"
+
+    def complete(messages, **options):
+        calls.append(options["request_kind"])
+        assert "web addresses" in messages[0]["content"]
+        assert "https://" not in str(messages)
+        if response == "provider_error":
+            raise ServiceError("PROVIDER_TIMEOUT", "unknown", 504)
+        value = dict(
+            corrected="所有模型权重和评估脚本将在 [[V1]] 发布。",
+            same=initial,
+            dropped="评估脚本将发布。",
+            empty="",
+        )[response]
+        return json.dumps({"translation": value})
+
+    session = _translator_with_completion(monkeypatch, complete)
+    masked, markers = session._protect_engine_input(src)
+    assert list(markers.values()) == ["https://example.org/test"]
+    if response == "provider_error":
+        with pytest.raises(ServiceError, match="unknown"):
+            validate_candidate(session, src, masked, initial, markers)
+    else:
+        t = validate_candidate(session, src, masked, initial, markers)
+        assert "https://example.org/test" in t
+        assert incomplete_clause(src, t) == (response != "corrected")
+        assert ("发布" in t) == (response == "corrected")
+    assert calls == ["paragraph_repair"]
+
+
+def test_complete_link_predicates_and_source_ellipses_do_not_trigger_an_edit():
+    from scisvc.quality.language import incomplete_clause
+
+    address = "https://example.org/test"
+    src = "Public artifacts are provided at " + address + "."
+    for left, right in (
+        ("所有材料将在", "发布。"),
+        ("材料可从", "下载。"),
+        ("材料已托管在", "。"),
+        ("详见", "。"),
+    ):
+        assert not incomplete_clause(src, left + "<style>" + address + "</style>" + right)
+    assert incomplete_clause(src, "材料可以从<style>" + address + "</style>。")
+    assert incomplete_clause("We publish all data.", "我们……所有数据。")
+    assert not incomplete_clause("We ... all data.", "我们……所有数据。")
+    assert not incomplete_clause("Positions 1 to 5.", "第 1，2，…，5 个位置。")
+
+
+def test_unfinished_quoted_sentence_is_reviewable_not_an_invitation_to_invent_an_ending(
+    monkeypatch,
+):
+    from scisvc.quality.language import incomplete_clause
+    from scisvc.translation.paragraphs import validate_candidate
+
+    def complete(*args, **kwargs):
+        pytest.fail("An incomplete quotation has no evidence for a paid completion.")
+
+    session = _translator_with_completion(monkeypatch, complete)
+    source = "The system generated a name for."
+    candidate = "系统为……生成了一个名称。"
+    assert incomplete_clause(source, candidate)
+    assert validate_candidate(session, source, source, candidate, {}) == candidate
+
+
+def test_relative_clause_repair_keeps_the_subject_and_its_description(monkeypatch):
+    from scisvc.translation.recovery import repair_translation
+
+    def complete(messages, **kwargs):
+        assert "pronoun" in messages[0]["content"] and "QC-NET" not in messages[0]["content"]
+        return json.dumps({"translation": "我们测评 [[V1]]。该模型包括两个模块。"})
+
+    session = _translator_with_completion(monkeypatch, complete)
+    answer = repair_translation(
+        session,
+        "We evaluate [[V1]], which includes two modules.",
+        "我们测评 [[V1]]。[[V1]] 包括两个模块。",
+        {"[[V1]]": "QC-NET"},
+    )
+    assert answer == "我们测评 [[V1]]。该模型包括两个模块。"

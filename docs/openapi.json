@@ -501,6 +501,7 @@
         "properties": {
           "code": {
             "enum": [
+              "incomplete_clause",
               "claim_direction",
               "possible_untranslated",
               "alignment_unverified",
@@ -514,6 +515,7 @@
               "pdf_math_delimiters",
               "pdf_listing_fidelity",
               "pdf_figure_overlay",
+              "pdf_template_preserved",
               "terminology_inconsistent"
             ],
             "title": "Code",

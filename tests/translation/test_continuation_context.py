@@ -250,14 +250,16 @@ def test_ordinary_neighbours_do_not_merge(monkeypatch):
         ]
 
 
-def test_preserved_or_cached_neighbour_does_not_merge(monkeypatch):
+def test_only_a_document_boundary_can_override_a_continuation(monkeypatch):
     first = "The dropout noise is applied to the features during"
     second = "training to prevent over-fitting in every run"
-    for mode in ("preserved", "cached"):
+    for mode in ("preserved", "cached", "fresh"):
         requests = []
 
         def completion(messages, *, json_mode=False, requests=requests):
             requests.append(messages)
+            if "one continuous paragraph" in messages[0]["content"]:
+                return "每次训练时都对特征施加随机失活噪声，防止模型过拟合。"
             rows = _batch_texts(messages[-1]["content"])
             assert list(rows) == [0]
             return json.dumps({0: "在训练期间对特征施加噪声"}, ensure_ascii=False)
@@ -265,7 +267,7 @@ def test_preserved_or_cached_neighbour_does_not_merge(monkeypatch):
         translator = _translator_with_completion(monkeypatch, completion)
         if mode == "preserved":
             translator.document_labels = {normalize_text(second)}
-        else:
+        elif mode == "cached":
             translator.translations.remember(second, "plain text", "训练以防止每次运行过拟合")
         result = json.loads(
             translator.do_llm_translate(
@@ -279,11 +281,15 @@ def test_preserved_or_cached_neighbour_does_not_merge(monkeypatch):
             )
         )
         assert len(requests) == 1
-        assert "one continuous paragraph" not in requests[0][0]["content"]
-        assert result[0]["output"] == "在训练期间对特征施加噪声"
-        assert result[1]["output"] == (
-            second if mode == "preserved" else "训练以防止每次运行过拟合"
-        )
+        if mode == "preserved":
+            assert "one continuous paragraph" not in requests[0][0]["content"]
+            assert [item["output"] for item in result] == ["在训练期间对特征施加噪声", second]
+        else:
+            assert "one continuous paragraph" in requests[0][0]["content"]
+            assert (
+                "".join(x["output"] for x in result)
+                == "每次训练时都对特征施加随机失活噪声，防止模型过拟合。"
+            )
 
 
 def test_display_cuts_both_the_batch_and_fallback_context_at_the_column(monkeypatch):
@@ -323,7 +329,9 @@ def test_display_cuts_both_the_batch_and_fallback_context_at_the_column(monkeypa
         assert bool(session._preceding_fragment_context(rows, 1)) is joined
 
 
-@pytest.mark.parametrize("connector", ["if", "only if", "if and only if", "unless", "as long as"])
+@pytest.mark.parametrize(
+    "connector", ["if", "only if", "if and only if", "unless", "as long as", "such that"]
+)
 def test_conditional_lead_in_uses_the_display_without_guessing_a_logical_direction(
     monkeypatch, connector
 ):
@@ -414,3 +422,101 @@ def test_layout_commas_require_both_a_verified_clause_gap_and_an_index():
             DocumentVocabulary.from_document_text(raw).separate_expressions(adjacent, forms)
             == adjacent
         )
+
+
+def test_a_split_name_starting_a_sentence_moves_whole_to_the_new_column():
+    left = "The data support this task. Bench-"
+    right = "Space reports full scores on multilingual data."
+    blocks = [(30, 520, 280, 706, left), (318, 91, 568, 218, right)]
+
+    def vocab(other):
+        v = DocumentVocabulary.from_document_text(left + "\n" + right + "\n" + other)
+        v.register_column_breaks([(792, blocks)])
+        return v
+
+    known = vocab("We test BenchSpace exhaustively.")
+    assert known.restore_glued_spaces("<style id='7'>" + left + "</style>") == (
+        "<style id='7'>The data support this task.</style>"
+    )
+    assert known.restore_glued_spaces("<style id='1'>" + right + "</style>") == (
+        "<style id='1'>BenchSpace reports full scores on multilingual data.</style>"
+    )
+    for other in ("Unrelated.", "Both BenchSpace and Bench-Space."):
+        assert vocab(other).restore_glued_spaces(left) == left
+        assert vocab(other).restore_glued_spaces(right) == right
+
+
+def test_native_matrix_is_one_sentence_with_a_hard_cut(monkeypatch):
+    rows = [
+        {"id": 1, "input": "A vector like", "layout_label": "plain text"},
+        {"id": 2, "input": "is known as the projected vector.", "layout_label": "plain text"},
+    ]
+
+    def respond(messages, **kw):
+        assert _batch_texts(messages[-1]["content"]) == {
+            1: "A vector like [[MATH]] is known as the projected vector."
+        }
+        return json.dumps({"1": "形如 [[MATH]] 的向量称为投影向量。"})
+
+    session = _translator_with_completion(monkeypatch, respond)
+    session.document_vocabulary = DocumentVocabulary.from_document_text(
+        "A vector like ⎡ ⎣ b1 b2 ⎤ ⎦ is known as the projected vector."
+    )
+    result = json.loads(session.do_llm_translate(_batch_prompt(rows), {"request_json_mode": True}))
+    assert [entry["output"] for entry in result] == ["形如", "的向量称为投影向量。"]
+    assert not session.document_vocabulary.matrix_between("A different phrase", rows[1]["input"])
+    assert not session.document_vocabulary.matrix_between(rows[0]["input"], "is a second vector.")
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "[[V1]] 形如……的向量称为投影向量。",
+        "[[V1]] 形如 [[MATH]] [[MATH]] 的向量称为投影向量。",
+        "形如 [[MATH]] [[V1]] 的向量称为投影向量。",
+    ],
+)
+def test_matrix_cut_rejects_misplaced_values_without_losing_neighbours(monkeypatch, bad):
+    rows = [
+        {"id": 1, "input": "{v1} A vector like", "layout_label": "plain text"},
+        {"id": 2, "input": "is known as the projected vector.", "layout_label": "plain text"},
+        {"id": 3, "input": "Other rows are independent.", "layout_label": "plain text"},
+    ]
+
+    def respond(messages, **kw):
+        assert "[[MATH]]" in _batch_texts(messages[-1]["content"])[1]
+        return json.dumps({"1": bad, "3": "其他行相互独立。"})
+
+    session = _translator_with_completion(monkeypatch, respond)
+    session.document_vocabulary = DocumentVocabulary.from_document_text(
+        "• A vector like \uf8ee \uf8f0 b1 b2 \uf8f9 \uf8fb is known as the projected vector."
+    )
+    with pytest.raises(ServiceError, match="matrix boundary"):
+        session.do_llm_translate(_batch_prompt(rows), {"request_json_mode": True})
+    assert session.translations.lookup(rows[0]["input"], "plain text") is None
+    assert session.translations.lookup(rows[1]["input"], "plain text") is None
+    assert session.translations.lookup(rows[2]["input"], "plain text") == "其他行相互独立。"
+
+
+def test_a_matrix_closing_piece_can_start_the_next_batch(monkeypatch):
+    head = "• Vectors such as ⎡ ⎣ x y ⎤ ⎦ "
+    right = "are called column vectors."
+    row = {
+        "id": 0,
+        "input": "{v1} " + right,
+        "layout_label": "plain text",
+        "formula_placeholders_hint": str({"{v1}": "⎦"}),
+    }
+
+    def respond(messages, **kw):
+        assert _batch_texts(messages[-1]["content"]) == {0: "vectors such as [[V1]] " + right}
+        return json.dumps({0: "像 [[V1]] 这样的向量称为列向量。"})
+
+    session = _translator_with_completion(monkeypatch, respond)
+    session.document_vocabulary = DocumentVocabulary.from_document_text(head + right)
+    result = json.loads(session.do_llm_translate(_batch_prompt([row]), {"request_json_mode": True}))
+    assert result[0]["output"] == "{v1} 这样的向量称为列向量。"
+    mixed = DocumentVocabulary.from_document_text(
+        head + right + " • Scalars such as ⎡ ⎣ a b ⎤ ⎦ " + right
+    )
+    assert mixed.matrix_lead(right) is None

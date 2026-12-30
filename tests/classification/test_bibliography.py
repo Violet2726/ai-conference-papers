@@ -347,3 +347,19 @@ def test_split_single_word_heading_requires_the_matching_subsection_before_relea
     for number in ["3.2", "A.1", "B and C"]:
         lines = start + appendix[:2] + [(10, number, 10)] + prose
         assert bibliography_line_regions(lines)[-1]
+
+
+def test_wrapped_venue_with_a_heading_word_does_not_release_following_references():
+    from scisvc.classification.bibliography import bibliography_line_regions
+
+    lines = [
+        (6, "References", 12.0),
+        (6, "Lee, A. Conference on Computing,", 10.0),
+        (7, "Ethics, Policy and Society, 2024, Paris,", 10.0),
+        (7, "France. Proceedings, pp. 52–64.", 10.0),
+        (7, "Broader Impact, Governance, 2021, London", 10.0),
+        (7, "Roe, J. Introduction to Graph Theory.", 10.0),
+        (8, "Appendix: Evaluation on Census 2020", 10.0),
+        (8, "We used additional held-out data.", 10.0),
+    ]
+    assert bibliography_line_regions(lines) == [False, True, True, True, True, True, False, False]

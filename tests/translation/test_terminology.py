@@ -397,3 +397,40 @@ def test_glossary_matches_a_regular_inflection_only_in_its_phrase():
     # A rendering selected for a specific form takes precedence.
     terms.append({"src": "policies", "tgt": "政策"})
     assert row_terms("Two policies.", terms) == {"policies": "政策"}
+
+
+def test_a_late_glossary_uses_the_aligned_reading_already_in_the_document(monkeypatch):
+    def complete(messages, **kwargs):
+        return json.dumps([{"src": "Cross-domain retrieval", "tgt": "跨域检索"}])
+
+    session = _translator_with_completion(monkeypatch, complete)
+    session.translations.remember("4.2. Cross-domain retrieval", "title", "4.2. 跨领域检索")
+    session.translations.remember(
+        "We evaluate cross-domain retrieval.", "plain text", "我们评估跨领域检索的效果。"
+    )
+    session.terminology.collect("A.3. Cross-domain retrieval")
+    assert session.terminology.context("Cross-domain retrieval") == {
+        "glossary": {"Cross-domain retrieval": "跨领域检索"}
+    }
+
+
+def test_repeated_table_labels_are_validated_and_isolated_from_prose(monkeypatch):
+    requests = []
+
+    def complete(messages, **kw):
+        requests.append(kw["request_kind"])
+        return json.dumps([{"src": "Batch size", "tgt": "批量大小"}])
+
+    session = _translator_with_completion(monkeypatch, complete)
+    session.terminology.collect("Training procedure.")
+    session.terminology.labels.update(["Batch size", "Batch size", "Unused"])
+    from tests.translation.support import _batch_prompt
+
+    for _ in range(2):
+        rows = [dict(id=2, input="Batch size", layout_label="fallback_line")]
+        result = session.do_llm_translate(_batch_prompt(rows), {"request_json_mode": True})
+        assert json.loads(result) == [{"id": 2, "output": "批量大小"}]
+    assert requests == ["glossary"]
+    assert session.terminology.label("Batch size in tokens") is None
+    assert session.terminology.context("The batch size depends on memory.") == {}
+    assert session.terminology.adherence() is None

@@ -182,3 +182,50 @@ def test_repeated_page_title_cannot_change_the_next_batch_digest(monkeypatch):
         outputs = json.loads(t.do_llm_translate(_batch_prompt(rows), {"request_json_mode": True}))
         assert outputs[0]["output"] == "持续学习中的自适应特征选择"
     assert calls == ["paragraph_fallback", "paragraph_batch"]
+
+
+def test_partial_cache_cannot_change_a_siblings_persisted_request(monkeypatch):
+    def translate(cached):
+        requests = []
+
+        def answer(messages, **kwargs):
+            requests.append(messages)
+            return json.dumps({"3": "训练设置", "8": "我们报告 [[V1]] 次试验的结果。"})
+
+        session = _translator_with_completion(monkeypatch, answer)
+        if cached:
+            session.translations.remember("Training setup", "fallback_line", "训练设置")
+        rows = [
+            dict(id=3, input="Training setup", layout_label="fallback_line"),
+            dict(id=8, input="We report results over 32 trials.", layout_label="plain text"),
+        ]
+        session.do_llm_translate(_batch_prompt(rows), {"request_json_mode": True})
+        assert len(requests) == 1
+        return requests[0]
+
+    assert translate(False) == translate(True)
+
+
+def test_same_local_slot_numbers_with_different_math_are_distinct_rows(monkeypatch):
+    from scisvc.translation.routing import plan_batch
+
+    def row(i, reading):
+        return dict(
+            id=i,
+            input="The bound holds for {v1}.",
+            layout_label="plain text",
+            formula_placeholders_hint=str({"{v1}": reading}),
+        )
+
+    session = _translator_with_completion(monkeypatch, lambda *_: pytest.fail())
+    rows = [row(0, "p < 1"), row(1, "p ≥ 1"), row(2, "p < 1")]
+    plan = plan_batch(session, rows)
+    assert plan.duplicate_of == {2: 0}
+    assert [item["id"] for item in plan.model_rows] == [0, 1]
+    cache = session.translations
+    cache.remember(rows[0]["input"], "plain text", "当{v1}时该界成立。", plan.contexts[0].formulas)
+    assert cache.lookup(rows[1]["input"], "plain text", plan.contexts[1].formulas) is None
+    assert cache.lookup(rows[2]["input"], "plain text", plan.contexts[2].formulas)
+    cache.remember_continuation(rows[:2], {0: "当{v1}时成立，", 1: "当{v1}时也成立。"})
+    assert cache.continuation(rows[:2])
+    assert cache.continuation(rows[1:]) is None

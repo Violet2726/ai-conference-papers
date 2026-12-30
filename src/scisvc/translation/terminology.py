@@ -5,8 +5,10 @@ from __future__ import annotations
 import hashlib
 import re
 import threading
+from collections import Counter
 from typing import TYPE_CHECKING
 
+from scisvc.classification.decision import classify_row
 from scisvc.classification.rows import (
     normalize_text,
 )
@@ -17,8 +19,11 @@ from scisvc.glossary import (
     _merge_glossary_terms,
     _supported_glossary_terms,
     _term_excerpts,
+    attested_rendering,
+    term_rows,
 )
 from scisvc.json_input import model_json
+from scisvc.paragraph_validation import validate_paragraph
 from scisvc.quality.adherence import _glossary_adherence
 from scisvc.text_shape import MARKER_PATTERN
 from scisvc.translation.roles import readings
@@ -36,6 +41,8 @@ class DocumentGlossary:
         self._term_source_chunks: list[str] = []
         self._term_chunk_hashes: set[str] = set()
         self._terms: list[dict[str, str]] = []
+        self.labels: Counter[str] = Counter()
+        self._table: dict[str, str] = {}
         self._lock = threading.Lock()
         self.status = "not_run"
 
@@ -95,6 +102,24 @@ class DocumentGlossary:
             candidate_text = (
                 f"Measured recurring expressions (×occurrences): {listed}. " if listed else ""
             )
+            # Prefer translations of repeated printed table labels in the
+            # same terminology request. Never infer them from body n-grams.
+            repeated = sorted(
+                word
+                for word, count in self.labels.items()
+                if count > 1
+                and word not in self._table
+                and not word.isupper()
+                and not classify_row(word, "table_cell").preserve
+            )
+            if repeated:
+                candidate_text = (
+                    "Include these recurrent table labels as standalone terms where applicable: "
+                    + "; ".join(repeated[:build_limit])
+                    + ". "
+                    + candidate_text
+                )
+                full_text += "\n" + "\n".join(repeated[:build_limit])
             already = ""
             if existing:
                 listed = "; ".join(f"{term['src']} \u2192 {term['tgt']}" for term in existing)
@@ -161,11 +186,45 @@ class DocumentGlossary:
                 self.status = "incomplete"
                 return existing
             additions = _supported_glossary_terms(parsed, full_text, limit=build_limit)
+            # Labels describe cells, not every grammatical use in the
+            # document. Only a whole, independently validated match can
+            # populate the table cache. Exact text and case matter here.
+            labels = set(repeated[:build_limit])
+            for item in additions:
+                if item["src"] in labels and item["tgt"] != item["src"]:
+                    try:
+                        validate_paragraph(
+                            item["src"], item["tgt"], layout_label="table_cell", required=True
+                        )
+                    except ServiceError:
+                        continue
+                    self._table[item["src"]] = item["tgt"]
+            additions = [item for item in additions if item["src"] not in labels]
+            # A later part may introduce a glossary entry for a concept
+            # already translated consistently in earlier parts. Preserve
+            # that reading instead of teaching the appendix a new synonym.
+            if additions:
+                occurrences = term_rows(existing + additions, self.session.translations.pairs())
+                for item in additions:
+                    term = item["src"]
+                    if previous := attested_rendering(occurrences[term], term):
+                        supported = _supported_glossary_terms(
+                            [{"src": term, "tgt": previous}], full_text
+                        )
+                        if supported:
+                            item["tgt"] = supported[0]["tgt"]
             self._terms = _merge_glossary_terms(existing, additions)
             self.session.document_vocabulary.register_names(self._terms, full_text)
             if self.status != "incomplete":
                 self.status = "complete"
             return self._terms
+
+    def label(self, source: str) -> str | None:
+        """Reuse an exact isolated label only if it passes the normal translation gate."""
+        if self.labels[source] < 2:
+            return None
+        self.build()
+        return self._table.get(source)
 
     def context(
         self,

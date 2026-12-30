@@ -16,6 +16,7 @@ from scisvc.inspection.anchors import map_blocks
 from scisvc.inspection.source_index import folded_word_stream, index_source, residual_words
 from scisvc.inspection.words import _english_words, _retained_title_matches
 from scisvc.quality.language import _has_han
+from scisvc.quality.names import without_declared_names
 from scisvc.quality.residual import _untranslated_english_fragments
 from scisvc.text_normalization import comparison_surface
 from scisvc.text_shape import strip_urls
@@ -219,10 +220,12 @@ def _unchanged_english_run(
     def prose_output_for_source(block_index: int) -> str:
         if block_index in prose_output_cache:
             return prose_output_cache[block_index]
-        output = "\n".join(
-            re.sub(r"\b[A-Z]{2,}\b", " ", block)
-            for block in output_for_source(block_index).splitlines()
-        )
+        # Initials are evidence for the adjacent full name. Check both
+        # before the prose-only pass removes standalone abbreviations.
+        output = output_for_source(block_index)
+        if _has_han(output):
+            output = without_declared_names(source_blocks[block_index], output)
+        output = re.sub(r"\b[A-Z]{2,}\b", " ", output)
         output = without_other_retained_titles(block_index, output)
         prose_output_cache[block_index] = output
         return output

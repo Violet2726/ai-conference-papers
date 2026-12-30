@@ -173,7 +173,12 @@ def _typeset_references(text: str, formulas: dict[str, str]):
             group = ENGINE_PLACEHOLDER_PATTERN.sub(
                 lambda m: formulas.get(m[0], m[0]), text[start : match.end()]
             )
-            if NUMERIC_CITATION.fullmatch(group.rstrip(" .,;:")):
+            # Intervals whose two brackets are drawn inside separate
+            # slots have the same requirement: the comma is notation.
+            if NUMERIC_CITATION.fullmatch(group.rstrip(" .,;:")) or re.fullmatch(
+                r"\[\s*[+−-]?(?:\d+(?:\.\d+)?|\.\d+)\s*,\s*[+−-]?(?:\d+(?:\.\d+)?|\.\d+)\s*\]",
+                group,
+            ):
                 yield start, match.end()
         start = None
 
@@ -193,7 +198,9 @@ def _typeset_literals(text: str, formulas: dict[str, str] | None):
             glyph = "<"
         elif glyph.startswith(">"):
             glyph = ">"
-        elif not (address and len(glyph) == 1 and glyph in "_-./%~?#&="):
+        elif not (
+            len(glyph) == 1 and (address and glyph in "_-./%~?#&=" or glyph in "_-" and "{" in text)
+        ):
             continue
         # Ignore spaces inserted around placeholders by text normalization.
         before = text[last : slot.start()].rstrip(" ")
@@ -310,6 +317,14 @@ def _protected_spans(
         # The last digit of a decimal can share a slot with its citation.
         # Join the point only when the renderer attests the digit.
         for slot in ENGINE_PLACEHOLDER_PATTERN.finditer(visible_text):
+            # The integer can be an opaque signed glyph while the
+            # fraction starts the following prose style. A style
+            # boundary must not separate the two halves of the value.
+            if re.fullmatch(r"[+−-]?\d+", formulas.get(slot[0], "").strip()) and (
+                fraction := re.match(r"\.\d+", visible_text[slot.end() :])
+            ):
+                last = slot.end() + fraction.end() - 1
+                spans.append((visible_offsets[slot.start()], visible_offsets[last] + 1))
             i = slot.start()
             if (
                 i >= 2
@@ -462,7 +477,7 @@ def _protected_spans(
     # boundary, so the model can place the translation between them.
     merged: list[tuple[int, int]] = []
     for unit in units:
-        if merged and _notation_glue_merges(text, merged[-1], unit):
+        if merged and _notation_glue_merges(text, merged[-1], unit, formulas):
             merged[-1] = (merged[-1][0], unit[1])
         else:
             merged.append(unit)
@@ -486,7 +501,9 @@ def _is_notation_glue(gap: str) -> bool:
 _BRACKET_PAIRS = {"(": ")", "[": "]", "{": "}"}
 
 
-def _notation_glue_merges(text: str, left: tuple[int, int], right: tuple[int, int]) -> bool:
+def _notation_glue_merges(
+    text: str, left: tuple[int, int], right: tuple[int, int], formulas: dict[str, str] | None = None
+) -> bool:
     gap = text[left[1] : right[0]]
     if not _is_notation_glue(gap):
         return False
@@ -499,6 +516,18 @@ def _notation_glue_merges(text: str, left: tuple[int, int], right: tuple[int, in
         and _REFERENCE_LABEL.search(text[: left[0]].rstrip())
     ):
         return False
+    # A comma followed by a separately styled signed result can lose
+    # its space in extraction. Do not weld that result to the preceding
+    # model identifier. Bracketed tuples and citations stay atomic.
+    if formulas and gap == "," and text.startswith("</style>", right[0]):
+        name = RICH_TAG_PATTERN.sub("", text[left[0] : left[1]]).strip()
+        slot = ENGINE_PLACEHOLDER_PATTERN.match(text, right[0] + len("</style>"))
+        if (
+            slot
+            and re.fullmatch(r"[A-Za-z][\w./-]*\d[\w./-]*", name)
+            and re.match(r"[+−-]\d", formulas.get(slot[0], ""))
+        ):
+            return False
     # A colon introducing a caption is not a ratio. Keep a leading
     # technical name separate from the caption number, even across styles.
     if (

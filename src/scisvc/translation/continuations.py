@@ -197,7 +197,7 @@ def reference_display(text: str, displays: set[str]) -> str:
     if (
         displays
         and re.search(
-            r"\b(?:if|when|whenever|unless|provided that|as long as)\s*$",
+            r"\b(?:if|when|whenever|unless|provided that|as long as|such that)\s*$",
             RICH_TAG_PATTERN.sub("", text),
             re.IGNORECASE,
         )
@@ -568,6 +568,21 @@ def layout_slices(parts: list[str], rows: list[dict]) -> list[str]:
         if output and (end := re.match(r"[。！？；，、][”’」』】）]*(?=[\u3400-\u9fff])", visible)):
             output[-1] += end[0]
             visible = visible[end.end() :]
+        elif (
+            output
+            and output[-1].rstrip().endswith("</style>")
+            and (
+                opening := re.match(
+                    r"(\s*<style\s+id=['\"]?\d+['\"]?>\s*)([。！？；，、][”’」』】）]*)(?=[\u3400-\u9fff])",
+                    visible,
+                )
+            )
+        ):
+            # A sentence can end across two *owned* font runs. Move
+            # only closing punctuation, keeping both original run IDs.
+            before = output[-1].rstrip().removesuffix("</style>").rstrip()
+            output[-1] = before + opening[2] + "</style>"
+            visible = opening[1] + visible[opening.end() :]
         output.append(visible)
     return output
 

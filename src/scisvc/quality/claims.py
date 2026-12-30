@@ -23,7 +23,7 @@ _UP = re.compile(
 )
 _DOWN = re.compile(
     r"\b(?:decreas(?:e|es|ed|ing)|declin(?:e|es|ed|ing)|"
-    r"fell|fall(?:s|ing)?|reduc(?:e|es|ed|tion)|drop(?:s|ped)?|lower)\b(?![-‐‑][a-z])"
+    r"fell|fall(?:s|ing)?|reduc(?:e|es|ed|ing|tion)|drop(?:s|ped|ping)?|lower)\b(?![-‐‑][a-z])"
 )
 _UP_ZH = re.compile(r"增大|增加|增长|上升|升高|提升|提高|高于|升至|涨至")
 _DOWN_ZH = re.compile(r"减少|降低|下降|下跌|降至|跌至|缩减|减小|低于")

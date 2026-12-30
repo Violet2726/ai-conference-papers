@@ -139,3 +139,34 @@ def test_merged_readings_need_identical_evidence_in_every_fragment():
         },
     ]
     assert shared_readings(iter(rows)) == {"{v1}": "a", "{v4}": "d"}
+
+
+def test_a_mixed_number_acronym_can_reuse_the_same_literal_but_no_extra_mentions():
+    from scisvc.protection import restore
+    from scisvc.translation.markers import resolve_acronym_copies
+
+    source = "We use CNNs, tune a smaller CNN and compare both CNNs."
+    masked, markers = protect(source)
+    assert list(markers.values()) == ["CNN"]
+    answer = "我们用 [[V1]]，调整一个较小的 [[V1]]，并比较两个 [[V1]]。"
+    rebound = resolve_acronym_copies(answer, masked, markers)
+    assert restore(rebound, markers) == answer.replace("[[V1]]", "CNN")
+    for invalid in (answer + "[[V1]]", answer + " CNN", "[[V1]] [[V1]] 重复 [[V1]]"):
+        assert resolve_acronym_copies(invalid, masked, markers) == invalid
+    assert resolve_acronym_copies(answer, masked, {"[[V1]]": "<b>CNN</b>"}) == answer
+    assert resolve_acronym_copies(answer, masked, {"[[V1]]": "5"}) == answer
+
+
+def test_glyph_above_a_variable_cannot_split_a_word_in_the_preceding_line():
+    from scisvc.classification.surface import DocumentVocabulary
+
+    text = "A rep-{v1} resentative estimator {v2} is reported."
+    raw = "A representative estimator ˆΓ is reported."
+    hints = {"{v1}": "ˆ", "{v2}": "Γ"}
+    vocabulary = DocumentVocabulary.from_document_text(raw)
+    assert (
+        vocabulary.bind_overprint(text, hints) == "A representative estimator {v1}{v2} is reported."
+    )
+    for source in ("The representative estimator has a different role.", raw + " " + raw):
+        assert DocumentVocabulary.from_document_text(source).bind_overprint(text, hints) == text
+    assert vocabulary.bind_overprint(text, {**hints, "{v2}": "Ω"}) == text

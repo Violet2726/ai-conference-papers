@@ -388,3 +388,17 @@ def test_numbered_caption_with_prose_is_not_an_optional_short_fragment():
     assert classify_row(row, "table_caption").should_translate
     with pytest.raises(ServiceError):
         validate_paragraph(row, row, layout_label="table_caption", required=True)
+
+
+@pytest.mark.parametrize(
+    ("source", "translated"),
+    [
+        ("(iv) the dimensionality of the system.", "(iv) 系统的维度。"),
+        ("(b) the distribution of the features;", "（b）特征的分布；"),
+    ],
+)
+def test_enumerated_nouns_do_not_charge_the_index_and_articles(source, translated):
+    validate_paragraph(source, translated, layout_label="plain text", required=True)
+    with pytest.raises(ServiceError):
+        validate_paragraph(source, "（b）特征。", layout_label="plain text", required=True)
+    assert required_han_count(source + " A second complete sentence.") >= 9

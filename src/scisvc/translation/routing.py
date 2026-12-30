@@ -19,13 +19,14 @@ from scisvc.classification.surface import (
     KEYWORD_LIST_LABEL,
     plain_text,
 )
-from scisvc.text_shape import MARKER_PATTERN
+from scisvc.text_shape import ENGINE_PLACEHOLDER_PATTERN, MARKER_PATTERN
 from scisvc.translation.contents import _translated_fixed_label
 from scisvc.translation.continuations import (
     _continuation_shape,
     joined_source,
 )
 from scisvc.translation.references import is_reference_row, reference_ids
+from scisvc.translation.reuse import RowKey, row_key
 from scisvc.translation.roles import formula_values
 
 if TYPE_CHECKING:
@@ -68,7 +69,7 @@ def group_continuations(
     # Adjacent continuation slices merge into one semantic
     # paragraph unit (see _translate_continuation_group).
     # Every slice must be an ordinary model row -- plain,
-    # fallback, or abandon labelled, none preserved, cached,
+    # fallback, or abandon labelled, none preserved,
     # deduplicated, an inline annotation, or a title
     # fragment, all of which routing above already decided.
     # The first slice anchors the group as required prose;
@@ -119,6 +120,18 @@ def group_continuations(
                 group[-1]["input"], following["input"], session.display_breaks
             ):
                 break
+            if session.document_vocabulary.matrix_between(
+                plain_text(group[-1]["input"]), plain_text(following["input"])
+            ):
+                break
+            # A formula wrapping exactly at a box edge must keep its
+            # physical split. Joining the operands can weld them into
+            # one unsplittable marker. Send both rows in the same
+            # contextual batch instead of buying a doomed continuation.
+            if ENGINE_PLACEHOLDER_PATTERN.match(following["input"].lstrip()) and re.search(
+                rf"{ENGINE_PLACEHOLDER_PATTERN.pattern}\s*$", group[-1]["input"], re.I
+            ):
+                break
             group.append(following)
         # The longest qualifying prefix wins; a tail slice
         # that breaks the joined reading must not cost the
@@ -162,7 +175,7 @@ def plan_batch(session: BoundedOpenAITranslator, source_rows: list[dict]) -> Bat
     # translation of its representative, revalidated under
     # the duplicate's own label when the labels differ.
     duplicate_of: dict[int, int] = {}
-    representative_by_source: dict[str, int] = {}
+    representative_by_source: dict[RowKey, int] = {}
     contexts = {}
     title_row_ids = {
         row_id for context in title_contexts for row_id in context["ids_in_reading_order"]
@@ -190,6 +203,8 @@ def plan_batch(session: BoundedOpenAITranslator, source_rows: list[dict]) -> Bat
         )
         contexts[row_id] = context
         fixed_label = _translated_fixed_label(source, label)
+        if label in {"fallback_line", "table_cell"} and row_id not in in_references:
+            fixed_label = session.terminology.label(source) or fixed_label
         if fixed_label is not None:
             cached_translations[row_id] = fixed_label
             continue
@@ -219,12 +234,9 @@ def plan_batch(session: BoundedOpenAITranslator, source_rows: list[dict]) -> Bat
         ):
             cached_translations[row_id] = session.repeated_title(source)
             continue
-        cached = session.translations.lookup(source, label)
-        if cached is not None:
-            cached_translations[row_id] = cached
-            continue
-        if source in representative_by_source:
-            duplicate_of[row_id] = representative_by_source[source]
+        key = row_key(source, formulas)
+        if key in representative_by_source:
+            duplicate_of[row_id] = representative_by_source[key]
             context.annotation = contexts[duplicate_of[row_id]].annotation
             continue
         parts = inline_annotation_parts(
@@ -237,10 +249,10 @@ def plan_batch(session: BoundedOpenAITranslator, source_rows: list[dict]) -> Bat
         if not parts and markers and not MARKER_PATTERN.sub("", protected).strip():
             # This row contains only protected values. An individual
             # callback may no longer carry the glyph readings proving it.
-            session.translations.remember(source, label, source)
+            session.translations.remember(source, label, source, formulas)
             exact_preserved_rows.add(row_id)
             continue
-        representative_by_source[source_row["input"]] = row_id
+        representative_by_source[key] = row_id
         protected_inputs[row_id] = protected
         marker_maps[row_id] = markers
         row = {
@@ -272,6 +284,25 @@ def plan_batch(session: BoundedOpenAITranslator, source_rows: list[dict]) -> Bat
     if continuation_groups:
         paired_ids = {row["id"] for group in continuation_groups for row in group}
         model_rows = [row for row in model_rows if row["id"] not in paired_ids]
+
+    # The prompt is a checkpoint key. Skipping an individual cached row
+    # changes the context and renumbers every later marker depending on
+    # which sibling batch finished first. Reuse a complete set together.
+    # Per-row recovery still reads each validated result independently.
+    if model_rows:
+        originals = {row["id"]: row["input"] for row in source_rows}
+        hits = {}
+        for row in model_rows:
+            i = row["id"]
+            value = session.translations.lookup(
+                originals[i], contexts[i].label, contexts[i].formulas
+            )
+            if value is None:
+                break
+            hits[i] = value
+        else:
+            cached_translations.update(hits)
+            model_rows.clear()
 
     return BatchPlan(
         title_contexts,

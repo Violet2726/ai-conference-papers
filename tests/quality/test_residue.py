@@ -440,3 +440,41 @@ def test_inequalities_do_not_hide_prose_from_classification_or_final_inspection(
     complete = "我们证明，当 a < b 时，若重设阈值且 c > d，则修正后的方法无法收敛。"
     validate_paragraph(source, complete, required=True)
     assert not _unchanged_english_run([source], [complete])[0]
+
+
+def test_an_explicit_full_name_and_its_matching_initials_can_stay_together():
+    from scisvc.quality.names import without_retained_labels
+
+    src = "We use Online Reviews (OR) for evaluation."
+    assert "Online Reviews" not in without_retained_labels(
+        src, "我们使用在线评论（Online Reviews，OR）评测。"
+    )
+    assert "Online Reviews" not in without_retained_labels(src, "使用 Online Reviews（OR）评测。")
+    assert "Online" not in without_retained_labels(src, "使用 Online\u00a0Reviews（OR）评测。")
+    for output in (
+        "使用 Online Reviews 评测。",
+        "使用 Online Reviews (OS) 评测。",
+        "使用 Online Reviews (OR) 和 Online Reviews (OR) 评测。",
+    ):
+        assert "Online Reviews" in without_retained_labels(src, output)
+    assert "Online Reviews" in without_retained_labels(
+        src.replace("OR", "SR"), "使用 Online Reviews (SR) 评测。"
+    )
+
+
+def test_final_layout_recognizes_the_same_name_across_wraps_and_nonbreaking_spaces():
+    from scisvc.quality.names import without_declared_names
+
+    source = "This uses the Data Regres-\nsion (DR) corpus."
+    assert "Data" not in without_declared_names(source, "使用 Data\u00a0Regression（\nDR）语料。")
+    assert "Data" in without_declared_names(source, "使用 Data Regression (DP) 语料。")
+
+
+def test_only_layout_whitespace_can_split_a_prose_word():
+    assert _untranslated_english_fragments("Let a:(T) be a vector.", "设 a:(T) 为向量。") == []
+    assert (
+        _untranslated_english_fragments("We evaluate at fixed times.", "在 a 和 t 处求值。") == []
+    )
+    assert _untranslated_english_fragments(
+        "We evaluate at fixed times.", "在 a\nt 固定时刻求值。"
+    ) == ["at"]

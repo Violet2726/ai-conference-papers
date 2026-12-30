@@ -8,6 +8,8 @@ from scisvc.classification.rows import layout_label, terminal_formula_prose_sour
 from scisvc.classification.surface import rejoin_line_break_hyphens
 from scisvc.errors import ServiceError
 from scisvc.paragraph_validation import validate_paragraph
+from scisvc.text_shape import NUMERIC_CITATION
+from scisvc.translation.roles import formula_values
 
 _LIMIT = 20_000
 
@@ -17,8 +19,28 @@ def _title_key(text: str) -> str:
     return re.sub(r"\s+", " ", value).strip()
 
 
-def _continuation_key(rows: list[dict]) -> tuple[tuple[str, str], ...]:
-    return tuple((row["input"], layout_label(row)) for row in rows)
+type RowKey = tuple[str, tuple[tuple[str, str], ...]]
+type GroupKey = tuple[tuple[RowKey, str], ...]
+
+
+def row_key(source: str, formulas: dict[str, str] | None) -> RowKey:
+    # The engine restarts slot numbering for each row. Identical text
+    # containing {v1} can represent different formulas even on one page.
+    # The numeric IDs of citations are restored per-row, including
+    # their own punctuation. The wording around them is reusable.
+    if not formulas:
+        return source, ()
+    return source, tuple(
+        sorted(
+            (slot, glyphs)
+            for slot, glyphs in formulas.items()
+            if not NUMERIC_CITATION.fullmatch(glyphs.rstrip(" .,;:"))
+        )
+    )
+
+
+def _continuation_key(rows: list[dict]) -> GroupKey:
+    return tuple((row_key(row["input"], formula_values(row)), layout_label(row)) for row in rows)
 
 
 class DocumentTranslations:
@@ -27,9 +49,9 @@ class DocumentTranslations:
     def __init__(self, restore_spaces: Callable[[str], str]):
         self._restore_spaces = restore_spaces
         self._lock = threading.Lock()
-        self._rows: dict[str, tuple[str, str]] = {}
+        self._rows: dict[RowKey, tuple[str, str]] = {}
         self._titles: dict[str, str] = {}
-        self._groups: dict[tuple[tuple[str, str], ...], tuple[str, ...]] = {}
+        self._groups: dict[GroupKey, tuple[str, ...]] = {}
 
     def continuation(self, rows: list[dict]) -> dict[int, str] | None:
         """Chinese word order can put a neighbouring value in a different layout slice."""
@@ -54,16 +76,16 @@ class DocumentTranslations:
                 self._titles[_title_key(source)] = translated
 
     def pairs(self) -> list[tuple[str, str]]:
-        """A snapshot deduplicated by source text for the glossary check."""
+        """A snapshot of validated source and translation pairs for the glossary check."""
         with self._lock:
-            entries = {source: value for source, (_, value) in self._rows.items()}
+            entries = [(source, value) for (source, _), (_, value) in self._rows.items()]
             for group, parts in self._groups.items():
-                entries[" ".join(source for source, _ in group)] = "".join(parts)
-            return list(entries.items())
+                entries.append((" ".join(key[0] for key, _ in group), "".join(parts)))
+            return entries
 
-    def lookup(self, source: str, label: str) -> str | None:
+    def lookup(self, source: str, label: str, formulas: dict[str, str] | None = None) -> str | None:
         with self._lock:
-            entry = self._rows.get(source)
+            entry = self._rows.get(row_key(source, formulas))
         if entry is None:
             return None
         stored_label, translated = entry
@@ -89,9 +111,12 @@ class DocumentTranslations:
             return None
         return translated
 
-    def remember(self, source: str, label: str, translated: str) -> None:
+    def remember(
+        self, source: str, label: str, translated: str, formulas: dict[str, str] | None = None
+    ) -> None:
+        key = row_key(source, formulas)
         with self._lock:
-            existing = self._rows.get(source)
+            existing = self._rows.get(key)
             if existing is None and len(self._rows) >= _LIMIT:
                 return
             if (
@@ -106,4 +131,4 @@ class DocumentTranslations:
                 return
             if existing == (label, translated):
                 return
-            self._rows[source] = (label, translated)
+            self._rows[key] = (label, translated)

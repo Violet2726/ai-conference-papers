@@ -8,7 +8,12 @@ from collections import defaultdict
 from collections.abc import Iterable
 
 from scisvc.protection import ACRONYM, DIMENSION, MEASUREMENT
-from scisvc.text_shape import ENGINE_PLACEHOLDER_PATTERN, MARKER_PATTERN, RICH_TAG_PATTERN
+from scisvc.text_shape import (
+    ENGINE_PLACEHOLDER_PATTERN,
+    MARKER_PATTERN,
+    RICH_TAG_PATTERN,
+    URL_PATTERN,
+)
 from scisvc.vocabulary import FUNCTION_WORDS, REFERENCE_LABEL_WORDS
 
 _YEAR = re.compile(r"(?:19|20)\d{2}[a-z]?")
@@ -141,6 +146,10 @@ def marker_guidance(groups: Iterable[dict[str, str]]) -> str:
                 kinds[
                     "opening brackets with notation (when such a marker ends a fragment, "
                     "end the translation with it so the expression can continue on the next line)"
+                ].append(token)
+            elif URL_PATTERN.fullmatch(plain):
+                kinds[
+                    "web addresses only (express the complete predicate outside the link)"
                 ].append(token)
             elif _YEAR.fullmatch(plain):
                 kinds["year-shaped value (an event year after its name, not a count)"].append(token)

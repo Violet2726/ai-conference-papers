@@ -9,15 +9,17 @@ from typing import TYPE_CHECKING
 
 from scisvc.errors import ServiceError
 from scisvc.json_input import model_json
-from scisvc.protection import restore
+from scisvc.protection import ACRONYM, restore
 from scisvc.text_shape import MARKER_PATTERN, RICH_TAG_PATTERN
 from scisvc.translation.markers import (
     _drop_literal_marker_duplicates,
     _duplicated_literals,
     _space_glued_markers,
     preserves_marker_positions,
+    resolve_acronym_copies,
     restore_boundary_styles,
-    restore_spelled_acronyms,
+    restore_marker_labels,
+    restore_spelled_identifiers,
 )
 from scisvc.translation.prompts import (
     _MARKER_CONTRACT,
@@ -33,6 +35,8 @@ if TYPE_CHECKING:
 def restore_model_text(
     session: BoundedOpenAITranslator, candidate: str, source_request: str, markers: dict[str, str]
 ) -> tuple[str, str]:
+    candidate = restore_marker_labels(candidate, markers)
+    candidate = resolve_acronym_copies(candidate, source_request, markers)
     candidate = _drop_literal_marker_duplicates(candidate, markers, source_request)
     candidate = _space_glued_markers(candidate, source_request, markers)
     try:
@@ -46,7 +50,7 @@ def restore_model_text(
             raise
 
     missing = {token: value for token, value in markers.items() if token not in present}
-    spelled = restore_spelled_acronyms(candidate, source_request, missing, markers)
+    spelled = restore_spelled_identifiers(candidate, source_request, missing, markers)
     if spelled is not None:
         spelled = _space_glued_markers(spelled, source_request, markers)
         return restore(spelled, markers), spelled
@@ -136,6 +140,15 @@ def repair_translation(
     # in repair and in sentence decomposition. Added values are
     # the candidate's own text, so naming them leaks nothing
     # behind markers; missing values are named only as counts.
+    # A relative clause can be rendered as a new sentence, repeating
+    # its subject and one marker. Removing the marker would leave a
+    # predicate with the wrong subject. Offer a grammatical alternative.
+    restated = any(
+        ACRONYM.fullmatch(expected_markers.get(token, ""))
+        and re.search(rf"{re.escape(token)},?\s+(?:which|that)\b", source_request)
+        and re.search(rf"[。；;.]\s*{re.escape(token)}", candidate)
+        for token in actual - expected
+    )
     details = validation_details or {}
     untranslated_fragments = sorted(set(details.get("untranslated_english_fragments") or []))
     untranslated_keyword_terms = details.get("untranslated_keyword_terms") or []
@@ -156,8 +169,14 @@ def repair_translation(
     system_prompt = (
         f"Translate academic writing faithfully from {session.lang_in} to {session.lang_out}. "
         + ACADEMIC_TRANSLATION_PROMPT
-        + " The previous candidate failed a deterministic completeness/language "
-        "check. Repair only this paragraph, preserve every supplied marker "
+        + (
+            " A predicate appears to be missing beside a web address. Restore the "
+            "complete clause only from the source, preserving "
+            "tense, modality and negation. Leave all unaffected wording intact."
+            if details.get("incomplete_clause")
+            else " The previous candidate failed a completeness or structure check."
+        )
+        + " Repair only this paragraph, preserve every supplied marker "
         "exactly once, and return a JSON object with one string field named "
         '"translation". If the candidate is empty, translate the complete '
         "protected source from scratch; never return an empty string or skip "
@@ -222,7 +241,11 @@ def repair_translation(
             else ""
         )
         + (
-            " The candidate has extra markers. Reconstruct the affected clauses from "
+            " A source name is repeated as a clause subject. Use a pronoun or combine the "
+            "clauses to express its properties, with its marker exactly once. Keep all "
+            "comparisons, qualifications and list items."
+            if restated
+            else " The candidate has extra markers. Reconstruct the affected clauses from "
             "the source. Remove repetitions together with their wording and keep every "
             "comparison complete. Never just delete a marker and leave dangling modifiers."
             if actual - expected
@@ -280,7 +303,7 @@ def repair_translation(
         return parsed["translation"]
 
     translated = complete_repair()
-    if not translated.strip():
+    if not translated.strip() and not details.get("incomplete_clause"):
         session._record_repair_diagnostic(
             {
                 "stage": "paragraph_repair_empty_retry",

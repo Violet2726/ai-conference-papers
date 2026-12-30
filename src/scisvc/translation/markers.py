@@ -3,7 +3,46 @@
 import re
 import unicodedata
 
-from scisvc.text_shape import MARKER_PATTERN, RICH_TAG_PATTERN
+from scisvc.protection import ACRONYM
+from scisvc.text_shape import IDENTIFIER_WITH_DIGIT_PATTERN, MARKER_PATTERN, RICH_TAG_PATTERN
+
+
+def restore_marker_labels(candidate: str, markers: dict[str, str]) -> str:
+    """The source-word prefix is a cue. The numeric ID still owns the value."""
+    if not any("_" in token for token in markers):
+        return candidate
+    aliases = {}
+    for token in markers:
+        short = "[[" + token.rsplit("_", 1)[-1] if "_" in token else token
+        aliases[short] = token if short not in aliases else short
+    # Never relabel an explicit word. A duplicate, an unexpected ID, or a
+    # renamed marker still fails the exact multiset check after this step.
+    return MARKER_PATTERN.sub(lambda m: aliases.get(m[0], m[0]), candidate)
+
+
+def resolve_acronym_copies(text: str, source: str, markers: dict[str, str]) -> str:
+    """Chinese may use one acronym for both singular and plural mentions.
+
+    Only a plain, unstyled name can account for an extra marker, with
+    exactly as many distinct uses as the paper. Preserve every occurrence
+    at its reported position. Never consume a number or a decorated value.
+    """
+    for slot, word in markers.items():
+        if not re.fullmatch("[A-Z]{2,}", word) or text.count(slot) < 2:
+            continue
+        plural = len(re.findall(rf"\b{word}s\b", source))
+        if (
+            not plural
+            or text.count(slot) != 1 + plural
+            or any(k != slot and word in v for k, v in markers.items())
+        ):
+            continue
+        if re.search(rf"(?<![A-Za-z0-9]){word}s?(?![A-Za-z0-9])", MARKER_PATTERN.sub("", text)):
+            continue
+        uses = text.split(slot)
+        if all(re.search(r"[\u3400-\u9fff]", s) for s in uses[1:-1]):
+            text = uses[0] + slot + word.join(uses[1:])
+    return text
 
 
 def _literal_variants(plain: str) -> list[str]:
@@ -165,22 +204,46 @@ def _space_glued_markers(candidate: str, protected_source: str, markers: dict[st
     return "".join(rebuilt)
 
 
-def restore_spelled_acronyms(
+def restore_spelled_identifiers(
     candidate: str, source: str, missing: dict[str, str], markers: dict[str, str]
 ) -> str | None:
-    """Rebind literal acronyms in place without changing any translated words."""
-    for token, word in missing.items():
-        if (
-            not re.fullmatch(r"[A-Z]{2,}", word)
-            or word in source
-            or sum(word in value for value in markers.values()) != 1
+    """Rebind exact source spellings in place without changing visible content."""
+    for word in dict.fromkeys(missing.values()):
+        if word in source:
+            return None
+        if not (
+            ACRONYM.fullmatch(word)
+            and not word.endswith("-")
+            or IDENTIFIER_WITH_DIGIT_PATTERN.fullmatch(word)
         ):
+            # A section index is anchored on the same leading edge, with
+            # the same separator. Never infer the role of a prose number.
+            if len(missing) != 1 or not re.fullmatch(r"\d+(?:\.\d+)+", word):
+                return None
+            token = next(iter(missing))
+            if source.startswith(token + ". ") and candidate.startswith(word + ". "):
+                return token + candidate[len(word) :]
             return None
-        # No partial match inside a different ID, literal or marker.
-        pattern = rf"(?<![A-Za-z0-9_\[]){word}(?![A-Za-z0-9_\]])"
-        candidate, count = re.subn(pattern, token, candidate)
-        if count != 1:
+        # Identical plain slots are interchangeable. A tagged copy or an
+        # acronym embedded inside a different value is not. Restore only
+        # an exact bijection, keeping the positions of existing markers.
+        tokens = [token for token, value in missing.items() if value == word]
+        if any(word in v and v != word for v in markers.values()):
             return None
+        if any(t not in missing and t not in candidate for t, v in markers.items() if v == word):
+            return None
+        pattern = rf"(?<![A-Za-z0-9_\[-]){re.escape(word)}(?![A-Za-z0-9_\]])"
+        found = list(re.finditer(pattern, candidate))
+        if len(found) != len(tokens):
+            return None
+        # A hyphenated continuation outside the marker must be exactly
+        # the suffix printed in this position in the source.
+        for hit, token in zip(found, tokens, strict=True):
+            tail = re.match(r"-[\w-]+", candidate[hit.end() :])
+            if tail and token + tail[0] not in source:
+                return None
+        sequence = iter(tokens)
+        candidate = re.sub(pattern, lambda _, sequence=sequence: next(sequence), candidate)
     return candidate
 
 

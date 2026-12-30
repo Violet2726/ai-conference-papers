@@ -272,3 +272,26 @@ def test_a_lowercased_acronym_next_to_a_tool_name_is_not_a_prose_pair():
     assert "tensor environment" in _untranslated_english_fragments(
         text, "在提供的 <style id='1'>dpt</style> tensor environment 中使用 DPT 模块。"
     )
+
+
+def test_formula_reordering_allows_one_outer_style_edge_without_moving_visible_content():
+    from scisvc.quality.rich_text import fit_formula_styles
+
+    opening = "<style id='1'>"
+    switch = "</style>{v3}<style id='4'>"
+    src = f"{opening}Given {switch} in a batch</style> we proceed."
+    out = f"{opening}给定批内</style>的{switch}，可继续。"
+    fixed = fit_formula_styles(src, out)
+    assert fixed == f"{opening}给定批内的{switch}</style>，可继续。"
+    _validate_rich_tags(src, fixed)
+    # A dropped marker and a shift across a sentence remain invalid.
+    for damaged in (out.replace("{v3}", ""), out.replace("的", "。")):
+        assert fit_formula_styles(src, damaged) == damaged
+
+    src = f"Evaluate {{v1}} and {{v2}} at {{v3}}{opening} steps</style>."
+    out = f"在第 {{v3}}{opening} 步计算 {{v1}} 和 {{v2}} 的值</style>。"
+    fixed = fit_formula_styles(src, out)
+    assert fixed == f"在第 {{v3}} 步计算 {{v1}} 和 {{v2}}{opening} 的值</style>。"
+    _validate_rich_tags(src, fixed)
+    assert fit_formula_styles(src, fixed) == fixed
+    assert fit_formula_styles(src, out.replace("{v2}", "{v1}")) == out.replace("{v2}", "{v1}")

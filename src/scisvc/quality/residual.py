@@ -123,13 +123,22 @@ def _untranslated_english_fragments(
     source_set = set(source_words)
     output_set = {word for word in output_words if word}
 
-    def joined_words(words: list[str]) -> set[str]:
-        return {
-            left + right for left, right in zip(words, words[1:], strict=False) if left and right
+    def joined_words(words: list[str], surface: str) -> set[str]:
+        # PDF can split a single word between font runs. Tokenization
+        # alone would also fuse unrelated operands across operators and
+        # punctuation, or across a complete Chinese clause.
+        pairs = {
+            (a, b)
+            for a, b in zip(words, words[1:], strict=False)
+            if a and b and a + b in RESIDUAL_ENGLISH_WORDS
         }
+        if not pairs:
+            return set()
+        flat = flatten_rich_text(surface).casefold()
+        return {a + b for a, b in pairs if re.search(rf"(?<![a-z]){a}\s+{b}(?![a-z])", flat)}
 
-    source_joined = joined_words(source_words)
-    output_joined = joined_words(output_words)
+    source_joined = joined_words(source_words, source)
+    output_joined = joined_words(output_words, translated)
     fragments = set(
         RESIDUAL_ENGLISH_WORDS
         & (
@@ -217,12 +226,6 @@ def _untranslated_english_fragments(
             ):
                 fragments.add(f"{left} {right}")
                 break
-    for left, right in zip(output_words, output_words[1:], strict=False):
-        if not left or not right:
-            continue
-        joined = left + right
-        if joined in RESIDUAL_ENGLISH_WORDS and joined in source_set:
-            fragments.add(joined)
 
     # A run-on PDF span can collapse a whole unchanged clause into one
     # extracted token ("Toderiveaboundoftheobjectivegap"). Match only a

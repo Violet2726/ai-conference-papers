@@ -149,3 +149,12 @@ def test_numeric_roles(en, bad, good):
 def test_count_and_reduction_do_not_imply_event_or_share():
     assert not needs_claim_review("There were 2021 participants.", "共有 2021 名参与者。")
     assert not needs_claim_review("We reduced cost by 1%.", "成本降低了 1%。")
+
+
+def test_a_gerund_can_reverse_a_comparison_or_qualify_an_attribute():
+    assert needs_claim_review("The system is reducing energy use.", "系统提高了能耗。")
+    assert needs_claim_review("The rate is dropping.", "比率正在上升。")
+    assert not needs_claim_review(
+        "The change is reducing the need for a higher resolution.",
+        "这项改动降低了采用更高分辨率的必要性。",
+    )

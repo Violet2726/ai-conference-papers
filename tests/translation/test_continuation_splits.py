@@ -470,3 +470,137 @@ def test_nearby_reference_stays_on_its_own_page_without_truncating_the_combined_
     assert _citation_cut(rows, 0, repeated, cut, _visible_widths(repeated)) == cut
     rows[0]["input"] += citation
     assert _citation_cut(rows, 0, text, cut, _visible_widths(text)) == cut
+
+
+def test_punctuation_crosses_a_seam_but_the_original_font_runs_do_not():
+    from scisvc.translation.continuations import layout_slices
+
+    a = "<style id='5'>we report changes</style>"
+    b = "<style id='1'>in scale. Results follow.</style>"
+    parts = ["<style id='5'>我们报告尺度的变化</style> ", "<style id='1'>。下文给出结果。</style>"]
+    assert layout_slices(parts, [{"input": a}, {"input": b}]) == [
+        "<style id='5'>我们报告尺度的变化。</style>",
+        "<style id='1'>下文给出结果。</style>",
+    ]
+
+
+@pytest.mark.parametrize("swap", [True, False])
+def test_bound_cannot_trade_places_with_an_event_even_if_local_indices_match(monkeypatch, swap):
+    from scisvc.translation.fragments import translate_continuation
+
+    rows = [
+        dict(
+            id=6,
+            input="With probability at least {v1} the following",
+            formula_placeholders_hint="{'{v1}':'1−δ'}",
+        ),
+        dict(
+            id=8,
+            input="inequality holds for {v1} over the training set.",
+            formula_placeholders_hint="{'{v1}':'f(x)'}",
+        ),
+    ]
+
+    def completion(messages, **kwargs):
+        assert "1−δ" in messages[-1]["content"] and "f(x)" in messages[-1]["content"]
+        assert "1−δ" not in messages[0]["content"]
+        a, b = list(dict.fromkeys(MARKER_PATTERN.findall(messages[-1]["content"])))
+        if swap:
+            a, b = b, a
+        return f"以至少为{a}的概率，下列不等式对训练集上的{b}成立。"
+
+    session = _translator_with_completion(monkeypatch, completion)
+    if swap:
+        with pytest.raises(ServiceError, match="ownership"):
+            translate_continuation(session, rows)
+    else:
+        result = translate_continuation(session, rows)
+        assert all(row.count("{v1}") == 1 for row in result.values())
+        assert "".join(result.values()) == "以至少为{v1}的概率，下列不等式对训练集上的{v1}成立。"
+
+
+def test_a_wrapped_equation_uses_context_without_joining_its_two_physical_runs(monkeypatch):
+    from scisvc.translation.routing import plan_batch
+
+    rows = [
+        dict(
+            id=0,
+            input="We construct a calibration set of independent samples {v1}",
+            layout_label="plain text",
+            formula_placeholders_hint="{'{v1}':'D ='}",
+        ),
+        dict(
+            id=1,
+            input="{v1}, where each observation is measured twice.",
+            layout_label="plain text",
+            formula_placeholders_hint="{'{v1}':'{X_i}'}",
+        ),
+    ]
+    session = _translator_with_completion(monkeypatch, lambda *_: pytest.fail())
+    plan = plan_batch(session, rows)
+    assert plan.continuation_groups == []
+    assert [row["id"] for row in plan.model_rows] == [0, 1]
+    assert list(plan.model_rows[0]["notation"].values()) == ["D ="]
+    assert list(plan.model_rows[1]["notation"].values()) == ["{X_i}"]
+
+
+def test_one_verified_sentence_repair_preserves_the_rest_of_a_cross_column_paragraph(monkeypatch):
+    from scisvc.translation.fragments import translate_continuation
+
+    rows = [
+        dict(
+            id=13,
+            input="We compare the responses of {v1} and {v2} at",
+            formula_placeholders_hint="{'{v1}':'p', '{v2}':'q'}",
+        ),
+        dict(
+            id=3,
+            input="iteration {v1}. This difference is significant over all runs.",
+            formula_placeholders_hint="{'{v1}':'s'}",
+        ),
+    ]
+    calls = []
+
+    def completion(messages, **kwargs):
+        calls.append(kwargs["request_kind"])
+        if len(calls) == 1:
+            return (
+                "我们在第 [[V3]] 次迭代比较 [[V1]] 和 [[V2]] 的响应。该差异在所有运行中都很显著。"
+            )
+        record = json.loads(messages[-1]["content"])
+        assert "significant" not in record["source"] and "该差异" not in record["draft"]
+        assert record["notation"] == {"V1": "p", "V2": "q", "V3": "s"}
+        return "我们比较 [[V1]] 和 [[V2]] 在第 [[V3]] 次迭代时的响应。"
+
+    session = _translator_with_completion(monkeypatch, completion)
+    result = translate_continuation(session, rows)
+    assert calls == ["paragraph_continuation", "paragraph_sentence_repair"]
+    assert result[13].count("{v1}") == 1 and result[13].count("{v2}") == 1
+    assert result[3].count("{v1}") == 1
+    assert (
+        "".join((result[13] + result[3]).split())
+        == "我们比较{v1}和{v2}在第{v1}次迭代时的响应。该差异在所有运行中都很显著。"
+    )
+
+
+def test_ambiguous_or_damaged_repair_cannot_replace_the_original_merged_draft(monkeypatch):
+    from scisvc.translation.fragments import _fit_sentence
+
+    first = "The two models [[V1]] and [[V2]] are related."
+    source = first + " They can also be tested on [[V3]]."
+    markers = {"[[V1]]": "{v1}", "[[V2]]": "{v2}", "[[V3]]": "{v3}"}
+    owners = {"{v1}": (5, "{v1}"), "{v2}": (4, "{v1}"), "{v3}": (4, "{v2}")}
+    calls = []
+
+    def bad(messages, **kwargs):
+        calls.append(kwargs["request_kind"])
+        return "两者相关 [[V1]]。"
+
+    session = _translator_with_completion(monkeypatch, bad)
+    for draft in (
+        "[[V1]]与[[V2]]相关。还可用[[V3]]测试。",
+        "[[V3]]与[[V1]]相关。还可用[[V2]]测试。",
+        "[[V2]]与[[V1]]相关。还可用[[V3]]测试。",
+    ):
+        assert _fit_sentence(session, source, draft, markers, {}, owners) == draft
+    assert calls == ["paragraph_sentence_repair"]

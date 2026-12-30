@@ -275,19 +275,18 @@ def test_marker_repair_preserves_mathematical_relations_and_literal_placement(
         restore_model_text(session, candidate, "The gain was [[V1]].", {"[[V1]]": "12%"})
 
 
-def test_marker_repair_accepts_original_protected_text_from_the_model(monkeypatch):
+def test_spelled_identifier_keeps_original_punctuation_without_a_paid_edit(monkeypatch):
     source_request, markers = protect("(a) ResNet-50 improves this Bayesian method.")
-    marker = next(iter(markers))
     candidate = "(a) ResNet-50 改进了这种贝叶斯方法."
 
-    def completion(_messages, *, json_mode=False):
-        assert json_mode is True
-        return json.dumps({"output": f"（a）{marker} 改进了这种贝叶斯方法。"}, ensure_ascii=False)
+    def completion(*_args, **_kwargs):
+        pytest.fail("The literal already has an exact source position.")
 
     translator = _translator_with_completion(monkeypatch, completion)
-    translated, _candidate = restore_model_text(translator, candidate, source_request, markers)
+    translated, protected = restore_model_text(translator, candidate, source_request, markers)
 
-    assert translated == "（a）ResNet-50 改进了这种贝叶斯方法。"
+    assert translated == candidate
+    assert protected == "(a) [[V1]] 改进了这种贝叶斯方法."
 
 
 def test_single_paragraph_fallback_uses_the_same_bounded_repair(monkeypatch):
@@ -392,7 +391,7 @@ def test_extra_marker_must_be_retranslated_with_its_clause(monkeypatch):
 
 
 def test_spelled_acronym_is_rebound_without_a_repair_or_punctuation_change(monkeypatch):
-    from scisvc.translation.markers import restore_spelled_acronyms
+    from scisvc.translation.markers import restore_spelled_identifiers
 
     source, markers = protect("(a) IMDB improves this Bayesian method.")
     candidate = "(a) IMDB 改进了这种贝叶斯方法."
@@ -403,8 +402,66 @@ def test_spelled_acronym_is_rebound_without_a_repair_or_punctuation_change(monke
     session = _translator_with_completion(monkeypatch, completion)
     assert restore_model_text(session, candidate, source, markers)[0] == candidate
     for bad in ("IMDB IMDB", "IMDB2", "aIMDB", "[[IMDB]]", "imdb"):
-        assert restore_spelled_acronyms(bad, source, markers, markers) is None
-    assert restore_spelled_acronyms(candidate, source + " IMDB", markers, markers) is None
+        assert restore_spelled_identifiers(bad, source, markers, markers) is None
+    assert restore_spelled_identifiers(candidate, source + " IMDB", markers, markers) is None
     assert (
-        restore_spelled_acronyms(candidate, source, markers, {**markers, "[[V2]]": "IMDB"}) is None
+        restore_spelled_identifiers(candidate, source, markers, {**markers, "[[V2]]": "IMDB"})
+        is None
     )
+
+
+def test_identical_plain_acronyms_restore_in_place_but_counts_and_styles_must_match():
+    from scisvc.translation.markers import restore_spelled_identifiers
+
+    source = "The [[V1]] starts, then [[V2]] runs, finally [[V3]] stops."
+    tokens = {"[[V1]]": "CPU", "[[V2]]": "CPU", "[[V3]]": "CPU"}
+    text = "CPU 启动，然后 [[V2]] 运行，最后 CPU 停止。"
+    missing = {k: tokens[k] for k in ("[[V1]]", "[[V3]]")}
+    assert restore_spelled_identifiers(text, source, missing, tokens) == (
+        "[[V1]] 启动，然后 [[V2]] 运行，最后 [[V3]] 停止。"
+    )
+    for partial in (text.replace("CPU 启", "启"), text + "CPU", text.replace("CPU 启", "CPU2 启")):
+        assert restore_spelled_identifiers(partial, source, missing, tokens) is None
+    tagged = {**tokens, "[[V4]]": "<style>CPU</style>"}
+    assert restore_spelled_identifiers(text, source, missing, tagged) is None
+
+
+def test_rebinding_numeric_identifiers_requires_exact_spelling_and_a_heading_anchor():
+    from scisvc.translation.markers import restore_spelled_identifiers as bind
+
+    markers = {"[[V2]]": "ML", "[[V3]]": "Model-7B"}
+    source = "[[V2]]-Bench scored by [[V3]]."
+    assert bind("由 Model-7B 评估 ML-Bench。", source, markers, markers) == (
+        "由 [[V3]] 评估 [[V2]]-Bench。"
+    )
+    assert bind("由 Model-7B2 评估 ML-Bench。", source, markers, markers) is None
+    n = {"[[V4]]": "2.3"}
+    assert bind("2.3. 结果", "[[V4]]. Results", n, n) == "[[V4]]. 结果"
+    assert bind("温度为 2.3。", "Temperature is [[V4]].", n, n) is None
+
+
+def test_only_a_missing_cue_on_a_unique_marker_id_can_be_rebound(monkeypatch):
+    session = _translator_with_completion(monkeypatch, lambda *_: pytest.fail())
+    markers = {"[[probability_V1]]": "{v1}", "[[event_V2]]": "{v2}"}
+    source = "The probability [[probability_V1]] of the event [[event_V2]]."
+    restored, _ = restore_model_text(session, "事件 [[V2]] 的概率为 [[V1]]。", source, markers)
+    assert restored == "事件 {v2} 的概率为 {v1}。"
+    for candidate in (
+        "事件 [[event_V2]] 的概率为 [[event_V1]]。",
+        "事件 [[event_V2]] 的概率为 [[V2]]。",
+        "事件 [[V3]] 的概率为 [[V1]]。",
+    ):
+        with pytest.raises(ServiceError):
+            restore_model_text(session, candidate, source, markers)
+
+
+def test_hyphenated_names_rebind_as_whole_values_and_never_as_substrings(monkeypatch):
+    from scisvc.translation.markers import restore_spelled_identifiers as bind
+
+    src, markers = protect("We train QA-NET, DATA and DAT1 with the MS-ENC backbone.")
+    candidate = "我们使用 MS-ENC 骨干网络训练 QA-NET、DATA 和 DAT1。"
+    assert len(markers) == 4
+    session = _translator_with_completion(monkeypatch, lambda *a, **kw: pytest.fail())
+    assert restore_model_text(session, candidate, src, markers)[0] == candidate
+    for bad in ["QA-NET-XL", "M-QA-NET", "QA-net", "QA-NET3"]:
+        assert bind(candidate.replace("QA-NET", bad), src, markers, markers) is None

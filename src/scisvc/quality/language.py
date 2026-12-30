@@ -14,6 +14,7 @@ from scisvc.text_shape import (
     LAYOUT_TOKEN_PATTERN,
     MARKER_PATTERN,
     RICH_TAG_PATTERN,
+    URL_PATTERN,
     is_uppercase_heading,
     uppercase_styled_ranges,
 )
@@ -26,6 +27,35 @@ def _han_count(text: str) -> int:
 
 def _has_han(text: str) -> bool:
     return _han_count(text) > 0
+
+
+_OPEN_PREDICATE = re.compile(
+    r"(?:将|可[以能]?|能[够]?|须|需[要]?|应[当]?|请)\s*(?:在|于|从|通过|向)\s*$"
+)
+
+
+def incomplete_clause(source: str, translated: str) -> bool:
+    """A review signal, independent of lexical coverage and link presence."""
+    if "…" in translated and "…" not in source and "..." not in source:
+        # An ellipsis between words of prose is different from one
+        # inside a series, formula, code sample or a contents leader.
+        if re.search(r"[\u3400-\u9fff]\s*…+\s*[\u3400-\u9fff]", translated):
+            return True
+    return unfinished_link(source, translated)
+
+
+def unfinished_link(source: str, translated: str) -> bool:
+    if not URL_PATTERN.search(source):
+        return False
+    # A modal and preposition followed by a link still need a verb.
+    # Accept predicates on either side of a link, including after styling.
+    text = RICH_TAG_PATTERN.sub("", translated)
+    for url in URL_PATTERN.finditer(text):
+        if _OPEN_PREDICATE.search(text[: url.start()]) and re.match(
+            r"\s*([。；！？.!?;]|$)", text[url.end() :]
+        ):
+            return True
+    return False
 
 
 def source_was_echoed(source: str, translated: str) -> bool:
@@ -202,6 +232,15 @@ def required_han_count(source: str, *, field: str = "paragraph", layout_label: s
         return 2 if letters <= 20 else max(2, ceil(letters * 0.15))
     if letters < 20:
         return 1
+    # Enumeration labels carry no prose. English articles are usually
+    # implicit in Chinese noun phrases. Estimate a single list item from
+    # its content, retaining the normal minimum and sentence checks.
+    if field == "paragraph" and (
+        item := re.fullmatch(r"\s*\(([ivxl]+|[a-z])\)\s+([^.!?;:]+)[.;]?\s*", plain, re.I)
+    ):
+        letters -= sum(len(word) for word in re.findall(r"\b(?:a|an|the)\b", item[2]))
+        if item[1].islower():
+            letters -= len(item[1])
     return max(4, ceil(letters * 0.2))
 
 

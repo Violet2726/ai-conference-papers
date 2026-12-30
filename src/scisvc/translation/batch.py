@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from itertools import pairwise
 from typing import TYPE_CHECKING
 
 from scisvc.classification.rows import (
@@ -16,6 +17,7 @@ from scisvc.classification.surface import (
 from scisvc.errors import ServiceError
 from scisvc.json_input import model_json
 from scisvc.paragraph_validation import validate_paragraph
+from scisvc.text_shape import BRACKET_PIECES, MARKER_PATTERN
 from scisvc.translation.prompts import (
     _KEYWORD_LIST_GUIDANCE,
     PARAGRAPH_PROMPT,
@@ -37,6 +39,8 @@ from scisvc.translation.paragraphs import validate_candidate
 from scisvc.translation.recovery import restore_model_text
 from scisvc.translation.routing import plan_batch
 
+_MATRIX = "[[MATH]]"
+
 
 def _complete_rows(
     session: BoundedOpenAITranslator,
@@ -53,6 +57,44 @@ def _complete_rows(
         str(row["id"]): {k: v for k, v in row.items() if k not in {"id", "input"}}
         for row in model_rows
     }
+    # A native matrix is not a text slot. Let the noun phrase straddle
+    # it, then split on a temporary marker and check each side against
+    # its own original glyphs. It never reaches the renderer or row cache.
+    seams = {}
+    for a, b in pairwise(model_rows):
+        i, j = str(a["id"]), str(b["id"])
+        if (
+            i not in inputs
+            or b["id"] != a["id"] + 1
+            or layout_label(a) != "plain text"
+            or layout_label(b) != "plain text"
+            or not session.document_vocabulary.matrix_between(inputs[i], inputs[j])
+        ):
+            continue
+        if _MATRIX in inputs[i] or _MATRIX in inputs[j]:
+            continue
+        seams[i] = j
+        inputs[i] += f" {_MATRIX} " + inputs.pop(j)
+        other = references.pop(j)
+        for key in ("notation", "glossary"):
+            if key in other:
+                references[i][key] = references[i].get(key, {}) | other[key]
+    # A repeated bullet can end the previous batch. Where the closing
+    # bracket is the first owned marker, supply the missing subject as
+    # context and discard it at that exact marker on the way back.
+    leading = {}
+    for key, row in inputs.items():
+        head = MARKER_PATTERN.match(row)
+        if not head or key in seams:
+            continue
+        literal = references[key].get("notation", {}).get(head[0][2:-2], "")
+        if literal.translate(BRACKET_PIECES) != "⎦":
+            continue
+        if lead := session.document_vocabulary.matrix_lead(row[head.end() :].strip()):
+            leading[key] = head[0]
+            inputs[key] = lead + " " + row
+    if seams:
+        guidance += " [[MATH]] is a fixed matrix and must remain exactly once in its row."
     user_prompt = (
         (titles + "\n" if titles else "")
         + notes
@@ -89,7 +131,28 @@ def _complete_rows(
             "The paragraph translator must return a string for every input ID and no other fields.",
             422,
         )
-    return {row["id"]: parsed[str(row["id"])] for row in model_rows}
+    for key, marker in leading.items():
+        lead, boundary, body = parsed[key].partition(marker)
+        if not boundary or MARKER_PATTERN.search(lead) or marker in body or not body.strip():
+            del parsed[key]
+        else:
+            parsed[key] = marker + body
+    for i, j in seams.items():
+        parts = [s.strip() for s in parsed.pop(i).split(_MATRIX)]
+        if (
+            len(parts) == 2
+            and all(parts)
+            and all(
+                sorted(MARKER_PATTERN.findall(piece)) == sorted(markers[int(key)])
+                for key, piece in zip((i, j), parts, strict=True)
+            )
+        ):
+            parsed[i], parsed[j] = parts
+    if seams:
+        for key in list(parsed):
+            if _MATRIX in parsed[key] and _MATRIX not in inputs.get(key, ""):
+                del parsed[key]
+    return {row["id"]: parsed[str(row["id"])] for row in model_rows if str(row["id"]) in parsed}
 
 
 def translate_batch(session: BoundedOpenAITranslator, prefix: str, source_rows: list[dict]) -> str:
@@ -149,6 +212,12 @@ def translate_batch(session: BoundedOpenAITranslator, prefix: str, source_rows: 
 
     if plan.model_rows:
         parsed = _complete_rows(session, prefix, plan.model_rows, plan.marker_maps)
+        if len(parsed) != len(plan.model_rows) and first_error is None:
+            first_error = ServiceError(
+                "PROTECTED_CONTENT_MISMATCH",
+                "A matrix boundary or its adjoining values moved.",
+                422,
+            )
         for row_id, candidate in parsed.items():
             source_row = source_rows_by_id[row_id]
             source = source_row["input"]
@@ -179,7 +248,7 @@ def translate_batch(session: BoundedOpenAITranslator, prefix: str, source_rows: 
                     first_error = error
                 continue
             model_translations[row_id] = translated
-            session.translations.remember(source, label, translated)
+            session.translations.remember(source, label, translated, context.formulas)
     for row_id, representative_id in plan.duplicate_of.items():
         if representative_id not in model_translations:
             continue

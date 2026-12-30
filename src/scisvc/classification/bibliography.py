@@ -56,7 +56,16 @@ def is_section_heading_row(text: str, layout_label: str = "") -> bool:
     """
     plain = plain_text(text)
     words = plain.split()
-    if not words or len(plain) > 90 or len(words) > 12 or plain.endswith("."):
+    # A proceedings entry may begin with a section word on a wrapped
+    # line. Exclude continuing clauses and year-bearing venue lists
+    # before accepting either a lexical or a numbered heading.
+    if (
+        not words
+        or len(plain) > 90
+        or len(words) > 12
+        or plain.endswith((".", ",", ";"))
+        or (plain.count(",") >= 2 and re.search(r"\b(?:19|20)\d{2}\b", plain))
+    ):
         return False
     squashed = re.sub(r"\s+", "", plain)
     if _SECTION_HEADING_WORDS.match(plain) or _SECTION_HEADING_WORDS.match(squashed):

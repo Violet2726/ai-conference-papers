@@ -101,6 +101,21 @@ def render_inline_values(source: str, translated: str, formulas: dict[str, str] 
     if not formulas:
         return translated
 
+    # Undo synthetic word spacing only inside a literal substitution
+    # field. The original spelling and the underscore's glyph reading
+    # must both be present. Do not collapse spaces in ordinary formulas.
+    if "_" in formulas.values() and "{" in source:
+
+        def field(m):
+            if any(formulas.get(k) != "_" for k in ENGINE_PLACEHOLDER_PATTERN.findall(m[0])):
+                return m[0]
+            joined = m[0].replace(" ", "")
+            return joined if joined in source else m[0]
+
+        translated = re.sub(
+            rf"\{{[a-zA-Z]\w*(?: *{ENGINE_PLACEHOLDER_PATTERN.pattern} *\w+)+\}}", field, translated
+        )
+
     # A detached accent may be emitted before the first prose word.
     # It is not a clause. Keep its slot for the geometry check, but do
     # not let an invented comma survive at the start of a sentence.
@@ -223,6 +238,24 @@ def _prose_punctuation(source: str, translated: str) -> str:
     """Resolve doubled stops and mixed pairs across layout tags in Chinese prose."""
     if "。" in translated and "。。" not in source and ".." not in source:
         translated = re.sub(rf"。((?:\s|{RICH_TAG_PATTERN.pattern})*)。", r"。\1", translated)
+    if "。" in translated:
+        # In a sequence of numbered labels a period is a separator,
+        # not a sentence stop. Require the source sequence, preserving
+        # isolated scores, decimals and ordinary sentence-final numbers.
+        numbers = re.findall(
+            r"(?:^|[.!?:]\s+)(\d{1,2})\.\s+(?=[A-Z][a-z])",
+            RICH_TAG_PATTERN.sub("", source),
+        )
+        if len(numbers) >= 2 and all(int(b) == int(a) + 1 for a, b in pairwise(numbers)):
+            label = re.compile(r"(?<![\w.])(\d{1,2})。(?=\s*[\u3400-\u9fffA-Za-z])")
+            if label.findall(translated) == numbers:
+                translated = label.sub(r"\1. ", translated)
+        if re.match(r"^(?:Figure|Table)\s+\d+\.\s", RICH_TAG_PATTERN.sub("", source).strip()):
+            translated = re.sub(
+                rf"^((?:\s|{RICH_TAG_PATTERN.pattern})*[图表]\s*\d+)。",
+                r"\1.",
+                translated,
+            )
     if "（" not in translated and "）" not in translated:
         return translated
     chars = list(translated)

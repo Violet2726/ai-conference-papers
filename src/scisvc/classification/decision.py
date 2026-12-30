@@ -63,6 +63,10 @@ _CITED_METHOD_TABLE_LABEL = re.compile(
 _IDENTIFIER_LABEL = re.compile(
     r"[A-Z][A-Z0-9]*(?:-[A-Z][A-Z0-9]*){1,3}"
     r"|[A-Za-z0-9_.-]+/[A-Za-z0-9*]+[._-][A-Za-z0-9_.+*-]+"
+    # Mixed-case method symbols and compact axes / parameter lists.
+    # A descriptive name, spaced list or prose with a verb is not a symbol.
+    r"|[A-Z][a-z]+[A-Z]{2,}[0-9]*"
+    r"|(?:[A-Z],){2,}[A-Z](?:,[A-Z][A-Za-z0-9_]*)*"
 )
 
 

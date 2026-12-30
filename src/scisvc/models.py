@@ -59,6 +59,7 @@ class TerminologyTerm(ApiModel):
 
 class QualityReviewReason(ApiModel):
     code: Literal[
+        "incomplete_clause",
         "claim_direction",
         "possible_untranslated",
         "alignment_unverified",
@@ -72,6 +73,7 @@ class QualityReviewReason(ApiModel):
         "pdf_math_delimiters",
         "pdf_listing_fidelity",
         "pdf_figure_overlay",
+        "pdf_template_preserved",
         "terminology_inconsistent",
     ]
     # One-based pages in the source paper and in the output PDF. Both are

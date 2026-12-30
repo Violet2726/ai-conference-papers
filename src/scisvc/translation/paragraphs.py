@@ -14,7 +14,9 @@ from scisvc.classification.surface import (
 from scisvc.errors import ServiceError
 from scisvc.paragraph_validation import validate_paragraph
 from scisvc.protection import restore
-from scisvc.quality.rich_text import space_rich_boundaries
+from scisvc.quality.claims import needs_claim_review
+from scisvc.quality.language import incomplete_clause, unfinished_link
+from scisvc.quality.rich_text import fit_formula_styles, space_rich_boundaries
 from scisvc.translation.contents import _render_dotted_leaders
 from scisvc.translation.markers import (
     _space_glued_markers,
@@ -95,6 +97,7 @@ def validate_candidate(
             raise
         translated = ""
 
+    translated = fit_formula_styles(source, translated)
     translated = _complete_terminal_math_quantifier(source, translated.strip())
     validation_details: dict[str, object] | None = None
     if translated:
@@ -119,6 +122,38 @@ def validate_candidate(
             )
             translated = ""
 
+    # An ellipsis alone is reviewable, not proof of an omission. In
+    # quoted model answers the source itself may end mid-sentence.
+    if translated and unfinished_link(source, translated):
+        # The first candidate passed every structural check. Try once,
+        # keeping it for review if the edit loses content or introduces
+        # a new warning. Never start a cascade of speculative repairs.
+        try:
+            revision = repair_translation(
+                session,
+                protected_source,
+                candidate,
+                markers,
+                validation_details={"incomplete_clause": True},
+            )
+            revised = restore(_space_glued_markers(revision, protected_source, markers), markers)
+            validate_paragraph(
+                source,
+                revised,
+                layout_label=layout_label,
+                required=classification.should_translate,
+                minimum_han_source=minimum_han_source,
+            )
+            if not incomplete_clause(source, revised) and not needs_claim_review(source, revised):
+                translated = revised
+        except ServiceError as error:
+            if error.code not in {
+                "MODEL_OUTPUT_INVALID",
+                "MODEL_OUTPUT_INCOMPLETE",
+                "MODEL_LANGUAGE_MISMATCH",
+                "PROTECTED_CONTENT_MISMATCH",
+            }:
+                raise
     if not translated:
         try:
             repaired = repair_translation(

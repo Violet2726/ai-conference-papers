@@ -3,6 +3,7 @@
 import re
 from collections import Counter
 from html.parser import HTMLParser
+from itertools import pairwise
 
 from scisvc.errors import ServiceError
 from scisvc.protection import precedes_quantity
@@ -128,6 +129,61 @@ def _rich_tags_balanced(text: str) -> bool:
         elif not token.endswith("/>"):
             stack.append(name)
     return not stack
+
+
+def fit_formula_styles(source: str, translated: str) -> str:
+    """Move only the edge of a style run that a reordered formula crossed.
+
+    A bare expression must be a sibling, never a child, of a PDF style.
+    Preserve all ink in the model's order. Require the same exposed slots
+    as in the source, or an intact sequence of style-to-style formula
+    transitions. Interior styling, citations and clause boundaries stay put.
+    """
+    if "</style>" not in translated or not ENGINE_PLACEHOLDER_PATTERN.search(translated):
+        return translated
+    if _rich_tags_balanced(translated):
+        return translated
+
+    tags = list(RICH_TAG_PATTERN.finditer(translated))
+    if len(tags) < 2:
+        return translated
+    start, end = tags[0], tags[-1]
+    if start[0].startswith("<style ") and tags[1][0] == "</style>":
+        slots = list(ENGINE_PLACEHOLDER_PATTERN.finditer(translated, start.end(), tags[1].start()))
+        head, boundary, _ = source.partition(start[0])
+        if (
+            slots
+            and boundary
+            and "<" not in head
+            and Counter(ENGINE_PLACEHOLDER_PATTERN.findall(head))
+            == Counter(ENGINE_PLACEHOLDER_PATTERN.findall(translated[: tags[1].start()]))
+        ):
+            cut = slots[-1].end()
+            return _shift_edge(translated, start, cut)
+
+    if end[0].startswith("<style "):
+        for i, (a, b) in enumerate(pairwise(tags)):
+            if a[0] != "</style>" or b[0] != "</style>":
+                continue
+            tail = tags[i + 1 :]
+            if len(tail) % 2 == 0 and all(
+                close[0] == "</style>"
+                and opening[0].startswith("<style ")
+                and ENGINE_PLACEHOLDER_PATTERN.fullmatch(translated[close.end() : opening.start()])
+                and translated[close.start() : opening.end()] in source
+                for close, opening in zip(tail[::2], tail[1::2], strict=True)
+            ):
+                return _shift_edge(translated, a, end.end())
+            break
+    return translated
+
+
+def _shift_edge(text: str, tag: re.Match, cut: int) -> str:
+    distance = text[tag.end() : cut]
+    if re.search(r"[。！？；.!?;]", distance):
+        return text
+    adjusted = text[: tag.start()] + distance + tag[0] + text[cut:]
+    return adjusted if _rich_tags_balanced(adjusted) else text
 
 
 class _RichTagTokenParser(HTMLParser):

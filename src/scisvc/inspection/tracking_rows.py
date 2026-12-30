@@ -32,6 +32,7 @@ from scisvc.inspection.tracking_state import InspectionContext, RowCounts, Verdi
 from scisvc.literals import literal_source_values
 from scisvc.paragraph_validation import validate_paragraph
 from scisvc.quality.claims import needs_claim_review
+from scisvc.quality.language import incomplete_clause
 from scisvc.text_normalization import without_engine_apparatus
 
 
@@ -243,6 +244,12 @@ def inspect_row(
             counts.coverage.record(page, source, checked_output)
             if needs_claim_review(validation_source, validation_output):
                 counts.claim_direction_pages.add(page)
+    if (
+        page is not None
+        and not unchanged
+        and incomplete_clause(validation_source, validation_output)
+    ):
+        counts.incomplete_clause_pages.add(page)
     if integrity_check:
         try:
             validate_paragraph(

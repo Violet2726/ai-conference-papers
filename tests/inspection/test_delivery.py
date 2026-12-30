@@ -267,3 +267,16 @@ def test_missing_short_translation_is_not_hidden_by_a_long_neighbour(tmp_path):
     assert stats["uncertain_pages"] == [1]
     assert stats["required_rows"] == 2 and stats["verified_rows"] == 1
     assert stats["final_pdf_translation_coverage"]["monolingual"][0]["han_bigram_coverage"] > 0.9
+
+
+def test_an_incomplete_clause_can_preserve_every_link_and_still_need_review(tmp_path):
+    src = "Trained weights and evaluation scripts will be released at https://example.org/code."
+    out = "训练后的权重和评估脚本将在 https://example.org/code。"
+    stats, _, error = inspect(tmp_path, [(SOURCE, ZH), (src, out)], {"monolingual": [ZH, out]})
+    assert error is None
+    stats["page_mapping"] = [dict(output_page=n, source_page=n) for n in (1, 2)]
+    q = quality(stats, 6, 2)
+    assert q.level == "review"
+    assert q.reasons[0].code == "incomplete_clause"
+    assert q.reasons[0].source_pages == [8] and q.reasons[0].output_pages == [2]
+    assert "example.org" not in q.model_dump_json()

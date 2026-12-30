@@ -94,6 +94,8 @@ def quality_review_from_metrics(metrics: dict) -> QualityReview:
 
     reasons = []
     unlocated = set(metrics.get("unlocated_reasons") or [])
+    if metrics.get("incomplete_clause_pages"):
+        reasons.append(reason("incomplete_clause", metrics["incomplete_clause_pages"]))
     if metrics.get("claim_direction_pages") or "claim_direction" in unlocated:
         reasons.append(reason("claim_direction", metrics.get("claim_direction_pages") or []))
     if metrics.get("possible_untranslated_pages") or metrics.get("unlocated_warning"):
@@ -130,6 +132,8 @@ def quality_review_from_metrics(metrics: dict) -> QualityReview:
         reasons.append(reason("pdf_math_delimiters", metrics["pdf_math_delimiter_pages"]))
     if metrics.get("pdf_figure_overlay_pages"):
         reasons.append(reason("pdf_figure_overlay", metrics["pdf_figure_overlay_pages"]))
+    if metrics.get("pdf_template_pages"):
+        reasons.append(reason("pdf_template_preserved", metrics["pdf_template_pages"]))
     if metrics.get("pdf_listing_pages"):
         reasons.append(reason("pdf_listing_fidelity", metrics["pdf_listing_pages"]))
     # Report only measured disagreements with the document glossary.

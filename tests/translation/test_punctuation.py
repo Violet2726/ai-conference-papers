@@ -294,3 +294,41 @@ def test_a_reference_number_and_the_equation_introduced_by_its_clause_are_distin
     assert "Theorem [[V1]],[[V2]]" in text
     _, coordinates = protect("Compare (5,{v2}) on both axes.")
     assert any("5,{v2}" in value for value in coordinates.values())
+
+
+def test_results_stay_with_their_own_model_when_a_styled_comma_has_lost_a_space():
+    from scisvc.protection import protect, restore
+
+    raw = "<style id='1'>on Alpha-8B/12B,</style>{v7}<style id='5'>.2 on Beta-9B</style>"
+    request, tokens = protect(raw, formulas={"{v7}": "+5"})
+    assert any("Alpha-8B/12B" in s and "{v7}" not in s for s in tokens.values())
+    assert any("{v7}" in s and ".2" in s for s in tokens.values())
+    assert restore(request, tokens) == raw
+
+
+def test_ordered_list_and_caption_use_label_separators_not_sentence_stops():
+    from scisvc.translation.source import _prose_punctuation as fix
+
+    assert fix("Two factors: 1. Age: X. 2. Cost: Y.", "因素：1。年龄：甲。 2。成本：乙。") == (
+        "因素：1. 年龄：甲。 2. 成本：乙。"
+    )
+    assert fix("Figure 31. Example.", "图 31。示例。") == "图 31.示例。"
+    assert fix("See Figure 31. Example.", "见图 31。示例。") == "见图 31。示例。"
+    assert fix("Two cases: 1. First case. 2. Second case.", "两种情况：1。第一种。2。第二种。") == (
+        "两种情况：1. 第一种。2. 第二种。"
+    )
+    assert fix("Mean: 1. Median: 3.", "均值：1。中位数：3。") == "均值：1。中位数：3。"
+
+
+def test_a_typeset_field_owns_the_underscore_and_surrounding_letters(monkeypatch):
+    from scisvc.protection import restore
+    from scisvc.translation.source import render_inline_values
+
+    session = _translator_with_completion(monkeypatch, lambda *_: pytest.fail())
+    raw = "The instruction uses {text{v1}in} as an input."
+    hints = {"{v1}": "_"}
+    request, markers = session._protect_engine_input(raw, formulas=hints)
+    assert request == "The instruction uses [[V1]] as an input."
+    value = restore("输入为 [[V1]]。", markers)
+    assert render_inline_values(raw, value, hints) == "输入为 {text{v1}in}。"
+    assert render_inline_values(raw, value, {"{v1}": "+"}) == value

@@ -260,6 +260,8 @@ class BoundedOpenAITranslator(OpenAITranslator):
         if self._is_keyword_row(text):
             label = KEYWORD_LIST_LABEL
         fixed_label = _translated_fixed_label(text, label)
+        if label in {"fallback_line", "table_cell"} and not is_reference_row(self, text, label):
+            fixed_label = self.terminology.label(text) or fixed_label
         if fixed_label is not None:
             return fixed_label
         if preserve_document_label(text, label, self.document_labels):
@@ -282,7 +284,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
             # batch and retained on positive evidence must not cost a
             # redundant fallback request.
             return rejoin_line_break_hyphens(text)
-        translated = self.translations.lookup(text, label)
+        translated = self.translations.lookup(text, label, context.formulas)
         if translated is None:
             if parts := context.annotation or inline_annotation_parts(text):
                 translated = self._translate_inline_annotation(parts, label)
@@ -301,7 +303,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 translated = validate_candidate(
                     self, text, protected, candidate, markers, layout_label=label
                 )
-            self.translations.remember(text, label, translated)
+            self.translations.remember(text, label, translated, context.formulas)
             context.preceding = None
         return (
             render_inline_values(text, translated, context.formulas) if translated != text else text
@@ -321,6 +323,8 @@ class BoundedOpenAITranslator(OpenAITranslator):
         self, value: str, *, start: int = 1, formulas: dict[str, str] | None = None
     ) -> tuple[str, dict[str, str]]:
         value = reference_display(self._restore_input_spaces(value), self.display_breaks)
+        if formulas:
+            value = self.document_vocabulary.bind_overprint(value, formulas)
         if formulas and "},{" in value:
             value = self.document_vocabulary.separate_expressions(value, formulas)
         # protect() owns engine placeholders as atomic spans and merges
