@@ -16,7 +16,14 @@ from scisvc.translation.callouts import callout_repairs
 from scisvc.translation.citation_layout import joined_citations
 from scisvc.translation.formula_boxes import measured_lines
 from scisvc.translation.geometry import background_rects
-from scisvc.translation.graphics import move_glyph_runs, restore_accents, restore_labels, unpaint
+from scisvc.translation.graphics import (
+    fit_cells,
+    move_glyph_runs,
+    overrunning_cells,
+    restore_accents,
+    restore_labels,
+    unpaint,
+)
 from scisvc.translation.line_edges import prose_spacing
 
 
@@ -637,7 +644,9 @@ def _adjust(document, original, offset, context):
             shifts.extend(_center_headings(source, page, dx, paths))
         if title and not moves:
             shifts.extend(title)
-        if not moves and not detached and not accents and not shifts:
+        painted = [p for p in paths if p["type"] in {"s", "f"}]
+        cells = list(overrunning_cells(page, dx, painted)) if not (moves or detached) else []
+        if not moves and not detached and not accents and not shifts and not cells:
             continue
         masks = [
             pdf.Rect(r.x0 - 1, pos - 1, r.x1 + 1, pos + 1) for r, y, _ in moves for pos in (r.y0, y)
@@ -654,6 +663,8 @@ def _adjust(document, original, offset, context):
             changes += move_glyph_runs(page, dx, shifts, uses)
         if accents:
             changes += restore_accents(source, page, dx, accents, uses)
+        if cells:
+            changes += fit_cells(source, page, dx, painted, cells, uses)
         if not moves and not detached:
             continue
         before = _proof(page, masks)

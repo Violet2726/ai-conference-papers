@@ -127,3 +127,51 @@ def test_heading_needs_two_matching_rules_and_clear_space(tmp_path, obstacle):
         assert doc[0].get_text() == text
         assert rule_collision_pages(doc) == ([1] if obstacle else [])
     assert repair_reflow(source, {"monolingual": out}) == 0
+
+
+@pytest.mark.parametrize("case", ["complete", "missing bottom", "link", "excess"])
+def test_overhanging_cell_keeps_its_formula_and_proves_the_source_frame(tmp_path, case):
+    from scisvc.inspection.rendered import rule_collision_pages
+
+    orig, out = tmp_path / "orig.pdf", tmp_path / "out.pdf"
+    for path in (orig, out):
+        with pdf.open() as doc:
+            page = doc.new_page(width=360, height=260)
+            right = 171 if case == "excess" else 179
+            page.draw_line((30, 40), (right, 40), width=0.5)
+            page.draw_line((30, 40), (30, 155), width=0.5)
+            if path == orig:
+                page.insert_text((35, 65), "A short title")
+            else:
+                page.insert_text(
+                    (40, 65), "查询条件和标点都要留在表格内", fontname="china-s", fontsize=10
+                )
+                page.draw_line((69, 54), (82, 54), width=0.35)
+            page.draw_line((right, 40), (right, 155), width=0.5)
+            if not (case == "missing bottom" and path == orig):
+                page.draw_line((30, 155), (right, 155), width=0.5)
+            page.insert_text((200, 65), "Other cell")
+            if case == "link" and path == out:
+                page.insert_link(
+                    {
+                        "kind": pdf.LINK_URI,
+                        "uri": "https://example.org/",
+                        "from": pdf.Rect(64, 52, 90, 68),
+                    }
+                )
+            page.clean_contents()
+            doc.save(path)
+    with pdf.open(out) as doc:
+        text = doc[0].get_text()
+        assert rule_collision_pages(doc) == [1]
+        other = doc[0].get_pixmap(clip=pdf.Rect(188, 0, 360, 260)).digest
+    before = out.read_bytes()
+    edits = repair_reflow(orig, {"monolingual": out})
+    if case != "complete":
+        assert edits == 0 and out.read_bytes() == before
+        return
+    assert edits == 1 and not repair_reflow(orig, {"monolingual": out})
+    with pdf.open(out) as doc:
+        assert doc[0].get_text() == text
+        assert doc[0].get_pixmap(clip=pdf.Rect(188, 0, 360, 260)).digest == other
+        assert not rule_collision_pages(doc)

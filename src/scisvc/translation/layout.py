@@ -620,7 +620,15 @@ class TextBoxLayoutModel:
                 reserve_quoted_fields(result, tokens, lines, rules, source_words, source_blocks)
                 for cells in ruled_cells(result, source_words, rules, drawings):
                     replace_region(result, cells, source_words)
-                assign_steps(result, source_words, rules, lines, short_rules)
+                assign_steps(
+                    result,
+                    source_words,
+                    rules,
+                    lines,
+                    short_rules,
+                    stacked=stacked,
+                    drawings=drawings,
+                )
                 split_display_leads(result, source_words, stacked)
                 recover_display_prose(result, source_words)
                 protect_variable_groups(

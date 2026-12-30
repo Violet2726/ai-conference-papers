@@ -48,17 +48,20 @@ def _page_text_searchable(page, page_text: str, *, clip=None) -> bool:
 
 def rule_collision_pages(document, *, bilingual=False) -> list[int]:
     """Use the same glyph overlap test as the layout pass on the final file."""
+    from scisvc.translation.graphics import overrunning_cells
     from scisvc.translation.rules import crossed_rules, ruled_headings
 
-    return [
-        page.number + 1
-        for page in document
-        if any(
-            not bilingual or path["rect"].x1 > page.rect.width / 2
-            for path, *_ in crossed_rules(page)
-        )
-        or any(ruled_headings(page, page.rect.width / 2 if bilingual else 0))
-    ]
+    issues = []
+    for page in document:
+        dx = page.rect.width / 2 if bilingual else 0
+        paths = page.get_drawings()
+        if (
+            any(path["rect"].x1 > dx for path, *_ in crossed_rules(page, paths))
+            or any(ruled_headings(page, dx, paths))
+            or any(overrunning_cells(page, dx, [p for p in paths if p["type"] in {"s", "f"}]))
+        ):
+            issues.append(page.number + 1)
+    return issues
 
 
 def _embedded_cjk_fonts(document) -> list[str]:

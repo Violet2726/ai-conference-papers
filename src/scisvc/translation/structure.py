@@ -357,7 +357,41 @@ def _instruction_starts(prose, body, comments, left, right, size):
             previous = (h, indent)
 
 
-def _step_regions(frame, lines, words, fixed, rules):
+def _fixed_step_text(lines, size, start, end):
+    """Separate instruction text from an assignment whose ink spans several rows."""
+    from babeldoc.format.pdf.document_il.utils.formular_helper import is_formulas_font
+
+    for line in lines:
+        if not line or not any(start <= g["origin"][1] < end for g, s in line):
+            continue
+        text = "".join(
+            c["c"]
+            if span["size"] >= 0.8 * size and not is_formulas_font(span["font"], None)
+            else "\0"
+            for c, span in line
+        )
+        if len(text) != len(line):
+            continue
+        for run in re.finditer(r"(?<![\w-])[^\W\d_]{2,}(?:\s+[^\W\d_]{2,})*:?(?![\w(\[-])", text):
+            # A lone lower-case word within a display may be a named operator.
+            if len(run[0].split()) == 1 and not run[0].istitle():
+                continue
+            glyphs = line[run.start() : run.end()]
+            x, baseline = glyphs[0][0]["origin"]
+            right = glyphs[-1][0]["bbox"][2]
+            if (
+                start <= baseline < end
+                and right - x > 0.6 * size
+                and all(
+                    abs(g["origin"][1] - baseline) < 0.15 * size
+                    for g, _ in glyphs
+                    if not g["c"].isspace()
+                )
+            ):
+                yield "list_item", [x + 1, baseline - 0.58 * size, right - 1, baseline]
+
+
+def _step_regions(frame, lines, words, fixed, rules, stacked=(), drawings=()):
     left, top, right, divider, bottom = frame
     rows = [
         [
@@ -425,12 +459,37 @@ def _step_regions(frame, lines, words, fixed, rules):
     else:
         marks = list(_instruction_starts(prose, body, comments, left, right, size))
 
+    # An inner vertical separator divides mathematical panels. A text
+    # line on one side must never consume an equation on the other.
+    panels = [
+        (y, b)
+        for op, (x, y, r, b) in drawings
+        if op == "stroke-path"
+        and r - x <= 1
+        and b - y > 4 * size
+        and divider <= y < b <= bottom
+        and left + 0.2 * (right - left) < x < right - 0.2 * (right - left)
+        and any(y < f.y0 < f.y1 < b and left < f.x0 < f.x1 < right for f in stacked)
+    ]
     # A TeX accent can have an em box descending into the next step.
     # Its base's printed baseline, not that box, identifies the owner.
     accents = [(mark, base) for line in rows for (mark, _), (base, _) in accent_pairs(line)]
     for i, (h, x) in enumerate(marks):
         limit = marks[i + 1][0] if i + 1 < len(marks) else bottom + size
         hits = [(y, u) for y, u in prose if h - 0.15 * size < y < limit - 0.15 * size]
+        if (
+            not labels
+            and not comments
+            and (
+                any(y <= h <= b for y, b in panels)
+                or any(
+                    left < f.x0 < f.x1 < right and f.y0 < h < f.y1 and f.height > size
+                    for f in stacked
+                )
+            )
+        ):
+            yield from _fixed_step_text(rows, size, h - 0.15 * size, limit - 0.15 * size)
+            continue
         # The engine expands detector boxes and accepts any intersecting
         # glyph. Use a strip across the baseline, with room for deep
         # scripts where the source itself leaves vertical space.
@@ -665,7 +724,7 @@ def _commands(lines, fixed, short_rules=()):
             yield [a, y - span["size"] * 0.6, end["bbox"][2], y]
 
 
-def assign_steps(result, words, rules, lines, short_rules=()):
+def assign_steps(result, words, rules, lines, short_rules=(), *, stacked=(), drawings=()):
     """Recover programs and pseudocode even across detector boundaries."""
     if not result.boxes:
         return
@@ -684,7 +743,7 @@ def assign_steps(result, words, rules, lines, short_rules=()):
             continue
         replace_region(result, [(GRID_LAYOUT, rect)], words)
     for frame in frames:
-        layers = list(_step_regions(frame, lines, words, fixed, rules))
+        layers = list(_step_regions(frame, lines, words, fixed, rules, stacked, drawings))
         if layers:
             replace_region(result, layers, words)
     prose = [

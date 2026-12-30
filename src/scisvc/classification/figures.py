@@ -462,7 +462,7 @@ def figure_retention_applies(
         provenance
         and layout_label not in TITLE_LABELS
         and not layout_label.endswith("_caption")
-        and layout_label not in {KEYWORD_LIST_LABEL, "list_item"}
+        and layout_label not in {KEYWORD_LIST_LABEL, "list_item", "table_cell"}
     ):
         return False
     if page_number is None or isinstance(page_number, int):

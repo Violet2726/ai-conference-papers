@@ -744,3 +744,32 @@ def test_split_panel_caption_needs_following_prose_spanning_both_segments():
     assert kind == "plain text" and box[1] < 120 and box[0] < 90
     # A legend and independent labels cannot establish paragraph ownership.
     assert not list(prose_panels(lines[:2] + [((90, 130, 132, 139), "error bars")]))
+
+
+def test_a_fixed_math_step_translates_the_instruction_without_reflowing_operators():
+    from scisvc.translation.structure import _fixed_step_text
+
+    main = {"size": 10, "font": "CMR10"}
+    math = {"size": 10, "font": "CMMI10"}
+    small = {"size": 7, "font": "CMR7"}
+
+    def run(text, x, y, span):
+        return [
+            (
+                {
+                    "c": c,
+                    "origin": (x + i * 5, y),
+                    "bbox": (x + i * 5, y - 8, x + i * 5 + 5, y + 1),
+                },
+                span,
+            )
+            for i, c in enumerate(text)
+        ]
+
+    line = run("Find ", 20, 50, main) + run("y", 45, 50, math) + run(" = max", 50, 50, main)
+    index = run("j", 80, 52, small)
+    other = run("Update the distribution", 163, 51, main)
+    spans = list(_fixed_step_text([line, index, other], 10, 42, 55))
+    assert len(spans) == 2 and all(label == "list_item" for label, _ in spans)
+    assert spans[0][1][2] < 45 and spans[1][1][0] > 150
+    assert not list(_fixed_step_text([line, index, other], 10, 56, 67))

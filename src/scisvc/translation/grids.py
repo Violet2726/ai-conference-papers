@@ -347,7 +347,7 @@ def split_caption_numbers(result, lines) -> None:
 
 def label_candidates(result, words):
     """Only short, freestanding labels in detected tables, never prose fragments."""
-    tables = [b.xyxy for b in result.boxes if result.names[int(b.cls)] == "table"]
+    tables = [b.xyxy for b in result.boxes if result.names[int(b.cls)] in {"table", "table_cell"}]
     if not tables:
         return
     for _, line in groupby(words, key=lambda w: w[5:7]):
@@ -450,18 +450,33 @@ def ruled_cells(result, words, rules, drawings):
     vertical separators from top to bottom. Merged cells stay with the
     regular layout detector.
     """
+    covered = set()
+    pictures = [rect for op, rect in drawings if op == "fill-image"]
     for table in list(result.boxes):
-        if result.names[int(table.cls)] != "table":
+        kind = result.names[int(table.cls)]
+        if kind not in {"table", "figure", GRID_LAYOUT} or tuple(table.xyxy) in covered:
             continue
-        left, top, right, bottom = table.xyxy
+        left, top, right, bottom = map(float, table.xyxy)
+        # A figure prediction can include a whole description column.
+        # Aligned illustrations provide independent evidence for the
+        # grid, even if the prediction includes the surrounding margin.
+        images = [
+            (x, y, r, b)
+            for x, y, r, b in pictures
+            if left < x < r < right and top - 4 < y < b < bottom + 4 and r - x > (right - left) / 5
+        ]
+        illustrated = len(images) > 1
+        if kind != "table" and not illustrated:
+            continue
+        slack = max(4, (bottom - top) * 0.025) if illustrated else 4
         edges = sorted(
             {
                 y
                 for x, r, y in rules
-                if abs(x - left) < 5 and abs(r - right) < 5 and top - 4 < y < bottom + 4
+                if abs(x - left) < 5 and abs(r - right) < 5 and top - slack < y < bottom + slack
             }
         )
-        if len(edges) < 3 or edges[0] > top + 4 or edges[-1] < bottom - 4:
+        if len(edges) < 3 or edges[0] > top + slack or edges[-1] < bottom - slack:
             continue
         vertical: dict[float, list[tuple[float, float]]] = {}
         for op, (x, y, r, b) in drawings:
@@ -469,7 +484,7 @@ def ruled_cells(result, words, rules, drawings):
                 op in {"fill-path", "stroke-path", "fill-imgmask"}
                 and r - x <= 1
                 and left - 4 < x < right + 4
-                and top - 4 < y < b < bottom + 4
+                and top - slack < y < b < bottom + slack
                 and b - y >= 4
             ):
                 vertical.setdefault(round((x + r) / 2, 1), []).append((y, b))
@@ -480,6 +495,23 @@ def ruled_cells(result, words, rules, drawings):
             continue
         if not all(_closed(parts, edges[0], edges[-1]) for parts in vertical.values()):
             continue
+        occupied = set()
+        if illustrated:
+            for x, y, r, b in images:
+                col = bisect_left(cuts, (x + r) / 2)
+                row = bisect_left(edges, (y + b) / 2)
+                if (
+                    not 0 < col < len(cuts)
+                    or not 0 < row < len(edges)
+                    or x < cuts[col - 1]
+                    or r > cuts[col]
+                    or y < edges[row - 1] - 1
+                    or b > edges[row] + 1
+                ):
+                    break
+                occupied.add((col, row))
+            if len(occupied) != len(images) or len({row for _, row in occupied}) < 2:
+                continue
         cells = {}
         for x, y, r, b, value, *_ in words:
             u, v = (x + r) / 2, (y + b) / 2
@@ -488,7 +520,8 @@ def ruled_cells(result, words, rules, drawings):
             col, row = bisect_left(cuts, u), bisect_left(edges, v)
             if x < cuts[col - 1] - 1 or r > cuts[col] + 1:
                 break
-            cells.setdefault((col, row), []).append((x, r, value))
+            if (col, row) not in occupied:
+                cells.setdefault((col, row), []).append((x, r, value))
         else:
             regions = []
             for (_, row), spans in cells.items():
@@ -499,7 +532,13 @@ def ruled_cells(result, words, rules, drawings):
                 c = max(r for _, r, _ in spans)
                 regions.append(("table_cell", [a, edges[row - 1] + 1, c, edges[row] - 1]))
             if regions:
-                yield [(GRID_LAYOUT, [left, top, right, bottom]), *regions]
+                covered.add(tuple(table.xyxy))
+                panel = (
+                    [cuts[0], edges[0], cuts[-1], edges[-1]]
+                    if illustrated
+                    else [left, top, right, bottom]
+                )
+                yield [(GRID_LAYOUT, panel), *regions]
 
 
 def _tinted_words(page, words):

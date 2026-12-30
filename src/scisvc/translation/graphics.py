@@ -203,6 +203,148 @@ def _paint_sites(page):
     return []
 
 
+def _cell_sides(drawings, dx):
+    return [
+        (i, p)
+        for i, p in enumerate(drawings)
+        if p["type"] == "s"
+        and p["rect"].x0 >= dx
+        and p["rect"].width < 0.01
+        and p["rect"].height >= 36
+        and 0 < p["width"] <= 1
+        and len(p["items"]) == 1
+        and p["items"][0][0] == "l"
+    ]
+
+
+def overrunning_cells(page, dx, drawings):
+    """Find a single Chinese text object escaping a cell between two vertical rules."""
+    ops = None
+    for (i, p), (j, q) in pairwise(_cell_sides(drawings, dx)):
+        a, b = p["rect"], q["rect"]
+        if b.x0 - a.x0 < 60 or max(abs(a.y0 - b.y0), abs(a.y1 - b.y1)) > 0.25:
+            continue
+        if ops is None:
+            ops = page.get_bboxlog()
+        first, stop = p["seqno"] + 1, q["seqno"]
+        if not 0 <= first < stop < len(ops) or ops[first][0] != "fill-text":
+            continue
+        cell = pdf.Rect(a.x0, a.y0, b.x0, a.y1)
+        ink = pdf.Rect(ops[first][1])
+        if (
+            cell.x1 < ink.x1 <= cell.x1 + 12
+            and cell.x0 < ink.x0 < cell.x0 + 14
+            and cell.y0 < ink.y0 < ink.y1 < cell.y1
+            and all(
+                kind == "stroke-path" and ink.contains(pdf.Rect(box))
+                for kind, box in ops[first + 1 : stop]
+            )
+            and re.search(r"[\u3400-\u9fff]", page.get_textbox(cell))
+        ):
+            yield i, j, first, stop, cell, ink
+
+
+def _closed_cell(paths, cell, dx):
+    for x in (cell.x0 - dx, cell.x1 - dx):
+        edge = pdf.Rect(x, cell.y0, x, cell.y1)
+        if not any(
+            p["type"] == "s" and max(abs(u - v) for u, v in zip(p["rect"], edge, strict=True)) < 0.6
+            for p in paths
+        ):
+            return False
+    return all(
+        any(
+            r.height < 1
+            and r.x0 <= cell.x0 - dx + 1
+            and r.x1 >= cell.x1 - dx - 1
+            and abs(r.y0 - y) < 1
+            for r in (p["rect"] for p in paths)
+        )
+        for y in (cell.y0, cell.y1)
+    )
+
+
+def _cell_stream(data, a, b, scale, x, y):
+    # Wrap the complete contents between two independently saved strokes.
+    # Lex operators instead of matching arbitrary strings or inline images.
+    try:
+        commands = list(_tokens(data[a:b]))
+    except ValueError:
+        return
+    if not commands or commands[0][0] != b"Q":
+        return
+    start = a + commands[0][1]
+    depth = 0
+    end = None
+    for op, at in commands[1:]:
+        if op == b"q":
+            if depth == 0:
+                end = a + at - 1
+            depth += 1
+        if op == b"Q":
+            depth -= 1
+        if depth < 0 or op == b"Do":
+            return
+    if end is None or end <= start or depth != 1:
+        return
+    prefix = f"\nq {scale:.9f} 0 0 {scale:.9f} {x:.6f} {y:.6f} cm\n".encode()
+    return data[:start] + prefix + data[start:end] + b"\nQ\n" + data[end:]
+
+
+def fit_cells(source, page, dx, paths, cells, uses):
+    """Keep a hanging punctuation mark and any formula bars in the same coordinate frame."""
+    sites = _paint_sites(page)
+    if len(sites) != len(paths):
+        return 0
+    original = source.get_drawings()
+    count = 0
+    ops = page.get_bboxlog()
+    prior = "".join(page.get_text().split())
+    for i, j, first, stop, cell, ink in reversed(cells):
+        _, ref, _, a = sites[i]
+        _, other, b, _ = sites[j]
+        scale = min(1.0, (cell.width - 6) / ink.width)
+        if (
+            ref != other
+            or uses[ref] != 1
+            or scale < 0.92
+            or not _closed_cell(original, cell, dx)
+            or any(link["from"].intersects(ink) for link in page.get_links())
+        ):
+            continue
+        data = page.parent.xref_stream(ref)
+        u = cell.x1 - dx - 3 - (ink.x1 - dx) * scale
+        v = (page.rect.height - ink.y0) * (1 - scale)
+        edited = _cell_stream(data, a, b, scale, u, v)
+        if not edited:
+            continue
+        page.parent.update_stream(ref, edited)
+        after = page.get_bboxlog()
+        # The facing original and every image, stroke and glyph outside
+        # the cell must retain their exact placement.
+        mat = pdf.Matrix(scale, 0, 0, scale, u + dx * (1 - scale), ink.y0 * (1 - scale))
+        if (
+            len(after) == len(ops)
+            and "".join(page.get_text().split()) == prior
+            and all(
+                t == k
+                and max(
+                    abs(a - b)
+                    for a, b in zip(
+                        pdf.Rect(box) * mat if first <= idx < stop else box, observed, strict=True
+                    )
+                )
+                < (0.13 if first <= idx < stop else 0.001)
+                for idx, ((k, box), (t, observed)) in enumerate(zip(ops, after, strict=True))
+            )
+        ):
+            count += 1
+            ops = after
+        else:
+            page.parent.update_stream(ref, data)
+    return count
+
+
 def unpaint(page, paths, boxes, uses):
     # Redacting even a small graphic can rewrite distant text matrices.
     # End only these paths without painting them, leaving all text intact.

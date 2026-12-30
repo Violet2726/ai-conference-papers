@@ -386,3 +386,37 @@ def test_named_field_reserves_the_letters_beside_an_underscore_in_a_different_fo
     assert not list(_field_boxes(run("Not {v12} or {i}.")))
     line[9][0]["origin"] = (35, 10)
     assert not list(_field_boxes(line))
+
+
+def test_physical_cells_take_priority_over_coincident_illustration_predictions():
+    from scisvc.translation.grids import ruled_cells
+
+    result = SimpleNamespace(
+        names={1: "figure", 2: "table"},
+        boxes=[SimpleNamespace(cls=i, xyxy=[18, 14, 385, 430]) for i in (1, 2)],
+    )
+    horizontal = [(18, 385, y) for y in (22, 38, 228, 425)]
+    strokes = [
+        ("stroke-path", (x, y, x + 0.4, b))
+        for x in (18, 158, 385)
+        for y, b in [(22, 38), (38, 228), (228, 425)]
+    ]
+    pictures = [("fill-image", (167, 40, 381, 219)), ("fill-image", (167, 236, 381, 415))]
+    words = [
+        (24, 27, 105, 35, "Setting"),
+        (24, 62, 135, 71, "Comparisons between trials"),
+        (24, 78, 140, 88, "and their error distributions."),
+        (24, 267, 136, 280, "A different experiment."),
+        (191, 60, 235, 70, "Retained axis"),
+    ]
+    [layers] = list(ruled_cells(result, words, horizontal, strokes + pictures))
+    assert len(layers) == 4
+    assert layers[2] == ("table_cell", [24, 39, 140, 227])
+    assert layers[3] == ("table_cell", [24, 229, 136, 424])
+    assert all(box[2] < 158 for _, box in layers[1:])
+    for damaged in (
+        strokes[1:] + pictures,
+        strokes + pictures[:1],
+        strokes + [pictures[0], ("fill-image", (110, 200, 361, 385))],
+    ):
+        assert not list(ruled_cells(result, words, horizontal, damaged))
