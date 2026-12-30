@@ -181,3 +181,34 @@ def test_explicit_type1_comma_projection_is_sparse_and_reversible(tmp_path, diff
         assert doc.xref_get_key(font, "ToUnicode")[0] == "null"
         assert doc[0].get_text() == text
         assert doc[0].get_pixmap().samples == ink
+
+
+def test_only_an_attached_math_separator_in_a_printed_result_qualifies(monkeypatch):
+    from babeldoc.format.pdf.document_il.utils import formular_helper
+
+    from scisvc.inspection.pages import _numeric_comma
+
+    monkeypatch.setattr(formular_helper, "is_formulas_font", lambda name, _: name == "symbol")
+
+    def example(prefix, *, real_space=False, shift=0):
+        chars = []
+        for i, sym in enumerate(prefix + " 73, 004"):
+            x, y = i * 4, 20 + shift * (i >= 5)
+            synthetic = sym == " " and not real_space
+            chars.append(
+                (
+                    {
+                        "c": sym,
+                        "bbox": (x, y - 9, x + 2, y + 1),
+                        "origin": (x, y),
+                        "synthetic": synthetic,
+                    },
+                    {"font": "symbol" if sym == "," else "roman", "size": 10},
+                )
+            )
+        return _numeric_comma(chars, 4)
+
+    assert example("=")
+    assert not example(":")
+    assert not example("=", real_space=True)
+    assert not example("=", shift=2)

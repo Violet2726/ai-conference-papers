@@ -40,6 +40,61 @@ def _contains(rect, x, y):
     return rect[0] <= x <= rect[2] and rect[1] <= y <= rect[3]
 
 
+def recover_numbered_displays(result, words):
+    """Require a printed right-margin number, an equation and a free column gap.
+
+    The layout detector can find the number alone. Without a display
+    region the engine may reflow a roman operator name into a limit.
+    Leave already assigned text, captions and equations untouched.
+    """
+    text = [b.xyxy for b in result.boxes if result.names[int(b.cls)] == "plain text"]
+    for label in list(result.boxes):
+        if result.names[int(label.cls)] != "formula_caption":
+            continue
+        x, top, right, bottom = label.xyxy
+        if not any(
+            _contains(label.xyxy, (a + c) / 2, (b + d) / 2)
+            and re.fullmatch(r"\(\d+[a-z]?\)", token)
+            for a, b, c, d, token, *_ in words
+        ):
+            continue
+        em = bottom - top
+        column = [r for r in text if abs(r[2] - right) < em and r[0] < x - 4 * em]
+        above = max((r for r in column if r[3] < top), key=lambda r: r[3], default=None)
+        below = min((r for r in column if r[1] > bottom), key=lambda r: r[1], default=None)
+        if (
+            above is None
+            or below is None
+            or abs(above[0] - below[0]) > em
+            or below[1] - above[3] > 6 * em
+        ):
+            continue
+        left = min(above[0], below[0])
+        gap = (left, above[3], x, below[1])
+        if any(b is not label and overlap_area(b.xyxy, gap) for b in result.boxes):
+            continue
+        members = [w for w in words if _contains(gap, (w[0] + w[2]) / 2, (w[1] + w[3]) / 2)]
+        if not any(
+            w[4] in {"=", "≤", "≥", "≔", "≈"} and w[1] < bottom and w[3] > top for w in members
+        ):
+            continue
+        rect = pymupdf.Rect()
+        for word in members:
+            rect.include_rect(word[:4])
+        if (
+            rect.x0 < left + em
+            or rect.x1 > x - em
+            or rect.y0 < above[3] + 1
+            or rect.y1 > below[1] - 1
+            or rect.height < 1.3 * em
+        ):
+            continue
+        formula = copy(label)
+        formula.xyxy = list(rect)
+        formula.cls = layout_class(result, "isolate_formula")
+        result.boxes.append(formula)
+
+
 def separate_formulas(result, source_blocks, source_words, text_label_ids) -> None:
     """Assign every source block once, using its words to resolve conflicts.
 
@@ -608,7 +663,7 @@ def stacked_formulas(lines, rules):
 
 
 def _fraction_arguments(lines, stacked):
-    """Protect a numeric tuple as a unit when it contains a stacked fraction.
+    """Keep numeric tuples and products with stacked fractions inside their fences.
 
     Extraction often splits a fraction across text lines and inserts a space
     between digits. A bare numeric placeholder can then be reflowed as text.
@@ -639,7 +694,7 @@ def _fraction_arguments(lines, stacked):
             if value in {")", "]"}:
                 if any(box.contains(f) for f in stacked):
                     yield box
-            elif value.isdigit() or value in {",", ".", "-", "−", "+"}:
+            elif value.isdigit() or value in {",", ".", "-", "−", "+", "×", "÷", "·"}:
                 continue
             start = None
 

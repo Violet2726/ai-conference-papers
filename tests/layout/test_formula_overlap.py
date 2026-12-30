@@ -465,3 +465,38 @@ def test_inline_function_call_is_not_overlaid_on_its_source_prose():
         document.close()
 
     assert [result.names[int(box.cls)] for box in result.boxes] == ["plain text"]
+
+
+def test_detached_equation_number_recovers_only_unclaimed_multilevel_display():
+    from types import SimpleNamespace
+
+    from scisvc.translation.formula_boxes import recover_numbered_displays
+
+    def boxes(number="(7)", operator="=", occupied=False, stacked=True):
+        result = SimpleNamespace(
+            names={0: "plain text", 1: "formula_caption"},
+            boxes=[
+                SimpleNamespace(cls=0, xyxy=[10, 20, 220, 50]),
+                SimpleNamespace(cls=1, xyxy=[205, 64, 220, 74]),
+                SimpleNamespace(cls=0, xyxy=[10, 90, 220, 130]),
+            ],
+        )
+        if occupied:
+            result.boxes.append(SimpleNamespace(cls=0, xyxy=[50, 66, 102, 74]))
+        words = [
+            (55, 65, 88, 73, "score"),
+            (92, 65, 102, 73, operator),
+            (113, 65, 130, 73, "X"),
+            (205, 64, 220, 74, number),
+        ]
+        if stacked:
+            words.extend([(118, 57, 123, 63, "N"), (115, 75, 128, 82, "k=1")])
+        recover_numbered_displays(result, words)
+        recover_numbered_displays(result, words)
+        return [b.xyxy for b in result.boxes if result.names[b.cls] == "isolate_formula"]
+
+    assert boxes() == [[55, 57, 130, 82]]
+    assert not boxes(number="A")
+    assert not boxes(operator="by")
+    assert not boxes(occupied=True)
+    assert not boxes(stacked=False)

@@ -557,6 +557,8 @@ def test_fraction_arguments_keep_their_fences_across_extraction_lines():
     fractions = [pymupdf.Rect(15, 9, 19, 24)]
     lines = [first, second, end]
     assert list(_fraction_arguments(lines, fractions)) == [pymupdf.Rect(10, 9, 36, 24)]
+    product = [first, [second[0], glyph("×", 21, 20), second[-1]], end]
+    assert list(_fraction_arguments(product, fractions)) == [pymupdf.Rect(10, 9, 36, 24)]
     assert not list(_fraction_arguments(lines, [pymupdf.Rect(55, 9, 59, 24)]))
     assert not list(_fraction_arguments([first, second, [glyph(")", 32, 33)]], fractions))
     assert not list(_fraction_arguments([first, second, [glyph("a", 30, 20)], end], fractions))

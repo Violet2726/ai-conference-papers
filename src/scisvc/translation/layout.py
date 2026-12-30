@@ -18,12 +18,18 @@ from scisvc.classification.provenance import BibliographyProvenance, bibliograph
 from scisvc.classification.rows import normalize_text
 from scisvc.text_shape import URL_PATTERN
 from scisvc.translation.accents import floating_marks
-from scisvc.translation.callouts import framed_labels, reserve_legends, reserve_quoted_fields
+from scisvc.translation.callouts import (
+    framed_labels,
+    marked_examples,
+    reserve_legends,
+    reserve_quoted_fields,
+)
 from scisvc.translation.continuations import display_boundaries
 from scisvc.translation.diagram import add_panel, prose_panels
 from scisvc.translation.formula_boxes import (
     glyph_lines,
     protect_variable_groups,
+    recover_numbered_displays,
     separate_formulas,
     split_display_leads,
     stacked_formulas,
@@ -593,6 +599,7 @@ class TextBoxLayoutModel:
             )
             align_tables(result, source_words, source_blocks, stacked, rules)
             if source_page is not None:
+                recover_numbered_displays(result, source_words)
                 separate_formulas(result, source_blocks, source_words, text_label_ids)
             result.boxes = merge_text_fragments(
                 result.boxes, result.names, source_blocks, source_words, rules
@@ -668,6 +675,8 @@ class TextBoxLayoutModel:
             if lines and hasattr(source_page, "get_drawings"):
                 reserve_annotated_tables(result, source_page, source_words, source_blocks, rules)
             if result.boxes:
+                for panel, _ in marked_examples(source_blocks, source_page):
+                    replace_region(result, [(GRID_LAYOUT, panel)], source_words)
                 for panel, _ in documented_templates(source_blocks, rules, source_page):
                     replace_region(result, [(GRID_LAYOUT, panel)], source_words)
             clear_table_edges(result, source_words)

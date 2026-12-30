@@ -50,6 +50,52 @@ def invalid(code: str, **details) -> ServiceError:
     return ServiceError(code, message, status, details=details)
 
 
+def _numeric_comma(chars, i):
+    """An upright equation result can have a math comma and a thin TeX gap.
+
+    Retain the printed glyph without guessing whether it separates
+    thousands or decimals. A list of prose numbers does not qualify.
+    """
+    from babeldoc.format.pdf.document_il.utils.formular_helper import is_formulas_font
+
+    comma, face = chars[i]
+    if i < 2 or i + 2 >= len(chars) or not is_formulas_font(face["font"], None):
+        return False
+    gap = chars[i + 1][0]
+    if gap["c"] != " " or not gap.get("synthetic"):
+        return False
+    a, left = chars[i - 1]
+    b, right = chars[i + 2]
+    em = face["size"]
+    x, y = comma["origin"]
+    if not (
+        a["c"].isdecimal()
+        and b["c"].isdecimal()
+        and left["font"] == right["font"] != face["font"]
+        and abs(left["size"] - right["size"]) < 0.02
+        and abs(left["size"] - em) < em * 0.04
+        and abs(a["origin"][1] - y) < 0.02
+        and abs(b["origin"][1] - y) < 0.02
+        and 0 < x - a["origin"][0] < em
+        and 0 < b["origin"][0] - x < em
+        and 0 < gap["bbox"][2] - gap["bbox"][0] < em * 0.3
+    ):
+        return False
+    start = i - 1
+    while start and chars[start - 1][0]["c"].isdecimal():
+        start -= 1
+    if start and chars[start - 1][0]["c"] == " ":
+        start -= 1
+    if not start:
+        return False
+    op = chars[start - 1][0]
+    return (
+        op["c"] in "=≈≤≥"
+        and abs(op["origin"][1] - y) < 0.02
+        and 0 < chars[start][0]["origin"][0] - op["origin"][0] < 1.6 * em
+    )
+
+
 def _notation_comma(chars, i):
     """A script face can also delimit tight mathematical or affiliation indices.
 
@@ -176,7 +222,9 @@ class PageText:
                 if glyph["c"] != ",":
                     continue
                 face = style["font"]
-                if any(r.contains(pymupdf.Rect(glyph["bbox"])) for r in indices):
+                if any(r.contains(pymupdf.Rect(glyph["bbox"])) for r in indices) or _numeric_comma(
+                    chars, i
+                ):
                     comma_faces.setdefault(face, True)
                 elif not _notation_comma(chars, i):
                     comma_faces[face] = False
@@ -201,6 +249,7 @@ class SourcePages(PageText):
     references: list[set[int]] = field(default_factory=list)
     listings: dict[int, list[tuple[str, ...]]] = field(default_factory=dict)
     templates: set[int] = field(default_factory=set)
+    strikes: dict[int, Counter] = field(default_factory=dict)
     fixed_blocks: dict[int, set[int]] = field(default_factory=dict)
     oblique: dict[int, Counter[Label]] = field(default_factory=dict)
     accents: dict[int, Counter[tuple[str, str]]] = field(default_factory=dict)
@@ -302,7 +351,9 @@ class OutputPages(PageText):
                         pages.embedded_fonts = _embedded_cjk_fonts(document)
                         if not pages.embedded_fonts:
                             raise invalid("OUTPUT_INVALID")
-                    pages.collisions = rule_collision_pages(document, bilingual=kind == "bilingual")
+                    pages.collisions = rule_collision_pages(
+                        document, bilingual=kind == "bilingual", strikes=source.strikes
+                    )
         except ServiceError:
             raise
         except Exception:

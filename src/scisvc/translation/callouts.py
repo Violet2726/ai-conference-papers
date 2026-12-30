@@ -3,13 +3,70 @@
 import re
 from bisect import bisect_left, bisect_right
 from collections import Counter
+from itertools import groupby
 
 import pymupdf as pdf
 
 from scisvc.translation.formula_boxes import glyph_lines
-from scisvc.translation.geometry import horizontal_rules
+from scisvc.translation.geometry import horizontal_rules, overlap_area
 from scisvc.translation.grids import GRID_LAYOUT
 from scisvc.translation.structure import replace_region
+
+
+def marked_examples(blocks, page):
+    """Keep words linked to physical correction marks in quoted examples.
+
+    Detect aligned, detached labels before asking MuPDF for editorial
+    styles. Count strikes and underlines on words, never label frames.
+    A list, an ordinary underline or a tracked edit alone isn't enough.
+    """
+
+    def label(block):
+        name, sep, body = block[4].partition("\n")
+        if sep and re.fullmatch(r"[A-Za-z]\d*[.:]?", name.strip()) and len(body.split()) >= 3:
+            return name.strip()
+
+    if sum(bool(label(b)) for b in blocks) < 3 or not hasattr(page, "get_textpage"):
+        return
+    styled = page.get_text("dict", flags=pdf.TEXTFLAGS_TEXT | pdf.TEXT_COLLECT_STYLES)["blocks"]
+    for active, group in groupby(blocks, lambda b: bool(label(b))):
+        if not active:
+            continue
+        examples = list(group)
+        if len({label(b) for b in examples}) < 3:
+            continue
+        rect = pdf.Rect()
+        for block in examples:
+            rect.include_rect(block[:4])
+        if any(other not in examples and overlap_area(other[:4], rect) for other in blocks):
+            continue
+        evidence = []
+        for row in styled:
+            lines = row.get("lines", [])
+            if (
+                len(lines) < 2
+                or abs(lines[0]["bbox"][0] - rect.x0) > 2
+                or not rect.contains(row["bbox"])
+            ):
+                continue
+            _, y, right, bottom = lines[0]["bbox"]
+            x, top, *_ = lines[1]["bbox"]
+            if x - right < 0.5 * (bottom - y) or abs(top - y) > 0.35 * (bottom - y):
+                continue
+            # MuPDF char_flags bits 0 and 1 are strikeout and underline.
+            flags = {
+                s["char_flags"] & 3
+                for line in lines[1:]
+                for s in line["spans"]
+                if any(c.isalpha() for c in s["text"])
+            }
+            evidence.append(flags)
+        if (
+            len(evidence) == len(examples)
+            and any(1 in flags for flags in evidence)
+            and sum(2 in flags for flags in evidence) >= 2
+        ):
+            yield list(rect), tuple(t for b in examples for t in b[4].splitlines() if t.strip())
 
 
 def frames(paths, dx=0):

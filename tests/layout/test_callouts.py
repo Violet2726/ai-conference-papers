@@ -4,7 +4,12 @@ from types import SimpleNamespace
 
 import pymupdf as pdf
 
-from scisvc.translation.callouts import framed_labels, frames, reserve_quoted_fields
+from scisvc.translation.callouts import (
+    framed_labels,
+    frames,
+    marked_examples,
+    reserve_quoted_fields,
+)
 from scisvc.translation.formula_boxes import glyph_lines
 from scisvc.translation.rules import repair_reflow
 from scisvc.translation.structure import _commands
@@ -143,3 +148,24 @@ def test_synthetic_whitespace_is_code_only_with_matching_drawn_underscore():
         fixed = {s["font"] for line in lines for _, s in line}
         assert not list(_commands(lines, fixed, [(55, 58, 81)]))
         assert list(_commands(lines, fixed, [(55, 58, 79.8)])) == [[25, 74, 94, 80]]
+
+
+def test_edited_examples_need_marks_on_the_text_and_matching_independent_labels():
+    with pdf.open() as doc:
+        page = doc.new_page()
+        for i, tag in enumerate(("A:", "B:", "C:")):
+            y = 40 + 26 * i
+            page.insert_text((22, y), tag, fontsize=10)
+            page.draw_rect((19, y - 11, 35, y + 2), width=0.5)
+            page.insert_text((54, y), "A term was changed.", fontsize=10)
+            if i:
+                page.draw_line((54, y + 1), (82, y + 1), width=0.5)
+        page.insert_text((22, 135), "This discussion should still be translated.")
+        blocks = page.get_text("blocks")
+        assert not list(marked_examples(blocks, page))
+        page.draw_line((93, 89), (147, 89), width=0.5)
+        ((bounds, content),) = marked_examples(blocks, page)
+        assert bounds[3] < 120 and content.count("A term was changed.") == 3
+        assert not list(marked_examples(blocks[1:], page))
+        page.insert_text((65, 54), "Prose between examples")
+        assert not list(marked_examples(page.get_text("blocks"), page))

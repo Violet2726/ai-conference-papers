@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass
 
 import pymupdf
@@ -34,6 +35,8 @@ from scisvc.classification.surface import (
     plain_text,
 )
 from scisvc.inspection.pages import SourcePages, hidden_blocks
+from scisvc.inspection.rendered import example_strikes
+from scisvc.translation.callouts import marked_examples
 from scisvc.translation.geometry import horizontal_rules
 from scisvc.translation.graphics import labels, printed_caption
 from scisvc.translation.grids import captioned_grids
@@ -226,6 +229,10 @@ class DocumentContext:
                     pages.templates.add(number)
                     listings = [rows for rows in listings if " ".join(rows) not in " ".join(body)]
                     listings.append(body)
+            for panel, sample in marked_examples(blocks, page):
+                pages.strikes.setdefault(number, Counter()).update(example_strikes(page, panel))
+                pages.templates.add(number)
+                listings.append(sample)
             if listings:
                 pages.listings[number] = listings
             if marks := pages.read_marks(page, comma_faces=pages.comma_faces):

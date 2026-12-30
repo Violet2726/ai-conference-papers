@@ -2,6 +2,9 @@
 
 import re
 import unicodedata
+from collections import Counter
+
+import pymupdf as pdf
 
 from scisvc.inspection.fidelity import han_sequence
 
@@ -46,7 +49,47 @@ def _page_text_searchable(page, page_text: str, *, clip=None) -> bool:
     return any(page.search_for(han[position : position + 3], clip=clip) for position in positions)
 
 
-def rule_collision_pages(document, *, bilingual=False) -> list[int]:
+def _strike(page, path, dx):
+    """Identify an editorial stroke by the actual letters it deletes."""
+    rule = path["rect"]
+    if path["type"] != "s" or rule.height > 0.01 or not 0 < path["width"] <= 1:
+        return None
+    layer = page.get_text(
+        "rawdict",
+        flags=pdf.TEXTFLAGS_TEXT | pdf.TEXT_COLLECT_STYLES,
+        clip=rule + (-24, -24, 24, 24),
+    )
+    ink = []
+    for block in layer["blocks"]:
+        for line in block["lines"]:
+            for span in line["spans"]:
+                for ch in span["chars"]:
+                    x, y, r, b = ch["bbox"]
+                    if ch["c"].isspace() or not (
+                        rule.x0 < (x + r) / 2 < rule.x1 and y < rule.y0 < b
+                    ):
+                        continue
+                    if not span["char_flags"] & 1:
+                        return None
+                    a, t = ch["origin"]
+                    ink.append((ch["c"], round(a - dx, 2), round(t, 2)))
+    if ink:
+        geometry = tuple(round(v, 2) for v in (rule.x0 - dx, rule.x1 - dx, rule.y0, path["width"]))
+        return geometry, tuple(ink)
+    return None
+
+
+def example_strikes(page, panel):
+    from scisvc.translation.rules import crossed_rules
+
+    for path, *_ in crossed_rules(page):
+        r = path["rect"]
+        if panel[0] <= r.x0 < r.x1 <= panel[2] and panel[1] < r.y0 < panel[3]:
+            if key := _strike(page, path, 0):
+                yield key
+
+
+def rule_collision_pages(document, *, bilingual=False, strikes=None) -> list[int]:
     """Use the same glyph overlap test as the layout pass on the final file."""
     from scisvc.translation.graphics import overrunning_cells
     from scisvc.translation.rules import crossed_rules, ruled_headings
@@ -55,8 +98,18 @@ def rule_collision_pages(document, *, bilingual=False) -> list[int]:
     for page in document:
         dx = page.rect.width / 2 if bilingual else 0
         paths = page.get_drawings()
+        # Compare a multiset. Missing, moved, duplicated and newly
+        # introduced crossings all need review. Only a source example
+        # with the very same words and geometry can justify a strike.
+        expected = (strikes or {}).get(page.number + 1)
+        contacts = (p for p, *_ in crossed_rules(page, paths) if p["rect"].x1 > dx)
+        changed = (
+            Counter(_strike(page, p, dx) for p in contacts) != expected
+            if expected
+            else any(contacts)
+        )
         if (
-            any(path["rect"].x1 > dx for path, *_ in crossed_rules(page, paths))
+            changed
             or any(ruled_headings(page, dx, paths))
             or any(overrunning_cells(page, dx, [p for p in paths if p["type"] in {"s", "f"}]))
         ):

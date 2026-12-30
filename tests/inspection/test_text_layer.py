@@ -727,3 +727,29 @@ def test_ocr_overlay_requires_the_same_unpainted_text_in_the_output(tmp_path):
         doc.save(path)
     output = OutputPages.read(path, source, "monolingual", False)
     assert output.retained_overlays == {1: {0}}
+
+
+def test_only_the_same_strike_through_the_same_text_can_match_an_annotated_example():
+    from collections import Counter
+
+    import pymupdf
+
+    from scisvc.inspection.rendered import example_strikes
+
+    with pymupdf.open() as doc:
+
+        def example(text, *, offset=0, rule=True):
+            page = doc.new_page(width=300, height=300)
+            page.insert_text((62, 74), text, fontsize=10)
+            if rule:
+                page.draw_line((62, 71 + offset), (141, 71 + offset), width=0.5)
+            return page
+
+        original = example("incorrect example")
+        marks = Counter(example_strikes(original, (55, 50, 165, 98)))
+        assert sum(marks.values()) == 1
+        example("another example")
+        example("incorrect example", offset=0.3)
+        example("incorrect example", rule=False)
+        assert rule_collision_pages(doc) == [1, 2, 3]
+        assert rule_collision_pages(doc, strikes={i: marks for i in range(1, 5)}) == [2, 3, 4]
