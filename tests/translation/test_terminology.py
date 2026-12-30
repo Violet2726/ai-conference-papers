@@ -446,3 +446,5 @@ def test_factor_context_keeps_relative_values_distinct_from_a_decay_coefficient(
     assert "原值" in note("It cannot increase more than a factor of 4.")["V1"]
     assert not note("Use a decay factor of 4.")
     assert not note("Costs fall by a factor of 2.")
+    assert "原值" in note("It is non-decreasing and increases by at most a factor of 5.")["V1"]
+    assert not note("The cost can increase or decrease by a factor of 2.")

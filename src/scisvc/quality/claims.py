@@ -153,6 +153,9 @@ def growth_factor(prefix: str) -> bool:
     if not (factor := FACTOR_OF.search(prefix)):
         return False
     clause = re.split(r"[.;:,!?]", prefix[: factor.start()].casefold())[-1]
+    # A negated derivative describes a constraint, not the direction
+    # of the subsequent multiplicative change (e.g. non-decreasing).
+    clause = re.sub(r"\bnon[-‐‑]", "non", clause)
     return bool(_UP.search(clause) and not _DOWN.search(clause))
 
 

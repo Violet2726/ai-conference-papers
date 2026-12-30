@@ -164,6 +164,9 @@ def test_compare_the_level_and_the_increment_only_for_a_corresponding_growth_fac
     source = "The upper bound cannot increase more than a factor of 4."
     assert needs_claim_review(source, "上界增幅不超过 4 倍。")
     assert not needs_claim_review(source, "上界至多增至原来的 4 倍。")
+    constrained = "A non-decreasing sequence cannot increase more than a factor of 4."
+    assert needs_claim_review(constrained, "非递减序列的增幅不超过 4 倍。")
+    assert not needs_claim_review(constrained, "非递减序列的新值至多为原值的 4 倍。")
     assert not needs_claim_review(source, "实际增幅不到 2 倍。")
     assert not needs_claim_review(
         "We increase the decay factor of 4 inputs.", "输入的增幅不超过 4 倍。"
