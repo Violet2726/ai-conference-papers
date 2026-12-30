@@ -20,6 +20,7 @@ pdf = [
   "pymupdf==1.28.2",
   "opencv-python-headless>=4.10,<6",
   "onnxruntime>=1.16,<2",
+  "numpy>=1.26,<3",
   "psutil>=6,<8",
 ]
 

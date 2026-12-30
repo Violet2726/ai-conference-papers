@@ -3,11 +3,22 @@
 import re
 import unicodedata
 from collections import Counter
+from functools import lru_cache
 
-from scisvc.classification.decision import classify_row
+from scisvc.classification.decision import RowClassification, classify_row
 from scisvc.text_normalization import comparison_surface, without_engine_apparatus
 from scisvc.text_shape import MARKER_PATTERN, RICH_TAG_PATTERN
 from scisvc.vocabulary import FUNCTION_WORDS
+
+# The isolated verifier exits with this PDF. Only memoize short, exact
+# text and role pairs. An identical line may be prose in one layout
+# and a label in another. Neither geometry nor verdicts are reused.
+_short_row = lru_cache(maxsize=2048)(classify_row)
+
+
+def classify_block(text: str, layout_label: str = "") -> RowClassification:
+    decide = _short_row if len(text) <= 1024 else classify_row
+    return decide(text, layout_label)
 
 
 def _pdf_word_tokens(text: str) -> list[str]:
@@ -31,7 +42,7 @@ def _english_words(block: str, *, retained: bool = False) -> list[str]:
     # Only blocks with positive retention evidence (names, references,
     # venue lines) are exempt from the unchanged-English check; a prose
     # block misread by any classifier still counts.
-    if not block.strip() or (not retained and classify_row(block).allows_unchanged):
+    if not block.strip() or (not retained and classify_block(block).allows_unchanged):
         return []
     # Word extraction must agree between a PyMuPDF block fragment and
     # the retained row it came from: NFKC folds ligatures (ﬁ -> fi),

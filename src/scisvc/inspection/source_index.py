@@ -9,12 +9,12 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 from scisvc.classification.citations import is_acm_citation
-from scisvc.classification.decision import _is_section_heading, classify_row
+from scisvc.classification.decision import _is_section_heading
 from scisvc.classification.surface import (
     plain_text,
 )
 from scisvc.inspection.annotations import _formula_annotation_lines
-from scisvc.inspection.words import _english_words, _label_windows
+from scisvc.inspection.words import _english_words, _label_windows, classify_block
 from scisvc.quality.phrases import _is_natural_title_case_prose
 from scisvc.text_normalization import comparison_surface
 from scisvc.text_shape import LAYOUT_TOKEN_PATTERN, MARKER_PATTERN, strip_urls
@@ -138,7 +138,7 @@ def index_source(
             continue
         row_counts: Counter[str] = Counter()
         for line in lines:
-            classification = classify_row(line, "fallback_line")
+            classification = classify_block(line, "fallback_line")
             if classification.allows_unchanged:
                 row_counts.update(_english_words(line, retained=True))
         if row_counts:
@@ -171,7 +171,7 @@ def index_source(
             if line.lstrip().startswith("#") or re.search(r"[A-Za-z_]\w*\s*=|\w+\([^)]*\)", line)
         )
         block_lines = [line.strip() for line in block.splitlines() if line.strip()]
-        line_classes = [classify_row(line) for line in block_lines]
+        line_classes = [classify_block(line) for line in block_lines]
         if (
             code_lines >= 2
             or _formula_annotation_lines(block)
@@ -201,7 +201,7 @@ def index_source(
                 continue
         labels = _label_windows(block, minimum_words)
         words = _english_words(block)
-        translatable = classify_row(block).should_translate
+        translatable = classify_block(block).should_translate
         titlecase_prose = translatable and _is_natural_title_case_prose(block)
         if translatable:
             translatable_source_blocks.add(block_index)

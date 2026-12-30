@@ -22,6 +22,7 @@ dependencies = [
 [package.optional-dependencies]
 pdf = [
     { name = "babeldoc" },
+    { name = "numpy" },
     { name = "onnxruntime" },
     { name = "opencv-python-headless" },
     { name = "psutil" },
@@ -44,6 +45,7 @@ requires-dist = [
     { name = "babeldoc", marker = "extra == 'pdf'", specifier = "==0.8.1" },
     { name = "fastapi", specifier = ">=0.115,<1" },
     { name = "httpx", specifier = ">=0.28,<1" },
+    { name = "numpy", marker = "extra == 'pdf'", specifier = ">=1.26,<3" },
     { name = "onnxruntime", marker = "extra == 'pdf'", specifier = ">=1.16,<2" },
     { name = "opencv-python-headless", marker = "extra == 'pdf'", specifier = ">=4.10,<6" },
     { name = "psutil", marker = "extra == 'pdf'", specifier = ">=6,<8" },

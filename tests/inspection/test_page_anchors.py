@@ -1,3 +1,4 @@
+from scisvc.inspection.alignment import _dp_align_interval
 from scisvc.inspection.english import _unchanged_english_run
 
 _ALIGNMENT_PROSE = (
@@ -8,6 +9,32 @@ _ALIGNMENT_PROSE = (
 
 
 _ALIGNMENT_PROSE_ZH = "该模型从有标签的样本中学习有用的表示，并通过选择优化策略提升性能。"
+
+
+def test_equal_alignment_scores_follow_reading_order_and_keep_missing_evidence():
+    def align(n, m, box):
+        return _dp_align_interval(
+            list(range(n)),
+            list(range(m)),
+            ["renamed"] * n,
+            ["改名后的指标"] * m,
+            [box] * n,
+            [box] * m,
+        )
+
+    # Without geometry every equally plausible assignment remains
+    # unverified. Split the last repeated label before the first.
+    assert align(2, 5, None) == ({0: [0], 1: [1, 2, 3, 4]}, {0, 1}, set(range(5)))
+    assert align(5, 2, None) == ({0: [0], 1: [0], 2: [1], 3: [1], 4: [1]}, set(range(5)), {0, 1})
+    assert align(0, 2, None) == ({}, set(), {0, 1})
+    assert align(2, 0, None) == ({}, {0, 1}, set())
+    assert align(1, 26, (10, 10, 110, 20)) == ({0: list(range(2, 26))}, set(), {0, 1})
+
+
+def test_alignment_keeps_the_interval_budget_on_both_axes():
+    blocks = ["Method names"] * 346
+    keys = list(range(len(blocks)))
+    assert _dp_align_interval(keys, keys, blocks, blocks, [None] * 346, [None] * 346) is None
 
 
 def test_alignment_verifies_fragmented_paragraph_by_geometry():

@@ -6,12 +6,12 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 
-from scisvc.classification.decision import _is_section_heading, classify_row
+from scisvc.classification.decision import _is_section_heading
 from scisvc.classification.surface import (
     plain_text,
 )
 from scisvc.inspection.alignment import _dp_align_interval
-from scisvc.inspection.words import _english_words
+from scisvc.inspection.words import _english_words, classify_block
 from scisvc.quality.language import _has_han
 from scisvc.text_normalization import comparison_surface
 
@@ -49,8 +49,9 @@ def map_blocks(
     source_alignment_words = [_english_words(block, retained=True) for block in source_blocks]
     output_alignment_words = [_english_words(block, retained=True) for block in output_blocks]
 
-    source_classes = [classify_row(block).should_translate for block in source_blocks]
-    output_classes = [classify_row(block).should_translate for block in output_blocks]
+    source_classes = [classify_block(block).should_translate for block in source_blocks]
+    output_classes = [classify_block(block).should_translate for block in output_blocks]
+    output_han = [_has_han(block) for block in output_blocks]
     source_signature_counts = Counter(
         (source_classes[index], tuple(source_alignment_words[index]))
         for index in range(len(source_blocks))
@@ -94,9 +95,11 @@ def map_blocks(
             ox0, oy0, ox1, oy1 = output_box
             ox0 += output_x_offset
             ox1 += output_x_offset
-            overlap_width = max(0.0, min(sx1, ox1) - max(sx0, ox0))
-            overlap_height = max(0.0, min(sy1, oy1) - max(sy0, oy0))
-            translated_row = _has_han(output_blocks[output_index])
+            if sx1 <= ox0 or ox1 <= sx0 or sy1 <= oy0 or oy1 <= sy0:
+                continue
+            overlap_width = min(sx1, ox1) - max(sx0, ox0)
+            overlap_height = min(sy1, oy1) - max(sy0, oy0)
+            translated_row = output_han[output_index]
             minimum_coverage = (
                 0.35
                 if translated_row and source_index in short_source_indices
@@ -133,7 +136,7 @@ def map_blocks(
             r"^\s*((?:[A-Z]\.)?\d+(?:\.\d+)*[.)]?)\s+",
             plain_text(block),
         )
-        if number_match and _has_han(block):
+        if number_match and output_han[output_index]:
             output_heading_numbers.setdefault(number_match.group(1), []).append(output_index)
     for source_index, block in enumerate(source_blocks):
         number = numbered_heading(block)
@@ -154,7 +157,7 @@ def map_blocks(
     # source row; the title masker below removes only the retained phrase.
     shared_anchor_blocks: list[tuple[int, int]] = []
     for source_index, output_index in tuple(anchor_pairs.items()):
-        if source_classes[source_index] or not _has_han(output_blocks[output_index]):
+        if source_classes[source_index] or not output_han[output_index]:
             continue
         adjacent_sources = [
             neighbor
@@ -174,8 +177,8 @@ def map_blocks(
     # for a body mapping (notably, a later bibliography entry).
     unmatched_outputs = [
         index
-        for index, block in enumerate(output_blocks)
-        if index not in anchored_outputs and (output_classes[index] or _has_han(block))
+        for index in range(len(output_blocks))
+        if index not in anchored_outputs and (output_classes[index] or output_han[index])
     ]
 
     # Exact text and unique geometry signatures are identity anchors.
