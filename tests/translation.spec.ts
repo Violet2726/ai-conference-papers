@@ -473,7 +473,9 @@ test('real local PDF preview, separate upload, two output types and deletion', a
       await page.keyboard.press('Escape')
       const job = page.locator('.job-link')
       await expect(job).toHaveAccessibleName('核对进度', { timeout: 30000 })
-      await expect(job).toHaveAccessibleName(/^(翻译完成|译文待核对|仅保留原文)$/, { timeout: 180000 })
+      await expect(job).toHaveAccessibleName(/^(翻译完成|译文待核对|衔接待核对|仅保留原文)$/, {
+        timeout: 180000,
+      })
       expect(readsOfStatus).toBeGreaterThan(1)
       await expect(job).toHaveText((await job.getAttribute('aria-label'))!)
       const announcement = page.locator('.header-actions [role=status]')

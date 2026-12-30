@@ -123,7 +123,11 @@ export function statusOf(v: Task) {
   if (v.artifact_state === 'unavailable') return t('产物不可用', 'File unavailable')
   if (v.status === 'succeeded' && v.quality?.level === 'retained_only')
     return t('仅保留原文', 'Original only')
-  if (v.status === 'succeeded' && v.quality?.level === 'review') return t('译文待核对', 'Needs review')
+  if (v.status === 'succeeded' && v.quality?.level === 'review') {
+    if (!processingOnly(v.quality.reasons)) return t('译文待核对', 'Needs review')
+    if (v.quality.reasons.some((x) => x.code === 'upstream_fallback_used'))
+      return t('衔接待核对', 'Check continuity')
+  }
   if (v.status === 'running' || v.status === 'queued')
     return phaseName(v.progress.stage) || names[v.status]
   if (v.saved_responses && v.status === 'failed')
@@ -167,9 +171,14 @@ function pageList(pages?: number[]) {
   }
   return ranges.join(t('、', ', '))
 }
+export function processingNote(x: Reason) {
+  return ['upstream_fallback_used', 'pdf_figure_overlay', 'pdf_template_preserved'].includes(x.code)
+}
+export function processingOnly(reasons: Reason[]) {
+  return reasons.length > 0 && reasons.every(processingNote)
+}
 export function evidenceLabel(x: Reason) {
-  if (['upstream_fallback_used', 'pdf_figure_overlay', 'pdf_template_preserved'].includes(x.code))
-    return t('处理记录', 'Processing note')
+  if (processingNote(x)) return t('处理记录', 'Processing note')
   if (x.code === 'terminology_inconsistent') return t('用词参考', 'Terminology')
   if (x.code === 'alignment_unverified' || x.code === 'pdf_listing_fidelity')
     return t('未能自动确认', 'Unverified')
@@ -292,8 +301,8 @@ export function reasonText(x: Reason) {
     pdf_text_not_fully_searchable: t('部分文字无法检索', 'Some text may not be searchable'),
     pdf_variable_accents: t('核对变量上方的符号', 'Check marks above variables'),
     pdf_template_preserved: t(
-      '模板和其中的示例按原文保留，可对照译后的表注阅读。',
-      'Templates and their examples retain their original wording. See the translated captions.',
+      '实验模板保留原文，便于核对字段和示例。',
+      'Experimental templates retain their original fields and examples.',
     ),
     pdf_figure_overlay: t(
       '插图内的文字按原文保留。',

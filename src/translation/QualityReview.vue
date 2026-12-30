@@ -1,9 +1,18 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { TriangleAlert } from '@lucide/vue'
+import { Info, TriangleAlert } from '@lucide/vue'
 import type { Task, Output } from './contract.ts'
 import { t } from '../ui/preferences.ts'
-import { evidenceLabel, alignmentText, reasonText, reviewPages, pdfName, pageLabel } from './status.ts'
+import {
+  processingNote,
+  processingOnly,
+  evidenceLabel,
+  alignmentText,
+  reasonText,
+  reviewPages,
+  pdfName,
+  pageLabel,
+} from './status.ts'
 const props = defineProps<{
   task: Task
   canOpen: boolean
@@ -13,12 +22,16 @@ const props = defineProps<{
 const reasons = computed(() => {
   const all = props.task.quality?.reasons ?? []
   const n = props.current
-  if (!n) return all
-  const priority = (reason: (typeof all)[number]) => (reason.output_pages?.includes(n) ? 0 : 1)
+  const priority = (reason: (typeof all)[number]) =>
+    (n && !reason.output_pages?.includes(n) ? 2 : 0) + Number(processingNote(reason))
   return [...all].sort((a, b) => priority(a) - priority(b))
 })
+const notesOnly = computed(() => processingOnly(reasons.value))
+function sourceNumber(page: number) {
+  return props.task.quality?.page_mapping[page - 1]?.source_page ?? page
+}
 function reviewTitle(page: number) {
-  const source = props.task.quality?.page_mapping[page - 1]?.source_page
+  const source = sourceNumber(page)
   const target = pdfName(props.reviewKind) + ' · ' + pageLabel(page, page)
   return source && source !== page
     ? t('原文第 ' + source + ' 页', 'Source page ' + source) + ' → ' + target
@@ -36,12 +49,12 @@ function reviewTitle(page: number) {
       }}
     </p>
     <p v-else-if="task.quality?.level === 'review'" class="review-flag">
-      <TriangleAlert />
-      {{
-        task.kind === 'pdf' && canOpen && task.quality?.reasons.some((r) => r.output_pages?.length)
-          ? t('对照原文核对', 'Check against the original') + ' · ' + pdfName(reviewKind)
-          : t('请对照原文核对以下内容', 'Check these items against the original')
-      }}
+      <Info v-if="notesOnly" class="note-icon" aria-hidden="true" />
+      <TriangleAlert v-else aria-hidden="true" />
+      {{ notesOnly ? t('阅读提示', 'Reading notes') : t('对照原文核对', 'Check against the original') }}
+      <template v-if="task.kind === 'pdf' && canOpen && reasons.some((r) => r.output_pages?.length)">
+        · {{ pdfName(reviewKind) }}
+      </template>
     </p>
     <p v-else class="hint">
       {{
@@ -55,8 +68,11 @@ function reviewTitle(page: number) {
       <div v-for="(item, i) in reasons" :key="i" class="quality-signal">
         <div class="quality-text">
           <p>
-            <strong>{{ evidenceLabel(item) }}</strong>
-            · {{ reasonText(item) }}
+            <template v-if="!notesOnly">
+              <strong>{{ evidenceLabel(item) }}</strong>
+              ·
+            </template>
+            {{ reasonText(item) }}
           </p>
           <p v-if="item.unverified_block_count != null || item.unverified_source_char_share">
             {{ alignmentText(item) }}
@@ -86,10 +102,9 @@ function reviewTitle(page: number) {
           <div class="review-targets">
             <span>
               {{
-                t(
-                  task.pages && task.pages !== 'all' && task.pages.first > 1 ? 'PDF 页码' : '页码',
-                  item.output_pages.length === 1 ? 'Page' : 'Pages',
-                )
+                item.output_pages.some((n) => sourceNumber(n) !== n)
+                  ? t('原文页码', item.output_pages.length === 1 ? 'Source page' : 'Source pages')
+                  : t('页码', item.output_pages.length === 1 ? 'Page' : 'Pages')
               }}
             </span>
             <slot
@@ -97,6 +112,7 @@ function reviewTitle(page: number) {
               :key="page"
               :page="page"
               :label="reviewTitle(page)"
+              :source="sourceNumber(page)"
             />
           </div>
         </component>
@@ -199,6 +215,9 @@ function reviewTitle(page: number) {
 .quality-report .review-flag svg {
   margin-top: 0.18em;
   color: var(--attention);
+}
+.quality-report .review-flag .note-icon {
+  color: var(--dim);
 }
 .job-review {
   display: grid;

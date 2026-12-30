@@ -370,6 +370,12 @@ test('a completed shortcut reads the newest file retention after another device 
   await expect(shortcut).toHaveAccessibleDescription('翻译完成')
   job.expires_at = null
   job.updated_at = kept
+  job.quality = {
+    level: 'review',
+    semantic_review: 'not_performed',
+    page_mapping: [{ source_page: 1, output_page: 1 }],
+    reasons: [{ code: 'upstream_fallback_used', source_pages: [1], output_pages: [1] }],
+  }
   // Confirm the new revision has reached this tab before opening a detail.
   await expect
     .poll(async () => {
@@ -377,7 +383,10 @@ test('a completed shortcut reads the newest file retention after another device 
       return readKept
     })
     .toBeTruthy()
+  await expect(shortcut).toHaveAccessibleDescription('衔接待核对')
   await shortcut.click()
+  await expect(page.locator('.quality-report')).toContainText('阅读提示')
+  await expect(page.locator('.quality-report')).toContainText('核对前后衔接')
   await expect(page.getByText(/已保存到账号，删除前/)).toBeVisible()
   await expect(button(page, '长期保存')).toHaveCount(0)
 })
@@ -634,6 +643,8 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
   const quality = page.getByRole('dialog', { name: '译稿核对' })
   await expect(quality).toContainText('未能自动确认')
   await expect(quality).toContainText('3.2%')
+  await expect(quality).toContainText('原文页码')
+  await expect(quality.locator('.review-jump')).toHaveText('3')
   await quality.getByRole('button', { name: /原文第 3 页.*译文 PDF.*2/ }).click()
   await expect(reader.locator('canvas[aria-label]')).toHaveAttribute('aria-label', '译文 PDF · 2')
   await button(page, '译稿核对').click()
@@ -719,6 +730,30 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
     'true',
   )
   expect(await reader.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBeTruthy()
+  // Page one of this fixture has links only on the source side.
+  // Tab must stay on the chosen side. Search may intentionally reveal
+  // text from the opposite side without changing its PDF.js offsets.
+  await button(page, '上一页').click()
+  await expect(reader.locator('canvas')).toHaveAttribute('aria-label', '双语 PDF · 1')
+  const sourceJump = reader.locator('.pdf-links button').first()
+  await expect(sourceJump).toBeAttached()
+  await expect(sourceJump).toBeHidden()
+  const pageView = reader.locator('.pdf-viewport')
+  const beforeTab = await pageView.evaluate((v) => v.scrollLeft)
+  expect(beforeTab).toBeGreaterThan(0)
+  await pageView.focus()
+  await page.keyboard.press('Tab')
+  await expect(sourceJump).not.toBeFocused()
+  expect(await pageView.evaluate((v) => v.scrollLeft)).toBe(beforeTab)
+  await button(page, '在 PDF 中查找').click()
+  await field.fill('See Figure')
+  await expect(button(page, '原文')).toHaveAttribute('aria-pressed', 'true')
+  await expect(sourceJump).toBeVisible()
+  await field.press('Escape')
+  await button(page, '译文').click()
+  await expect(sourceJump).toBeHidden()
+  await button(page, '下一页').click()
+  await expect(reader.locator('canvas')).toHaveAttribute('aria-label', '双语 PDF · 2')
   // This fixture serves the same verified bytes for both formats.
   // A denied grant must leave the active edition usable even on a cache hit.
   deny = true

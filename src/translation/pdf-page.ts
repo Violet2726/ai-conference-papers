@@ -215,6 +215,7 @@ function project(
           y: y + ((h || 0) / area.height) * 0.55,
         },
       )
+      if (layout.heights.length === 2) child.dataset.pdfSide = t.side ? 'right' : 'left'
       const scale = t.width / ((t.r - t.x) * area.width)
       s.left = t.left + (x - t.x) * area.width * scale + 'px'
       s.top = t.top + (y - t.y) * area.height * scale + 'px'

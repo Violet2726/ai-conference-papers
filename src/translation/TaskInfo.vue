@@ -669,7 +669,12 @@ function downloadText() {
         {{ t('局部重译', 'Retranslate pages') }}
       </button>
     </div>
-    <QualityReview :task="task" :can-open="canOpen" :review-kind="reviewKind" v-slot="{ page, label }">
+    <QualityReview
+      :task="task"
+      :can-open="canOpen"
+      :review-kind="reviewKind"
+      v-slot="{ page, label, source: sourceNumber }"
+    >
       <component
         :is="pdfURL(reviewKind) ? 'a' : 'button'"
         :aria-label="label"
@@ -677,7 +682,7 @@ function downloadText() {
         v-bind="pdfLink(reviewKind, page)"
         class="review-jump"
       >
-        {{ page }}
+        {{ sourceNumber }}
       </component>
     </QualityReview>
     <div v-if="text" class="translated">

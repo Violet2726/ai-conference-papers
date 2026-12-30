@@ -27,7 +27,15 @@ import { expired } from '../account/session.ts'
 import { loadModule } from '../ui/assets.ts'
 import { t, download } from '../ui/preferences.ts'
 import { recordPage, documentView, type DocumentView } from './reader.ts'
-import { pdfName, editionParts, editionRange, modelLabel, copyTime, outputName } from './status.ts'
+import {
+  processingOnly,
+  pdfName,
+  editionParts,
+  editionRange,
+  modelLabel,
+  copyTime,
+  outputName,
+} from './status.ts'
 import { availablePdfs } from './matching.ts'
 import { linkLayer, outline, resolveDestination, type Chapter, type Destination } from './navigation.ts'
 import { mirrorPoint } from '../library/pdf-position.ts'
@@ -75,9 +83,11 @@ const finding = ref(false),
 const visibleText = shallowRef<TextLayer>()
 const navigationError = ref(false)
 const reviewing = ref(false)
-const reviewHere = computed(() =>
-  task.quality?.reasons.some((r) => r.output_pages?.includes(page.value)),
-)
+const reviewHere = computed(() => {
+  const items = task.quality?.reasons.filter((r) => r.output_pages?.includes(page.value))
+  if (!items?.length) return
+  return processingOnly(items) ? 'note' : 'check'
+})
 
 // One page coordinate works for full sheets, reading columns and magnified figures.
 const handheld = window.matchMedia(
@@ -872,9 +882,13 @@ onBeforeUnmount(() => {
               :title="t('译稿核对', 'Translation review')"
               :aria-label="t('译稿核对', 'Translation review')"
               :aria-description="
-                reviewHere ? t('本页有核对提示', 'This page has items to check') : undefined
+                reviewHere === 'note'
+                  ? t('本页有阅读提示', 'This page has reading notes')
+                  : reviewHere
+                    ? t('本页有核对提示', 'This page has items to check')
+                    : undefined
               "
-              :class="{ here: reviewHere }"
+              :class="{ here: reviewHere === 'check' }"
               @click="reviewing = true"
             >
               <ListChecks />
@@ -936,6 +950,7 @@ onBeforeUnmount(() => {
       </div>
       <div
         class="pdf-viewport"
+        :data-reading-side="zoom === reading && spread ? side : undefined"
         ref="viewport"
         tabindex="0"
         role="region"
@@ -1033,7 +1048,7 @@ onBeforeUnmount(() => {
         :can-open="true"
         :review-kind="kind"
         :current="page"
-        v-slot="{ page: target, label }"
+        v-slot="{ page: target, label, source: sourceNumber }"
       >
         <button
           type="button"
@@ -1043,7 +1058,7 @@ onBeforeUnmount(() => {
           :aria-current="target === page ? 'page' : undefined"
           @click="checkPage(target)"
         >
-          {{ target }}
+          {{ sourceNumber }}
         </button>
       </QualityReview>
     </div>

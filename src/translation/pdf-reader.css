@@ -342,6 +342,13 @@
   }
 }
 
+/* Keep PDF.js search ranges measurable on both sides, while limiting
+   selection, keyboard focus and assistive navigation to the visible copy. */
+.pdf-viewport[data-reading-side='right'] [data-pdf-side='left'],
+.pdf-viewport[data-reading-side='left'] [data-pdf-side='right'] {
+  visibility: hidden;
+}
+
 .pdf-viewport.reading {
   padding: 0;
   overflow-x: hidden;
