@@ -6,6 +6,7 @@ import { database, lockAccount } from './db.ts'
 import { check } from './sandbox.ts'
 import { receipt, record } from './jobs.ts'
 import { limits, pdfUrl } from './policy.ts'
+import { verifiedLease } from './originals.ts'
 import {
   fileExpiry,
   findUpload,
@@ -103,26 +104,74 @@ export async function importUrl(owner: string, key: string, body: Body) {
     return prior ? publicUpload(await findUpload(tx, owner, prior)) : null
   })
   if (found) return found
+  // The operation fingerprint scopes this to the exact normalized URL.
+  const [candidate] = await database()<StoredFile[]>`select f.* from operations o join files f
+    on f.owner=o.owner and f.id=o.resource
+    where o.owner=${owner} and o.kind='upload' and o.fingerprint=${fingerprint}
+      and f.kind='upload' and f.origin is not null and f.pages>0
+      and (f.expires_at is null or f.expires_at>now())
+    order by f.expires_at desc nulls first, f.created_at desc limit 1`
+  return importOriginal(owner, key, fingerprint, url, candidate)
+}
+
+async function importOriginal(
+  owner: string,
+  key: string,
+  fingerprint: string,
+  url: URL,
+  candidate?: StoredFile,
+): Promise<ReturnType<typeof publicUpload>> {
+  const lease = candidate?.path
+    ? await verifiedLease({ path: candidate.path, expires_at: candidate.expires_at }, candidate).catch(
+        () => undefined,
+      )
+    : undefined
   const id = randomUUID(),
     path = uploadPath(owner, id),
     destination = await grant(path, 'put', 210000)
+  const known =
+    candidate && lease
+      ? { sha256: candidate.sha256, bytes: candidate.bytes, pages: candidate.pages }
+      : undefined
   // Retain a verifiable public identifier for arXiv. Arbitrary signed paths,
   // query parameters and local filenames stay out of account metadata.
   const origin =
     url.hostname === 'arxiv.org' && /^\/pdf\/\d{4}\.\d{4,5}(v\d+)?(?:\.pdf)?$/.test(url.pathname)
       ? url.hostname + url.pathname.replace(/\.pdf$/, '')
       : url.hostname
-  const result = inspected(
-    await check('import', { url: url.href, publishers: [url.hostname], destination }, [
-      url.href,
-      destination,
-    ]),
+  const report = await check(
+    'import',
+    { url: url.href, publishers: [url.hostname], destination, known },
+    [url.href, destination],
   )
-  await verifyFile(path, result)
+  const result = inspected(report)
+  const matched = report.matched === true
+  if (matched) {
+    requireThat(
+      known &&
+        candidate?.path &&
+        result.sha256 === known.sha256 &&
+        result.bytes === known.bytes &&
+        result.pages === known.pages,
+      'INVALID_RESULT',
+      503,
+    )
+  } else await verifyFile(path, result)
   const item = await database().begin(async (tx) => {
     await lockAccount(tx, owner)
     const prior = await receipt(tx, owner, key, 'upload', fingerprint)
     if (prior) return publicUpload(await findUpload(tx, owner, prior))
+    if (matched) {
+      if (!lease || !candidate) return
+      const [row] = await tx<
+        StoredFile[]
+      >`update files set expires_at=case when expires_at is null then null else greatest(expires_at,${lease}::timestamptz) end
+        where id=${candidate.id} and owner=${owner} and kind='upload' and sha256=${result.sha256}
+          and (expires_at is null or expires_at>now()) returning *`
+      if (!row) return
+      await record(tx, owner, key, 'upload', fingerprint, row.id)
+      return publicUpload(row)
+    }
     const [row] = await tx<
       StoredFile[]
     >`insert into files(id,owner,kind,path,sha256,bytes,pages,expires_at,origin)
@@ -130,6 +179,9 @@ export async function importUrl(owner: string, key: string, body: Body) {
     await record(tx, owner, key, 'upload', fingerprint, id)
     return publicUpload(row!)
   })
-  if (item.upload_id !== id) await del(path).catch(() => {})
+  // Only a removal racing the download requires one fresh acquisition.
+  // This path never submits a model call and never offers the same candidate twice.
+  if (!item) return importOriginal(owner, key, fingerprint, url)
+  if (!matched && item.upload_id !== id) await del(path).catch(() => {})
   return item
 }

@@ -7,7 +7,16 @@ import { isId } from '../src/data/types.ts'
 import { readingPlace, type PdfPosition } from '../src/library/pdf-position.ts'
 import { database, lockAccount, retryDatabase, type Tx } from './db.ts'
 import { bindModel } from './models.ts'
-import { activeTask, filesFor, findUpload, keepFiles, publicUpload, signedFile } from './storage.ts'
+import { deletablePaths } from './originals.ts'
+import {
+  activeTask,
+  filesFor,
+  findUpload,
+  keepFiles,
+  publicUpload,
+  signedFile,
+  textResponse,
+} from './storage.ts'
 import { initial, orderFor } from './policy.ts'
 import { hash, report, requireThat, uuid } from './http.ts'
 import { notify, publish, type Publish } from './queue.ts'
@@ -26,6 +35,7 @@ export type Job = {
   command: string | null
   deadline: Date | null
   previous_usage: Task['usage'] | null
+  result: Buffer | null
   tick: number
   image: string | null
   wake_at: Date | null
@@ -376,6 +386,7 @@ export async function artifact(owner: string, id: string, kind: string) {
     )
     const file = (await filesFor(tx, owner, id)).find((f) => f.kind === kind && f.kind !== 'checkpoint')
     requireThat(file, 'ARTIFACT_UNAVAILABLE', 410)
+    if (file.kind === 'text') return textResponse(tx, owner, file)
     const position =
       row.position && task.source_match !== 'unconfirmed' ? readingPlace(task, row.position) : undefined
     return { ...(await signedFile(file)), position }
@@ -389,9 +400,8 @@ export async function removeJob(owner: string, id: string) {
       await tx`select 1 from jobs where owner=${owner} and (task->>'resumed_from'=${id} or task->>'repair_from'=${id})
         and status in ('queued','running','cancelling') limit 1`
     requireThat(!child, 'CLOUD_BUSY', 409)
-    const files =
-      await tx`select path from files where owner=${owner} and job=${id} and path is not null`
-    if (files.length) await del(files.map((f) => f.path))
+    const paths = await deletablePaths(tx, owner, id)
+    if (paths.length) await del(paths)
     await tx`delete from jobs where owner=${owner} and id=${id}`
   })
 }

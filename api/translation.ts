@@ -121,7 +121,10 @@ export default endpoint(async (request, path, cookies) => {
     if (method === 'GET' && !action) return reply(await taskFor(owner, id))
     if (method === 'POST' && action === 'cancel' && !kind) return reply(await cancel(owner, id))
     if (method === 'POST' && action === 'keep' && !kind) return reply(await keep(owner, id))
-    if (method === 'GET' && action === 'artifacts' && kind) return reply(await artifact(owner, id, kind))
+    if (method === 'GET' && action === 'artifacts' && kind) {
+      const output = await artifact(owner, id, kind)
+      return output instanceof Response ? output : reply(output)
+    }
     if (method === 'DELETE' && !action) {
       await removeJob(owner, id)
       return reply()

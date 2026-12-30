@@ -1,0 +1,336 @@
+import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { test } from 'node:test'
+import { boxes, objects, removed, transport } from './transfer-fixture.ts'
+import { hash } from '../server/http.ts'
+import { features, initial, orderFor } from '../server/policy.ts'
+import { deliveryScope, deliveryToken } from '../server/vault.ts'
+
+const host = 'private-preview.vercel.app'
+const profile = {
+  id: 'm' + randomUUID().replaceAll('-', ''),
+  model: 'test',
+  base_url: 'https://model.example.org/v1',
+  reasoning: false,
+}
+const paper = 'icml-2025-abc'
+const sample = (data: Buffer) => ({ bytes: data.length, sha256: hash(data) })
+const original = Buffer.from('%PDF-verified original')
+const text = Buffer.from(
+  JSON.stringify({ title: '译文', abstract: '含α与换行\n原样核验。', target_language: 'zh-CN' }),
+)
+
+test('delivery capabilities are specific to one signed attempt on one deployment', () => {
+  process.env.ACP_KEY_VERSION = '1'
+  process.env.ACP_KEY_V1 = randomBytes(32).toString('base64')
+  const id = randomUUID(),
+    attempt = randomUUID()
+  const secret = 'Bearer ' + deliveryToken(id, attempt, host)
+  assert.deepEqual(deliveryScope(secret, host), { id, attempt })
+  assert.throws(() => deliveryScope(secret, 'other.vercel.app'), /FORBIDDEN/)
+  assert.throws(() => deliveryScope(secret.replace(attempt, randomUUID()), host), /FORBIDDEN/)
+  assert.throws(() => deliveryScope(null, host), /FORBIDDEN/)
+})
+
+test(
+  'durable receipts and account-scoped original leases',
+  { skip: !process.env.ACP_TEST_DATABASE_URL },
+  async (t) => {
+    process.env.DATABASE_URL = process.env.ACP_TEST_DATABASE_URL
+    process.env.VERCEL_URL = host
+    process.env.ACP_KEY_VERSION = '1'
+    process.env.ACP_KEY_V1 = randomBytes(32).toString('base64')
+    const stub = new URL('./transfer-fixture.ts', import.meta.url).href
+    const hooks = registerHooks({
+      resolve(spec, context, next) {
+        if (
+          spec === '@vercel/blob' ||
+          (spec === './sandbox.ts' &&
+            context.parentURL?.startsWith(new URL('../server/', import.meta.url).href))
+        )
+          return { url: stub, shortCircuit: true }
+        return next(spec, context)
+      },
+    })
+    const { default: delivery } = await import('../api/delivery.ts')
+    const { database } = await import('../server/db.ts')
+    const { advance } = await import('../server/runner.ts')
+    const { artifact, taskFor, removeJob, cancel, keep } = await import('../server/jobs.ts')
+    const { jobPath } = await import('../server/storage.ts')
+    const { importUrl } = await import('../server/uploads.ts')
+    const { expireOriginals } = await import('../server/originals.ts')
+    const sql = database()
+    const owner = randomUUID(),
+      other = randomUUID()
+    await sql`insert into accounts(id,subject,email) values(${owner},${owner},'one@example.org'),(${other},${other},'two@example.org')`
+    const tick = async (id: string, n = 0) => advance({ id, tick: n }, 1, async () => {})
+    async function running(account: string = owner, summary = false) {
+      const id = randomUUID(),
+        attempt = randomUUID()
+      const order = orderFor(
+        {
+          provider_id: profile.id,
+          model: profile.model,
+          rights_confirmed: true,
+          target_language: 'zh-CN',
+          limits: { requests: 3, input_tokens: 4096, output_tokens: 4096, seconds: 120 },
+          ...(summary
+            ? {
+                kind: 'summary',
+                source: { type: 'text', reader_paper_id: paper, title: 'Title', abstract: 'Text' },
+                outputs: ['text'],
+              }
+            : {
+                kind: 'pdf',
+                source: { type: 'paper', paper_id: paper, snapshot: features.snapshot },
+                outputs: ['monolingual'],
+                pages: 'all',
+              }),
+        },
+        profile,
+      )
+      const task = initial(id, order, Date.now())
+      task.status = 'running'
+      task.segments = 1
+      await sql`insert into jobs(owner,id,paper,signature,request,profile,task,attempt,command,deadline)
+      values(${account},${id},${paper},${id},${sql.json(order)},${sql.json(profile)},${sql.json(task)},${attempt},'start',now()+interval '5 minutes')`
+      const send = async (path: string, body: unknown, token = deliveryToken(id, attempt, host)) => {
+        const raw = JSON.stringify(body)
+        const response = await delivery.fetch(
+          new Request('https://' + host + '/api/delivery?path=' + path, {
+            method: 'POST',
+            headers: {
+              'x-acp-client': '1',
+              'content-type': 'application/json',
+              authorization: 'Bearer ' + token,
+            },
+            body: raw,
+          }),
+        )
+        if (response.ok) assert.equal(response.headers.get('X-ACP-Received'), hash(raw))
+        return response.status
+      }
+      const data = summary ? text : Buffer.from('%PDF-output')
+      if (!summary) objects.set(jobPath(account, id, attempt, 'monolingual'), data)
+      const record = {
+        task: {
+          ...task,
+          status: 'succeeded',
+          artifact_state: 'available',
+          available_outputs: task.outputs,
+          source_sha256: summary ? task.source_sha256 : hash(original),
+          source_pages: summary ? null : 5,
+          progress: { stage: 'done', percent: 100 },
+        },
+        files: summary
+          ? { text: { ...sample(text), content: text.toString('base64') } }
+          : { monolingual: sample(data) },
+        ...(summary ? {} : { original: sample(original) }),
+      }
+      return { id, attempt, send, record }
+    }
+    async function donor() {
+      const job = await running()
+      const path = jobPath(owner, job.id, job.attempt, 'original')
+      objects.set(path, original)
+      assert.equal(await job.send('result', job.record), 204)
+      await tick(job.id)
+      await keep(owner, job.id)
+      return { ...job, path }
+    }
+    try {
+      await t.test(
+        'a byte-identical repeat is safe; conflicting, cancelled and stale receipts cannot publish',
+        async () => {
+          const { id, send, record } = await running(owner, true)
+          assert.equal(await send('result', record, 'invalid'), 403)
+          assert.equal(
+            await send('result', { ...record, task: { ...record.task, id: randomUUID() } }),
+            422,
+          )
+          assert.deepEqual(
+            await Promise.all([send('result', record), send('result', record)]),
+            [204, 204],
+          )
+          assert.equal(await send('result', { ...record, elapsed: 2 }), 409)
+          await assert.rejects(artifact(owner, id, 'text'), /ARTIFACT_UNAVAILABLE/)
+          await tick(id)
+          await tick(id)
+          assert.equal(await send('result', record), 409)
+          const response = await artifact(owner, id, 'text')
+          assert(response instanceof Response)
+          assert.equal(response.headers.get('X-Content-SHA256'), hash(text))
+          assert.deepEqual(Buffer.from(await response.arrayBuffer()), text)
+          await assert.rejects(artifact(other, id, 'text'), /NOT_FOUND/)
+          const [row] = await sql`select result,command,task from jobs where id=${id}`
+          assert.equal(row!.result, null)
+          assert.equal(row!.command, null)
+          assert(!JSON.stringify(row!.task).includes(text.toString('base64')))
+          await removeJob(owner, id)
+          const c = await running(owner, true)
+          await cancel(owner, c.id, async () => {})
+          assert.equal(await c.send('result', c.record), 409)
+          await tick(c.id, 1)
+          assert.equal((await taskFor(owner, c.id)).status, 'cancelled')
+        },
+      )
+      await t.test(
+        'a private stored summary uses the same verified response and account boundary',
+        async () => {
+          const { id, send, record, attempt } = await running(owner, true)
+          assert.equal(await send('result', record), 204)
+          await tick(id)
+          const path = jobPath(owner, id, attempt, 'text')
+          objects.set(path, text)
+          await sql`update files set path=${path},text_data=null where owner=${owner} and job=${id} and kind='text'`
+          await assert.rejects(artifact(other, id, 'text'), /NOT_FOUND/)
+          const response = await artifact(owner, id, 'text')
+          assert(response instanceof Response)
+          assert.equal(response.headers.get('X-Content-SHA256'), hash(text))
+          assert.deepEqual(Buffer.from(await response.arrayBuffer()), text)
+          objects.set(path, Buffer.alloc(text.length))
+          await assert.rejects(artifact(owner, id, 'text'), /INVALID_RESULT/)
+          await removeJob(owner, id)
+        },
+      )
+      await t.test(
+        'the local fallback survives loss of the VM and rollback of final publication',
+        async () => {
+          const { id, attempt, record } = await running(owner, true)
+          const box = {
+            status: 'running',
+            row: { terminal: record },
+            async stop() {
+              this.status = 'stopped'
+              throw Error('lost stop response')
+            },
+          }
+          boxes.set(attempt, box)
+          await tick(id)
+          assert.equal(box.status, 'running')
+          assert.equal((await taskFor(owner, id)).status, 'running')
+          await assert.rejects(tick(id, 1), /lost stop response/)
+          await assert.rejects(artifact(owner, id, 'text'), /ARTIFACT_UNAVAILABLE/)
+          boxes.delete(attempt)
+          await tick(id, 1)
+          assert.equal((await taskFor(owner, id)).status, 'succeeded')
+        },
+      )
+      await t.test(
+        'a missing callback can settle from a private manifest; wrong bytes never publish',
+        async () => {
+          const good = await running(owner, true)
+          objects.set(
+            jobPath(owner, good.id, good.attempt, 'result'),
+            Buffer.from(JSON.stringify(good.record)),
+          )
+          await tick(good.id)
+          assert.equal((await taskFor(owner, good.id)).status, 'succeeded')
+          const bad = await running(owner, true)
+          const damaged = {
+            ...bad.record,
+            files: { text: { ...sample(text), content: Buffer.alloc(text.length).toString('base64') } },
+          }
+          assert.equal(await bad.send('result', damaged), 204)
+          await assert.rejects(tick(bad.id), /INVALID_RESULT/)
+          assert.equal((await sql`select 1 from files where job=${bad.id}`).length, 0)
+          await cancel(owner, bad.id, async () => {})
+          await tick(bad.id, 1)
+        },
+      )
+      await t.test(
+        'only verified bytes match; deleting the first job preserves both independent copies',
+        async () => {
+          const parent = await donor(),
+            a = await running(),
+            b = await running(),
+            foreign = await running(other)
+          assert.equal(await foreign.send('original', sample(original)), 404)
+          assert.equal(await a.send('original', sample(Buffer.from('other bytes'))), 404)
+          objects.set(parent.path, Buffer.from('bad'))
+          assert.equal(await a.send('original', sample(original)), 503)
+          objects.set(parent.path, original)
+          for (const child of [a, b]) {
+            assert.equal(await child.send('original', sample(original)), 204)
+            assert.equal(await child.send('original', sample(original)), 204)
+            assert.equal(await child.send('result', child.record), 204)
+            await tick(child.id)
+          }
+          await removeJob(owner, parent.id)
+          assert.ok(objects.has(parent.path))
+          assert.equal((await sql`select 1 from files where path=${parent.path}`).length, 2)
+          await Promise.all([removeJob(owner, a.id), removeJob(owner, b.id)])
+          assert.equal(removed.filter((p) => p === parent.path).length, 1)
+        },
+      )
+      await t.test('an expired, too-short or concurrently removed source is a miss', async () => {
+        const parent = await donor(),
+          child = await running()
+        await sql`update files set expires_at=now()+interval '1 hour' where job=${parent.id} and kind='original'`
+        transport.expires = new Date(Date.now() + 3600000)
+        assert.equal(await child.send('original', sample(original)), 404)
+        transport.expires = new Date(Date.now() + 8 * 86400000)
+        transport.beforeRead = async () => {
+          await removeJob(owner, parent.id)
+        }
+        assert.equal(await child.send('original', sample(original)), 404)
+        delete transport.beforeRead
+        assert.equal((await sql`select 1 from files where job=${child.id}`).length, 0)
+      })
+      await t.test(
+        'a repeat import checks the current URL contents, account and full remaining lifetime',
+        async () => {
+          const load = (account: string, version = 'v1') =>
+            importUrl(account, randomUUID(), {
+              rights_confirmed: true,
+              url: 'https://arxiv.org/pdf/2311.10000' + version,
+            })
+          transport.remote = original
+          transport.expires = new Date(Date.now() + 8 * 86400000)
+          const first = await load(owner)
+          assert.equal(first.origin, 'arxiv.org/pdf/2311.10000v1')
+          assert.equal((await load(owner)).upload_id, first.upload_id)
+          assert.equal(transport.uploads, 1)
+          assert.notEqual((await load(other)).upload_id, first.upload_id)
+          assert.notEqual((await load(owner, 'v2')).upload_id, first.upload_id)
+          transport.remote = Buffer.from('%PDF-version changed')
+          const changed = await load(owner)
+          assert.notEqual(changed.upload_id, first.upload_id)
+          assert.equal(changed.sha256, hash(transport.remote))
+          transport.expires = new Date(Date.now() + 1000)
+          assert.notEqual((await load(owner)).upload_id, changed.upload_id)
+          assert.equal(transport.uploads, 5)
+        },
+      )
+      await t.test(
+        'cancellation and expiry never delete a sibling; a failed final delete can retry',
+        async () => {
+          const parent = await donor(),
+            a = await running(),
+            b = await running()
+          for (const job of [a, b]) assert.equal(await job.send('original', sample(original)), 204)
+          await cancel(owner, a.id, async () => {})
+          await tick(a.id, 1)
+          await expireOriginals()
+          assert.ok(objects.has(parent.path))
+          await removeJob(owner, parent.id)
+          assert.ok(objects.has(parent.path))
+          assert.equal(await b.send('result', b.record), 204)
+          await tick(b.id)
+          await sql`update files set expires_at=now()-interval '10 seconds' where job=${b.id} and kind='original'`
+          transport.unavailable = true
+          await expireOriginals()
+          assert.ok(objects.has(parent.path))
+          transport.unavailable = false
+          await expireOriginals()
+          assert.equal(removed.filter((p) => p === parent.path).length, 1)
+        },
+      )
+    } finally {
+      await sql`delete from accounts where id in (${owner},${other})`
+      await sql.end()
+      hooks.deregister()
+    }
+  },
+)

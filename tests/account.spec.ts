@@ -303,6 +303,95 @@ test('an uncertain POST resolves once, and an absent submission never blocks ano
   expect({ posts, checked }).toEqual({ posts: 2, checked: 2 })
 })
 
+test('a phone verifies the inline summary before caching it for reading', async ({ page }) => {
+  const person = { id: randomUUID(), name: '', email: 'reader@example.org' }
+  const profile = {
+    id: 'm' + randomUUID().replaceAll('-', ''),
+    version: 1,
+    model: 'sample',
+    label: 'Sample',
+    base_url: 'https://model.example.org/v1',
+    reasoning: false,
+    is_default: true,
+    has_key: true,
+  }
+  const text = Buffer.from(
+    JSON.stringify({
+      title: '贝叶斯神经网络',
+      abstract: '核验摘要字节并保留数学记号。',
+      target_language: 'zh-CN',
+    }),
+  )
+  const checksum = createHash('sha256').update(text).digest('hex')
+  let reads = 0
+  let published: ReturnType<typeof initial> | undefined
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.addInitScript((id) => localStorage.setItem('papers.account-id', id), person.id)
+  await page.route('**/api/**', async (r) => {
+    const req = r.request(),
+      url = new URL(req.url()),
+      path = url.searchParams.get('path')
+    if (path === 'library') {
+      const { edits, cursor } = req.postDataJSON()
+      return r.fulfill({
+        json: {
+          changes: [],
+          conflicts: [],
+          accepted: edits.map((e: { mutation: string }, i: number) => ({
+            mutation: e.mutation,
+            revision: cursor + i + 1,
+          })),
+          cursor: cursor + edits.length,
+          more: false,
+        },
+      })
+    }
+    if (url.pathname === '/api/account') return r.fulfill({ json: person })
+    if (path === 'session')
+      return r.fulfill({
+        json: {
+          features,
+          client_id: person.id,
+          models: [profile],
+          active: [],
+          recent: published ? [published] : [],
+          uploads: [],
+        },
+      })
+    if (path === 'translations' && req.method() === 'POST') {
+      const item = initial(randomUUID(), orderFor(req.postDataJSON().order, profile), Date.now())
+      published = {
+        ...item,
+        status: 'succeeded',
+        artifact_state: 'available',
+        available_outputs: ['text'],
+        progress: { percent: 100, stage: 'done' },
+      }
+      return r.fulfill({ status: 202, json: published })
+    }
+    if (published && path === 'translations/' + published.id) return r.fulfill({ json: published })
+    if (published && path === 'translations/' + published.id + '/artifacts/text') {
+      expect(req.headers()['x-acp-account']).toBe(person.id)
+      return r.fulfill({
+        contentType: 'application/json',
+        body: text,
+        headers: { 'X-Content-SHA256': ++reads === 1 ? '0'.repeat(64) : checksum },
+      })
+    }
+    await r.fulfill({ status: 404, json: { code: 'NOT_FOUND' } })
+  })
+  await openPaper(page)
+  await page.locator('.paper-actions').getByRole('button', { name: '翻译', exact: true }).click()
+  await page.getByLabel(/我有权处理所选内容/).check()
+  await button(page, '确认并开始翻译').click()
+  await expect(page.getByText(/未通过完整性校验/)).toBeVisible()
+  await expect(button(page, '对照阅读')).toHaveCount(0)
+  await button(page, '获取译文').click()
+  await button(page, '对照阅读').click()
+  await expect(page.getByText('核验摘要字节并保留数学记号。', { exact: true })).toBeVisible()
+  expect(reads).toBe(2)
+})
+
 test('a completed shortcut reads the newest file retention after another device saves', async ({
   page,
 }) => {

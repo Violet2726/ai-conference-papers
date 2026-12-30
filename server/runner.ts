@@ -9,6 +9,8 @@ import { capacity, limits, maxOutput, maxCheckpoint, MiB, publishers } from './p
 import { notify, publish, type Wake, type Publish } from './queue.ts'
 import { jobKey } from './models.ts'
 import type { Job } from './jobs.ts'
+import { deliveryFor, localTerminal } from './delivery.ts'
+import { canShare } from './originals.ts'
 import { boot, command, lookup, progress } from './sandbox.ts'
 import {
   filesFor,
@@ -20,7 +22,9 @@ import {
   signedFile,
   verifyFile,
   saveProgress,
-  resumeFile,
+  storeText,
+  inlineCheckpoint,
+  resumeInput,
   persistFile,
   fileExpiry,
   type StoredFile,
@@ -178,26 +182,36 @@ async function prepare(tx: Tx, job: Job, attempt: string) {
   const sign = (kind: Kind | 'result', max: number) =>
     grant(jobPath(owner, id, attempt, kind), 'put', lifetime + 60000, max)
   const output: Record<string, string> = {}
-  for (const k of request.outputs) output[k] = await sign(k, k === 'text' ? MiB : maxOutput)
+  for (const k of request.outputs) if (k !== 'text') output[k] = await sign(k, maxOutput)
   const fetchOriginal = request.source.type === 'paper' && !input
   if (request.source.type === 'paper' && !stored)
     output.original = await sign('original', limits.max_pdf_bytes)
   const resume = checkpoint
     ? {
-        ...(await signedFile(await resumeFile(tx, owner, checkpoint), 300000)),
+        ...(await resumeInput(tx, owner, checkpoint)),
         count: checkpoint.responses,
         source_sha256: job.task.source_sha256,
       }
     : undefined
   const source = input ? await signedFile(input, 300000) : undefined
-  const finish = await sign('result', 2 * MiB)
+  const offer =
+    request.source.type === 'paper' && !stored && (await canShare(tx, owner, request.source.paper_id))
+  const delivery = deliveryFor(id, attempt, offer)
+  // Blob is a backup for a summary. A failing signer should not disable
+  // the authenticated database channel or local VM recovery.
+  const finish = await sign('result', 2 * MiB).catch((e) => {
+    if (pdf) throw e
+    report('delivery.backup_unavailable', { job: id, code: fault(e) }, 'warn')
+    return undefined
+  })
   const save = pdf ? await sign('checkpoint', maxCheckpoint) : undefined
   const hosts = [
     profile.base_url,
+    delivery.result,
     finish,
     ...Object.values(output),
     source?.url,
-    resume?.url,
+    resume && 'url' in resume ? resume.url : undefined,
     save,
   ].flatMap((url) => (url ? [new URL(url).hostname] : []))
   const order = {
@@ -210,6 +224,7 @@ async function prepare(tx: Tx, job: Job, attempt: string) {
     profile,
     order,
     output,
+    delivery,
     finish,
     input: source,
     publishers: fetchOriginal ? publishers : [],
@@ -312,10 +327,14 @@ export function remaining(order: Order, row: Record<string, unknown>, count: num
 }
 
 async function collectOriginal(tx: Tx, job: Job, original: unknown, existing: StoredFile[]) {
-  if (!original || job.request.source.type !== 'paper' || existing.some((f) => f.kind === 'original'))
-    return
+  if (!original || job.request.source.type !== 'paper') return
   const info = spec(original, limits.max_pdf_bytes)
   requireThat(info.sha256 === job.task.source_sha256, 'INVALID_RESULT', 503)
+  const linked = existing.find((f) => f.kind === 'original')
+  if (linked) {
+    requireThat(linked.sha256 === info.sha256 && linked.bytes === info.bytes, 'INVALID_RESULT', 503)
+    return
+  }
   const path = jobPath(job.owner, job.id, job.attempt!, 'original')
   await verifyFile(path, info)
   await persistFile(tx, job.owner, job.id, 'original', path, info, fileExpiry())
@@ -348,7 +367,7 @@ async function settle(tx: Tx, job: Job, record: unknown, box?: Sandbox): Promise
   const path = (kind: Kind | 'result') => jobPath(owner, id, job.attempt!, kind)
   const files = await filesFor(tx, owner, id)
   let checkpoint = files.find((f) => f.kind === 'checkpoint')
-  const discard = [path('result')]
+  const discard: string[] = job.result ? [] : [path('result')]
   if (!isObject(record)) {
     job.task = stopped(job.task, 'MODEL_RESULT_UNKNOWN', true)
   } else if (typeof record.code === 'string' && /^[A-Z_]+$/.test(record.code)) {
@@ -385,36 +404,43 @@ async function settle(tx: Tx, job: Job, record: unknown, box?: Sandbox): Promise
         503,
       )
       const expiry = fileExpiry()
-      const permanent = part.kind === 'summary' || job.task.retain
       const expected = record.files
       // No output row is published until all files pass byte and digest checks.
       const verified = await Promise.all(
         job.task.outputs.map(async (kind) => {
-          const info = spec(expected[kind], kind === 'text' ? MiB : maxOutput)
-          await verifyFile(path(kind), info)
+          const item = expected[kind]
+          const info = spec(item, kind === 'text' ? MiB : maxOutput)
+          if (kind === 'text') {
+            requireThat(part.kind === 'summary' && isObject(item), 'INVALID_RESULT', 503)
+            await storeText(tx, owner, id, info, item.content)
+          } else await verifyFile(path(kind), info)
           return { kind, info }
         }),
       )
       for (const { kind, info } of verified)
-        await persistFile(tx, owner, id, kind, path(kind), info, expiry)
+        if (kind !== 'text') await persistFile(tx, owner, id, kind, path(kind), info, expiry)
       if (checkpoint) {
         await tx`delete from files where owner=${owner} and id=${checkpoint.id}`
         if (checkpoint.path) discard.push(checkpoint.path)
         checkpoint = undefined
       }
-      if (permanent) {
+      if (job.task.retain && part.kind === 'pdf') {
         await keepFiles(
           tx,
           owner,
           (await filesFor(tx, owner, id)).filter((f) => f.kind !== 'checkpoint'),
         )
       }
-      job.task.expires_at = permanent ? null : expiry.toISOString()
+      job.task.expires_at = part.kind === 'summary' || job.task.retain ? null : expiry.toISOString()
       delete job.task.saved_responses
     } else if (record.checkpoint && part.kind === 'pdf') {
       const cp = checkpointSpec(record.checkpoint)
-      await verifyFile(path('checkpoint'), cp)
-      await persistFile(tx, owner, id, 'checkpoint', path('checkpoint'), cp, fileExpiry(), cp.count)
+      const location =
+        isObject(record.checkpoint) && record.checkpoint.content !== undefined
+          ? inlineCheckpoint(cp, record.checkpoint.content)
+          : path('checkpoint')
+      if (typeof location === 'string') await verifyFile(location, cp)
+      await persistFile(tx, owner, id, 'checkpoint', location, cp, fileExpiry(), cp.count)
       if (checkpoint?.path) discard.push(checkpoint.path)
       checkpoint = undefined
       job.task.saved_responses = cp.count
@@ -448,12 +474,20 @@ async function settle(tx: Tx, job: Job, record: unknown, box?: Sandbox): Promise
 }
 async function observe(tx: Tx, job: Job): Promise<Step> {
   const box = await lookup(job.attempt!)
+  if (job.result) return settle(tx, job, JSON.parse(job.result.toString('utf8')), box)
+  // If neither remote acknowledgement arrived, the VM still holds the record.
+  // Commit it in its own tick before any verification can stop the VM.
+  const capture = (value: unknown): Step => {
+    job.result = localTerminal(value, job.id)
+    report('delivery.recovered', { job: job.id, stage: 'sandbox' }, 'warn')
+    return { delay: 0 }
+  }
   let row: Record<string, unknown> | undefined
   if (box?.status === 'pending' && job.deadline && job.deadline.getTime() > Date.now())
     return { delay: 5 }
   if (box?.status === 'running') {
     row = await progress(box)
-    if (row?.terminal) return settle(tx, job, row.terminal, box)
+    if (row?.terminal) return capture(row.terminal)
     if (!row?.finished && job.deadline && job.deadline.getTime() > Date.now()) {
       const cmd = await box.getCommand(job.command!)
       if (cmd.exitCode === null) {
@@ -484,7 +518,9 @@ async function observe(tx: Tx, job: Job): Promise<Step> {
   }
   const final = await manifest(jobPath(job.owner, job.id, job.attempt!, 'result'))
   if (!final && box?.status === 'running') row = await progress(box)
-  return settle(tx, job, final ?? row?.terminal, box)
+  if (!final && row?.terminal) return capture(row.terminal)
+  if (final) report('delivery.recovered', { job: job.id, stage: 'blob' }, 'warn')
+  return settle(tx, job, final, box)
 }
 
 async function abort(tx: Tx, job: Job): Promise<Step> {
@@ -511,12 +547,15 @@ async function abort(tx: Tx, job: Job): Promise<Step> {
   }
   if (box && ['pending', 'running'].includes(box.status)) await box.stop()
   const files = await filesFor(tx, job.owner, job.id)
-  const discard = files.flatMap((f) => (f.path ? [f.path] : []))
+  const discard = files.flatMap((f) => (f.path && f.kind !== 'original' ? [f.path] : []))
   if (job.attempt) {
     for (const kind of [...job.task.outputs, 'checkpoint', 'result', 'original'] as const)
       discard.push(jobPath(job.owner, job.id, job.attempt, kind))
   }
-  await tx`delete from files where owner=${job.owner} and job=${job.id}`
+  await tx`delete from files where owner=${job.owner} and job=${job.id} and kind<>'original'`
+  // The physical source may still back other jobs. The scheduled sweep
+  // checks all remaining references before deleting an expired lease.
+  await tx`update files set expires_at=now() where owner=${job.owner} and job=${job.id} and kind='original'`
   job.task = stopped(job.task, 'TASK_CANCELLED', !!job.command)
   delete job.task.saved_responses
   job.command = job.attempt = job.deadline = null
@@ -576,6 +615,7 @@ export async function advance(message: Wake, delivery = 1, enqueue: Publish = pu
       const due = stage.delay === undefined ? null : new Date(Date.now() + stage.delay * 1000)
       await tx`update jobs set task=${tx.json(job.task)},request=${tx.json(job.request)},attempt=${job.attempt},
         command=${job.command},deadline=${job.deadline},tick=${next},updated_at=now(),wake_at=${due},
+        result=${job.command ? job.result : null},
         previous_usage=${job.previous_usage ? tx.json(job.previous_usage) : null},
         one_time_key=case when ${ongoing(job.task)} then one_time_key else null end where id=${job.id}`
       if (before !== job.task.progress.stage || !ongoing(job.task) || stage.start)

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { del, get, issueSignedToken, presignUrl, put, setTtl } from '@vercel/blob'
 import { readLimited } from '../src/data/snapshot.ts'
 import { isPin } from '../src/data/types.ts'
-import type { Task, Upload, Output } from '../src/translation/contract.ts'
+import { translated, type Task, type Upload, type Output } from '../src/translation/contract.ts'
 import { database, type Tx } from './db.ts'
 import { hash, Problem, requireThat } from './http.ts'
 import { day, limits, maxCheckpoint, MiB } from './policy.ts'
@@ -73,8 +73,12 @@ export async function manifest(path: string) {
     throw new Problem(503, 'INVALID_RESULT')
   }
 }
-export async function verifyFile(path: string, info: FileInfo) {
-  const result = await get(path, { access: 'private', useCache: false })
+export async function verifyFile(path: string, info: FileInfo, abortSignal?: AbortSignal) {
+  const result = await get(path, {
+    access: 'private',
+    useCache: false,
+    ...(abortSignal ? { abortSignal } : {}),
+  })
   // A streamed JSON GET can omit Content-Length. Only decoded bytes and
   // SHA-256 authenticate the payload, including transparent compression.
   requireThat(result && result.statusCode === 200, 'INVALID_RESULT', 503)
@@ -112,9 +116,8 @@ async function writeCheckpoint(owner: string, id: string, attempt: string, data:
   return path
 }
 
-// The checkpoint and its visible counter commit together. No intermediate
-// Blob uploads for a small, successful translation. Larger checkpoints and
-// final handoffs use the same signed-file protocol as the source document.
+// The checkpoint and its counter commit together. Only larger checkpoints
+// use the same signed-file protocol as the source document.
 export async function saveProgress(
   sql: Tx,
   owner: string,
@@ -131,25 +134,22 @@ export async function saveProgress(
   return true
 }
 
-// Only a lost sandbox or an interrupted publication needs the live fallback.
-// Lock that exact source row so concurrent resumes materialize it at most once.
-export async function resumeFile(sql: Tx, owner: string, file: StoredFile, write = writeCheckpoint) {
+// A small checkpoint stays in PostgreSQL and is passed in the same private
+// stdin frame as the order. Neither a resume nor a replay writes a new object.
+export async function resumeInput(sql: Tx, owner: string, file: StoredFile) {
   requireThat(file.kind === 'checkpoint' && file.owner === owner && file.job, 'RESUME_UNAVAILABLE', 410)
-  if (file.path) return file
-  const [row] = await sql<{ path: string | null; checkpoint_data: Buffer | null }[]>`
-    select path, checkpoint_data from files where owner=${owner} and job=${file.job}
-    and id=${file.id} and kind='checkpoint' and sha256=${file.sha256} and expires_at>now() for update`
-  requireThat(row, 'RESUME_UNAVAILABLE', 410)
-  if (row.path) return { ...file, path: row.path }
-  const data = row.checkpoint_data
+  if (file.path) return signedFile(file, 300000)
+  const [row] = await sql<{ checkpoint_data: Buffer | null }[]>`
+    select checkpoint_data from files where owner=${owner} and job=${file.job}
+    and id=${file.id} and kind='checkpoint' and sha256=${file.sha256} and responses=${file.responses}
+    and expires_at>now() for share`
+  const data = row?.checkpoint_data
   requireThat(
     data && data.length === file.bytes && hash(data) === file.sha256,
     'RESUME_UNAVAILABLE',
     410,
   )
-  const path = await write(owner, file.job, randomUUID(), data)
-  await sql`update files set path=${path}, checkpoint_data=null where id=${file.id} and owner=${owner}`
-  return { ...file, path }
+  return { bytes: file.bytes, sha256: file.sha256, content: data.toString('base64') }
 }
 
 export async function persistFile(
@@ -174,6 +174,82 @@ export async function persistFile(
     on conflict(owner,job,kind) do update set path=excluded.path,sha256=excluded.sha256,bytes=excluded.bytes,
     expires_at=excluded.expires_at,responses=excluded.responses,checkpoint_data=excluded.checkpoint_data`
 }
+function decodePayload(info: FileInfo, content: unknown) {
+  requireThat(
+    typeof content === 'string' && content.length === 4 * Math.ceil(info.bytes / 3),
+    'INVALID_RESULT',
+    503,
+  )
+  const raw = Buffer.from(content, 'base64')
+  requireThat(
+    raw.length === info.bytes && raw.toString('base64') === content && hash(raw) === info.sha256,
+    'INVALID_RESULT',
+    503,
+  )
+  return raw
+}
+
+export function inlineCheckpoint(info: FileInfo & { count: number }, content: unknown) {
+  requireThat(info.bytes <= smallCheckpoint, 'INVALID_RESULT', 503)
+  const data = decodePayload(info, content)
+  try {
+    const rows = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(data))
+    if (
+      !rows ||
+      typeof rows !== 'object' ||
+      Array.isArray(rows) ||
+      Object.keys(rows).length !== info.count ||
+      !Object.entries(rows).every(
+        ([key, value]) => isPin(key) && typeof value === 'string' && value.length > 0,
+      )
+    )
+      throw new Error()
+  } catch {
+    throw new Problem(503, 'INVALID_RESULT')
+  }
+  return data
+}
+
+export async function storeText(tx: Tx, owner: string, id: string, info: FileInfo, content: unknown) {
+  const raw = decodePayload(info, content)
+  try {
+    translated(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw)))
+  } catch {
+    throw new Problem(503, 'INVALID_RESULT')
+  }
+  await tx`insert into files(owner,job,kind,sha256,bytes,text_data)
+    values(${owner},${id},'text',${info.sha256},${info.bytes},${raw})`
+}
+
+export async function textResponse(tx: Tx, owner: string, file: StoredFile) {
+  requireThat(
+    file.owner === owner && file.kind === 'text' && file.bytes <= MiB,
+    'ARTIFACT_UNAVAILABLE',
+    410,
+  )
+  let data: Uint8Array
+  if (file.path) {
+    const blob = await get(file.path, { access: 'private', useCache: false })
+    requireThat(blob?.statusCode === 200, 'ARTIFACT_UNAVAILABLE', 410)
+    data = await readLimited(blob.stream, file.bytes)
+  } else {
+    const [row] =
+      await tx`select text_data from files where owner=${owner} and id=${file.id} and kind='text'`
+    requireThat(row?.text_data, 'ARTIFACT_UNAVAILABLE', 410)
+    data = row.text_data
+  }
+  requireThat(data.byteLength === file.bytes && hash(data) === file.sha256, 'INVALID_RESULT', 503)
+  return new Response(new Uint8Array(data), {
+    headers: {
+      'X-Content-SHA256': file.sha256,
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'private, no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'Cross-Origin-Resource-Policy': 'same-origin',
+    },
+  })
+}
+
 export async function filesFor(sql: Tx, owner: string, id: string) {
   return sql<
     StoredFile[]

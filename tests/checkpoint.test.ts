@@ -8,7 +8,8 @@ import {
   filesFor,
   fileExpiry,
   persistFile,
-  resumeFile,
+  inlineCheckpoint,
+  resumeInput,
   saveProgress,
   signedFile,
 } from '../server/storage.ts'
@@ -25,7 +26,7 @@ test(
       await sql`insert into accounts(subject,email) values(${randomUUID()},'checkpoint@example.org') returning id`
     const owner = a!.id
     const body = Buffer.from(JSON.stringify({ [hash('input')]: '译文' }))
-    const info = { bytes: body.byteLength, sha256: hash(body), count: 8 }
+    const info = { bytes: body.byteLength, sha256: hash(body), count: 1 }
     const load = () => sql.begin(async (tx) => (await filesFor(tx, owner, id))[0])
     try {
       await sql`insert into jobs(id,owner,request,profile,signature,task) values(${id},${owner},'{}','{}','test',${sql.json({ id, status: 'running' })})`
@@ -51,33 +52,30 @@ test(
       const capture = () => sql.begin((tx) => saveProgress(tx, owner, id, attempt, body, info))
       assert.equal(await capture(), true)
       const file = (await load())!
-      assert.equal(file.responses, 8)
+      assert.equal(file.responses, 1)
       assert.equal(file.path, null)
       assert(!Object.hasOwn(file, 'checkpoint_data'))
       await assert.rejects(signedFile(file), /ARTIFACT_UNAVAILABLE/)
       await assert.rejects(
-        sql.begin((tx) => resumeFile(tx, randomUUID(), file)),
+        sql.begin((tx) => resumeInput(tx, randomUUID(), file)),
         /RESUME_UNAVAILABLE/,
       )
       await assert.rejects(
-        sql.begin((tx) => resumeFile(tx, owner, { ...file, sha256: hash('stale') })),
+        sql.begin((tx) => resumeInput(tx, owner, { ...file, sha256: hash('stale') })),
         /RESUME_UNAVAILABLE/,
       )
-      let writes = 0
-      const move = () =>
-        sql.begin((tx) =>
-          resumeFile(tx, owner, file, async (account, job, _attempt, b) => {
-            assert.equal(account, owner)
-            assert.equal(job, id)
-            assert.deepEqual(Buffer.from(b), body)
-            writes++
-            return 'private/one.json'
-          }),
+      const read = () => sql.begin((tx) => resumeInput(tx, owner, file))
+      const both = await Promise.all([read(), read()])
+      for (const result of both) {
+        assert('content' in result)
+        assert.deepEqual(inlineCheckpoint(info, result.content), body)
+        assert.throws(() => inlineCheckpoint({ ...info, count: 2 }, result.content), /INVALID_RESULT/)
+        assert.throws(
+          () => inlineCheckpoint({ ...info, sha256: hash('damaged') }, result.content),
+          /INVALID_RESULT/,
         )
-      const both = await Promise.all([move(), move()])
-      assert.equal(writes, 1)
-      assert(both.every((x) => x.path === 'private/one.json'))
-      await capture()
+      }
+      assert.equal((await load())!.path, null)
       await sql.begin((tx) =>
         persistFile(tx, owner, id, 'checkpoint', 'private/final.json', info, fileExpiry(), 12),
       )

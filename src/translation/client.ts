@@ -581,10 +581,10 @@ async function request(
     })
     if (res.status === 204) return
     if (!res.body) fail('INVALID_SERVICE_RESPONSE')
-    if (cloud && res.ok && (options.pdf || path.endsWith('/artifacts/text'))) {
+    if (cloud && res.ok && options.pdf) {
       const grant: unknown = JSON.parse(new TextDecoder().decode(await readLimited(res.body, 32 * 1024)))
-      const file = await signedFile(grant, !!options.pdf, timer.signal, options.progress)
-      return options.pdf ? { file, position: isObject(grant) ? grant.position : undefined } : file
+      const file = await signedPdf(grant, timer.signal, options.progress)
+      return { file, position: isObject(grant) ? grant.position : undefined }
     }
     if (res.ok && options.pdf) {
       const bytes = await readLimited(res.body, 256 * 1024 * 1024)
@@ -1041,13 +1041,8 @@ function rememberPdf(sha: string, file: Blob, owner: string) {
   }
   verified.set(sha, { file, owner, timer: expirePdf(sha) })
 }
-async function signedFile(
-  spec: unknown,
-  pdf: boolean,
-  signal: AbortSignal,
-  progress?: Options['progress'],
-) {
-  const limit = pdf ? 256 * 1024 * 1024 : 4 * 1024 * 1024
+async function signedPdf(spec: unknown, signal: AbortSignal, progress?: Options['progress']) {
+  const limit = 256 * 1024 * 1024
   if (
     !isObject(spec) ||
     !isPin(spec.sha256) ||
@@ -1061,9 +1056,9 @@ async function signedFile(
   const owner = connection.value?.cloud && connection.value.owner
   signal.throwIfAborted()
   const hit = verified.get(spec.sha256)
-  if (pdf && owner && hit?.owner === owner && hit.file.size === spec.bytes) return hit.file
+  if (owner && hit?.owner === owner && hit.file.size === spec.bytes) return hit.file
   const response = await fetch(url, { ...transfer, signal })
-  if (pdf && response.status >= 500) fail('PDF_DOWNLOAD_INTERRUPTED')
+  if (response.status >= 500) fail('PDF_DOWNLOAD_INTERRUPTED')
   if (!response.ok || !response.body) throw new ServiceFailure(410, 'ARTIFACT_UNAVAILABLE')
   // The grant gives the exact size. Fill one owned buffer instead of
   // retaining the response chunks while allocating a second full copy.
@@ -1083,13 +1078,10 @@ async function signedFile(
   }
   if (offset !== spec.bytes || (await digest(bytes)) !== spec.sha256) fail('INTEGRITY_FAILED')
   signal.throwIfAborted()
-  if (pdf) {
-    if (new TextDecoder().decode(bytes.slice(0, 5)) !== '%PDF-') fail('INTEGRITY_FAILED')
-    const file = new Blob([bytes], { type: 'application/pdf' })
-    if (owner && owner === connection.value?.owner) rememberPdf(spec.sha256, file, owner)
-    return file
-  }
-  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+  if (new TextDecoder().decode(bytes.slice(0, 5)) !== '%PDF-') fail('INTEGRITY_FAILED')
+  const file = new Blob([bytes], { type: 'application/pdf' })
+  if (owner && owner === connection.value?.owner) rememberPdf(spec.sha256, file, owner)
+  return file
 }
 export function syncProviders() {
   const c = connection.value

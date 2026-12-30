@@ -70,7 +70,8 @@ export async function eraseRecords(owner: string, revoke: () => Promise<void>) {
       await tx`select 1 from jobs where owner=${owner} and status in ('queued','running','cancelling') limit 1`
     requireThat(!busy, 'CLOUD_BUSY', 409)
     const files = await tx`select path from files where owner=${owner} and path is not null for update`
-    for (let i = 0; i < files.length; i += 100) await del(files.slice(i, i + 100).map((f) => f.path))
+    const paths = [...new Set<string>(files.map((f) => f.path))]
+    for (let i = 0; i < paths.length; i += 100) await del(paths.slice(i, i + 100))
     await revoke()
     await tx`delete from accounts where id=${owner}`
   })

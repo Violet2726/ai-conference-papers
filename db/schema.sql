@@ -71,7 +71,7 @@ CREATE TABLE IF NOT EXISTS files (
   owner uuid NOT NULL REFERENCES accounts ON DELETE CASCADE,
   job uuid,
   kind text NOT NULL CHECK(kind IN ('upload','original','text','monolingual','bilingual','checkpoint')),
-  path text UNIQUE,
+  path text,
   label text CHECK (length(label) BETWEEN 1 AND 200),
   sha256 text NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),
   bytes integer NOT NULL CHECK(bytes > 0),
@@ -90,20 +90,38 @@ CREATE INDEX IF NOT EXISTS expiring_files ON files(expires_at) WHERE expires_at 
 -- the deadline for this generation to run, even if the producer disappeared.
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS wake_at timestamptz;
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS image text;
+-- A bounded inbox for the current attempt only. Settlement consumes it in the
+-- same transaction as publishing the verified files or advancing the segment.
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS result bytea CHECK (
+  result IS NULL OR (attempt IS NOT NULL AND command IS NOT NULL AND
+      status IN ('running','cancelling') AND octet_length(result) BETWEEN 2 AND 2097152)
+);
 CREATE INDEX IF NOT EXISTS pending_ticks ON jobs(wake_at) WHERE wake_at IS NOT NULL;
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS revoked_at timestamptz;
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS preferences jsonb NOT NULL DEFAULT '{}';
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS preference_revision integer NOT NULL DEFAULT 0;
 ALTER TABLE files ADD COLUMN IF NOT EXISTS origin text;
--- A live recovery point is small and changes frequently. The same file row
--- owns either its bounded payload or a private object, never both.
-ALTER TABLE files ADD COLUMN IF NOT EXISTS checkpoint_data bytea CHECK (
-  (path IS NOT NULL AND checkpoint_data IS NULL) OR
-  (path IS NULL AND kind='checkpoint' AND checkpoint_data IS NOT NULL
-    AND responses IS NOT NULL AND responses>0 AND expires_at IS NOT NULL
-    AND bytes=octet_length(checkpoint_data) AND bytes<=524288)
-);
+-- A file is backed by exactly one private object or bounded database value.
+ALTER TABLE files ADD COLUMN IF NOT EXISTS checkpoint_data bytea;
+ALTER TABLE files ADD COLUMN IF NOT EXISTS text_data bytea;
 ALTER TABLE files ALTER COLUMN path DROP NOT NULL;
+ALTER TABLE files DROP CONSTRAINT IF EXISTS files_check1;
+ALTER TABLE files DROP CONSTRAINT IF EXISTS file_storage;
+ALTER TABLE files ADD CONSTRAINT file_storage CHECK (
+  num_nonnulls(path,checkpoint_data,text_data)=1 AND
+  (checkpoint_data IS NULL OR (kind='checkpoint' AND responses IS NOT NULL AND responses>0
+    AND expires_at IS NOT NULL AND bytes=octet_length(checkpoint_data) AND bytes<=524288)) AND
+  (text_data IS NULL OR (kind='text' AND expires_at IS NULL AND responses IS NULL
+    AND bytes=octet_length(text_data) AND bytes<=1048576)) AND
+  (kind<>'original' OR (starts_with(path,'papers/' || owner::text || '/')
+    AND right(path,13)='/original.pdf'))
+);
+-- Each job owns an independent retention lease. Only immutable, verified
+-- originals can have several leases on the same account-scoped object.
+ALTER TABLE files DROP CONSTRAINT IF EXISTS files_path_key;
+CREATE UNIQUE INDEX IF NOT EXISTS private_file_path ON files(path) WHERE kind<>'original';
+CREATE INDEX IF NOT EXISTS original_content ON files(owner,sha256,bytes) WHERE kind='original';
+CREATE INDEX IF NOT EXISTS original_leases ON files(owner,path) WHERE kind='original';
 
 -- Different submissions can refer to the same active job or verified upload.
 -- Keeping a receipt across deletion prevents a late retry from charging twice.

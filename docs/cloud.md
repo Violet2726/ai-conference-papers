@@ -10,16 +10,17 @@
 | `frontend/src` | 同一套阅读界面和本地事务。匿名书库在当前站点保存。登录后独立缓存对应账号的记录和待提交变更。 |
 | `api/account.ts` | 邮箱验证码、会话、个人资料、增量同步、模型配置、密钥管理、导出和删除。 |
 | `api/translation.ts` | 按账号检查模型、签发上传下载权限、管理原件、创建与取消任务、查询记录和回执。 |
+| `api/delivery.ts` | 接收本次执行的原件指纹或终态清单。事务提交后确认，不提供用户文件读取。 |
 | `api/worker.ts` | 消费 Vercel Queues 消息，调度独立计算实例，核验输出并更新 PostgreSQL。 |
 | `services` | 独立 Python 翻译引擎，可自托管。云端使用[单次执行协议](https://github.com/Violet2726/ai-conference-papers/blob/services/docs/cloud.md)。引擎不需要账号、数据库或存储管理员权限。 |
 
-三个同源 Functions 共享 `server/` 里的业务模块。[数据库结构](../db/schema.sql)保留六张表。`accounts` 以 Descope 的签名主体绑定内部 UUID，邮箱和昵称可独立于该 UUID。`library` 存储书库记录，`models` 存储模型参数与密文，`jobs` 存储单个任务的请求、状态、执行代次和累计用量，`files` 存储私有对象元数据，`operations` 关联同一用户的幂等提交和已受理资源。
+同源 Functions 共享 `server/` 里的业务模块。[数据库结构](../db/schema.sql)保留六张表。`accounts` 以 Descope 的签名主体绑定内部 UUID，邮箱和昵称可独立于该 UUID。`library` 存储书库记录，`models` 存储模型参数与密文，`jobs` 存储单个任务的请求、状态、执行代次和累计用量，`files` 存储文件引用、摘要正文及小检查点，`operations` 关联同一用户的幂等提交和已受理资源。
 
 ## 部署
 
 1. 在 Vercel 关联仓库，生产分支选 `frontend`，使用仓库内的 `vercel.json` 与 Node.js 24。默认 Functions、Sandbox 和数据库使用 `iad1`。使用 Vercel Marketplace 的 **Neon Free**，关闭内置认证。连接私有 Vercel Blob。预览与生产使用独立数据库和密钥。预览数据库名可用 `ACP_DATABASE_NAME` 选定。连接、权限与容量仍由所在的 Neon 项目管理。
 2. 接入 **Descope User Auth Free**。在 [One-time Password 设置](https://docs.descope.com/auth-methods/otp/settings) 打开 **Enable API & SDK**，邮箱用 Descope 连接器与系统模板。设置六位验证码、3 分钟有效期、10 分钟会话令牌及 30 天刷新令牌。服务端 SDK 校验会话并在需要时刷新。站点使用同源、Secure、HttpOnly、SameSite=Lax 的主机 Cookie。在应用请求中校验账号 UUID，防止已切换账号的标签页继续写入。
-3. 给各环境准备下表的变量。用只包含目标环境数据库连接的终端运行 `npm ci`、`npm run db:apply`。初始脚本可以重复执行。发布前核对当前数据库和权限，预览验收使用单独的数据。不要把云端凭据放入客户端变量或 Git。
+3. 启用 Vercel 系统环境变量，确保 [VERCEL_URL](https://vercel.com/docs/environment-variables/system-environment-variables#vercel_url) 指向这次部署。回传地址不使用用户请求的 Host。给各环境准备下表的变量。用只包含目标环境数据库连接的终端运行 `npm ci`、`npm run db:apply`。初始脚本可以重复执行。发布前核对当前数据库和权限，预览验收使用单独的数据。不要把云端凭据放入客户端变量或 Git。
 4. 在同一个 Git 对象库中获取前端固定的 Services 和 SDK 提交。用目标 Vercel 项目授权运行 `node tools/translation-image.ts`。脚本只归档固定提交中的代码、依赖清单和定位数据，完成隔离渲染、目录与空模型配置检查后创建基础快照。将返回的快照 ID 写入 `ACP_SANDBOX`。运行用户任务的实例一律不做快照。
 5. 先部署 Preview。使用真实邮箱和两个独立浏览器核验登录、模型、任务、保存和下载。生产发布前先应用可重复执行的数据库脚本，确认没有正在运行的旧任务，核对 `ACP_SANDBOX` 与固定的 Services 提交。推送正式分支会触发部署。通过域名、部署标识和 CI 结果核对交付。保留可回滚的发布镜像，清理前核查旧部署和在途任务的引用。
 
@@ -29,7 +30,7 @@
 | `DESCOPE_PROJECT_ID` | Marketplace 提供的项目 ID。登录和校验无需管理密钥。 |
 | `DATABASE_URL` | Neon 池化连接地址。使用 TLS 校验，事务内锁定目标记录。 |
 | `ACP_DATABASE_NAME` | 可选的数据库名。当前预览使用 `papers_preview`，生产使用连接地址自带的数据库。 |
-| `BLOB_READ_WRITE_TOKEN` 或 `BLOB_STORE_ID` | 私有 Blob 授权，留在 Functions。Sandbox 只接收指定文件、时限和操作的签名地址。 |
+| `BLOB_READ_WRITE_TOKEN` 或 `BLOB_STORE_ID` | 私有 Blob 授权，留在 Functions。Sandbox 只接收指定文件、时限和操作的签名地址，以及本次交接所需的限时授权。 |
 | `ACP_SANDBOX` | 与 [Services 源码版本](../src/translation/endpoint.ts) 一致的基础快照。 |
 | `ACP_KEY_VERSION` 和 `ACP_KEY_V1` | 当前版本号及独立的 Vercel Secret。每个环境生成不同的 32 随机字节并编码为标准 Base64。 |
 | `ACP_SLICE_SECONDS` | 可选的接续演练参数。正常发布留空。 |
@@ -66,7 +67,21 @@
 
 消费者按任务加锁，丢弃陈旧代次。先持久化计算槽和实例名，再启动指定快照。命令 ID 和截止时间落库后才通过 stdin 写入任务和密钥。命令回执丢失时只观察已绑定实例。取消推进代次，停止实例，移除私有中间文件并释放槽。没有可核验结果时任务停止，无法确定是否已计费的请求不会自动重发。
 
-PDF 的成功响应以输入摘要和出现次序索引。宿主在观察进度时校验检查点的长度、SHA-256 和回复数。首次保存后，每积累至少五条新回复就更新一次。512 KiB 以内的滚动检查点和进度在同一数据库事务中提交，只保留最新一份。较大检查点与会话交接文件放在私有 Blob。进程意外退出后按需将小检查点发布至私有 Blob 以供接续。成功和取消时删除检查点，失败时最多保留七天。只有引擎明确在下一次模型请求前暂停、且检查点通过核验时自动接续。重新打开的实例重验原件指纹，复用已完成的响应，累计实际报告的用量并扣除用户预算。失去执行结果时显示不确定状态，由用户核对供应商记录再决定是否继续。
+### 实例回传与恢复
+
+进程通过标准输入获取仅限当前部署、任务和执行实例的授权。应用签发独立用途的 HMAC，接收时核对执行实例、运行状态和数据库截止时间。授权只进入请求头，不进入 URL、日志、队列消息或用户数据。相同内容重复交付可以再次确认，已取消、过期或冲突的交付无法替换待处理结果。
+
+终态清单最多 2 MiB。接收端将原始字节写入 `jobs.result` 并提交事务，随后返回 HTTP 204 和请求体摘要。队列消费者核对任务归属、输出集合、文件长度和 SHA-256，在同一事务中发布结果并清空临时清单。接收清单与发布译稿是两个独立步骤。回传失败或响应丢失时，进程把同一清单写到带 1 天 TTL 的私有地址。两个通道都没有确认时，消费者在停止实例前先将其本地终态持久化。无法找回执行结果时提示用户核对，不自动重复调用模型。
+
+题名和摘要按已验证的原始 UTF-8 JSON 字节保存在 `files.text_data`。经账号鉴权的读取接口返回正文和 `X-Content-SHA256`，浏览器先校验再缓存。PDF 使用短期私有授权下载，任务列表和导出不传输待发布的结果或检查点正文。
+
+PDF 的成功响应以输入摘要和出现次序索引。宿主在观察进度时校验检查点的长度、SHA-256 和回复数。首次保存后，每积累至少五条新回复就更新一次。512 KiB 以内的滚动检查点和进度在同一数据库事务中提交，只保留最新一份。同一大小范围的交接检查点随终态清单入库，再经下一实例的标准输入恢复。更大的检查点使用带 TTL 的私有 Blob。成功和取消时删除检查点，失败时最多保留七天。只有引擎明确在下一次模型请求前暂停、且检查点通过核验时自动接续。重新打开的实例重验原件指纹，复用已完成的响应，累计实际报告的用量并扣除用户预算。失去执行结果时显示不确定状态，由用户核对供应商记录再决定是否继续。
+
+### 原件与文件生命周期
+
+目录原件在当前账号、论文和目录快照内查找。重新从出版方取件时始终对本次下载的字节计算指纹，局部重译与接续使用已绑定的原件。只有文件大小、SHA-256、可访问期限和实际存储内容均通过核验，才能为新任务提交同一私有对象的独立引用。副本缺失、内容变化、剩余时间不足或确认丢失时，进程仍有本次原件的独立暂存路径。各份译稿保留各自的来源、版本、模型、页段和到期时间。
+
+同一原件的引用变动按账号串行提交。删除任务只移除它拥有的文件与引用。最后一个引用消失时才删除物理原件。临时文件写入时设置 8 天 Blob TTL，成品核验后才按用户选择清除。若长期保存的任务删除后仍有短期引用，计划检查在最后一份引用到期后回收原件。回收失败保留待清理记录再试，无需列举存储桶。独立上传单独管理。重复导入同一公开网址时核对既有对象，重新下载并检查实际内容和页数，版本或字节变化时创建独立原件。
 
 版本化的 arXiv 来源必须由用户主动选用。会议取件失败时可打开原文，在浏览器下载后上传。关联上传在隔离进程中对照固定目录核对首页题名，保存可识别的版本号、页数和 SHA-256。题名相符不能证明与会议原件逐字节一致。局部重译和接续会再次核验同一份私有原件，前者只处理选定页段并产生独立译稿。
 
@@ -82,7 +97,7 @@ PDF 的成功响应以输入摘要和出现次序索引。宿主在观察进度�
 
 - [Sandbox Hobby](https://vercel.com/docs/sandbox/pricing) 单次最多 45 分钟，团队最多并发 10 个实例。默认在 2,110 秒处寻找下一次安全交接点，单次引擎最长 2,400 秒，给写入和关停留出时间。内存、磁盘、单次文件大小及供应商容量会限制任务。当前单文件输入最多 96,000,000 字节，单任务输出合计最多 192 MiB，渲染工作区 4 GiB。支持连续选页，按实际页数和所需资源预检。
 - 构建发布镜像前检查 [Sandbox 快照用量](https://vercel.com/docs/sandbox/pricing)。Hobby 的快照存储额度为 15 GB。若隔离渲染已通过，保存快照时才返回 402，先核对已持有的快照和平台返回的额度类别。保留当前线上、回滚和仍有任务引用的镜像，只删除确认停用的构建快照。
-- 在团队 Usage 核对 Blob 高级操作、部署存储和 Sandbox 活跃 CPU。上传新文件并设置 1 到 60 天 TTL 各计一次高级操作，删除不返还已用次数。前端开发用本地正式目录做重复回归，按发布候选合并预览。引擎版本和目录未变时复用已验证的空白计算镜像。
+- 在团队 Usage 核对 Blob 高级操作、部署存储和 Sandbox 活跃 CPU。上传新文件并设置 1 到 60 天 TTL 各计一次高级操作，删除不返还已用次数。正常的题名和摘要任务不产生 Blob 写入。目录原件首次归档并生成两份 PDF 通常合计 6 次高级操作，复用已确认的原件时为 4 次。单份输出相应少 2 次。小检查点正常交接不额外写入，较大的检查点和备用清单每次写入通常各增加 2 次。读取仍会涉及简单操作和流量。前端开发用本地正式目录做重复回归，按发布候选合并预览。引擎版本和目录未变时复用已验证的空白计算镜像。
 - 查看 [Vercel Functions](https://vercel.com/docs/functions/limitations)、[Queues](https://vercel.com/docs/queues/pricing)、[Blob](https://vercel.com/docs/vercel-blob/usage-and-pricing)、[Neon](https://neon.com/docs/introduction/plans) 和 [Descope](https://www.descope.com/pricing) 的用量与计划。免费额度属于平台或项目，耗尽时能力可能暂停。模型费用由用户选择的提供方结算。
-- 若任务停止推进，使用响应的 `X-Request-Id` 和任务 ID 检索 Vercel 日志。关注 `http.failure`、`database.retry`、`job.accepted`、`queue.deferred`、`queue.recovered`、`job.transition` 与 `job.retry`，日志仅记录阶段、标识、错误类别、计数和时间。核对 `jobs.status`、`tick`、`wake_at`、`deadline` 和队列投递状态。需要时手动触发补偿检查。供应商结果未知时不要把任务改回排队状态。
+- 若任务停止推进，使用响应的 `X-Request-Id` 和任务 ID 检索 Vercel 日志。关注 `http.failure`、`database.retry`、`job.accepted`、`queue.deferred`、`queue.recovered`、`delivery.committed`、`delivery.recovered`、`delivery.backup_unavailable`、`original.cleanup`、`job.transition` 与 `job.retry`，日志仅记录阶段、标识、错误类别、计数和时间。核对 `jobs.status`、`tick`、`wake_at`、`deadline` 和队列投递状态。需要时手动触发补偿检查。供应商结果未知时不要把任务改回排队状态。
 - 本地回归使用 Node.js 24 和独立 PostgreSQL。令 `DATABASE_URL` 与 `ACP_TEST_DATABASE_URL` 都指向测试库，运行 `npm run db:apply`、`npm run check`、`VITE_ACCOUNTS=1 npm run build` 和 `VITE_ACCOUNTS=1 npm run test:e2e -- tests/account.spec.ts`。浏览器测试隔离邮件发送，验收发布时另用真实邮件、模型和私有文件。

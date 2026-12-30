@@ -112,6 +112,8 @@ export function endpoint(
         if (
           part &&
           [
+            'result',
+            'original',
             'translations',
             'uploads',
             'imports',
