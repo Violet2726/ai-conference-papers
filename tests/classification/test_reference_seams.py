@@ -215,3 +215,41 @@ def test_a_sliced_page_keeps_the_reference_tail_and_translates_the_appendix():
         assert not context.bibliography.proves_reference_row(appendix)
         assert "Private" not in context.source.texts[0]
         assert context.source.references == [{0}]
+
+
+def test_a_numbered_ruled_float_can_precede_the_first_appendix_heading():
+    text = "Names the topic of this document."
+
+    def paper(rules, caption):
+        with pymupdf.open() as doc:
+            page = doc.new_page()
+            page.insert_text((28, 35), "References", fontsize=12)
+            page.insert_text((28, 60), "Smith and others, 2021, pp. 2-5.", fontsize=8)
+            page = doc.new_page()
+            rows = (
+                f"Title     {text}\n"
+                "Note     Explains the scope of a local remark.\n"
+                "Math    Defines the relationships between values.\n"
+                "List      Specifies a sequence in order."
+            )
+            page.insert_text((28, 38), rows, fontsize=8)
+            page.insert_text((28, 94), caption, fontsize=8)
+            page.insert_text((28, 130), "A. Author, Proceedings of Meeting, 2021.", fontsize=8)
+            end = page.get_text("blocks")[0][2]
+            for y in rules:
+                page.draw_line((26, y), (end + 2, y), width=0.5)
+            prefix = selected_reference_prefix(doc, 2, 2)
+            full = DocumentContext.read(doc)
+            doc.select([1])
+            return full, DocumentContext.read(doc, prefix)
+
+    title = "Table 4: Definitions of labels used in this study."
+    full, sample = paper([41, 52, 63], title)
+    for ctx in (full, sample):
+        assert not ctx.references_only and not ctx.starts_in_references
+        assert not ctx.bibliography.proves_reference_row(text)
+        assert ctx.source.references[-1] == {2}
+    for rules, caption in [([52], title), ([41, 52, 63], "Lee and others, Study of Tables, 2021.")]:
+        _, sample = paper(rules, caption)
+        assert sample.references_only and sample.starts_in_references
+        assert sample.bibliography.proves_reference_row(text)

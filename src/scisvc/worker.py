@@ -185,7 +185,7 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
         maps = prepare_indices(source_path, projection, context.source.comma_faces)
         translator = BoundedOpenAITranslator("broker", "en", "zh-CN", WorkerChannel(emit))
         translator.parallelism = payload.get("parallelism", 1)
-        if not reference_prefix:
+        if not context.starts_in_references:
             translator.heading_contexts = heading_contexts(context.source)
         translator.document_labels = context.labels
         translator.repeated_titles = context.repeated_titles
@@ -249,7 +249,7 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
         rendered,
         translator,
         work_dir,
-        bool(reference_prefix),
+        context.starts_in_references,
         sorted(incomplete_link_pages),
         progress_state,
     )

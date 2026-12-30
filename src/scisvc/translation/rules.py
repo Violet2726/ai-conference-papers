@@ -193,6 +193,111 @@ def _center_headings(source, page, dx, paths):
         yield area, 0.0, clearance + overlap
 
 
+def _paired_baselines(source, page, dx, paths):
+    """Align single-line descriptions with their label in a ruled table.
+
+    A short fallback line sits on the bottom of its cell whereas a
+    translated paragraph keeps the source baseline. Account for the
+    actual ascenders and descenders of both. Leave links, scripts and
+    cells with more than one line undisturbed.
+    """
+    bars = [
+        (p["seqno"], p["rect"]) for p in paths if _plain_stroke(p, dx) and p["rect"].width > 100
+    ]
+    if len(bars) < 3:
+        return
+    ink = original = None
+    for path in paths:
+        divider = path["rect"]
+        if not (
+            path["type"] == "s"
+            and divider.x0 > dx
+            and divider.width < 0.05
+            and divider.height > 32
+            and len(path["items"]) == 1
+            and path["items"][0][0] == "l"
+        ):
+            continue
+        rows = {
+            k: r
+            for k, r in bars
+            if r.x0 < divider.x0 < r.x1 and divider.y0 - 0.5 <= r.y0 <= divider.y1 + 0.5
+        }
+        if len(rows) < 3:
+            continue
+        bar = next(iter(rows.values()))
+        left, right = bar.x0, bar.x1
+        if any(abs(r.x0 - left) > 0.5 or abs(r.x1 - right) > 0.5 for r in rows.values()):
+            continue
+        frame = pdf.Rect(left, divider.y0, right, divider.y1)
+        # The PDF paint order identifies the exact strokes. An image,
+        # a second divider or a filled cell disqualifies the table.
+        if any(
+            k not in rows
+            and k != path["seqno"]
+            and op != "fill-text"
+            and pdf.Rect(box).intersects(frame)
+            for k, (op, box) in enumerate(page.get_bboxlog())
+        ):
+            continue
+        if original is None:
+            original = {
+                tuple(round(x, 1) for x in p["rect"])
+                for p in source.get_drawings()
+                if p["type"] == "s"
+            }
+        if any(
+            tuple(round(x, 1) for x in r + (-dx, 0, -dx, 0)) not in original
+            for r in (divider, *rows.values())
+        ):
+            continue
+        if ink is None:
+            ink = [
+                (g, f["size"]) for line in measured_lines(page) for g, f in line if g["c"].strip()
+            ]
+        links = [item["from"] for item in page.get_links()]
+        links.extend(item["from"] + (dx, 0, dx, 0) for item in source.get_links())
+        edges = sorted(r.y0 for r in rows.values())
+        if edges[0] - divider.y0 >= 6:
+            edges.insert(0, divider.y0)
+        for top, bottom in pairwise(edges):
+            area = pdf.Rect(left, top, right, bottom)
+            if any(link.intersects(area) for link in links):
+                continue
+            row = [(g, size) for g, size in ink if area.contains(pdf.Point(g["origin"]))]
+            if not row:
+                continue
+            em = row[0][1]
+            columns = [
+                [g for g, _ in row if (g["origin"][0] < divider.x0) == side]
+                for side in (True, False)
+            ]
+            if not all(
+                any("\u3400" <= g["c"] <= "\u9fff" for g in col)
+                and all(abs(g["origin"][1] - col[0]["origin"][1]) < 0.1 for g in col)
+                for col in columns
+            ) or any(abs(size - em) > 0.2 for _, size in row):
+                continue
+            ascent = max(g["origin"][1] - g["bbox"][1] for g, _ in row)
+            descent = max(g["bbox"][3] - g["origin"][1] for g, _ in row)
+            # In a tall row, align near its first line. Font extents can
+            # exceed a normal line height even when the cell has room.
+            line_height = max(1.3 * em, ascent + descent + 0.2 * em)
+            margin = (min(area.height, line_height) - ascent - descent) / 2
+            target = top + ascent + margin
+            first, second = (col[0]["origin"][1] for col in columns)
+            if margin < 0.8 or max(abs(target - first), abs(target - second)) > 0.35 * em:
+                continue
+            if (
+                min(first, second) - ascent > top + 0.75
+                and max(first, second) + descent < bottom - 0.75
+                and abs(first - second) < 0.2 * em
+            ):
+                continue
+            yield pdf.Rect(left, top, divider.x0, bottom), 0.0, target - first
+            yield pdf.Rect(divider.x0, top, right, bottom), 0.0, target - second
+
+
 def _position(source, page, offset, drawing, crossed, spans, paths):
     """Only an isolated source stroke in a prose gap may move to an adjacent gap."""
     if not _plain_stroke(drawing, offset):
@@ -642,6 +747,7 @@ def _adjust(document, original, offset, context):
         shifts.extend(prose_spacing(source, page, dx))
         if not moves:
             shifts.extend(_center_headings(source, page, dx, paths))
+            shifts.extend(_paired_baselines(source, page, dx, paths))
         if title and not moves:
             shifts.extend(title)
         painted = [p for p in paths if p["type"] in {"s", "f"}]

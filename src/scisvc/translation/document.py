@@ -36,6 +36,7 @@ from scisvc.classification.surface import (
 from scisvc.inspection.pages import SourcePages, hidden_blocks
 from scisvc.translation.geometry import horizontal_rules
 from scisvc.translation.graphics import labels, printed_caption
+from scisvc.translation.grids import captioned_grids
 from scisvc.translation.source import punctuation_text
 from scisvc.translation.structure import documented_templates, listing_rows
 
@@ -204,6 +205,7 @@ class DocumentContext:
     vocabulary: DocumentVocabulary
     bibliography: BibliographyProvenance
     references_only: bool
+    starts_in_references: bool
     figures: FigureTextProvenance
 
     @classmethod
@@ -245,6 +247,20 @@ class DocumentContext:
         if type(reference_prefix) is not int or not 0 <= reference_prefix <= len(lines):
             raise ValueError("invalid bibliography boundary")
         regions = [True] * reference_prefix + bibliography_line_regions(lines[reference_prefix:])
+        # Floats may be typeset above the first post-bibliography
+        # heading. Reconcile the exact physical blocks on both full
+        # and sliced selections before routing, scoring or matching.
+        reference_pages = {p for (p, _), inside in zip(block_ids, regions, strict=True) if inside}
+        floats = {
+            (n, index)
+            for n in reference_pages
+            for index in captioned_grids(document[n - 1], layouts[n - 1][1])
+        }
+        if floats:
+            regions = [
+                inside and block not in floats
+                for block, inside in zip(block_ids, regions, strict=True)
+            ]
         outside = {block for block, inside in zip(block_ids, regions, strict=True) if not inside}
         references = set(block_ids) - outside
         pages.references = [
@@ -278,6 +294,7 @@ class DocumentContext:
             punctuation=punctuation_text(full_text),
             vocabulary=vocabulary,
             bibliography=_document_bibliography_rows(lines, regions),
-            references_only=0 < reference_prefix == len(lines),
+            references_only=bool(reference_prefix and all(regions)),
+            starts_in_references=bool(reference_prefix and regions[0]),
             figures=_document_figure_rows(lines, len(layouts)),
         )

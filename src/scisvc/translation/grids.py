@@ -12,7 +12,7 @@ from statistics import median
 from scisvc.classification.decision import classify_row
 from scisvc.protection import MEASUREMENT
 from scisvc.text_shape import CAPTION_PREFIX
-from scisvc.translation.geometry import background_rects, layout_class
+from scisvc.translation.geometry import background_rects, horizontal_rules, layout_class
 
 # In the engine a figure still accepts fallback lines. A form/table region
 # outranks those lines but yields to detected captions, footnotes and prose.
@@ -115,6 +115,36 @@ def _assignment_column(bounds, words) -> float | None:
     ):
         return right
     return boundary
+
+
+def captioned_grids(page, blocks):
+    """Identify table blocks even when a float precedes its appendix heading.
+
+    Evidence is confined to printed blocks. A numbered caption must be
+    adjacent to a block crossed by multiple rules of its own width.
+    Nearby citations never inherit the exemption.
+    """
+    rules = None
+    for left, top, right, bottom, text, index, *_ in blocks:
+        if not CAPTION_PREFIX.match(text.strip()):
+            continue
+        if rules is None:
+            rules = list(horizontal_rules(page))
+        height = (bottom - top) / max(1, len(text.strip().splitlines()))
+        for x, y, r, b, _, number, *_ in blocks:
+            if not (
+                0 <= max(y - bottom, top - b) <= 2 * height
+                and min(right, r) - max(left, x) >= 0.65 * max(r - x, right - left) > 0
+            ):
+                continue
+            cuts = {
+                round(v, 1)
+                for u, z, v in rules
+                if y + 1 < v < b - 1 and abs(u - x) <= height and abs(z - r) <= height
+            }
+            if len(cuts) >= 2 and max(cuts) - min(cuts) >= height:
+                yield number
+                yield index
 
 
 def caption_bounds(bounds, blocks):
@@ -230,8 +260,9 @@ def _align_cells(result, table, words, rules) -> None:
         body = [w for w in body if edges[0] < (w[1] + w[3]) / 2 < edges[-1]]
         if not body:
             return
-    else:
-        edges = []
+    # An unruled header can sit a full baseline above the first rule.
+    # It still participates in the clear-gutter test. Only rows bounded
+    # by two printed rules can supply a multi-line cell below it.
     lines = []
     for _, line in groupby(body, key=lambda w: w[5:7]):
         spans = list(line)
@@ -252,7 +283,7 @@ def _align_cells(result, table, words, rules) -> None:
     groups = (
         bounded.items() if bounded else groupby(body, key=lambda w: (w[5], bisect_left(cuts, w[0])))
     )
-    for (_, column), run in groups:
+    for (index, column), run in groups:
         cell = list(run)
         by_column.setdefault(column, []).append(" ".join(w[4] for w in cell))
         if len(cell) < 2 or not any(w[4].isalpha() for w in cell):
@@ -260,9 +291,12 @@ def _align_cells(result, table, words, rules) -> None:
         x = min(w[0] for w in cell)
         if sum(len(w[4]) > 1 and w[4].isalpha() for w in cell) >= 3:
             starts.setdefault(column, []).append(x)
-        cells.append(
-            (column, [x, min(w[1] for w in cell), max(w[2] for w in cell), max(w[3] for w in cell)])
-        )
+        y, b = min(w[1] for w in cell), max(w[3] for w in cell)
+        if bounded:
+            # Font boxes can overlap across two closely ruled rows.
+            # Keep the renderer's padding inside each physical band.
+            y, b = max(y, edges[index] + 1), min(b, edges[index + 1] - 1)
+        cells.append((column, [x, y, max(w[2] for w in cell), b]))
     # Numeric results, centred headings and equations leave similar
     # whitespace. Look for recurring left margins in neighbouring columns.
     aligned = {col for col, xs in starts.items() if len(xs) > 1 and max(xs) - min(xs) < gap}

@@ -309,6 +309,13 @@ def test_wrapped_prose_follows_labelled_rows_even_when_pdf_blocks_break_mid_sent
 
     expected = [[66, y, 172, y + 18] for y in (6, 37, 68)]
     assert cells() == expected
+    # An unruled header above the grid must not erase its row separators.
+    header = [(6, -13, 42, -3, "Name", 81, 0, 0), (66, -13, 135, -3, "Explanation", 81, 1, 0)]
+    open_grid = SimpleNamespace(
+        names={1: "table"}, boxes=[SimpleNamespace(cls=1, xyxy=[2, -16, 210, 100])]
+    )
+    align_tables(open_grid, header + rows, [], rules=rules)
+    assert [b.xyxy for b in open_grid.boxes if open_grid.names[b.cls] == "table_cell"] == expected
     assert cells(rows[7:14] + rows[:7] + rows[14:]) == expected
     # Missing separator, spanning title, additional label or ragged
     # short items cannot prove which row owns a line.
@@ -447,3 +454,40 @@ def test_template_requires_independent_fields_in_a_separate_filled_panel():
         assert not list(
             documented_templates([entry, (26, 119, 222, 134, "An explanation.")], [], page)
         )
+
+
+def test_paired_rows_use_the_same_baseline_only_when_both_grids_match():
+    import pymupdf
+
+    from scisvc.translation.rules import _paired_baselines
+
+    with pymupdf.open() as src, pymupdf.open() as out:
+        original, translated = src.new_page(), out.new_page()
+        for p in [original, translated]:
+            p.draw_line((90, 20), (90, 80), width=0.4)
+            for y in (20, 35, 50, 65, 80):
+                p.draw_line((30, y), (205, y), width=0.4)
+        for x, y, word in [
+            (36, 32, "名称"),
+            (98, 29, "表中字段的说明"),
+            (36, 47, "布局"),
+            (98, 44, "另一行文字"),
+        ]:
+            translated.insert_text((x, y), word, fontname="china-s", fontsize=10)
+        translated.insert_link(
+            {
+                "kind": pymupdf.LINK_URI,
+                "from": pymupdf.Rect(38, 38, 55, 46),
+                "uri": "https://example.org/",
+            }
+        )
+        translated = out.reload_page(translated)
+
+        def moves():
+            return list(_paired_baselines(original, translated, 0, translated.get_drawings()))
+
+        first, second = moves()
+        assert first[0].y0 == 20 and second[0].y0 == 20
+        assert abs(32 + first[2] - 29 - second[2]) < 0.01
+        translated.draw_line((148, 20), (148, 80), width=0.4)
+        assert not moves()
