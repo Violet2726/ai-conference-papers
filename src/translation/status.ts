@@ -301,22 +301,25 @@ export function reasonText(x: Reason) {
     pdf_text_not_fully_searchable: t('部分文字无法检索', 'Some text may not be searchable'),
     pdf_variable_accents: t('核对变量上方的符号', 'Check marks above variables'),
     pdf_template_preserved: t(
-      '实验模板保留原文，便于核对字段和示例。',
-      'Experimental templates retain their original fields and examples.',
+      '实验模板或标注示例保留原文，便于核对。',
+      'Experimental templates or marked examples remain in the source language.',
     ),
     pdf_figure_overlay: t(
       '插图内的文字按原文保留。',
       'Text inside illustrations is preserved with the original artwork.',
     ),
     pdf_listing_fidelity: t(
-      '未能逐段确认代码或模板完整保留，请对照原文',
-      'Could not confirm code or template fidelity. Compare with the source.',
+      '未能确认代码、模板或示例完整保留，请对照原文',
+      'Check code, templates or marked examples against the source.',
     ),
     pdf_math_delimiters: t(
       '公式或下标的分隔符与原文不一致，请对照核验',
       'Compare formula and index separators with the original PDF.',
     ),
-    pdf_rule_collision: t('核对文字是否压到表线或分隔线', 'Check text near table borders and rules'),
+    pdf_rule_collision: t(
+      '核对文字与表线、分隔线或删除线的位置',
+      'Check text near table borders, rules or strikeouts',
+    ),
     terminology_inconsistent: t('对照术语建议检查上下文', 'Compare suggested terms with the text'),
   }
   return [
