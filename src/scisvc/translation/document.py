@@ -41,7 +41,27 @@ from scisvc.translation.geometry import horizontal_rules
 from scisvc.translation.graphics import labels, printed_caption
 from scisvc.translation.grids import captioned_grids
 from scisvc.translation.source import punctuation_text
-from scisvc.translation.structure import documented_templates, listing_rows
+from scisvc.translation.structure import documented_templates, listing_rows, printed_parameters
+
+
+def _printed_addresses(page, blocks):
+    """The layout engine drops link annotations from intermediate parts.
+
+    Verify letter-spaced URL-only blocks against the actual local link
+    before splitting. Do not use a hidden destination as displayed text.
+    """
+    links = None
+    for i, block in enumerate(blocks):
+        text = block[4]
+        if "http" not in text.lower() or "://" in text:
+            continue
+        match = re.fullmatch(r"(?:\d+|[*†‡])?(https?://.+)", "".join(text.split()), re.I)
+        if not match:
+            continue
+        if links is None:
+            links = page.get_links()
+        if any(a.get("uri") == match[1] and a["from"].intersects(block[:4]) for a in links):
+            yield i, text
 
 
 def _document_labels(layouts) -> tuple[set[str], set[str]]:
@@ -217,12 +237,20 @@ class DocumentContext:
         lines: list[Line] = []
         block_ids: list[tuple[int, int]] = []
         layouts = []
+        addresses = set()
+        parameter_counts = Counter()
         for number, page in enumerate(document, 1):
             # Extract one text layer without image buffers. PyMuPDF block
             # coordinates refer to the unrotated crop box.
             layer = page.get_textpage(flags=pymupdf.TEXTFLAGS_TEXT)
             blocks = layer.extractBLOCKS()
             pages.add(page, layer.extractText(), blocks)
+            for i, text in _printed_addresses(page, blocks):
+                addresses.add(text)
+                pages.fixed_blocks.setdefault(number, set()).add(i)
+            if names := list(printed_parameters(page)):
+                pages.parameters[number] = names
+                parameter_counts.update(name for name, _ in names)
             listings = listing_rows(page, pages.texts[-1])
             if "{" in pages.texts[-1] or "<" in pages.texts[-1]:
                 for _, body in documented_templates(blocks, list(horizontal_rules(page)), page):
@@ -278,21 +306,34 @@ class DocumentContext:
         labels_only, repeated_titles = _document_labels(layouts)
         if labels_only:
             for number, (height, blocks) in enumerate(layouts, 1):
-                pages.fixed_blocks[number] = {
-                    i
-                    for i, block in enumerate(blocks)
-                    if (
-                        (block[3] <= height * 0.08 or block[1] >= height * 0.92)
-                        and normalize_text(block[4]) in labels_only
-                    )
-                    or (
-                        number == 1
-                        and block[3] < height / 2
-                        and _contact_panel(block[4], labels_only)
-                    )
-                }
+                pages.fixed_blocks.setdefault(number, set()).update(
+                    {
+                        i
+                        for i, block in enumerate(blocks)
+                        if (
+                            (block[3] <= height * 0.08 or block[1] >= height * 0.92)
+                            and normalize_text(block[4]) in labels_only
+                        )
+                        or (
+                            number == 1
+                            and block[3] < height / 2
+                            and _contact_panel(block[4], labels_only)
+                        )
+                    }
+                )
         vocabulary = DocumentVocabulary.from_document_text(full_text)
         vocabulary.register_column_breaks(layouts)
+        vocabulary.link_blocks = addresses
+        # Do not conflate a matching prose phrase with a command.
+        for name, count in parameter_counts.items():
+            surface = name.replace("_", " ")
+            if name not in full_text and count == len(
+                re.findall(r"\b" + re.escape(surface) + r"\b", full_text)
+            ):
+                vocabulary.parameters[surface] = name
+        confirmed = set(vocabulary.parameters.values())
+        for page, candidates in pages.parameters.items():
+            pages.parameters[page] = [entry for entry in candidates if entry[0] in confirmed]
         return cls(
             source=pages,
             labels=labels_only,

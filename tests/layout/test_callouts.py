@@ -169,3 +169,36 @@ def test_edited_examples_need_marks_on_the_text_and_matching_independent_labels(
         assert not list(marked_examples(blocks[1:], page))
         page.insert_text((65, 54), "Prose between examples")
         assert not list(marked_examples(page.get_text("blocks"), page))
+
+
+def test_real_underscore_strokes_are_claimed_only_by_a_complete_verified_name():
+    from scisvc.protection import protect, restore
+    from scisvc.translation.document import DocumentContext
+    from scisvc.translation.rules import _parameter_strokes
+    from scisvc.translation.structure import printed_parameters
+
+    with pdf.open() as doc:
+        page = doc.new_page()
+        x = 32 + pdf.get_text_length("learn", fontsize=10, fontname="tiit")
+        page.insert_text((32, 87), "learn", fontsize=10, fontname="tiit")
+        page.insert_text((x + 3, 87), "rate", fontsize=10, fontname="tiit")
+        assert not list(printed_parameters(page))
+        page.draw_line((x, 86.8), (x + 3, 86.8), width=0.4)
+        ctx = DocumentContext.read(doc)
+        value = "<style id='1'> learn rate</style>"
+        text = ctx.vocabulary.restore_glued_spaces(value)
+        assert text == "<style id='1'> learn_rate</style>"
+        assert (
+            ctx.vocabulary.restore_glued_spaces("We learn rate information")
+            == "We learn rate information"
+        )
+        masked, slots = protect("Set " + text)
+        assert restore(masked, slots) == "Set " + text and "learn" not in masked
+        names = ctx.source.parameters[1]
+        assert not list(_parameter_strokes(page, 0, page.get_drawings(), names))
+        page.insert_text((48, 120), "learn_rate")
+        assert len(list(_parameter_strokes(page, 0, page.get_drawings(), names))) == 1
+        page.insert_text((48, 166), "We learn rate information.")
+        ambiguous = DocumentContext.read(doc)
+        assert ambiguous.vocabulary.restore_glued_spaces(value) == value
+        assert not ambiguous.source.parameters[1]

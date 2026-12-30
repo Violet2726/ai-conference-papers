@@ -154,6 +154,7 @@ class FigureTextProvenance:
         self._figure_line_counts: Counter[str] = Counter()
         self._figure_text = ""
         self._lines_by_page: dict[int, list[str]] = {}
+        self.fixed_artwork: dict[int, set[tuple[float, ...]]] = {}
         self._lock = threading.Lock()
 
     def __bool__(self) -> bool:

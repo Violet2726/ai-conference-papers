@@ -769,10 +769,62 @@ def listing_rows(page, text):
 _IDENTIFIER = re.compile(r"(?<![\w./@])_*[A-Za-z][a-zA-Z0-9]*(?:(?:_+|::)[A-Za-z0-9]+)+(?![\w/@])")
 
 
+def _underscore(char, strokes):
+    if char["c"] != " " or not char.get("synthetic"):
+        return None
+    for x, r, y in strokes:
+        if (
+            abs(char["origin"][1] - y) < 0.5
+            and abs(char["bbox"][0] - x) < 1
+            and abs(char["bbox"][2] - r) < 1
+        ):
+            return (x, r, y)
+    return None
+
+
+def printed_parameters(page):
+    """Read an isolated italic identifier whose underscores are drawn paths.
+
+    The written-out spelling is useful both for copy and for search.
+    Keep the original stroke positions for the final painting check.
+    """
+    candidates = [
+        (x, r, (y + b) / 2)
+        for op, (x, y, r, b) in page.get_bboxlog()
+        if op == "stroke-path" and b - y <= 1 and 1.5 < r - x < 8
+    ]
+    if not candidates:
+        return
+    for line in glyph_lines(page, ink=True):
+        for (_, flags), run in groupby(line, key=lambda t: (t[1]["font"], t[1]["flags"])):
+            if not flags & pymupdf.TEXT_FONT_ITALIC:
+                continue
+            chars = []
+            marks = []
+            for c, _ in run:
+                if stroke := _underscore(c, candidates):
+                    marks.append(stroke)
+                    chars.append("_")
+                else:
+                    chars.append(c["c"])
+            name = "".join(chars).strip()
+            if marks and name.count("_") == len(marks) and _IDENTIFIER.fullmatch(name):
+                yield name, marks
+
+
 def _commands(lines, fixed, short_rules=()):
     """Preserve the tokens of an inline command, even across a printed line break."""
     for line in lines:
-        text = "".join(ch["c"] for ch, _ in line)
+        # Outside a separately styled parameter keep the original
+        # glyphs and the intervening stroke as one unit.
+        text = "".join(
+            "_"
+            if not f["flags"] & (pymupdf.TEXT_FONT_ITALIC | pymupdf.TEXT_FONT_MONOSPACED)
+            and f["font"] not in fixed
+            and _underscore(ch, short_rules)
+            else ch["c"]
+            for ch, f in line
+        )
         # One identifier can span several fonts. A detached underscore
         # must not become a separate variable in an otherwise ordinary sentence.
         if "://" not in text and ("_" in text or "::" in text):
@@ -790,14 +842,7 @@ def _commands(lines, fixed, short_rules=()):
             # TeX can draw an underscore between two fragments of a fixed-width
             # identifier. The extractor supplies a synthetic space in its place.
             # Require the actual stroke at this baseline before treating it as code.
-            underscored = any(
-                abs(c["origin"][1] - y) < 0.5
-                and abs(c["bbox"][0] - x) < 1
-                and abs(c["bbox"][2] - r) < 1
-                for c, _ in run
-                if c["c"] == " " and c.get("synthetic")
-                for x, r, y in short_rules
-            )
+            underscored = any(_underscore(c, short_rules) for c, _ in run)
             if not (
                 " " in s.strip()
                 and "://" not in s

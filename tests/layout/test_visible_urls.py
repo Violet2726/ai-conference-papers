@@ -310,3 +310,22 @@ def test_url_can_end_before_a_chinese_sentence_but_not_inside_a_longer_path():
         ((box,),) = PageSearch(page, page.rect).url_boxes(URI)
         assert box[1] < 50 < box[3]
         assert page.get_text(clip=box).strip() == URI
+
+
+@pytest.mark.parametrize(
+    "prefix,address,expected", [("8", URI, True), ("See ", URI, False), ("8", URI + "a", False)]
+)
+def test_letter_spaced_address_must_fill_a_block_and_match_its_link(prefix, address, expected):
+    from scisvc.translation.document import DocumentContext
+
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        label = prefix + "https : / / example . org / studies / 29 / 1"
+        page.insert_text((40, 94), label)
+        page.insert_link(
+            {"kind": pymupdf.LINK_URI, "uri": address, "from": page.search_for(label)[0]}
+        )
+        page = doc.reload_page(page)
+        ctx = DocumentContext.read(doc)
+        assert (label + "\n" in ctx.vocabulary.link_blocks) == expected
+        assert (0 in ctx.source.fixed_blocks.get(1, ())) == expected

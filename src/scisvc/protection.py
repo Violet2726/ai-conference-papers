@@ -227,6 +227,8 @@ def _typeset_literals(text: str, formulas: dict[str, str] | None):
                 yield start, end - text[end - 1].isspace()
 
 
+_CODE_NAME = re.compile(r"\b[A-Za-z][a-zA-Z0-9]*(?:_[A-Za-z0-9]+)+\b")
+
 _VALUES = (
     ENGINE_PLACEHOLDER_PATTERN,
     TEMPLATE_FIELD_PATTERN,
@@ -361,7 +363,7 @@ def _protected_spans(
     spans.extend(
         (visible_offsets[a], visible_offsets[b - 1] + 1) for a, b in paired_series(visible_text)
     )
-    for pattern in (_CURRENCY, MEASUREMENT, _SECTION, SIMPLE_TUPLE):
+    for pattern in (_CURRENCY, MEASUREMENT, _SECTION, SIMPLE_TUPLE, _CODE_NAME):
         spans.extend(
             (visible_offsets[m.start()], visible_offsets[m.end() - 1] + 1)
             for m in pattern.finditer(visible_text)

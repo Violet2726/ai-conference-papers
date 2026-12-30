@@ -716,6 +716,33 @@ def _wrapped_labels(source, page, dx, paths):
             yield spill + (-0.05, -0.05, 0.05, 0.05), left, down
 
 
+def _parameter_strokes(page, dx, paths, names):
+    """Only a newly printed literal can supersede the matching vector."""
+    if not names:
+        return
+    words = Counter(
+        re.findall(
+            r"\b\w+\b", page.get_text(clip=pdf.Rect(dx, 0, page.rect.width, page.rect.height))
+        )
+    )
+    expected = Counter(name for name, _ in names)
+    for name, marks in names:
+        if words[name] != expected[name]:
+            continue
+        for x, r, y in marks:
+            hits = [
+                p["rect"]
+                for p in paths
+                if _plain_stroke(p, dx)
+                and max(
+                    abs(p["rect"].x0 - dx - x), abs(p["rect"].x1 - dx - r), abs(p["rect"].y0 - y)
+                )
+                < 0.42
+            ]
+            if len(hits) == 1:
+                yield hits[0]
+
+
 def _adjust(document, original, offset, context):
     uses = None
     changes = 0
@@ -729,6 +756,9 @@ def _adjust(document, original, offset, context):
         paths = page.get_drawings()
         detached = _detached(source, page, dx, paths)
         detached.extend(_underlines(source, page, dx, paths))
+        detached.extend(
+            _parameter_strokes(page, dx, paths, context.parameters.get(page.number + 1))
+        )
         outlines, spacing = callout_repairs(source, page, dx, paths)
         detached.extend(outlines)
         moves = []

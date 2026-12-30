@@ -233,7 +233,47 @@ def _artwork_fonts(page):
     return linked - other
 
 
-def compact_artwork(blocks, figures, fonts):
+def _parallel_specimens(bounds, spans, drawings):
+    """An embedded reference image and aligned frames of experimental outputs."""
+    x, y, r, b = bounds
+    frames = []
+    images = []
+    for op, rect in drawings:
+        if op not in {"stroke-path", "fill-image"}:
+            continue
+        left, top, right, bottom = rect
+        if not (
+            x < (left + right) / 2 < r
+            and y < (top + bottom) / 2 < b
+            and 0.16 * (r - x) < right - left < 0.48 * (r - x)
+            and bottom - top > 0.35 * (b - y)
+        ):
+            continue
+        (images if op == "fill-image" else frames).append(rect)
+    if not images or len(frames) < 3:
+        return False
+    for frame in frames:
+        a, t, z, h = frame
+        if not any(overlap_area(frame, image) > 0.4 * (z - a) * (h - t) for image in images):
+            continue
+        # Captions outside the frame must not count as sample text.
+        peers = sorted(
+            (left, right)
+            for left, v, right, w in frames
+            if (a >= right or left >= z)
+            and max(abs(v - t), abs(w - h)) < 2
+            and sum(
+                left < (s["bbox"][0] + s["bbox"][2]) / 2 < right and v < s["bbox"][1] < w
+                for s in spans
+            )
+            >= 3
+        )
+        if peers and peers[0][1] <= peers[-1][0]:
+            return True
+    return False
+
+
+def compact_artwork(blocks, figures, fonts, drawings=()):
     """Identify dense embedded diagrams whose text must stay on the original paths.
 
     A multi-panel drawing can contain entire English sentences in 4–6 pt text.
@@ -266,6 +306,10 @@ def compact_artwork(blocks, figures, fonts):
         if len(inside) < 12 or any(s["font"] not in fonts for s in inside):
             continue
         if median(s["size"] for s in inside) > cutoff:
+            continue
+        # A source image can occupy a whole outer third with no PDF text.
+        if _parallel_specimens(rect, inside, drawings):
+            fixed.add(rect)
             continue
         # Require small text in both outer thirds on at least two baselines.
         third = (right - left) / 3
@@ -304,7 +348,7 @@ def overlay_figures(blocks, figures):
 
 
 def register_figures(
-    figure_rows: FigureTextProvenance, source_page, page_number: int, result
+    figure_rows: FigureTextProvenance, source_page, page_number: int, result, drawings=()
 ) -> None:
     """Keep chart labels in the figure, while allowing captions and text panels to translate.
 
@@ -335,9 +379,8 @@ def register_figures(
             and any(overlap_area(b.xyxy, rect) for rect in figure_bounds)
         ]
         fonts = _artwork_fonts(source_page) if hasattr(source_page, "get_images") else set()
-        fixed = compact_artwork(blocks, figure_bounds, fonts) | overlay_figures(
-            blocks, figure_bounds
-        )
+        artwork = compact_artwork(blocks, figure_bounds, fonts, drawings)
+        fixed = artwork | overlay_figures(blocks, figure_bounds)
         for rect in fixed:
             figure_bounds[rect].cls = layout_class(result, GRID_LAYOUT)
         if titles and fonts:
@@ -414,11 +457,15 @@ def register_figures(
         for rect in charts - prose:
             figure_bounds[rect].cls = layout_class(result, GRID_LAYOUT)
         if figure_lines:
-            figure_rows.register_layout_page(
+            pages = figure_rows.register_layout_page(
                 page_number if isinstance(page_number, int) else -1,
                 page_line_keys,
                 figure_lines,
             )
+            for index in pages:
+                figure_rows.fixed_artwork[index] = {
+                    r for r in artwork if not any(centre_inside(b, r) for b in text_bounds)
+                }
 
 
 def keep_margins(result, words, height, labels):
@@ -505,7 +552,9 @@ class TextBoxLayoutModel:
         running_labels: set[str] | None = None,
         table_labels=None,
         repeated_titles: set[str] | None = None,
+        link_blocks=(),
     ):
+        self._link_blocks = link_blocks
         self._table_labels = table_labels
         self._running_labels = running_labels or set()
         self._expand_labels = self._running_labels | (repeated_titles or set())
@@ -608,7 +657,7 @@ class TextBoxLayoutModel:
             # Text recovered inside figures follows the same paragraph and
             # list boundaries as text recognized directly by the detector.
             if self._figure_rows is not None and source_page is not None:
-                register_figures(self._figure_rows, source_page, page_number, result)
+                register_figures(self._figure_rows, source_page, page_number, result, drawings)
             prose = [box.xyxy for box in result.boxes if result.names[int(box.cls)] == "plain text"]
             for box in list(result.boxes):
                 kind = result.names[int(box.cls)]
@@ -675,6 +724,9 @@ class TextBoxLayoutModel:
             if lines and hasattr(source_page, "get_drawings"):
                 reserve_annotated_tables(result, source_page, source_words, source_blocks, rules)
             if result.boxes:
+                for block in source_blocks:
+                    if block[4] in self._link_blocks:
+                        replace_region(result, [(GRID_LAYOUT, list(block[:4]))], source_words)
                 for panel, _ in marked_examples(source_blocks, source_page):
                     replace_region(result, [(GRID_LAYOUT, panel)], source_words)
                 for panel, _ in documented_templates(source_blocks, rules, source_page):

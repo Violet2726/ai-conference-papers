@@ -74,7 +74,9 @@ When a table has clear rules and column boundaries, its long answers are transla
 
 Terminology counts measure literal matches. A longer expression owns its span. A shorter term is assessed separately when it also appears outside that expression. A consistent translation in a heading and in all matching passages can establish an alternative rendering within the document. For a multiplicative bound, verify which value is the baseline and whether the translation describes the final level or the change.
 
-Some illustrations consist of vector outlines with a hidden text layer. The illustration stays intact and the caption is translated. The `pdf_figure_overlay` note identifies pages where the hidden text was matched in every translation layer. The worker checks the surrounding prose separately.
+Embedded experimental outputs and hidden text in illustrations may remain in the source language. A figure retention note applies to regions verified in each requested output. The caption and surrounding text are translated and checked separately.
+
+For a single opposed trend in aligned sentences, the same model can review the verb once. Only a verified replacement verb can change, with the rest of the sentence held fixed. Ambiguous claims still need human review.
 
 A result marked `review` is available to download. For local gaps in the translation, suspected changes to values, or text absent after rendering, each requested PDF must show a verifiable majority of the source prose. The service weights rows by English words and measures visible Chinese text. Missing pages, damaged files, leaked markup and insufficient evidence of a translated majority prevent delivery. Counts of verified rows do not measure semantic accuracy. A selection with no translatable prose is marked `retained_only`.
 

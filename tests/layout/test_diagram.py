@@ -135,3 +135,49 @@ def test_unpainted_ocr_is_not_a_second_captioned_figure_surface():
         # A real, printable explanatory paragraph is still translatable.
         page.insert_text((50, 94), "We applied this transformation to all records.")
         assert not classify()
+
+
+def test_a_reference_picture_with_framed_outputs_requires_both_panels():
+    from scisvc.translation.layout import compact_artwork
+
+    bounds = (10, 40, 460, 244)
+    cells = [("stroke-path", (x, 50, x + 134, 220)) for x in (20, 167, 314)]
+    picture = ("fill-image", (24, 56, 150, 214))
+    lines = [
+        {"text": "An observed answer", "bbox": (x, y, x + 96, y + 5), "size": 5, "font": "Art"}
+        for x in (174, 335)
+        for y in (60, 72, 84, 96, 108, 120)
+    ]
+    labels = [
+        {"text": "A translated caption", "bbox": (10, 266, 370, 278), "size": 10, "font": "Body"}
+    ]
+    blocks = [{"lines": [{"spans": lines + labels}]}]
+    assert compact_artwork(blocks, [bounds], {"Art"}, [picture, *cells]) == {bounds}
+    assert not compact_artwork(blocks, [bounds], {"Art"}, cells)
+    assert not compact_artwork(blocks, [bounds], {"Art"}, [picture, *cells[:2]])
+    lines[0]["font"] = "Body"
+    assert not compact_artwork(blocks, [bounds], {"Art"}, [picture, *cells])
+
+
+def test_embedded_prose_requires_exact_text_and_geometry_in_every_output():
+    from scisvc.inspection.coverage import _verified_artwork
+    from scisvc.inspection.pages import OutputPages, SourcePages
+
+    data = [("Words in the example", 10, 35, 80, 55), ("Caption for translation", 10, 90, 100, 105)]
+    primary = SourcePages(geometry=[data])
+    mono = OutputPages(geometry=[data])
+    dual = OutputPages(geometry=[[("Words in the example", 210, 35, 280, 55)]], widths=[400])
+    outputs = {"monolingual": mono, "bilingual": dual}
+    frames = {0: {(0, 20, 100, 72)}}
+    assert _verified_artwork(primary, outputs, frames) == {1}
+    assert mono.retained_overlays == dual.retained_overlays == {1: {0}}
+    for entry in [
+        ("Other words in example", 210, 35, 280, 55),
+        ("Words in the example", 10, 35, 80, 55),
+        ("Words in the example", 210, 39, 280, 59),
+    ]:
+        dual.geometry = [[entry]]
+        mono.retained_overlays.clear()
+        dual.retained_overlays.clear()
+        assert not _verified_artwork(primary, outputs, frames)
+        assert not mono.retained_overlays and not dual.retained_overlays

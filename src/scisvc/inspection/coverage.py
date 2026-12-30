@@ -32,18 +32,52 @@ def _translation_coverage_status(
     return "partial" if possible_untranslated_pages else "passed"
 
 
-def _kept_labels(source, number, output, dx):
-    """Verify contact details and running labels in their original physical positions."""
+def _kept_labels(source, number, output, dx, indices=None):
+    """Match each fixed text block once at its original physical position."""
     matched = set()
-    for i in source.fixed_blocks.get(number, ()):
+    used = set()
+    for i in source.fixed_blocks.get(number, ()) if indices is None else indices:
         text, x, y, r, b = source.geometry[number - 1][i]
-        if any(
-            s.strip() == text.strip()
-            and max(abs(u + dx - x), abs(v - y), abs(w + dx - r), abs(t - b)) < 0.5
-            for s, u, v, w, t in output
-        ):
-            matched.add(i)
+        for j, (s, u, v, w, t) in enumerate(output):
+            if (
+                j not in used
+                and s.strip() == text.strip()
+                and max(abs(u + dx - x), abs(v - y), abs(w + dx - r), abs(t - b)) < 0.5
+            ):
+                used.add(j)
+                matched.add(i)
+                break
     return matched
+
+
+def _verified_artwork(source, outputs, regions):
+    """A small embedded panel can contain complete sentences.
+
+    Require the original text and position for every text block in
+    each requested rendering. A neighbouring caption or an unpaired
+    example stays in the unchanged-prose check.
+    """
+    verified = set()
+    for index, boxes in regions.items():
+        if not 0 <= index < len(source.geometry):
+            continue
+        for left, top, right, bottom in boxes:
+            cells = {
+                i
+                for i, (s, x, y, r, b) in enumerate(source.geometry[index])
+                if s.strip() and left <= x and r <= right and top <= y and b <= bottom
+            }
+            if not cells:
+                continue
+            for kind, output in outputs.items():
+                dx = -output.widths[index] / 2 if kind == "bilingual" else 0
+                if _kept_labels(source, index + 1, output.geometry[index], dx, cells) != cells:
+                    break
+            else:
+                verified.add(index + 1)
+                for output in outputs.values():
+                    output.retained_overlays.setdefault(index + 1, set()).update(cells)
+    return verified
 
 
 def _scan_alignment(
@@ -212,6 +246,7 @@ def evaluate_coverage(
     ids = []
     delimiters = []
     listings = []
+    verified_artwork = set()
     if translator is not None:
         progress["stage"] = "tracking_inspection"
         started = time.perf_counter()
@@ -236,6 +271,9 @@ def evaluate_coverage(
             raise invalid(error)
         flags.update(tracking_flags)
         if translator.figure_rows:
+            verified_artwork = _verified_artwork(
+                source, outputs, translator.figure_rows.fixed_artwork
+            )
             for number, lines in translator.figure_rows.retained_lines_by_page().items():
                 if 0 <= number < page_count:
                     retained.setdefault(number + 1, []).extend(
@@ -262,7 +300,9 @@ def evaluate_coverage(
         i
         for i, blocks in source.overlays.items()
         if blocks
-        and all(set(blocks) == output.retained_overlays.get(i) for output in outputs.values())
+        and all(
+            set(blocks) <= output.retained_overlays.get(i, set()) for output in outputs.values()
+        )
     ]
     unsearchable = sorted({i for doc in outputs.values() for i in doc.unsearchable})
     collisions = sorted({i for doc in outputs.values() for i in doc.collisions})
@@ -306,7 +346,7 @@ def evaluate_coverage(
         "pdf_math_delimiter_pages": delimiters,
         "pdf_listing_pages": listings,
         "pdf_template_pages": sorted(source.templates.difference(listings)) if translator else [],
-        "pdf_figure_overlay_pages": overlays,
+        "pdf_figure_overlay_pages": sorted(set(overlays) | verified_artwork),
         "incomplete_link_pages": incomplete_link_pages,
         "quality_flags": sorted(flags),
         "output_pages": page_count,

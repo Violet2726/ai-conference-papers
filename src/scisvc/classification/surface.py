@@ -239,6 +239,8 @@ class DocumentVocabulary:
         self._spaced_text = spaced_text
         # A tall matrix can separate the two prose halves of one printed
         # sentence. Record both neighbours without flattening any entry.
+        self.link_blocks: set[str] = set()
+        self.parameters: dict[str, str] = {}
         self._matrix_edges = set()
         if "⎡" in spaced_text or "\uf8ee" in spaced_text:
             printed = spaced_text.translate(BRACKET_PIECES)
@@ -444,6 +446,13 @@ class DocumentVocabulary:
             cursor = apparatus.end()
         pieces.append(self._restore_segment(text[cursor:]))
         restored = "".join(pieces)
+        if self.parameters and "</style>" in restored:
+            # Only a complete printed name occupying its own style run.
+            restored = re.sub(
+                r"(?<=>)(\s*)([a-zA-Z][a-zA-Z0-9]*(?: [a-zA-Z0-9]+)+)(\s*)(?=</style>)",
+                lambda m: m[1] + self.parameters.get(m[2], m[2]) + m[3],
+                restored,
+            )
         # A letter welded to an engine placeholder is the same
         # dropped word boundary (see the class docstring); the
         # placeholder's value stood between words in the source.
