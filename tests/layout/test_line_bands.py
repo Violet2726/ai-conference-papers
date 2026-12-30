@@ -797,3 +797,36 @@ def test_a_fixed_math_step_translates_the_instruction_without_reflowing_operator
     assert len(spans) == 2 and all(label == "list_item" for label, _ in spans)
     assert spans[0][1][2] < 45 and spans[1][1][0] > 150
     assert not list(_fixed_step_text([line, index, other], 10, 56, 67))
+
+
+def test_right_aligned_roman_items_own_both_sides_of_a_formula():
+    from scisvc.translation.structure import _enumerations, split_structured_rows
+
+    words = []
+    blocks = []
+    for i, marker in enumerate(("(ii)", "(iii)", "(iv)")):
+        x = 32 - 3 * len(marker)
+        y = 50 + 16 * i
+        words.append((x, y, 32, y + 10, marker, i, 0, 0))
+        words.append((37, y, 114, y + 10, "condition", i, 0, 1))
+        blocks.append((x, y, 114, y + 10, marker + " condition", i, 0))
+    bands = list(_enumerations(blocks, words))
+    assert len(bands) == 3
+    assert not list(_enumerations(blocks[:2], words))
+    assert not list(_enumerations([*blocks[:2], (*blocks[2][:4], "(vi) test", 2, 0)], words))
+    assert not list(
+        _enumerations(blocks, [(*w[:2], 64, *w[3:]) if w[5] == 1 else w for w in words])
+    )
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        result = SimpleNamespace(
+            names={0: "plain text"},
+            boxes=[
+                SimpleNamespace(cls=0, xyxy=b)
+                for b in [[16, 49, 116, 61], [18, 65, 118, 78], [16, 81, 77, 93], [65, 81, 119, 93]]
+            ],
+        )
+        split_structured_rows(result, page, blocks, words, [])
+        assert [(result.names[r.cls], r.xyxy) for r in result.boxes] == [
+            ("list_item", b) for b in bands
+        ]

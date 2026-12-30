@@ -1222,3 +1222,41 @@ def test_equivalent_anchors_leave_the_constrained_one_its_only_nearby_match():
     ]
     assert assign(anchors, page, page) == {0: nearby, 1: far}
     assert assign(anchors[:1], page, page) == {0: nearby}
+
+
+def test_reordered_operand_requires_unique_same_ink_parentheses_in_one_clause():
+    from scisvc.translation.anchors import PageSearch
+
+    with pymupdf.open() as source:
+        blue = (0, 0, 1)
+        original = source.new_page()
+        original.insert_text((30, 60), "input matrix X (8c)", color=blue)
+        rect = original.search_for("8c")[0]
+        evidence = PageSearch(original, original.rect).source_anchor(rect)
+
+        def locate(line, colored=True, second=False):
+            with pymupdf.open() as t:
+                page = t.new_page()
+                page.insert_text((220, 24), "(8c)")
+
+                def callout(y, label):
+                    before, _, after = label.partition("8c")
+                    u = 30 + pymupdf.get_text_length(before)
+                    page.insert_text((30, y), before)
+                    page.insert_text((u, y), "8c", color=blue if colored else (0, 0, 0))
+                    if after:
+                        page.insert_text((u + pymupdf.get_text_length("8c"), y), after)
+
+                callout(65, line)
+                if second:
+                    callout(100, "Use Y to transform Z (8c)")
+                return PageSearch(page, page.rect).anchor({"page": 0}, rect, *evidence)
+
+        callout = "Use X to transform Z (8c)"
+        a = locate(callout)
+        assert a.weak and len(a.matches) == 1
+        assert next(iter(a.matches))[0][1] > 46
+        assert not locate(callout, False).matches
+        assert not locate(callout, second=True).matches
+        assert not locate("With X, apply Z (8c)").matches
+        assert not locate("Use X to transform Z 8c").matches

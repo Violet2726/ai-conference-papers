@@ -652,6 +652,7 @@ class PageSearch:
         group = context[2] if internal else ""
         year = _following_year(context[1]) if internal and any(c.isalpha() for c in label) else ""
         appendices = set()
+        equations = {}
         for spelling in dict.fromkeys((original if internal else label, reduced, *localized)):
             ranked = {}
             for box, (ink, edges) in self._matches(
@@ -665,6 +666,22 @@ class PageSearch:
                     found = _referrer(reduced, *edges[:2], colored=bool(colors & ink))
                     if not kind or found == kind:
                         matches.add(box)
+                    elif (
+                        kind.startswith("(")
+                        and (not found or found.startswith("("))
+                        and colors & ink
+                        and edges[0].rstrip().endswith("(")
+                        and edges[1].lstrip().startswith(")")
+                    ):
+                        # Word order can move an operand away from the
+                        # equation number. Keep as weak evidence only a
+                        # unique coloured callout within the same clause.
+                        clause = re.split(r"[.,;:()，。；：]", edges[0].rstrip()[:-1])[-1]
+                        equations[box] = bool(
+                            re.search(
+                                rf"(?<![A-Za-z0-9]){re.escape(kind[1:-1])}(?![A-Za-z0-9])", clause
+                            )
+                        )
                     elif (
                         kind == "节"
                         and found == "附录"
@@ -703,6 +720,9 @@ class PageSearch:
         # survived. Multiple plausible anchors remain an explicit review.
         if not matches and len(appendices) == 1:
             matches = appendices
+        if not matches and len(equations) == 1 and all(equations.values()):
+            matches = set(equations)
+            weak = True
         return Anchor(target, rect, matches, weak, len(label))
 
 

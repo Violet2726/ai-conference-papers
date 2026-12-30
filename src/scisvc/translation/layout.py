@@ -100,18 +100,24 @@ def keep_byline(result, blocks):
                     title.cls = box.cls
 
 
-def _wrapped_urls(page, blocks):
-    """Keep each printed URL segment intact when the address exceeds the column.
+def _url_runs(page, blocks):
+    """Keep each printed URL run intact across line breaks and formula glyphs.
 
-    A space inserted in unchanged styled text disappears when the PDF
-    engine reuses its original glyphs. Reserve the actual line runs.
+    An underscore may be handed to the typesetter as a separate
+    mathematical operator. Preserve the complete line of a standalone
+    address when the printed source itself supplies its boundary.
     """
     for x, _, right, _, text, *_ in blocks:
         if "://" not in text:
             continue
         for match in URL_PATTERN.finditer(text):
             observed = match[0]
-            if "\n" not in observed or not observed.lower().startswith(("http://", "https://")):
+            if not observed.lower().startswith(("http://", "https://")):
+                continue
+            separate = "_" in observed and any(
+                line.strip().rstrip(".,;:") == observed for line in text.splitlines()
+            )
+            if not separate and "\n" not in observed:
                 continue
             # Searching the original spelling includes line breaks. Repeated
             # addresses and ambiguous font runs do not prove one long label.
@@ -119,7 +125,7 @@ def _wrapped_urls(page, blocks):
             runs = page.search_for(observed, flags=pymupdf.TEXTFLAGS_TEXT)
             if (
                 len(runs) == len(parts)
-                and sum(run.width for run in runs) > right - x
+                and (separate or sum(run.width for run in runs) > right - x)
                 and all(min(r.width, r.height) > 2 for r in runs)
             ):
                 for r in runs:
@@ -649,7 +655,7 @@ class TextBoxLayoutModel:
                     result,
                     lines,
                     stacked,
-                    _wrapped_urls(source_page, source_blocks),
+                    _url_runs(source_page, source_blocks),
                     [ink for *_, ink in tokens],
                     page=source_page,
                 )

@@ -227,11 +227,11 @@ def test_never_publish_partial_translated_address(tmp_path, tail, options):
         )
 
 
-def test_only_reserve_runs_that_exceed_the_original_column(tmp_path):
-    from scisvc.translation.layout import _wrapped_urls
+def test_a_wrapped_address_needs_a_line_longer_than_the_original_column(tmp_path):
+    from scisvc.translation.layout import _url_runs
 
     def segments(page):
-        boxes = list(_wrapped_urls(page, page.get_text("blocks")))
+        boxes = list(_url_runs(page, page.get_text("blocks")))
         return [page.get_text(clip=box + (-1, -1, 1, 1)).strip() for box in boxes]
 
     src, _, _ = wrapped_pair(tmp_path, "monolingual", [URI])
@@ -244,6 +244,23 @@ def test_only_reserve_runs_that_exceed_the_original_column(tmp_path):
             "Download our reproducibility materials from https://example.org/\nstudies/29/1.",
         )
         assert not segments(page)
+
+
+def test_reserve_the_complete_standalone_address_before_formula_parsing():
+    from scisvc.translation.layout import _url_runs
+
+    url = "https://example.org/model_archive/test_subset"
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        page.insert_text((40, 40), "The training inputs are released at\n" + url + ".", fontsize=10)
+        [rect] = _url_runs(page, page.get_text("blocks"))
+        assert page.get_text(clip=rect + (-1, -1, 1, 1)).strip() == url
+        # Do not use a copy of the address elsewhere as evidence.
+        page.insert_text((60, 110), url, fontsize=9)
+        assert not list(_url_runs(page, page.get_text("blocks")))
+        other = doc.new_page()
+        other.insert_text((40, 40), "The archive is at " + url + ".", fontsize=10)
+        assert not list(_url_runs(other, other.get_text("blocks")))
 
 
 def test_unsupported_links_report_their_page_inside_the_selected_range():

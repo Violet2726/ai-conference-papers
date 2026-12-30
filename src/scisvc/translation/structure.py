@@ -115,6 +115,45 @@ def formula_region(bounds, words, rules):
     return None
 
 
+def _enumerations(blocks, words):
+    """Find a sequence of right-aligned Roman labels on independent lines.
+
+    An overlapping pair of detections can cut a single item at an
+    inline formula. Use the printed block and marker end, not the
+    variable-width left edge of its numeral.
+    """
+    endings = {
+        w[5]: w[2] for w in words if len(w) == 8 and w[6] == w[7] == 0 and w[4].startswith("(")
+    }
+    if len(endings) < 3:
+        return
+    group = []
+    previous = None
+    for x, y, r, b, text, *meta in blocks:
+        key = meta[0] if meta else None
+        label = re.match(
+            r"^\(((?=[ivx])x*(?:ix|iv|v?i{0,3}))\)\s+\w", text.strip(), re.I | re.ASCII
+        )
+        if key not in endings or not label or "\n" in text.strip():
+            continue
+        digits = [{"i": 1, "v": 5, "x": 10}[c] for c in label[1].lower()]
+        number = sum(-a if a < b else a for a, b in pairwise([*digits, 0]))
+        if previous:
+            value, edge, end = previous
+            if (
+                number != value + 1
+                or abs(endings[key] - edge) > 2
+                or not 1 < y - end < 1.6 * (b - y)
+            ):
+                if len(group) >= 3:
+                    yield from group
+                group = []
+        group.append([x - 0.5, y - 0.5, r + 0.5, b + 0.5])
+        previous = number, endings[key], b
+    if len(group) >= 3:
+        yield from group
+
+
 def split_structured_rows(result, source_page, source_blocks, words, rules) -> None:
     # Enumerated steps and algorithms lose their row boundaries
     # when treated as prose. Reflow can overprint retained glyphs.
@@ -214,6 +253,12 @@ def split_structured_rows(result, source_page, source_blocks, words, rules) -> N
                     replacement.xyxy = list(band)
                     split_boxes.append(replacement)
             result.boxes = split_boxes
+        for band in _enumerations(source_blocks, words):
+            members = {
+                result.names[int(box.cls)] for box in result.boxes if overlap_area(band, box.xyxy)
+            }
+            if members == {"plain text"}:
+                replace_region(result, [("list_item", band)], words)
 
 
 def _frames(result, words, rules):
