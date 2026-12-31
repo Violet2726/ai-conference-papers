@@ -175,22 +175,22 @@ impl Paper {
     }
 
     fn plain(&self, out: &mut String) {
-        for part in [
-            self.authors.join(", "),
-            self.title.clone(),
-            format!("{} {}", self.venue, self.year),
-        ] {
-            if !part.is_empty() {
-                out.push_str(&part);
-                if !part.ends_with(['.', '?', '!', '。', '？', '！']) {
-                    out.push('.');
-                }
-                out.push(' ');
-            }
+        writeln!(out, "{}", self.title).unwrap();
+        if !self.authors.is_empty() {
+            writeln!(out, "{}", self.authors.join(", ")).unwrap();
         }
-        if !self.note().is_empty() {
-            write!(out, "[{}] ", self.note()).unwrap();
+        write!(out, "{} {}", self.venue, self.year).unwrap();
+        if let Some(track) = self
+            .track
+            .as_deref()
+            .filter(|t| !t.is_empty() && *t != "Main")
+        {
+            write!(out, " · {track}").unwrap();
         }
+        if !self.status.is_empty() && self.status != "published" {
+            write!(out, " · {}", self.status).unwrap();
+        }
+        out.push('\n');
         if let Some(doi) = self.doi.as_ref().filter(|s| !s.is_empty())
             && self
                 .evidence
@@ -261,6 +261,18 @@ pub fn render(
 mod tests {
     use super::*;
     #[test]
+    fn plain_reference_preserves_the_title_and_track() {
+        let row = json!({"id":"a","venue":"ACL","year":2023,"track":"Short","authors":["Li", "苏"],
+                        "status":"published","title":"A* or C++?","url":"https://example.org/","doi":"10.18653/paper"});
+        let data = serde_json::to_vec(&[row]).unwrap();
+        let text = render(Format::Plain, 0, true, true, &data).unwrap();
+        assert_eq!(
+            text,
+            "A* or C++?\nLi, 苏\nACL 2023 · Short\nhttps://doi.org/10.18653/paper"
+        );
+    }
+
+    #[test]
     fn public_projection_and_injection_boundaries() {
         let row = json!({"id":"Öé","venue":"Conf","year":2026,"authors":["Wang, 李"],"status":"retracted","title":"  =x%\\end{test}\r\nER  - boom","url":"https://example.org/","doi":"10.1000/abc","evidence":{"doi_unresolved_on":"2026-06-02"},"notes":"private","translation":{"secret":"private"}});
         let data = serde_json::to_vec(&[row]).unwrap();
@@ -268,7 +280,9 @@ mod tests {
         assert!(one(Format::Csv).contains("\"'  =x"));
         assert!(one(Format::Bibtex).contains(r"\%\textbackslash{}end\{test\}"));
         assert!(!one(Format::Ris).contains("\nER  - boom"));
-        assert!(one(Format::Plain).ends_with("[retracted] https://example.org/"));
+        assert!(
+            one(Format::Plain).ends_with("\nWang, 李\nConf 2026 · retracted\nhttps://example.org/")
+        );
         assert!(!one(Format::Jsonl).contains("private"));
         assert_eq!(key("Öé"), "pc396c3a9");
         let first = render(Format::CslJson, 0, true, false, &data).unwrap();

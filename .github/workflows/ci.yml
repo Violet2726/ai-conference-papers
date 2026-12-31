@@ -39,7 +39,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2025, windows-11-arm, macos-26, macos-26-intel]
+        os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2025, windows-11-arm, macos-15, macos-26-intel]
         python: ["3.12"]
         include:
           - { os: ubuntu-24.04, python: "3.13" }
@@ -84,4 +84,5 @@ jobs:
           name: confpapers-${{ matrix.os }}
           path: dist/
           compression-level: 0
+          retention-days: 14
           if-no-files-found: error
