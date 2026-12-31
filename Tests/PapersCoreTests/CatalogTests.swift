@@ -1,0 +1,66 @@
+import Foundation
+import Testing
+@testable import PapersCore
+
+let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+let bundled = root.appending(path: "App/Catalog.sqlite")
+
+private struct Vector: Decodable {
+    let query: Query
+    let total: Int?
+    let ids: [String]?
+    let error: String?
+}
+
+@Test(arguments: ["vectors", "real"])
+func sdkParity(_ name: String) async throws {
+    let fixture = name == "vectors"
+    let db = try Catalog(url: fixture ? root.appending(path: ".builds/Fixture.sqlite") : bundled, allowFixture: fixture)
+    let data = try Data(contentsOf: root.appending(path: ".builds/\(name).json"))
+    let cases = try JSONDecoder().decode([Vector].self, from: data)
+    #expect(cases.count >= (fixture ? 290 : 37))
+    for test in cases {
+        let q = test.query
+        do {
+            let page = try await db.search(q, limit: 50)
+            #expect(test.error == nil, "\(q)")
+            #expect(page.total == (test.total ?? test.ids?.count), "\(q)")
+            #expect(page.items.map(\.id) == test.ids, "\(q)")
+        } catch let error as CatalogError {
+            let code: String
+            switch error {
+            case .missing: code = "NOT_FOUND"
+            case .ambiguous: code = "AMBIGUOUS_ID"
+            case .invalid: code = "INVALID_QUERY"
+            case .integrity: throw error
+            }
+            #expect(code == test.error, "\(q) \(error.localizedDescription)")
+        }
+    }
+}
+
+@Test func releaseIntegrityAndEvidence() async throws {
+    let db = try Catalog(url: bundled)
+    let pin = try JSONDecoder().decode([String:String].self, from: Data(contentsOf: root.appending(path: "Catalog.json")))
+    #expect(db.info.snapshot == pin["snapshot"])
+    #expect(db.info.release == pin["release"])
+    #expect(db.info.records == 97150)
+    #expect(db.info.editions.count == 42)
+    #expect(db.info.editions.reduce(0) { $0 + $1.coverage.abstract } == 97036)
+    let paper = try await db.paper(id: "acl-2023-short.133")
+    #expect(paper.evidence?.source == "acl/2023")
+    #expect(paper.abstract != nil)
+    #expect(paper.evidence?.abstract?.locator.hasPrefix("https://") == true)
+    #expect(throws: CatalogError.integrity) { try Catalog(url: root.appending(path: ".builds/Fixture.sqlite")) }
+}
+
+@Test func paginationAfterEviction() async throws {
+    let db = try Catalog(url: bundled)
+    let q = Query("retrieval")
+    let first = try await db.search(q, limit: 20)
+    await db.releaseCaches()
+    let next = try await db.search(q, offset: 20, limit: 20)
+    let all = try await db.search(q, limit: 40)
+    #expect(first.items + next.items == all.items)
+    #expect(try await db.search(q, offset: all.total).items.isEmpty)
+}

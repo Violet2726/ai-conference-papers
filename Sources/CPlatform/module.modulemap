@@ -1,0 +1,6 @@
+module CPlatform [system] {
+    header "Platform.h"
+    link "sqlite3"
+    link "z"
+    export *
+}
