@@ -8,6 +8,7 @@ struct PaperView: View {
     var matches: SearchEvidence? = nil
     @Environment(Workspace.self) private var workspace
     @State private var notes = false
+    @State private var added = false
     @State private var details: Paper?
     @State private var failure: String?
     @State private var evidence = false
@@ -33,7 +34,7 @@ struct PaperView: View {
                     }
                     PaperDocuments(paper: details)
                     Divider()
-                    AbstractView(paper: details, matches: matches)
+                    AbstractView(paper: details, matches: matches, added: $added)
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("paperContent")) } action: { frame in
                             reading.restore(.abstract, frame: frame, snapshot: workspace.pin, position: &scroll)
                         }
@@ -67,6 +68,18 @@ struct PaperView: View {
                 if details != nil {
                     reading.restore(.page, frame: CGRect(origin: .zero, size: size), snapshot: workspace.pin, position: &scroll)
                 }
+            }
+        }
+        .sensoryFeedback(.success, trigger: added) { _, new in new }
+        .overlay(alignment: .bottom) {
+            if added {
+                Label("已添加到笔记", systemImage: "checkmark")
+                    .font(.callout.weight(.medium)).padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(.regularMaterial, in: .capsule).allowsHitTesting(false)
+                    .task {
+                        try? await Task.sleep(for: .seconds(1.5))
+                        if !Task.isCancelled { added = false }
+                    }
             }
         }
         .scrollPosition($scroll)

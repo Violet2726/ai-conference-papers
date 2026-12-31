@@ -9,7 +9,7 @@ struct AbstractView: View {
     @State private var mode = Mode.original
     @State private var selected = ""
     @State private var digest = ""
-    @State private var added = false
+    @Binding var added: Bool
 
     private func excerpt(_ text: String, translated: Bool) {
         Task {
@@ -63,18 +63,6 @@ struct AbstractView: View {
             if mode != .original, let active {
                 if mode == .compare { Divider() }
                 TranslatedAbstract(item: active, annotate: { excerpt($0, translated: true) })
-            }
-        }
-        .sensoryFeedback(.success, trigger: added) { _, new in new }
-        .overlay(alignment: .bottom) {
-            if added {
-                Label("已添加到笔记", systemImage: "checkmark")
-                    .font(.callout.weight(.medium)).padding(.horizontal, 16).padding(.vertical, 10)
-                    .background(.regularMaterial, in: .capsule).allowsHitTesting(false)
-                    .task {
-                        try? await Task.sleep(for: .seconds(1.5))
-                        if !Task.isCancelled { added = false }
-                    }
             }
         }
         .task(id: paper.id) {

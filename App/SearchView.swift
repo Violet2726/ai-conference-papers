@@ -7,6 +7,7 @@ struct SearchView: View {
     @Binding var account: Bool
     @Environment(Workspace.self) private var workspace
     @State private var applied: Query?
+    @State private var submitted: Query?
     @State private var page: SearchPage?
     @State private var rows = [Paper]()
     @State private var evidence = [String: SearchEvidence]()
@@ -68,16 +69,17 @@ struct SearchView: View {
                 FilterSheet(query: query, info: catalog.info) { query = $0 }
             }
             .sheet(isPresented: $help) { SearchGuide(info: catalog.info) }
-            .onChange(of: query) { path = [] }
+            .onChange(of: query) {
+                path = []
+                if submitted != query { submitted = nil }
+            }
             .onSubmit(of: .search) {
-                guard applied == query && page != nil else { return }
-                Task {
-                    do { try await workspace.remember(query) }
-                    catch { workspace.handle(error) }
-                }
+                if applied == query, page != nil { remember(query) }
+                else { submitted = query }
             }
             .task(id: query) {
                 let request = query
+                guard request != applied || failure != nil else { return }
                 applied = nil
                 failure = nil
                 page = nil
@@ -91,12 +93,23 @@ struct SearchView: View {
                     evidence = result.evidence
                     rows = result.items
                     page = result
+                    if submitted == request {
+                        submitted = nil
+                        remember(request)
+                    }
                 } catch {
                     guard !Task.isCancelled && query == request else { return }
                     failure = error.localizedDescription
                 }
                 applied = request
             }
+        }
+    }
+
+    private func remember(_ request: Query) {
+        Task {
+            do { try await workspace.remember(request) }
+            catch { workspace.handle(error) }
         }
     }
 
@@ -177,7 +190,8 @@ struct SearchView: View {
             } header: {
                 VStack(alignment: .leading) {
                     Text("\(page.total.formatted()) 篇 · \(query.sort.label)")
-                    if page.abstracts < page.scope && !query.q.isEmpty && !query.with_abstract {
+                    if page.abstracts < page.scope && !query.q.isEmpty && !query.with_abstract &&
+                        page.evidence.values.first?.matches.first?.field != "identifier" {
                         Text("范围内有 \((page.scope - page.abstracts).formatted()) 篇未收录摘要")
                     }
                     if !page.unmatched.isEmpty { Text("未匹配 " + page.unmatched.joined(separator: "、")) }
