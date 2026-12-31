@@ -10,6 +10,7 @@ private struct Vector: Decodable {
     let total: Int?
     let ids: [String]?
     let error: String?
+    let matches: [[SearchMatch]]?
     let counts: [String: [String: Int]]?
 }
 
@@ -24,10 +25,17 @@ func sdkParity(_ name: String) async throws {
     for test in cases {
         let q = test.query
         do {
-            let page = try await db.search(q, limit: 50)
+            let page = try await db.search(q, limit: 50, explaining: !fixture)
             #expect(test.error == nil, "\(q)")
             #expect(page.total == (test.total ?? test.ids?.count), "\(q)")
             #expect(page.items.map(\.id) == test.ids, "\(q)")
+            if let matches = test.matches {
+                #expect(page.items.count == matches.count)
+                for (paper, expected) in zip(page.items, matches) {
+                    let actual = page.evidence[paper.id]?.matches ?? []
+                    #expect(actual == expected, "Match offsets for \(paper.id) and \(q)")
+                }
+            }
             if let counts = test.counts {
                 for axis in Facet.allCases {
                     #expect(try await db.counts(for: axis, in: q) == counts[axis.rawValue], "\(q), \(axis)")

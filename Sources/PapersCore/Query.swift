@@ -128,7 +128,7 @@ struct Lexicon: Decodable {
         return s.unicodeScalars.map { exceptions[String($0)] ?? String($0).lowercased() }.joined()
     }
 
-    private static let token = try! NSRegularExpression(
+    static let token = try! NSRegularExpression(
         pattern: #"[\p{L}\p{Nl}\p{No}]\*(?![\p{L}\p{N}])|[\p{L}\p{N}][\p{L}\p{N}\u0300-\u036f]*(?:(?:\+\+|#)(?![\p{L}\p{N}]))?"#)
     private static let lexeme = try! NSRegularExpression(
         pattern: #"(-?)(?:([A-Za-z]+):)?(?:"([^"]*)"|([^\s"]+))(?=$|\s)"#)

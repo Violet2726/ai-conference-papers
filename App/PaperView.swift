@@ -5,6 +5,7 @@ struct PaperView: View {
     let card: Paper
     let catalog: Catalog
     var origin: Query? = nil
+    var matches: SearchEvidence? = nil
     @Environment(Workspace.self) private var workspace
     @State private var notes = false
     @State private var details: Paper?
@@ -32,7 +33,7 @@ struct PaperView: View {
                         }.font(.callout)
                     }
                     Divider()
-                    AbstractView(paper: details)
+                    AbstractView(paper: details, matches: matches)
                     if let credit = details.evidence?.abstract {
                         Button("摘要来源 · " + credit.provider) { evidence = true }.font(.subheadline)
                     }
@@ -98,7 +99,7 @@ struct PaperView: View {
         .sheet(item: $draft) { PrepareTranslation(draft: $0) }
         .sheet(isPresented: $notes) { NoteEditor(card: card) }
         .sheet(isPresented: $evidence) {
-            if let details { EvidenceView(paper: details, snapshot: catalog.info.snapshot) }
+            if let details { EvidenceView(paper: details, snapshot: catalog.info.snapshot, matches: matches?.matches ?? []) }
         }
     }
 }
@@ -112,6 +113,7 @@ func secure(_ raw: String?) -> URL? {
 private struct EvidenceView: View {
     let paper: Paper
     let snapshot: String
+    let matches: [SearchMatch]
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -125,6 +127,7 @@ private struct EvidenceView: View {
                     if let observed = paper.evidence?.observed_on { LabeledContent("采集日期", value: observed) }
                     if let notice = secure(paper.evidence?.notice) { Link("出版方声明", destination: notice) }
                 }
+                MatchedFields(matches: matches, paper: paper)
                 if let credit = paper.evidence?.abstract {
                     Section("摘要") {
                         LabeledContent("来源", value: credit.provider)

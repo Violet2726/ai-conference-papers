@@ -5,6 +5,7 @@ struct AbstractView: View {
     private enum Mode: String, CaseIterable { case original = "原文", translation = "译文", compare = "对照" }
     @Environment(Workspace.self) private var workspace
     let paper: Paper
+    var matches: SearchEvidence? = nil
     @State private var mode = Mode.original
     @State private var selected = ""
     @State private var digest = ""
@@ -45,7 +46,8 @@ struct AbstractView: View {
             }
             if mode != .translation || active == nil {
                 if let abstract = paper.abstract, !abstract.isEmpty {
-                    Text(verbatim: abstract).font(.system(.body, design: .serif))
+                    Text(matches?.highlight(abstract, in: "abstract") ?? AttributedString(abstract))
+                        .font(.system(.body, design: .serif))
                         .lineSpacing(leading).textSelection(.enabled).accessibilityIdentifier("abstract")
                 } else {
                     Text("此版本没有可核实的摘要。").foregroundStyle(.secondary)

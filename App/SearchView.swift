@@ -9,6 +9,7 @@ struct SearchView: View {
     @State private var applied: Query?
     @State private var page: SearchPage?
     @State private var rows = [Paper]()
+    @State private var evidence = [String: SearchEvidence]()
     @State private var failure: String?
     @State private var filters = false
     @State private var help = false
@@ -47,7 +48,7 @@ struct SearchView: View {
             .listStyle(.plain)
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("论文检索")
-            .navigationDestination(for: Paper.self) { PaperView(card: $0, catalog: catalog, origin: applied) }
+            .navigationDestination(for: Paper.self) { PaperView(card: $0, catalog: catalog, origin: applied, matches: evidence[$0.id]) }
             .searchable(text: $query.q, prompt: "关键词、英文标题、DOI 或论文链接")
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
@@ -81,11 +82,13 @@ struct SearchView: View {
                 failure = nil
                 page = nil
                 rows.removeAll()
+                evidence.removeAll()
                 guard request != Query() else { return }
                 do {
                     if !request.q.isEmpty { try await Task.sleep(for: .milliseconds(240)) }
-                    let result = try await catalog.search(request)
+                    let result = try await catalog.search(request, explaining: true)
                     guard !Task.isCancelled && query == request else { return }
+                    evidence = result.evidence
                     rows = result.items
                     page = result
                 } catch {
@@ -155,14 +158,15 @@ struct SearchView: View {
         } else {
             Section {
                 ForEach(rows) { paper in
-                    PaperLink(card: paper).accessibilityIdentifier("hit-" + paper.id)
+                    PaperLink(card: paper, evidence: evidence[paper.id]).accessibilityIdentifier("hit-" + paper.id)
                 }
                 if rows.count < page.total {
                     ProgressView().frame(maxWidth: .infinity).id(rows.count).task {
                         let request = query, offset = rows.count
                         do {
-                            let next = try await catalog.search(request, offset: offset)
+                            let next = try await catalog.search(request, offset: offset, explaining: true)
                             guard !Task.isCancelled && request == query && offset == rows.count else { return }
+                            evidence.merge(next.evidence) { _, fresh in fresh }
                             rows.append(contentsOf: next.items)
                         } catch {
                             if !Task.isCancelled && request == query { failure = error.localizedDescription }

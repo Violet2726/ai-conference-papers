@@ -94,6 +94,7 @@ public enum Facet: String, CaseIterable, Sendable {
 
 public struct SearchPage: Sendable {
     public let items: [Paper]
+    public let evidence: [String: SearchEvidence]
     public let total, scope, abstracts: Int
     public let unmatched: [String]
     public let outsideScope: Bool
@@ -101,6 +102,8 @@ public struct SearchPage: Sendable {
 
 struct Ranked {
     let query: Query
+    let expression: Expression
+    let exact: Bool
     let ordinals: [Int]
     let scope, abstracts: Int
     let unmatched: [String]
@@ -121,7 +124,7 @@ extension Catalog {
         clearPages()
     }
 
-    public func search(_ query: Query, offset: Int = 0, limit: Int = 30) throws -> SearchPage {
+    public func search(_ query: Query, offset: Int = 0, limit: Int = 30, explaining: Bool = false) throws -> SearchPage {
         let q = try query.normalized()
         guard offset >= 0, (1...200).contains(limit) else { throw CatalogError.invalid("无效分页。") }
         try Task.checkCancellation()
@@ -131,11 +134,16 @@ extension Catalog {
             result = try rank(q)
             last = result
         }
-        let items = try result.ordinals.dropFirst(offset).prefix(limit).map {
+        let show = explaining && (result.exact || !result.expression.groups[0].isEmpty || !result.expression.author.isEmpty)
+        let details = show && !result.exact && result.expression.groups.joined().contains { ($0.fields & 2) != 0 }
+        var evidence = [String: SearchEvidence]()
+        let items = try result.ordinals.dropFirst(offset).prefix(limit).map { n in
             try Task.checkCancellation()
-            return try record($0)
+            let item = try record(n, detail: details)
+            if show { evidence[item.id] = try index().evidence(item, result: result) }
+            return item.libraryCard
         }
-        return SearchPage(items: items, total: result.ordinals.count, scope: result.scope, abstracts: result.abstracts,
+        return SearchPage(items: items, evidence: evidence, total: result.ordinals.count, scope: result.scope, abstracts: result.abstracts,
                           unmatched: result.unmatched, outsideScope: result.outsideScope)
     }
 
@@ -246,7 +254,7 @@ extension Catalog {
             }
             order.sort { key($0) < key($1) }
         }
-        return Ranked(query: q, ordinals: order, scope: scope.reduce(0) { $0 + $1.records },
+        return Ranked(query: q, expression: expr, exact: exact != nil, ordinals: order, scope: scope.reduce(0) { $0 + $1.records },
                       abstracts: scope.reduce(0) { $0 + $1.coverage.abstract },
                       unmatched: lexical?.unmatched ?? [], outsideScope: exact != nil && order.isEmpty)
     }

@@ -5,12 +5,16 @@ struct PaperLink: View {
     @Environment(Workspace.self) private var workspace
     let card: Paper
     var note: String? = nil
+    var evidence: SearchEvidence? = nil
 
     var body: some View {
         let entry = workspace.data.entries[card.id]
         NavigationLink(value: card) {
             VStack(alignment: .leading, spacing: 5) {
-                PaperRow(paper: card)
+                PaperRow(paper: card, evidence: evidence, marked: (entry?.saved ?? 0) > 0, read: entry?.read == true)
+                if let line = evidence?.abstractLine {
+                    Text(line).font(.subheadline).foregroundStyle(.secondary).lineLimit(3)
+                }
                 if let note, !note.isEmpty {
                     Text(verbatim: note).lineLimit(3).font(.callout).foregroundStyle(.secondary)
                 }

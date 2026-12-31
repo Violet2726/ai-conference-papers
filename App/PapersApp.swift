@@ -108,16 +108,22 @@ extension Query.Sort {
 
 struct PaperRow: View {
     let paper: Paper
+    let evidence: SearchEvidence?
+    let marked: Bool
+    let read: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text("\(paper.venue) \(String(paper.year))").foregroundStyle(.tint)
                 if let presentation = paper.presentation { Text(presentation).foregroundStyle(.secondary) }
+                if marked { Image(systemName: "bookmark.fill").foregroundStyle(.tint).accessibilityLabel("已收藏") }
+                if read { Image(systemName: "checkmark.circle").foregroundStyle(.secondary).accessibilityLabel("已读") }
                 if paper.inactive { Text("已撤回").foregroundStyle(.red) }
             }
             .font(.subheadline.weight(.medium))
-            Text(verbatim: paper.title).font(.headline).fixedSize(horizontal: false, vertical: true)
+            Text(evidence?.highlight(paper.title, in: "title") ?? AttributedString(paper.title))
+                .font(.headline).fixedSize(horizontal: false, vertical: true)
             Text(verbatim: paper.authors.joined(separator: ", ")).lineLimit(2).font(.subheadline).foregroundStyle(.secondary)
         }
         .padding(.vertical, 6)

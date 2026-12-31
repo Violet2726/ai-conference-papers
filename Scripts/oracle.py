@@ -57,8 +57,9 @@ with Catalog.open() as db:
         try:
             counts = query in cases[-4:] or not query
             axes = ["venues", "years", "tracks", "topics", "presentations"] if counts else []
-            page = db.search(Query(**query), limit=50, fields=["id"], facets=axes, max_bytes=1_000_000)
-            row = dict(query=query, total=page.total, ids=[x.id for x in page.items])
+            page = db.search(Query(**query), limit=50, fields=["id", "match"], facets=axes, max_bytes=1_000_000)
+            row = dict(query=query, total=page.total, ids=[x.id for x in page.items],
+                       matches=[x["match"] for x in page.items])
             if counts:
                 row["counts"] = page.facets
             results.append(row)
