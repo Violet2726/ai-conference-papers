@@ -88,6 +88,10 @@ struct BackupView: View {
         }
     }
 
+    nonisolated static func removeInterruptedExports() {
+        try? FileManager.default.removeItem(at: StagedExport.parent)
+    }
+
     private func prepare() {
         run {
             let snapshot = try await workspace.store.snapshot()
@@ -117,8 +121,9 @@ private struct StagedExport: Identifiable, Sendable {
     let urls: [URL]
     let staging: URL?
 
+    static var parent: URL { URL.temporaryDirectory.appending(path: "PapersBackups", directoryHint: .isDirectory) }
+
     static func archive(_ snapshot: LibrarySnapshot) throws -> Self {
-        let parent = URL.temporaryDirectory.appending(path: "PapersBackups", directoryHint: .isDirectory)
         let folder = parent.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         let fm = FileManager.default
         try fm.createDirectory(at: folder, withIntermediateDirectories: true,

@@ -132,6 +132,11 @@ actor PDFLibrary {
         if let entries { return entries }
         try files.createDirectory(at: directory, withIntermediateDirectories: true,
                                   attributes: [.protectionKey: FileProtectionType.complete])
+        // A process termination may have interrupted the one protected copy.
+        for url in try files.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            where url.pathExtension == "part" && UUID(uuidString: url.deletingPathExtension().lastPathComponent) != nil {
+            try files.removeItem(at: url)
+        }
         if !files.fileExists(atPath: index.path) { entries = []; return [] }
         let rows = try JSONDecoder().decode([PDFFile].self, from: Data(contentsOf: index))
         guard rows.allSatisfy({ $0.digest.isDigest && $0.source.isDigest && $0.pages > 0 && $0.page >= 1 &&

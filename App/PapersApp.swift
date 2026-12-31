@@ -7,6 +7,7 @@ struct PapersApp: App {
     @State private var session: Workspace?
     @State private var failure: String?
     @State private var attempt = 0
+    @State private var privacy = ScreenPrivacy()
 
     var body: some Scene {
         WindowGroup {
@@ -37,13 +38,22 @@ struct PapersApp: App {
                             guard let url = Bundle.main.url(forResource: "Catalog", withExtension: "sqlite") else {
                                 throw CatalogError.integrity
                             }
-                            let catalog = try await Task.detached(priority: .userInitiated) { try Catalog(url: url) }.value
+                            let catalog = try await Task.detached(priority: .userInitiated) {
+                                BackupView.removeInterruptedExports()
+                                return try Catalog(url: url)
+                            }.value
                             let cloud = Cloud()
                             let account = try await cloud.restore()
                             session = try Workspace(catalog: catalog, cloud: cloud, account: account)
                         } catch { failure = error.localizedDescription }
                     }
                 }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIScene.willDeactivateNotification)) { note in
+                privacy.conceal(note.object as? UIScene)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIScene.didActivateNotification)) { _ in
+                privacy.reveal()
             }
         }
     }
