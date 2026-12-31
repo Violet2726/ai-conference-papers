@@ -23,6 +23,8 @@ pub struct Block {
     pub last: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bucket: Option<u8>,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub pack: Option<crate::publication::Pack>,
 }
 
 impl Block {
@@ -307,12 +309,13 @@ impl Catalog {
         if self.directories.contains_key(name) {
             return Ok(());
         }
-        let list: Vec<Block> = parse(raw, name)?;
+        let mut list: Vec<Block> = parse(raw, name)?;
         if list.len() != root.records
             || matches!(name, "cards" | "details") && list.len() != self.size.div_ceil(PAGE)
         {
             return Err(damaged(name));
         }
+        crate::publication::locate(&mut list, name)?;
         let mut previous = "";
         let mut ids = BTreeMap::new();
         let mut paths = BTreeMap::new();
@@ -381,7 +384,7 @@ impl Catalog {
                 }
                 _ => self.directory(&block, &data)?,
             }
-        } else if matches!(name, "postings" | "identifiers") {
+        } else if matches!(name, "postings" | "identifiers" | "cards" | "details") {
             if !self.blobs.contains_key(path) {
                 if self.bytes + raw.len() > 128 << 20 {
                     return Err(fail("DATA_INCOMPLETE"));

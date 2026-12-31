@@ -17,7 +17,7 @@ python -m confpapers search '"retrieval augmented generation"' --edition acl/202
 python -m confpapers get acl-2023-short.133 --fields title,authors,abstract,url,evidence
 ~~~
 
-Choose `windows-2025` for Windows x64 or `windows-11-arm` for Windows ARM64. Use `macos-15` for Apple Silicon or `macos-26-intel` for Intel. Linux requires glibc 2.34+ and uses `ubuntu-24.04` for x86_64 or `ubuntu-24.04-arm` for ARM64. Each artifact includes SHA256SUMS. Work outside the source checkout. Repeat the install command from the new artifact and run `python -m confpapers verify` after an upgrade. For source builds see [maintenance](docs/maintenance.md).
+Choose `windows-2025` for Windows x64 or `windows-11-arm` for Windows ARM64. Use `macos-26` for Apple Silicon or `macos-26-intel` for Intel. Linux requires glibc 2.34+ and uses `ubuntu-24.04` for x86_64 or `ubuntu-24.04-arm` for ARM64. Each artifact includes SHA256SUMS. Work outside the source checkout. Repeat the install command from the new artifact and run `python -m confpapers verify` after an upgrade. For source builds see [maintenance](docs/maintenance.md).
 
 The example restricts the search to 1,075 ACL 2023 long and short papers. The phrase matches 2 papers. Without quotes, the three terms can be in different fields and there are 5 hits. Omit `--edition` to search every conference.
 

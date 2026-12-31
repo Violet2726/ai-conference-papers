@@ -14,8 +14,10 @@ mod error;
 mod identity;
 mod page;
 mod positions;
+mod publication;
 mod query;
 mod rank;
+mod records;
 mod score;
 mod text;
 

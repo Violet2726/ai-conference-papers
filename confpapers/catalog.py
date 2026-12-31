@@ -91,15 +91,41 @@ class Catalog:
         self.close()
         return verify(self._store.root, self.snapshot)
 
-    def _project(self, n: int, names: tuple[str, ...], query: Query | None = None) -> Record:
-        row = self._store.record(n, full=any(k not in CARD_FIELDS for k in names))
-        projected = Record((k, deepcopy(row[k])) for k in names if k != "match")
-        if "match" in names and query:
-            (evidence,) = self._reader.call("explain", encode([row]), query=query.json(), ordinals=[n])
-            projected["match"] = evidence["matches"]
+    @staticmethod
+    def _select(row: dict, names: tuple[str, ...], hits: dict | None = None) -> Record:
+        projected = Record((k, row[k]) for k in names if k != "match")
+        if hits is not None:
+            projected["match"] = hits["matches"]
         if "abstract" in names and not row["abstract"]:
             projected["abstract_missing"] = row["evidence"]["missing"].get("abstract", "unverified")
         return projected
+
+    def _project(self, n: int, names: tuple[str, ...]) -> Record:
+        role = "details" if any(k not in CARD_FIELDS for k in names) else "cards"
+        (row,) = self._reader.call("records", role=role, ordinals=[n])
+        return self._select(row, names)
+
+    def _results(self, result: dict, names: tuple[str, ...], budget: int) -> Iterator[Record]:
+        # Bound speculative reads when a small agent response cannot fit a
+        # whole page of abstracts. Only selected records cross the binding.
+        explain = "match" in names
+        details = (explain and result["requiresAbstract"]) or any(
+            k not in CARD_FIELDS and k != "match" for k in names
+        )
+        role = "details" if details else "cards"
+        estimate = 2048 if "abstract" in names else 512 if explain else 128
+        step = min(50, max(1, budget // estimate))
+        order = result["order"]
+        for start in range(0, len(order), step):
+            ids = order[start : start + step]
+            rows = self._reader.call("records", role=role, ordinals=ids)
+            hits = (
+                self._reader.call("explain", encode(rows), query=result["query"], ordinals=ids)
+                if explain
+                else None
+            )
+            for i, row in enumerate(rows):
+                yield self._select(row, names, None if hits is None else hits[i])
 
     def _find(self, value: str, *, only_id: bool = False) -> int:
         if (
@@ -123,9 +149,9 @@ class Catalog:
 
     def resolve(self, text: str) -> Record:
         n = self._find(text)
-        row = self._project(n, DEFAULT)
-        if self._store.record(n)["status"] in ("withdrawn", "retracted"):
-            row["status"] = self._store.record(n)["status"]
+        row = self._project(n, (*DEFAULT, "status"))
+        if row["status"] not in ("withdrawn", "retracted"):
+            del row["status"]
         return row
 
     def get(self, id: str, fields: Iterable[str] | None = None) -> Record:
@@ -228,7 +254,7 @@ class Catalog:
             meta["terms"] = result["terms"]
             if result["unmatched"]:
                 meta["unmatched"] = result["unmatched"]
-        rows = (self._project(n, names, query) for n in result["order"])
+        rows = self._results(result, names, max_bytes)
         return fit_page(
             meta, rows, budget=max_bytes, limit=limit, start=start, key=key, binding=binding
         )

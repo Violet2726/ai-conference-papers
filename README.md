@@ -17,7 +17,7 @@ python -m confpapers search '"retrieval augmented generation"' --edition acl/202
 python -m confpapers get acl-2023-short.133 --fields title,authors,abstract,url,evidence
 ~~~
 
-Windows x64 选 `windows-2025`，Windows ARM64 选 `windows-11-arm`。Apple Silicon 选 `macos-15`，Intel Mac 选 `macos-26-intel`。Linux 需要 glibc 2.34 或更新版，按 x86_64 和 ARM64 选择 `ubuntu-24.04` 或 `ubuntu-24.04-arm`。产物附带 SHA256SUMS。建议从源码目录外运行，升级时在新产物目录重跑安装命令并执行 `python -m confpapers verify`。开发者参见[源码构建](docs/maintenance.md)。
+Windows x64 选 `windows-2025`，Windows ARM64 选 `windows-11-arm`。Apple Silicon 选 `macos-26`，Intel Mac 选 `macos-26-intel`。Linux 需要 glibc 2.34 或更新版，按 x86_64 和 ARM64 选择 `ubuntu-24.04` 或 `ubuntu-24.04-arm`。产物附带 SHA256SUMS。建议从源码目录外运行，升级时在新产物目录重跑安装命令并执行 `python -m confpapers verify`。开发者参见[源码构建](docs/maintenance.md)。
 
 上面的检索限定了 ACL 2023 主会长、短文 1,075 条。短语命中 2 条。去掉短语引号后，三个词可分别出现在不同字段，共 5 条。省略 `--edition` 即可搜索全部会议。
 

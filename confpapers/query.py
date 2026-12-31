@@ -7,6 +7,7 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, fields
 from typing import Any
 
+from . import _core
 from .errors import InvalidQuery
 from .native import scalar
 
@@ -99,15 +100,15 @@ class Query:
 
 
 def normalize(value: str) -> str:
-    return scalar("normalize", text=value)
+    return _core.normalize(value)
 
 
 def words(value: str) -> tuple[str, ...]:
-    return tuple(scalar("words", text=value))
+    return tuple(_core.words(value))
 
 
 def spans(value: str) -> Iterator[tuple[str, int, int]]:
-    return map(tuple, scalar("spans", text=value))
+    return iter(_core.spans(value))
 
 
 def identifier(text: str) -> tuple[str, bool] | None:

@@ -66,6 +66,13 @@ enum Command {
         path: String,
     },
     Plan,
+    Directory {
+        role: String,
+    },
+    Records {
+        role: String,
+        ordinals: Vec<usize>,
+    },
     Prime {
         roles: Vec<String>,
     },
@@ -112,6 +119,7 @@ pub struct Session {
 struct Engine {
     catalog: Catalog,
     lists: Lists,
+    pages: crate::records::Pages,
     scores: Scores,
     last: Option<Ranked>,
 }
@@ -134,6 +142,9 @@ impl Session {
         {
             e.catalog.trim();
         }
+        if let Some(e) = &mut self.engine {
+            e.pages.trim()
+        }
         output.unwrap_or_else(|e| serde_json::to_vec(&e).expect("serializable error"))
     }
 
@@ -145,7 +156,7 @@ impl Session {
             serde_json::from_slice::<Command>(cmd).map_err(|_| fail("INVALID_ARGUMENT"))?;
         match request {
             Command::Version => response(
-                json!({"abi":ABI,"contract":crate::catalog::CONTRACT,"version":env!("CARGO_PKG_VERSION"),"unicode":RULES.unicode}),
+                json!({"abi":ABI,"contract":crate::catalog::CONTRACT,"packs":crate::publication::PACK_VERSION,"version":env!("CARGO_PKG_VERSION"),"unicode":RULES.unicode}),
             ),
             // Preserve the compiler's canonical lexical mapping order.
             Command::Rules => response(
@@ -179,6 +190,7 @@ impl Session {
                 let catalog = Catalog::open(body, &snapshot, synthetic)?;
                 self.engine = Some(Engine {
                     catalog,
+                    pages: crate::records::Pages::default(),
                     lists: Lists::new(16 << 20),
                     scores: Scores::new(12 << 20),
                     last: None,
@@ -216,6 +228,21 @@ impl Engine {
             Command::Feed { path } => {
                 self.catalog.feed(&path, body)?;
                 response(true)
+            }
+            Command::Directory { role } => {
+                if !matches!(
+                    role.as_str(),
+                    "cards" | "details" | "postings" | "identifiers"
+                ) {
+                    return Err(fail("INVALID_ARGUMENT"));
+                }
+                self.catalog.request(&[&role])?;
+                response(&self.catalog.directories[&role])
+            }
+            Command::Records { role, ordinals } => {
+                let rows = self.pages.select(&mut self.catalog, &role, &ordinals)?;
+                self.catalog.trim();
+                response(rows)
             }
             Command::Blocks { role, pages } => {
                 if !matches!(role.as_str(), "cards" | "details") || pages.len() > 5000 {

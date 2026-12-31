@@ -107,7 +107,7 @@ def export(
         # Keep the output streaming and retain detail records only for one page.
         offset = 0
         for batch in batched(order, 32):
-            rows = [db._store.record(n, True) for n in batch]
+            rows = db._reader.call("records", role="details", ordinals=batch)
             yield db._reader.call(
                 "format",
                 encode(rows),
