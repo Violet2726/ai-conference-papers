@@ -25,7 +25,7 @@
 
 - [免费个人签名](https://developer.apple.com/support/compare-memberships/) 通常 **7 天**到期。[AltStore](https://faq.altstore.io/altstore-classic/your-altstore) 对免费账号有 3 个活跃侧载应用的限制，AltStore 本身占一个。不要假设后台刷新总能运行。允许 AltStore 使用本地网络和后台刷新，电脑保持唤醒，AltServer 保持运行。每隔两三天打开 **My Apps → Refresh All**，检查 AltStore 和 Papers 两行的剩余天数都回到约 7 天。
 - 续签延长现有安装的有效期。更新另需导入新 IPA。构建前的固定 Bundle ID 是 `io.github.violet2726.papers`，个人签名工具可能重写它。始终使用同一签名工具、账号、团队和有效标识，直接覆盖，避免卸载。遇到额外图标或标识变更时先停止，保留原应用和资料。
-- 更新前同步并检查未提交修改、冲突数，再从「账号与设置 → 备份与恢复」导出书库和 PDF。JSON 中有可读的私人笔记，妥善保管。重新安装时可恢复缺少的记录。文件另行导入，原有账号、密钥和任务不会随备份复制。
+- 更新前同步并检查未提交修改、冲突数，再从「账号与设置 → 备份与恢复」导出书库和 PDF。JSON 中有可读的私人笔记，妥善保管。重新安装时可恢复缺少的记录。PDF 与 Papers-PDF.json 一起导出到空文件夹，再使用「从文件夹恢复 PDF」。文件会核对 SHA-256 与页数，原有账号、密钥和云端任务不会随备份复制。
 - 刷新失败先检查 iTunes 是否识别手机、AltServer 是否运行、两端是否在同一非隔离网络。可退回 USB 直连。[连接排查指南](https://faq.altstore.io/altstore-classic/troubleshooting-guide)。若 AltStore 已过期，先从电脑用原账号将 AltStore 覆盖安装，再刷新 Papers。若 Papers 本身仍打不开，保留原安装，用原账号重新导入上一次验证成功的 IPA。签名或容器标识发生变化时无法保证本机数据继承。
 
 ## 真机验收

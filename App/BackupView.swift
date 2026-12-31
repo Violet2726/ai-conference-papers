@@ -7,7 +7,9 @@ struct BackupView: View {
     @State private var working = false
     @State private var importing = false
     @State private var files: StagedExport?
-    @State private var preview: [LibraryValue]?
+    @State private var choosingPDF = false
+    @State private var preview: Restoration?
+    @State private var progress = "正在处理书库"
     @State private var message: String?
     @State private var problem: String?
 
@@ -24,28 +26,32 @@ struct BackupView: View {
             Section {
                 Button("导出书库备份", systemImage: "square.and.arrow.up") { prepare() }
                     .disabled(!workspace.data.conflicts.isEmpty)
-                Button("恢复书库备份", systemImage: "square.and.arrow.down") { importing = true }
+                Button("恢复书库备份", systemImage: "square.and.arrow.down") { choosingPDF = false; importing = true }
                     .disabled(workspace.account != nil && workspace.lastSync == nil)
             } footer: {
                 if !workspace.data.conflicts.isEmpty { Text("请先在账号页核对有冲突的修改。") }
                 else if workspace.account != nil && workspace.lastSync == nil { Text("请先完成本次登录的首次同步，再恢复备份。") }
                 else { Text("与网页版共用 JSON 格式。大书库会分卷，请逐个文件恢复。备份可直接阅读，请保存在可信位置。") }
             }
-            if !workspace.documents.isEmpty {
-                Section {
-                    Button("另存全部 PDF", systemImage: "doc.on.doc") {
-                        let urls = Set(workspace.documents.map { workspace.pdfs.url($0) })
-                        files = StagedExport(urls: Array(urls), staging: nil)
+            Section {
+                Button("导出 PDF 与阅读索引", systemImage: "doc.on.doc") {
+                    run {
+                        let records = try await workspace.pdfs.list()
+                        let urls = Set(records.map { workspace.pdfs.url($0) })
+                        files = try await Task.detached(priority: .userInitiated) {
+                            try StagedExport.documents(records, urls: Array(urls))
+                        }.value
                     }
-                } footer: {
-                    Text("PDF 不包含在书库备份中。文件以内容摘要命名，同一文件只导出一次。可在「离线 PDF」中重新导入。")
-                }
+                }.disabled(workspace.documents.isEmpty)
+                Button("从文件夹恢复 PDF", systemImage: "folder") { choosingPDF = true; importing = true }
+            } footer: {
+                Text("请导出到新的空文件夹。Papers-PDF.json 记录标题、论文关联、译本与位置。同一份 PDF 只导出一次。恢复时选择该文件夹，保留已有副本。")
             }
             if let message { Text(message) }
             if let problem { Text(problem).foregroundStyle(.red) }
         }
         .disabled(working)
-        .overlay { if working { ProgressView("正在处理书库").padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14)) } }
+        .overlay { if working { ProgressView(progress).padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14)) } }
         .navigationTitle("备份与恢复").navigationBarTitleDisplayMode(.inline)
         .interactiveDismissDisabled(working)
         .sheet(item: $files) { export in
@@ -55,36 +61,61 @@ struct BackupView: View {
             }
             .onDisappear { export.clear() }
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
+        .fileImporter(isPresented: $importing, allowedContentTypes: choosingPDF ? [.folder] : [.json]) { result in
             run {
                 let url = try result.get()
-                preview = try await Task.detached(priority: .userInitiated) { try Self.read(url) }.value
+                let folder = choosingPDF
+                preview = try await Task.detached(priority: .userInitiated) { try Restoration.read(url, folder: folder) }.value
             }
         }
         .confirmationDialog("恢复到「\(workspace.account?.email ?? "仅此 iPhone")」？", isPresented: Binding(
             get: { preview != nil }, set: { if !$0 { preview = nil } }), titleVisibility: .visible, presenting: preview
-        ) { records in
-            Button("导入缺少的记录") {
-                run {
-                    let count = try await workspace.store.importMissing(records)
-                    try await workspace.changed()
-                    message = "已导入 \(count) 项，跳过 \(records.count - count) 项。"
-                }
+        ) { restore in
+            Button("导入缺少的资料") { run { try await apply(restore) } }
+        } message: { restore in
+            switch restore {
+            case .records(let records):
+                Text("共 \(records.count) 项。已有的记录和云端删除标记会保留。" + (workspace.online ? "导入后会同步到当前账号。" : ""))
+            case .documents(_, let files):
+                Text("共 \(files.count) 项。请只恢复自己导出的文件夹。将逐个核对文件摘要和页数，PDF 仅存入本机。")
             }
-        } message: { records in
-            Text("共 \(records.count) 项。已有的记录和云端删除标记会保留。" + (workspace.online ? "导入后会同步到当前账号。" : ""))
+        }
+    }
+
+    private func apply(_ restore: Restoration) async throws {
+        switch restore {
+        case .records(let records):
+            let count = try await workspace.store.importMissing(records)
+            try await workspace.changed()
+            message = "已导入 \(count) 项，跳过 \(records.count - count) 项。"
+        case .documents(let folder, let records):
+            var imported = 0
+            var failed = [String]()
+            for (i, file) in records.enumerated() {
+                progress = "核对 PDF  \(i + 1) / \(records.count)"
+                do {
+                    if try await workspace.pdfs.restore(file, from: folder) { imported += 1 }
+                } catch { failed.append(file.origin.title) }
+            }
+            try await workspace.refreshFiles()
+            message = "新增 \(imported) 项，已有 \(records.count - imported - failed.count) 项。"
+            if !failed.isEmpty {
+                problem = "有 \(failed.count) 项未能读取或核对。请检查文件、授权和可用空间后重新选择文件夹。\n" +
+                    failed.prefix(3).joined(separator: "\n")
+            }
         }
     }
 
     private func run(_ work: @escaping @MainActor () async throws -> Void) {
         guard !working else { return }
         working = true
+        progress = "正在处理书库"
         problem = nil
         message = nil
         Task {
             defer { working = false }
             do { try await work() }
-            catch { problem = error is DecodingError ? "无法识别此备份，请选择完整的书库 JSON 文件。" : error.localizedDescription }
+            catch { problem = error is DecodingError ? "无法识别此备份，请检查书库文件或 PDF 索引是否完整。" : error.localizedDescription }
         }
     }
 
@@ -100,35 +131,49 @@ struct BackupView: View {
             }.value
         }
     }
+}
 
-    nonisolated private static func read(_ url: URL) throws -> [LibraryValue] {
+private enum Restoration: Sendable {
+    case records([LibraryValue])
+    case documents(URL, [PDFFile])
+
+    static func read(_ url: URL, folder: Bool) throws -> Self {
         guard url.isFileURL else { throw LibraryError.invalid }
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let handle = try FileHandle(forReadingFrom: url)
+        let input = folder ? url.appending(path: PDFBackup.filename) : url
+        let metadata = try input.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard metadata.isRegularFile == true, metadata.isSymbolicLink != true else { throw LibraryError.invalid }
+        let limit = folder ? PDFBackup.byteLimit : LibraryBackup.byteLimit
+        let handle = try FileHandle(forReadingFrom: input)
         defer { try? handle.close() }
         var bytes = Data()
         while let part = try handle.read(upToCount: 1 << 20), !part.isEmpty {
-            guard bytes.count + part.count <= LibraryBackup.byteLimit else { throw LibraryError.invalid }
+            guard bytes.count + part.count <= limit else { throw LibraryError.invalid }
             bytes.append(part)
         }
-        return try LibraryBackup.read(bytes)
+        if folder { return .documents(url, try PDFBackup.read(bytes)) }
+        return .records(try LibraryBackup.read(bytes))
     }
 }
 
 private struct StagedExport: Identifiable, Sendable {
     let id = UUID()
     let urls: [URL]
-    let staging: URL?
+    let staging: URL
 
     static var parent: URL { URL.temporaryDirectory.appending(path: "PapersBackups", directoryHint: .isDirectory) }
 
+    static func documents(_ records: [PDFFile], urls: [URL]) throws -> Self {
+        try create { folder in
+            let index = folder.appending(path: PDFBackup.filename)
+            try PDFBackup.export(records).write(to: index, options: [.atomic, .completeFileProtection])
+            return [index] + urls
+        }
+    }
+
     static func archive(_ snapshot: LibrarySnapshot) throws -> Self {
-        let folder = parent.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        let fm = FileManager.default
-        try fm.createDirectory(at: folder, withIntermediateDirectories: true,
-                               attributes: [.protectionKey: FileProtectionType.complete])
-        do {
+        try create { folder in
             var items = [URL]()
             let stamp = String(Date().ISO8601Format().prefix(10))
             try LibraryBackup.export(snapshot) { bytes in
@@ -136,14 +181,24 @@ private struct StagedExport: Identifiable, Sendable {
                 try bytes.write(to: file, options: [.atomic, .completeFileProtection])
                 items.append(file)
             }
-            return StagedExport(urls: items, staging: folder)
+            return items
+        }
+    }
+
+    private static func create(_ write: (URL) throws -> [URL]) throws -> Self {
+        let folder = parent.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let fm = FileManager.default
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true,
+                               attributes: [.protectionKey: FileProtectionType.complete])
+        do {
+            return StagedExport(urls: try write(folder), staging: folder)
         } catch {
             try? fm.removeItem(at: folder)
             throw error
         }
     }
     func clear() {
-        if let staging { try? FileManager.default.removeItem(at: staging) }
+        try? FileManager.default.removeItem(at: staging)
     }
 }
 

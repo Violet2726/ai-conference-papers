@@ -3,67 +3,6 @@ import CoreGraphics
 import CryptoKit
 import PapersCore
 
-enum PDFKind: String, Codable, Sendable, CaseIterable {
-    case original, monolingual, bilingual
-    var label: String {
-        switch self {
-        case .original: "原文"
-        case .monolingual: "译文"
-        case .bilingual: "双语对照"
-        }
-    }
-}
-
-struct PDFFile: Codable, Identifiable, Hashable, Sendable {
-    struct Origin: Codable, Hashable, Sendable {
-        let title: String
-        var paper: String?
-        var kind: PDFKind = .original
-        var task: String?
-        var hash: String?
-        var first: Int?
-        var last: Int?
-    }
-
-    let origin: Origin
-    let digest: String
-    let pages, bytes: Int
-    let added: Date
-    var page = 1
-    var x: Double?
-    var y: Double?
-    var widthRatio: Double?
-    var region: Int?
-    var visited: Int = 0
-
-    var source: String { origin.hash ?? digest }
-    var id: String { [origin.paper ?? "", origin.task ?? "", origin.kind.rawValue, digest].joined(separator: "/") }
-    var start: Int { origin.first ?? 1 }
-    var end: Int { start + pages - 1 }
-    var point: PDFPoint? {
-        guard let x, let y else { return nil }
-        return PDFPoint(x: x, y: y)
-    }
-
-    func startPosition(in entry: LibraryEntry?) -> ReadingViewport {
-        guard let saved = entry?.pdfPosition?.match(source, first: origin.first, last: origin.last),
-              saved.at > visited, let place = position(for: saved) else {
-            return ReadingViewport(page: page, point: point, widthRatio: widthRatio, region: region)
-        }
-        return place
-    }
-
-    func position(for saved: PDFPosition) -> ReadingViewport? {
-        guard saved.sha256 == source && (start...end).contains(saved.page) else { return nil }
-        let number = saved.page - start + 1
-        guard let copy = saved.copy, copy.id == origin.task, let focus = copy.point else {
-            return ReadingViewport(page: number)
-        }
-        let target = copy.kind == origin.kind.rawValue ? focus : focus.mirrored(fromSpread: copy.kind == "bilingual")
-        return ReadingViewport(page: number, point: target)
-    }
-}
-
 struct FileGrant: Decodable, Sendable {
     let url: String
     let sha256: String
@@ -107,7 +46,7 @@ private final class FileTransfer: NSObject, URLSessionDownloadDelegate {
 }
 
 actor PDFLibrary {
-    private static let maxBytes = 256 << 20
+    private static let maxBytes = PDFBackup.maxFileBytes
     private let owner: String
     private let directory: URL
     private let index: URL
@@ -139,8 +78,7 @@ actor PDFLibrary {
         }
         if !files.fileExists(atPath: index.path) { entries = []; return [] }
         let rows = try JSONDecoder().decode([PDFFile].self, from: Data(contentsOf: index))
-        guard rows.allSatisfy({ $0.digest.isDigest && $0.source.isDigest && $0.pages > 0 && $0.page >= 1 &&
-            $0.page <= $0.pages && $0.start > 0 && $0.start <= Int.max - $0.pages }) else { throw CloudError.invalidFile }
+        try PDFBackup.validate(rows)
         entries = rows
         return rows
     }
@@ -242,8 +180,26 @@ actor PDFLibrary {
         return try save(path, origin: .init(title: title, paper: paper?.id), grant: nil)
     }
 
+    /// Each verified copy commits independently. Interrupted restores can
+    /// restart without overwriting a newer position on this phone.
+    func restore(_ file: PDFFile, from folder: URL) throws -> Bool {
+        try PDFBackup.validate([file])
+        guard folder.isFileURL else { throw PDFError.unavailable }
+        if let existing = try list().first(where: { $0.id == file.id }),
+           (try? open(existing)) != nil { return false }
+        let scope = folder.startAccessingSecurityScopedResource()
+        defer { if scope { folder.stopAccessingSecurityScopedResource() } }
+        let child = folder.appending(path: file.digest + ".pdf")
+        let info = try child.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+        guard info.isRegularFile == true, info.isSymbolicLink != true,
+              info.fileSize == file.bytes else { throw PDFError.unreadable }
+        _ = try save(child, origin: file.origin, grant: nil, expectedPages: file.pages, restoring: file)
+        return true
+    }
+
     // Stage once under file protection. Hash and bound the byte stream before parsing it.
-    private func save(_ path: URL, origin: PDFFile.Origin, grant: FileGrant?, expectedPages: Int? = nil) throws -> PDFFile {
+    private func save(_ path: URL, origin: PDFFile.Origin, grant: FileGrant?, expectedPages: Int? = nil,
+                      restoring restored: PDFFile? = nil) throws -> PDFFile {
         var rows = try list()
         let staging = directory.appending(path: UUID().uuidString + ".part")
         defer { try? files.removeItem(at: staging) }
@@ -252,25 +208,32 @@ actor PDFLibrary {
         defer { try? input.close() }
         let output = try FileHandle(forWritingTo: staging)
         var bytes = 0, hash = SHA256()
-        while let data = try input.read(upToCount: 1 << 20), !data.isEmpty {
-            try Task.checkCancellation()
-            if bytes == 0 && !data.starts(with: "%PDF-".utf8) { throw PDFError.unreadable }
-            bytes += data.count
-            guard bytes <= Self.maxBytes else { throw PDFError.size }
-            hash.update(data: data)
-            try output.write(contentsOf: data)
+        do {
+            while let data = try input.read(upToCount: 1 << 20), !data.isEmpty {
+                try Task.checkCancellation()
+                if bytes == 0 && !data.starts(with: "%PDF-".utf8) { throw PDFError.unreadable }
+                bytes += data.count
+                guard bytes <= Self.maxBytes else { throw PDFError.size }
+                hash.update(data: data)
+                try output.write(contentsOf: data)
+            }
+            try output.close()
+        } catch {
+            try? output.close()
+            throw error
         }
-        try output.close()
         let digest = hash.finalize().map { String(format: "%02x", $0) }.joined()
         guard bytes > 0 else { throw PDFError.size }
         if let grant, grant.bytes != bytes || grant.sha256 != digest { throw CloudError.invalidFile }
+        if let restored, restored.bytes != bytes || restored.digest != digest { throw CloudError.invalidFile }
         guard let pdf = CGPDFDocument(staging as CFURL) else { throw PDFError.unreadable }
         guard pdf.isUnlocked else { throw PDFError.locked }
         let count = pdf.numberOfPages
         guard count > 0, pdf.page(at: 1) != nil else { throw PDFError.unreadable }
         if let expectedPages, expectedPages != count { throw PDFError.mapping }
         if let first = origin.first, let last = origin.last, last - first + 1 != count { throw PDFError.mapping }
-        var file = PDFFile(origin: origin, digest: digest, pages: count, bytes: bytes, added: Date())
+        var file = restored ?? PDFFile(origin: origin, digest: digest, pages: count, bytes: bytes, added: Date())
+        try PDFBackup.validate([file])
         if let saved = rows.first(where: { $0.id == file.id }) { file = saved }
         let target = url(file)
         if files.fileExists(atPath: target.path) {
@@ -280,8 +243,4 @@ actor PDFLibrary {
         try commit([file] + rows)
         return file
     }
-}
-
-extension String {
-    var isDigest: Bool { utf8.count == 64 && utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) } }
 }

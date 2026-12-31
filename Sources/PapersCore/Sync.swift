@@ -13,6 +13,10 @@ public enum LibraryError: LocalizedError, Equatable {
     }
 }
 
+func isPaperID(_ id: String) -> Bool {
+    id.utf8.count <= 160 && id.matches(#"^[a-z][a-z0-9]{1,15}-[0-9]{4}-[A-Za-z0-9_-][A-Za-z0-9_.-]*\z"#)
+}
+
 public enum LibraryValue: Sendable, Equatable, Codable {
     case paper(LibraryEntry), query(SavedSearch), translation(Translation)
 
@@ -47,9 +51,6 @@ public enum LibraryValue: Sendable, Equatable, Codable {
     }
 
     func checked() throws {
-        func paperID(_ id: String) -> Bool {
-            id.utf8.count <= 160 && id.matches(#"^[a-z][a-z0-9]{1,15}-[0-9]{4}-[A-Za-z0-9_-][A-Za-z0-9_.-]*\z"#)
-        }
         func time(_ n: Int) -> Bool { (0...9_007_199_254_740_991).contains(n) }
         func hash(_ id: String) -> Bool {
             id.utf8.count == 64 && id.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
@@ -59,7 +60,7 @@ public enum LibraryValue: Sendable, Equatable, Codable {
             guard entry.note.utf16.count <= 64000, (entry.tags ?? []).allSatisfy({
                 !$0.isEmpty && $0 == $0.trimmed && $0.utf16.count <= 64
             }) else { throw LibraryError.oversized }
-            guard paperID(entry.id), !entry.card.title.trimmed.isEmpty, time(entry.card.year),
+            guard isPaperID(entry.id), !entry.card.title.trimmed.isEmpty, time(entry.card.year),
                   hash(entry.snapshot), time(entry.version), time(entry.saved), time(entry.modified), time(entry.opened),
                   entry.searchId.map({ hash($0) && entry.opened > 0 }) ?? true else { throw LibraryError.invalid }
             if let p = entry.position {
@@ -88,7 +89,7 @@ public enum LibraryValue: Sendable, Equatable, Codable {
             guard hash(saved.snapshot), hash(saved.id), time(saved.at) else { throw LibraryError.invalid }
             _ = try saved.query.libraryQuery()
         case .translation(let t):
-            guard t.target == "zh-CN", hash(t.key), hash(t.sourceHash), time(t.created), paperID(t.paperId),
+            guard t.target == "zh-CN", hash(t.key), hash(t.sourceHash), time(t.created), isPaperID(t.paperId),
                   !t.title.isEmpty, t.title.utf16.count <= 64000, t.abstract.utf16.count <= 150000,
                   !t.model.isEmpty, t.model.utf16.count <= 8200, t.signals.allSatisfy({ signal in
                     signal.code.utf16.count <= 4096 && signal.fields.allSatisfy { $0.utf16.count <= 4096 }
