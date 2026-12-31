@@ -294,3 +294,86 @@ fn disjoint_text_near_the_top_of_an_operator_is_not_a_script() {
     assert!(rect["x"].as_u64().unwrap() > 39);
     assert!(rect["y"].as_u64().unwrap() >= 255);
 }
+#[test]
+fn unnumbered_headings_need_a_paragraph_but_not_a_keyword() {
+    let heading = |text: &str, x: f64, y: f64, w: f64| json!({"text":text,"x":x,"y":y,"width":w,"bold":true,"size":12});
+    let page = json!([
+        heading("Perturbation analysis", 0.12, 0.15, 0.22),
+        line("11", 0.45, 0.15, 0.02),
+        heading("Time complexity", 0.12, 0.18, 0.21),
+        line("16", 0.45, 0.18, 0.02),
+        heading("Results . . . . . . . . . 20", 0.12, 0.21, 0.35),
+        heading("Method", 0.12, 0.25, 0.08),
+        heading("Results", 0.22, 0.25, 0.08),
+        heading("Average", 0.33, 0.25, 0.08),
+        heading("Perturbation analysis", 0.12, 0.31, 0.21),
+        line("We fix the ", 0.12, 0.34, 0.10),
+        line("norm", 0.22, 0.34, 0.05),
+        line(" and estimate its value", 0.28, 0.34, 0.19),
+        line("across a range of learning rates.", 0.12, 0.356, 0.33),
+        json!({"text":"1. Evaluate the output","x":0.12,"y":0.40,"width":0.30,"size":10,"bold":true}),
+        line("with three independent runs.", 0.145, 0.416, 0.30),
+        heading("低资源机器翻译", 0.52, 0.30, 0.18),
+        line("我们在多个语言对上分别评估翻译质量，", 0.52, 0.33, 0.34),
+        line("考察上下文长度和词汇量的影响。", 0.52, 0.346, 0.30),
+    ]);
+    let out = scan(page, None);
+    let titles = out["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["title"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(titles, ["Perturbation analysis", "低资源机器翻译"]);
+}
+
+#[test]
+fn punctuation_can_share_a_run_with_the_printed_number_in_a_sparse_column() {
+    let page = json!([
+        line("The energy of a configuration.", 0.12, 0.21, 0.35),
+        line("These two constraints are used", 0.12, 0.225, 0.35),
+        line("in the second experiment", 0.12, 0.24, 0.33),
+        line("The next update is", 0.52, 0.12, 0.23),
+        line("G = D", 0.54, 0.75, 0.08),
+        line("d)). (2)", 0.72, 0.75, 0.15),
+        line("Refer to the proof, equation (3)", 0.52, 0.78, 0.35),
+        line("g(x)", 0.54, 0.81, 0.08),
+        line(", (4)", 0.77, 0.81, 0.10),
+        line("H + S", 0.12, 0.90, 0.12),
+        line("(5)", 0.83, 0.90, 0.04),
+    ]);
+    let out = scan(page, None);
+    let marks = out["result"].as_array().unwrap();
+    assert_eq!(marks.len(), 1, "{out}");
+    assert_eq!(marks[0]["title"], "(2)");
+    assert!(marks[0]["window"]["x"].as_f64().unwrap() >= 0.5);
+}
+#[test]
+fn full_width_fraction_continues_above_the_number_not_into_the_next_superscript() {
+    let mut pixels = vec![255; 240 * 200 * 4];
+    ink(&mut pixels, 9..232, 88..98);
+    ink(&mut pixels, 10..218, 104..124);
+    ink(&mut pixels, 62..160, 128..147);
+    ink(&mut pixels, 220..231, 136..145);
+    ink(&mut pixels, 105..151, 152..155);
+    ink(&mut pixels, 87..231, 156..166);
+    let out = frame(&pixels, 240, 200);
+    let crop = &out["result"]["crop"];
+    let top = crop["y"].as_u64().unwrap();
+    assert!((98..=104).contains(&top));
+    assert!(crop["x"].as_u64().unwrap() < 10);
+    assert!((147..=152).contains(&(top + crop["height"].as_u64().unwrap())));
+}
+
+#[test]
+fn detached_number_overlapping_the_next_paragraph_does_not_select_the_paragraph() {
+    let mut pixels = vec![255; 240 * 200 * 4];
+    ink(&mut pixels, 22..222, 111..133);
+    ink(&mut pixels, 220..231, 135..145);
+    ink(&mut pixels, 8..232, 141..152);
+    let out = frame(&pixels, 240, 200);
+    let crop = &out["result"]["crop"];
+    let top = crop["y"].as_u64().unwrap();
+    assert!(top < 111);
+    assert!((133..=135).contains(&(top + crop["height"].as_u64().unwrap())));
+}

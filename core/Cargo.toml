@@ -1,6 +1,6 @@
 [package]
 name = "confpapers-core"
-version = "1.2.0"
+version = "2.0.0"
 edition = "2024"
 rust-version = "1.90"
 license = "MIT"
@@ -14,7 +14,7 @@ crate-type = ["rlib", "cdylib", "staticlib"]
 python = ["dep:pyo3"]
 
 [dependencies]
-flate2 = { version = "1.2", default-features = false, features = ["rust_backend"] }
+flate2 = { version = "1.2", default-features = false, features = ["zlib-rs"] }
 pyo3 = { version = "0.30", optional = true, features = ["abi3-py312"] }
 regex-lite = "0.1"
 serde = { version = "1", features = ["derive"] }

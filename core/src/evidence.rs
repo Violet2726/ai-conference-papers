@@ -117,6 +117,9 @@ pub fn explain(
 ) -> Evidence {
     let mut out = Evidence::default();
     if result.exact {
+        if !result.order.contains(&id) {
+            return out;
+        }
         out.matches.push(Match {
             field: "identifier",
             term: paper.id.clone(),

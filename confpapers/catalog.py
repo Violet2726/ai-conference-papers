@@ -118,14 +118,13 @@ class Catalog:
         order = result["order"]
         for start in range(0, len(order), step):
             ids = order[start : start + step]
-            rows = self._reader.call("records", role=role, ordinals=ids)
-            hits = (
-                self._reader.call("explain", encode(rows), query=result["query"], ordinals=ids)
-                if explain
-                else None
-            )
-            for i, row in enumerate(rows):
-                yield self._select(row, names, None if hits is None else hits[i])
+            if explain:
+                hits = self._reader.call("hits", role=role, query=result["query"], ordinals=ids)
+                for hit in hits:
+                    yield self._select(hit["paper"], names, hit)
+            else:
+                for row in self._reader.call("records", role=role, ordinals=ids):
+                    yield self._select(row, names)
 
     def _find(self, value: str, *, only_id: bool = False) -> int:
         if (

@@ -10,7 +10,7 @@ use crate::text::{self, RULES};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-pub const ABI: u32 = 1;
+pub const ABI: u32 = 2;
 pub const MAX_COMMAND: usize = 2 << 20;
 pub const MAX_PAYLOAD: usize = 64 << 20;
 
@@ -104,9 +104,10 @@ enum Command {
         #[serde(default)]
         window: crate::page::Window,
     },
-    Explain {
+    Hits {
         query: Value,
-        ordinals: Vec<u32>,
+        role: String,
+        ordinals: Vec<usize>,
         #[serde(default)]
         card: bool,
         #[serde(default)]
@@ -374,41 +375,47 @@ impl Engine {
                 }
                 response(Page { meta, slice: page })
             }
-            Command::Explain {
+            Command::Hits {
                 query,
+                role,
                 ordinals,
                 card,
                 marks,
             } => {
-                if ordinals.len() > 200 || ordinals.iter().any(|&n| n as usize >= self.catalog.size)
-                {
+                // Evidence must come from exactly the verified page we
+                // return. Never round-trip client-supplied text or trust
+                // the caller to associate an abstract with its ordinal.
+                if !body.is_empty() {
                     return Err(fail("INVALID_ARGUMENT"));
                 }
                 self.prepare(query, "")?;
-                let rows: Vec<Record> =
-                    serde_json::from_slice(body).map_err(|_| fail("INVALID_ARGUMENT"))?;
-                if rows.len() != ordinals.len() {
-                    return Err(fail("INVALID_ARGUMENT"));
-                }
+                let rows = self.pages.select(&mut self.catalog, &role, &ordinals)?;
+                self.catalog.trim();
                 let lex = Lexicon::default();
                 let lex = self.catalog.lexicon.as_ref().unwrap_or(&lex);
                 let result = self.last.as_ref().unwrap();
                 let columns = &self.catalog.facets.as_ref().unwrap().columns;
                 #[derive(Serialize)]
-                struct Hit {
+                struct Hit<'a> {
+                    paper: &'a serde_json::value::RawValue,
                     #[serde(rename = "hasAbstract")]
                     has_abstract: bool,
                     #[serde(flatten)]
                     data: evidence::Evidence,
                 }
-                let matches: Vec<_> = rows
-                    .iter()
+                let matches = rows
+                    .into_iter()
                     .zip(ordinals)
-                    .map(|(record, id)| Hit {
-                        has_abstract: columns.abstract_words[id as usize] > 0,
-                        data: evidence::explain(result, record, id, lex, card, marks),
+                    .map(|(paper, id)| {
+                        let record: Record = serde_json::from_str(paper.get())
+                            .map_err(|_| crate::error::damaged(&role))?;
+                        Ok(Hit {
+                            paper,
+                            has_abstract: columns.abstract_words[id] > 0,
+                            data: evidence::explain(result, &record, id as u32, lex, card, marks),
+                        })
                     })
-                    .collect();
+                    .collect::<Result<Vec<_>>>()?;
                 response(matches)
             }
             _ => Err(fail("INVALID_ARGUMENT")),

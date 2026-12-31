@@ -33,7 +33,7 @@ def scalar(op: str, **fields: Any) -> Any:
 
 
 VERSION = scalar("version")
-if VERSION["abi"] != 1 or VERSION["contract"] != CONTRACT:
+if VERSION["abi"] != 2 or VERSION["contract"] != CONTRACT:
     raise CatalogError("CONTRACT_UNSUPPORTED")
 
 

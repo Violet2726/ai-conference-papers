@@ -27,9 +27,23 @@ struct Band {
     end: usize,
     left: usize,
     right: usize,
+    content_top: Option<usize>,
 }
 
 impl Band {
+    // A preceding alignment row may contain the entire left operand
+    // and a fraction. It need not be centered. A printed equation
+    // number of its own, or a line of body type, should stop the scan.
+    fn stacked(&self, gap: usize, width: usize, em: f64, continued: bool) -> bool {
+        let tall = (self.end - self.top) as f64 / em;
+        gap as f64 <= em * 0.55
+            && self.right * 100 < 94 * width
+            && (self.right - self.left) * 4 > width
+            && (tall >= 1.55
+                || (tall >= 1.1
+                    && (self.left * 12 > width || (continued && self.right * 4 < width * 3))))
+    }
+
     fn adjacent(&self, gap: usize, width: usize, em: f64) -> bool {
         let gap = gap as f64 / em;
         let left = self.left as f64 / width as f64;
@@ -77,8 +91,10 @@ pub fn crop(width: usize, height: usize, rgba: &[u8]) -> Result<Excerpt> {
             continue;
         };
         let right = ink.next_back().map_or(left + 1, |(x, _)| x + 1);
+        let content_top = (left * 4 <= width * 3).then_some(y);
         if let Some(b) = bands.last_mut().filter(|b| b.end == y) {
             b.end += 1;
+            b.content_top = b.content_top.or(content_top);
             b.left = b.left.min(left);
             b.right = b.right.max(right);
         } else {
@@ -87,6 +103,7 @@ pub fn crop(width: usize, height: usize, rgba: &[u8]) -> Result<Excerpt> {
                 end: y + 1,
                 left,
                 right,
+                content_top,
             });
         }
     }
@@ -106,10 +123,19 @@ fn bounds(bands: &[Band], width: usize, height: usize, em: f64) -> Option<Crop> 
         return None;
     }
     let mut first = label;
-    let mut last = label;
+
     // A long display may force the number onto its own line below
     // the denominator. Include the main expression above its limits.
-    let mut detached = number.left * 4 > width * 3;
+    // Some publishers place the number so low that its last strokes
+    // overlap the next paragraph. If its first half is isolated on the
+    // right and the wide ink starts below the equation, end the preview
+    // above that number. Its title remains the navigation label.
+    let overlap = number.content_top.is_some_and(|top| {
+        (top - number.top) as f64 >= em * 0.42
+            && number.end as f64 > mid as f64 + em
+            && number.left * 10 < width
+    });
+    let mut detached = number.content_top.is_none() || overlap;
     while first > 0 {
         let prev = &bands[first - 1];
         let gap = bands[first].top - prev.end;
@@ -121,16 +147,35 @@ fn bounds(bands: &[Band], width: usize, height: usize, em: f64) -> Option<Crop> 
         {
             break;
         }
-        if !(prev.adjacent(gap, width, em) || (detached && gap as f64 <= em * 0.65)) {
+        if !(prev.adjacent(gap, width, em)
+            || prev.stacked(
+                gap,
+                width,
+                em,
+                (number.end - bands[first].top) as f64 > 3. * em,
+            )
+            || (detached && gap as f64 <= em * 0.65))
+        {
             break;
         }
-        detached &= prev.left * 10 > width
-            && prev.right * 100 < width * 87
-            && ((prev.end - prev.top) as f64) < em;
+        detached &= prev.right * 100 < width * 87 && ((prev.end - prev.top) as f64) < em;
         first -= 1;
     }
-    while let Some(next) = bands.get(last + 1) {
-        if !next.adjacent(next.top - bands[last].end, width, em) {
+    let mut last = label.checked_sub(usize::from(overlap))?;
+    if first > last {
+        return None;
+    }
+    while !overlap && let Some(next) = bands.get(last + 1) {
+        let gap = next.top - bands[last].end;
+        // A superscript facing another fraction across the baseline
+        // gap belongs to the closer row, not to the current equation.
+        if (gap as f64 > 0.33 * em
+            && ((next.end - next.top) as f64) < em * 0.6
+            && bands
+                .get(last + 2)
+                .is_some_and(|b| (b.top - next.end) * 3 < gap))
+            || !next.adjacent(gap, width, em)
+        {
             break;
         }
         last += 1;
