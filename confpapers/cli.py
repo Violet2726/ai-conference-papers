@@ -9,9 +9,10 @@ import sys
 from contextlib import suppress
 from typing import BinaryIO, Never
 
+from paperdata.codec import CONTRACT, encode
+from paperdata.errors import CatalogError
+
 from . import Catalog, Query, __version__, sync
-from .codec import CONTRACT, encode
-from .errors import CatalogError
 from .query import MULTI
 from .schema import REQUESTS, command
 

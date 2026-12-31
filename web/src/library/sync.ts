@@ -1,0 +1,242 @@
+import { ref, shallowRef } from 'vue'
+import { accountCall, account, expired, owner, restoreAccount } from '../account/session.ts'
+import { announce, connect, queueEdit, restore, subscribe, type PendingEdit } from './database.ts'
+import { type Batch, type Restorable } from '../../../contracts/library.ts'
+import type { Edit, Remote, SyncResult, RecordValue } from '../../../contracts/library.ts'
+import { reconcile } from '../../../contracts/merge.ts'
+import { validateRecord } from '../../../contracts/backup.ts'
+export const syncing = ref(false),
+  offline = ref(false),
+  syncFailed = ref(false),
+  lastSync = ref(0),
+  pendingCount = ref(0)
+export type Dispute = PendingEdit & { remote: RecordValue }
+export const conflicts = shallowRef<Dispute[]>([])
+const tables = ['papers', 'queries', 'translations'] as const
+const stores = [...tables, 'outbox', 'remote', 'sync', 'disputes']
+function done(tx: IDBTransaction) {
+  return new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve()
+    tx.onabort = () => reject(tx.error ?? new Error('SYNC_STORAGE'))
+  })
+}
+async function input(db: IDBDatabase) {
+  const tx = db.transaction(['outbox', 'sync', 'remote', 'disputes'])
+  const cursor = tx.objectStore('sync').get('cursor'),
+    count = tx.objectStore('outbox').count()
+  const disputes = tx.objectStore('disputes').getAll()
+  const edits: Edit[] = []
+  let size = 0
+  const req = tx.objectStore('outbox').openCursor()
+  req.onsuccess = () => {
+    const c = req.result
+    if (!c || edits.length === 100) return
+    const row: PendingEdit = c.value
+    size += new TextEncoder().encode(JSON.stringify(row)).length + 40
+    if (size > 1400000 && edits.length) return
+    const shadow = tx.objectStore('remote').get(c.key)
+    shadow.onsuccess = () => {
+      edits.push({ ...row, base: shadow.result?.revision ?? 0 })
+      c.continue()
+    }
+  }
+  await done(tx)
+  pendingCount.value = count.result
+  conflicts.value = disputes.result
+  return { edits, cursor: Number(cursor.result ?? 0) }
+}
+
+async function apply(db: IDBDatabase, edits: Edit[], result: SyncResult) {
+  const tx = db.transaction(stores, 'readwrite')
+  const out = tx.objectStore('outbox'),
+    remote = tx.objectStore('remote')
+  const sync = tx.objectStore('sync')
+  const cursor = sync.get('cursor')
+  cursor.onsuccess = () => sync.put(Math.max(cursor.result ?? 0, result.cursor), 'cursor')
+  const touched = new Set<Restorable>()
+  const incoming = new Map<string, Remote>()
+  for (const ack of result.accepted) {
+    const sent = edits.find((e) => e.mutation === ack.mutation)!
+    incoming.set(sent.table + '/' + sent.key, { ...sent, revision: ack.revision })
+  }
+  for (const row of [...result.conflicts, ...result.changes]) {
+    const id = row.table + '/' + row.key
+    if ((incoming.get(id)?.revision ?? 0) < row.revision) incoming.set(id, row)
+  }
+  for (const row of incoming.values()) {
+    const { table, key } = row,
+      id = [table, key]
+    const shadow = remote.get(id),
+      pending = out.get(id)
+    pending.onsuccess = () => {
+      const prior: Remote | undefined = shadow.result,
+        edit: PendingEdit | undefined = pending.result
+      if (prior && prior.revision >= row.revision) return
+      remote.put(row, id)
+      let value = row.value
+      if (edit) {
+        const sent = edits.find((e) => e.key === key && e.table === table)
+        if (edit.mutation === row.mutation) {
+          out.delete(id)
+          return
+        }
+        // A newer local edit may have arrived while the response was in flight.
+        if (sent?.mutation === row.mutation) return
+        const merged = reconcile(table, prior?.value ?? null, edit.value, row.value)
+        value = merged.value
+        if (merged.conflict)
+          tx.objectStore('disputes').put({ ...edit, remote: row.value }, edit.mutation)
+        if (JSON.stringify(value) === JSON.stringify(row.value)) out.delete(id)
+        else queueEdit(tx, table, key, value ?? undefined)
+      }
+      if (value === null) tx.objectStore(table).delete(key)
+      else tx.objectStore(table).put(value, key)
+      touched.add(table)
+    }
+  }
+  await done(tx)
+  for (const collection of touched) announce({ collection, key: null })
+}
+
+let timer: ReturnType<typeof setTimeout> | undefined
+let running: Promise<void> | undefined
+let dirty = false
+function schedule(after = 700) {
+  clearTimeout(timer)
+  timer = setTimeout(() => void syncNow(), after)
+}
+async function run() {
+  const db = await connect()
+  if (!db) throw new Error('SYNC_STORAGE')
+  if (!account.value || expired.value) await restoreAccount()
+  let more = true
+  do {
+    dirty = false
+    const batch = await input(db)
+    const result = await accountCall<SyncResult>('library', batch)
+    await apply(db, batch.edits, result)
+    more = result.more || batch.edits.length > 0
+  } while (more || dirty)
+  lastSync.value = Date.now()
+  offline.value = false
+  syncFailed.value = false
+}
+export function syncNow() {
+  if (!owner) return Promise.resolve()
+  if (running) return running
+  clearTimeout(timer)
+  if (!navigator.onLine) {
+    offline.value = true
+    syncFailed.value = false
+    return Promise.resolve()
+  }
+  syncing.value = true
+  const task = navigator.locks ? navigator.locks.request('papers.sync.' + owner, run) : run()
+  running = task
+    .catch(() => {
+      syncFailed.value = navigator.onLine && !expired.value
+      offline.value = true
+    })
+    .finally(() => {
+      syncing.value = false
+      running = undefined
+      if (!expired.value && document.visibilityState === 'visible' && navigator.onLine) {
+        if (dirty && !offline.value) schedule()
+        else if (offline.value) schedule(30000)
+      }
+    })
+  return running
+}
+
+export function startSync() {
+  if (!owner) return
+  subscribe(({ collection }) => {
+    if (collection === 'operations') return
+    pendingCount.value = Math.max(1, pendingCount.value)
+    dirty = true
+    if (!running) schedule()
+  })
+  window.addEventListener('offline', () => {
+    syncFailed.value = false
+    offline.value = true
+    clearTimeout(timer)
+  })
+  window.addEventListener('online', () => void syncNow())
+  window.addEventListener('focus', () => schedule(150))
+  window.addEventListener('pageshow', (e) => {
+    if (e.persisted) schedule(150)
+  })
+  setInterval(() => {
+    if (
+      !document.hidden &&
+      navigator.onLine &&
+      !expired.value &&
+      !running &&
+      Date.now() - lastSync.value >= 45000
+    )
+      schedule(100)
+  }, 60000)
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' || dirty) void syncNow()
+  })
+  void syncNow()
+}
+export async function resolveConflict(item: Dispute, keepLocal: boolean) {
+  const db = await connect()
+  if (!db) return
+  const { table, key } = item
+  const tx = db.transaction(stores, 'readwrite')
+  tx.objectStore('disputes').delete(item.mutation)
+  if (keepLocal) {
+    const store = tx.objectStore(table)
+    const current = store.get(key)
+    current.onsuccess = () => {
+      let value = item.value
+      if (value && table === 'papers' && current.result)
+        value = {
+          ...current.result,
+          note: value.note,
+          modified: Date.now(),
+          version: current.result.version + 1,
+        }
+      if (value) store.put(value, key)
+      else store.delete(key)
+      queueEdit(tx, table, key, value ?? undefined)
+    }
+  }
+  await done(tx)
+  announce({ collection: table, key })
+  conflicts.value = conflicts.value.filter((c) => c.mutation !== item.mutation)
+  await syncNow()
+}
+
+export async function importAnonymous() {
+  if (!owner) throw new Error('CLOUD_SIGN_IN')
+  await syncNow()
+  if (offline.value || expired.value) throw new Error('CLOUD_UNAVAILABLE')
+  const rows = await new Promise<{ table: Restorable; value: unknown }[]>((resolve, reject) => {
+    const req = indexedDB.open('conference-papers')
+    req.onupgradeneeded = () => req.transaction?.abort()
+    req.onerror = () => (req.error?.name === 'AbortError' ? resolve([]) : reject(req.error))
+    req.onsuccess = () => {
+      const db = req.result
+      const tx = db.transaction([...tables], 'readonly')
+      const groups = tables.map((table) => ({ table, rows: tx.objectStore(table).getAll() }))
+      tx.oncomplete = () => {
+        db.close()
+        resolve(groups.flatMap((g) => g.rows.result.map((value) => ({ table: g.table, value }))))
+      }
+      tx.onabort = () => {
+        db.close()
+        reject(tx.error)
+      }
+    }
+  })
+  const batch: Batch[] = []
+  for (const { table, value } of rows) batch.push(await validateRecord(table, value))
+  const kept = await restore(batch)
+  await syncNow()
+  if (offline.value || expired.value || pendingCount.value || conflicts.value.length)
+    throw new Error('IMPORT_PENDING')
+  return { added: batch.length - kept.length, skipped: kept.length }
+}

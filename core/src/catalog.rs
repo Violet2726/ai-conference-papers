@@ -6,6 +6,10 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 
+pub static WITHDRAWN: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| {
+    serde_json::from_str(include_str!("../withdrawn.json")).expect("withdrawal registry")
+});
+
 pub const CONTRACT: u32 = 5;
 pub const PAGE: usize = 32;
 
@@ -220,13 +224,7 @@ impl Catalog {
         if data.len() > 2 << 20 || hash(data) != snapshot {
             return Err(damaged("manifest"));
         }
-        let withdrawn: serde_json::Value =
-            serde_json::from_str(include_str!("../../confpapers/withdrawn.json"))
-                .expect("withdrawal registry");
-        if withdrawn["snapshots"]
-            .as_array()
-            .is_some_and(|v| v.iter().any(|s| s == snapshot))
-        {
+        if WITHDRAWN.iter().any(|item| item == snapshot) {
             return Err(fail("SNAPSHOT_WITHDRAWN"));
         }
         let m: Manifest = parse(data, "manifest")?;

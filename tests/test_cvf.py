@@ -1,7 +1,7 @@
 import pytest
 
-from tools.acquire.cvf import apply_accepted_list, parse_index, program_metadata
-from tools.acquire.http import FetchError
+from paperdata.pipeline.acquire.cvf import apply_accepted_list, parse_index, program_metadata
+from paperdata.pipeline.acquire.http import FetchError
 
 
 def test_cvf_preserves_main_paper_metadata():

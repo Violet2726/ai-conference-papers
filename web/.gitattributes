@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.png binary
+*.gz binary
+tests/sample/** linguist-generated=true
+package-lock.json linguist-generated=true
+vendor/*.wasm binary linguist-generated=true

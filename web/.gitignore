@@ -1,0 +1,17 @@
+node_modules/
+dist/
+out/
+.venv/
+__pycache__/
+.playwright/
+.playwright-report/
+playwright-report/
+test-results/
+coverage/
+*.tsbuildinfo
+*.log
+.DS_Store
+Thumbs.db
+.env*
+.vercel/
+.catalog/

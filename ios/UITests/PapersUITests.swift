@@ -1,0 +1,408 @@
+import XCTest
+
+@MainActor
+final class PapersUITests: XCTestCase {
+    private func launch() -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        return app
+    }
+
+    private func type(_ text: String, in field: XCUIElement, app: XCUIApplication) {
+        field.tap()
+        // Activating iOS 26's tab-bar search field animates a replacement
+        // text field. Wait for a keyboard, then type into the focused app.
+        let keyboard = app.keyboards.firstMatch
+        if !keyboard.waitForExistence(timeout: 15) {
+            field.tap()
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 15))
+        }
+        app.typeText(text)
+    }
+
+    private func capture(_ name: String) {
+        let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        image.name = name
+        image.lifetime = .keepAlways
+        add(image)
+    }
+
+    func testCatalogDownload() throws {
+        let app = launch()
+        capture("First launch")
+        let settings = app.buttons["account"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 15))
+        settings.tap()
+        let storage = app.descendants(matching: .any).matching(identifier: "catalogData").firstMatch
+        if !storage.exists || !storage.isHittable { app.swipeUp() }
+        XCTAssertTrue(storage.waitForExistence(timeout: 15))
+        storage.tap()
+        let picker = app.descendants(matching: .any).matching(identifier: "chooseCatalog").firstMatch
+        XCTAssertTrue(picker.waitForExistence(timeout: 30))
+        capture("Catalog storage")
+        picker.tap()
+        let select = app.buttons["selectCatalog"]
+        XCTAssertTrue(select.waitForExistence(timeout: 90))
+        select.tap()
+        let apply = app.buttons["applyCatalog"]
+        XCTAssertTrue(apply.wait(for: \.isEnabled, toEqual: true, timeout: 30))
+        capture("Offline scope")
+        apply.tap()
+        let status = app.descendants(matching: .any).matching(identifier: "catalogStatus").firstMatch
+        XCTAssertTrue(status.waitForExistence(timeout: 300))
+        XCTAssertTrue(status.label.contains("已更新"))
+        capture("Offline catalog")
+    }
+
+    func testPrintedNameAndLiteralSearch() throws {
+        let app = launch()
+        type("K2VAE", in: app.searchFields.firstMatch, app: app)
+        let hit = app.descendants(matching: .any).matching(identifier: "hit-icml-2025-71Mm8GDGYd").firstMatch
+        XCTAssertTrue(hit.waitForExistence(timeout: 25))
+        let literal = app.buttons["literalSearch"]
+        XCTAssertTrue(literal.waitForExistence(timeout: 12))
+        capture("Printed model name")
+        literal.tap()
+        let empty = app.descendants(matching: .any).matching(identifier: "noResults").firstMatch
+        XCTAssertTrue(empty.waitForExistence(timeout: 20))
+        XCTAssertFalse(hit.exists)
+        XCTAssertFalse(literal.exists)
+    }
+
+    func testSearchAndEvidence() throws {
+        let app = launch()
+        let field = app.searchFields.firstMatch
+        capture("Catalog")
+        type("acl-2023-short.133", in: field, app: app)
+        let row = app.descendants(matching: .any).matching(identifier: "hit-acl-2023-short.133").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 25))
+        capture("Exact match")
+        let menu = app.buttons["searchOptions"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 10))
+        menu.tap()
+        let share = app.buttons["shareSearch"]
+        XCTAssertTrue(share.waitForExistence(timeout: 10))
+        share.tap()
+        let file = app.descendants(matching: .any).matching(identifier: "exportReview").firstMatch
+        XCTAssertTrue(file.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "shareSearchURL").firstMatch.exists)
+        capture("Review export")
+        app.buttons["finishShareSearch"].tap()
+        XCTAssertTrue(file.waitForNonExistence(timeout: 10))
+        row.tap()
+        let evidence = app.buttons["evidence"]
+        XCTAssertTrue(evidence.waitForExistence(timeout: 10))
+        capture("Paper")
+        evidence.tap()
+        XCTAssertTrue(app.staticTexts["acl-2023-short.133"].waitForExistence(timeout: 10))
+        capture("Provenance")
+        app.buttons["closeEvidence"].tap()
+        let authors = app.descendants(matching: .any).matching(identifier: "authors").firstMatch
+        XCTAssertTrue(authors.waitForExistence(timeout: 12))
+        authors.tap()
+        let person = app.descendants(matching: .any).matching(identifier: "author-0").firstMatch
+        XCTAssertTrue(person.waitForExistence(timeout: 12))
+        capture("Byline")
+        person.tap()
+        // A different ACL paper with the same matching name at index 3.
+        let related = app.descendants(matching: .any).matching(identifier: "hit-acl-2026-long.1895").firstMatch
+        XCTAssertTrue(related.waitForExistence(timeout: 25))
+        capture("Author search")
+        related.tap()
+        XCTAssertTrue(evidence.waitForExistence(timeout: 12))
+        evidence.tap()
+        XCTAssertTrue(app.staticTexts["acl-2026-long.1895"].waitForExistence(timeout: 12))
+        capture("Author evidence")
+    }
+
+    func testSaveAndRelaunchOffline() throws {
+        let app = launch()
+        let field = app.searchFields.firstMatch
+        type("aaai-2023-25070", in: field, app: app)
+        let row = app.descendants(matching: .any).matching(identifier: "hit-aaai-2023-25070").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 25))
+        row.tap()
+        let bookmark = app.buttons["bookmark"]
+        XCTAssertTrue(bookmark.waitForExistence(timeout: 10))
+        bookmark.tap()
+        XCTAssertTrue(app.buttons["unbookmark"].waitForExistence(timeout: 10))
+        let notes = app.buttons["notes"]
+        XCTAssertTrue(notes.waitForExistence(timeout: 8))
+        XCTAssertTrue(notes.isHittable)
+        capture("Bookmark and actions")
+        notes.tap()
+        let note = app.textViews["note"]
+        XCTAssertTrue(note.waitForExistence(timeout: 10))
+        let tag = app.textFields["tagField"]
+        XCTAssertTrue(tag.waitForExistence(timeout: 8))
+        type("Agents", in: tag, app: app)
+        app.buttons["addTag"].tap()
+        XCTAssertTrue(app.buttons["tag-Agents"].waitForExistence(timeout: 8))
+        type("Ad hoc teamwork", in: note, app: app)
+        XCTAssertTrue(app.textViews.matching(NSPredicate(format: "identifier == 'note' AND value == 'Ad hoc teamwork'")).firstMatch.waitForExistence(timeout: 12))
+        capture("Note")
+        let done = app.buttons["finishNote"]
+        XCTAssertTrue(done.waitForExistence(timeout: 10))
+        XCTAssertTrue(done.wait(for: \.isEnabled, toEqual: true, timeout: 12))
+        done.tap()
+        XCTAssertTrue(note.waitForNonExistence(timeout: 8))
+        app.terminate()
+        app.launch()
+        let library = app.tabBars.buttons["书库"]
+        XCTAssertTrue(library.waitForExistence(timeout: 20))
+        library.tap()
+        let cell = app.descendants(matching: .any).matching(identifier: "saved-aaai-2023-25070").firstMatch
+        XCTAssertTrue(cell.waitForExistence(timeout: 10))
+        capture("Saved")
+        app.buttons["libraryReferences"].tap()
+        let export = app.buttons["exportReferences"]
+        XCTAssertTrue(export.waitForExistence(timeout: 12))
+        let preview = app.staticTexts["referencePreview"]
+        XCTAssertTrue(preview.waitForExistence(timeout: 8))
+        XCTAssertTrue(preview.label.contains("@inproceedings"))
+        XCTAssertFalse(preview.label.contains("Agents"))
+        capture("Bibliography")
+        app.buttons["closeReferences"].tap()
+        XCTAssertTrue(export.waitForNonExistence(timeout: 8))
+        cell.tap()
+        XCTAssertTrue(app.buttons["unbookmark"].waitForExistence(timeout: 8))
+        app.buttons["notes"].tap()
+        XCTAssertTrue(note.waitForExistence(timeout: 10))
+        XCTAssertEqual(note.value as? String, "Ad hoc teamwork")
+        XCTAssertTrue(app.buttons["tag-Agents"].waitForExistence(timeout: 10))
+    }
+
+    func testPublishedPDFAndOfflineResume() throws {
+        let app = launch()
+        let field = app.searchFields.firstMatch
+        type("acl-2023-short.133", in: field, app: app)
+        let row = app.descendants(matching: .any).matching(identifier: "hit-acl-2023-short.133").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 20))
+        row.tap()
+        let open = app.buttons["openPDF"]
+        XCTAssertTrue(open.waitForExistence(timeout: 15))
+        open.tap()
+        let page = app.buttons["readerPage"]
+        guard page.waitForExistence(timeout: 60) else {
+            capture("Download failure")
+            XCTFail("The ACL publisher PDF did not open")
+            return
+        }
+        capture("PDF")
+        app.buttons["readerNext"].tap()
+        XCTAssertTrue(page.wait(for: \.label, toEqual: "跳至页码，当前第 2 页", timeout: 8))
+        let focus = app.buttons["readerColumn"]
+        focus.tap()
+        let column = app.buttons.matching(NSPredicate(format: "identifier == 'readerColumn' AND value == '左栏'")).firstMatch
+        XCTAssertTrue(column.waitForExistence(timeout: 15))
+        capture("Left column")
+        app.buttons["readerNext"].tap()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier == 'readerColumn' AND value == '右栏'"))
+            .firstMatch.waitForExistence(timeout: 8))
+        capture("Right column")
+        app.buttons["readerFind"].tap()
+        let find = app.searchFields.firstMatch
+        XCTAssertTrue(find.waitForExistence(timeout: 10))
+        // The publisher wraps this word across lines on page one.
+        type("typically", in: find, app: app)
+        let hit = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pdfHit-'")).firstMatch
+        XCTAssertTrue(hit.waitForExistence(timeout: 15))
+        capture("Find")
+        hit.tap()
+        let quote = app.buttons["excerpt"]
+        XCTAssertTrue(quote.waitForExistence(timeout: 10))
+        capture("Wrapped selection")
+        let nextHit = app.buttons["readerNextMatch"]
+        XCTAssertTrue(nextHit.waitForExistence(timeout: 10))
+        XCTAssertTrue(nextHit.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        nextHit.tap()
+        let priorHit = app.buttons["readerPreviousMatch"]
+        XCTAssertTrue(priorHit.wait(for: \.isEnabled, toEqual: true, timeout: 12))
+        capture("Next match")
+        priorHit.tap()
+        XCTAssertTrue(nextHit.wait(for: \.isEnabled, toEqual: true, timeout: 12))
+        XCTAssertTrue(quote.waitForExistence(timeout: 10))
+        quote.tap()
+        XCTAssertTrue(quote.waitForNonExistence(timeout: 8))
+        let back = app.buttons["readerBack"]
+        XCTAssertTrue(back.waitForExistence(timeout: 10))
+        back.tap()
+        XCTAssertTrue(page.wait(for: \.label, toEqual: "跳至页码，当前第 2 页", timeout: 12))
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier == 'readerColumn' AND value == '右栏'"))
+            .firstMatch.waitForExistence(timeout: 12))
+        focus.tap()
+        page.tap()
+        let third = app.buttons["page-3"]
+        XCTAssertTrue(third.waitForExistence(timeout: 12))
+        capture("Pages")
+        third.tap()
+        XCTAssertTrue(page.wait(for: \.label, toEqual: "跳至页码，当前第 3 页", timeout: 12))
+        app.buttons["readerClose"].tap()
+        XCTAssertTrue(open.waitForExistence(timeout: 8))
+        app.terminate()
+        app.launch()
+        let library = app.tabBars.buttons["书库"]
+        XCTAssertTrue(library.waitForExistence(timeout: 20))
+        library.tap()
+        let downloads = app.descendants(matching: .any).matching(identifier: "downloads").firstMatch
+        XCTAssertTrue(downloads.waitForExistence(timeout: 10))
+        downloads.tap()
+        let copy = app.descendants(matching: .any).matching(identifier: "offline-acl-2023-short.133").firstMatch
+        XCTAssertTrue(copy.waitForExistence(timeout: 10))
+        capture("Downloads")
+        copy.press(forDuration: 1.0)
+        let inspect = app.buttons["checkPDFLink"]
+        XCTAssertTrue(inspect.waitForExistence(timeout: 15))
+        inspect.tap()
+        let exactTitle = app.descendants(matching: .any).matching(identifier: "titleMatches").firstMatch
+        XCTAssertTrue(exactTitle.waitForExistence(timeout: 60))
+        XCTAssertFalse(app.buttons["confirmPDFImport"].isEnabled)
+        capture("PDFKit title match")
+        app.buttons["cancelPDFImport"].tap()
+        XCTAssertTrue(exactTitle.waitForNonExistence(timeout: 15))
+        copy.tap()
+        XCTAssertTrue(page.waitForExistence(timeout: 10))
+        XCTAssertEqual(page.label, "跳至页码，当前第 3 页")
+        capture("Reopened PDF")
+        page.tap()
+        let index = app.buttons["章节"]
+        XCTAssertTrue(index.waitForExistence(timeout: 15))
+        index.tap()
+        let heading = app.buttons["section-0"]
+        XCTAssertTrue(heading.waitForExistence(timeout: 45))
+        capture("Sections")
+        heading.tap()
+        XCTAssertTrue(page.wait(for: \.label, toEqual: "跳至页码，当前第 1 页", timeout: 15))
+        XCTAssertTrue(back.waitForExistence(timeout: 12))
+        back.tap()
+        XCTAssertTrue(page.wait(for: \.label, toEqual: "跳至页码，当前第 3 页", timeout: 12))
+        for (mode, entry, target, attachment) in [
+            ("图表", "table-0", 4, "Tables"),
+            ("公式", "equation-0", 2, "Equations")
+        ] {
+            page.tap()
+            let group = app.buttons[mode]
+            XCTAssertTrue(group.waitForExistence(timeout: 15))
+            group.tap()
+            let first = app.buttons[entry]
+            XCTAssertTrue(first.waitForExistence(timeout: 45))
+            capture(attachment)
+            first.tap()
+            XCTAssertTrue(page.wait(for: \.label, toEqual: "跳至页码，当前第 \(target) 页", timeout: 15))
+            capture("Jump to \(attachment)")
+            XCTAssertTrue(back.waitForExistence(timeout: 12))
+            back.tap()
+            XCTAssertTrue(page.wait(for: \.label, toEqual: "跳至页码，当前第 3 页", timeout: 12))
+        }
+        app.buttons["readerClose"].tap()
+    }
+
+    func testTranslatedEditions() throws {
+        let app = launch()
+        func read() {
+            let field = app.searchFields.firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 20))
+            type("acl-2025-long.502", in: field, app: app)
+            let hit = app.descendants(matching: .any).matching(identifier: "hit-acl-2025-long.502").firstMatch
+            XCTAssertTrue(hit.waitForExistence(timeout: 25))
+            hit.tap()
+            let open = app.buttons["openPDF"]
+            XCTAssertTrue(open.waitForExistence(timeout: 15))
+            open.tap()
+        }
+        func expect(_ edition: String, page: Int, source: Int) {
+            let state = NSPredicate(format: "identifier == 'readerPage' AND value == %@",
+                                    "\(edition)，原文第 \(source) 页")
+            let current = app.buttons.matching(state).firstMatch
+            XCTAssertTrue(current.waitForExistence(timeout: 25))
+            XCTAssertEqual(current.label, "跳至页码，当前第 \(page) 页")
+        }
+        func choose(_ label: String) {
+            let menu = app.buttons["readerEditions"]
+            XCTAssertTrue(menu.waitForExistence(timeout: 12))
+            menu.tap()
+            let choice = app.buttons.matching(NSPredicate(format: "identifier != 'readerColumn' AND label == %@", label)).firstMatch
+            XCTAssertTrue(choice.waitForExistence(timeout: 12))
+            choice.tap()
+        }
+        read()
+        expect("原文", page: 1, source: 1)
+        choose("译文 · 跳至原文第 4 页")
+        expect("译文", page: 1, source: 4)
+        capture("Partial translation")
+        app.buttons["readerNext"].tap()
+        expect("译文", page: 2, source: 5)
+        choose("双语对照 · 原文第 4–7 页")
+        expect("双语对照", page: 2, source: 5)
+        let flip = app.buttons["readerFlip"]
+        XCTAssertTrue(flip.wait(for: \.label, toEqual: "看原文", timeout: 12))
+        capture("Bilingual translation")
+        flip.tap()
+        XCTAssertTrue(flip.wait(for: \.label, toEqual: "看译文", timeout: 12))
+        capture("Bilingual original")
+        choose("原文")
+        expect("原文", page: 5, source: 5)
+        capture("Full source location")
+        choose("译文 · 原文第 4–7 页")
+        expect("译文", page: 2, source: 5)
+        app.buttons["readerClose"].tap()
+        let saved = app.descendants(matching: .any).matching(identifier: "preferredPDF").firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 12))
+        XCTAssertTrue(saved.wait(for: \.label, toEqual: "译文 · 第 2 / 4 页 · 可离线阅读", timeout: 15))
+        app.terminate()
+        app.launch()
+        read()
+        expect("译文", page: 2, source: 5)
+        capture("Partial translation resumed")
+        app.buttons["readerClose"].tap()
+        XCTAssertTrue(saved.waitForExistence(timeout: 15))
+    }
+
+    func testVerifyLocalInstallation() throws {
+        let app = launch()
+        let settings = app.buttons["account"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 15))
+        settings.tap()
+        let check = app.descendants(matching: .any).matching(identifier: "localCheck").firstMatch
+        XCTAssertTrue(check.waitForExistence(timeout: 12))
+        if !check.isHittable { app.swipeUp() }
+        capture("Account")
+        check.tap()
+        let start = app.buttons["checkLocal"]
+        XCTAssertTrue(start.waitForExistence(timeout: 12))
+        if !start.isHittable { app.swipeUp() }
+        start.tap()
+        app.swipeUp()
+        let passed = app.descendants(matching: .any).matching(identifier: "checkPassed").firstMatch
+        XCTAssertTrue(passed.waitForExistence(timeout: 90))
+        capture("Offline verification")
+        let remember = app.buttons["rememberCheck"]
+        if !remember.exists || !remember.isHittable { app.swipeUp() }
+        XCTAssertTrue(remember.waitForExistence(timeout: 15))
+        if !remember.isHittable { app.swipeUp() }
+        XCTAssertTrue(remember.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        remember.tap()
+        let saved = app.descendants(matching: .any).matching(identifier: "comparisonSaved").firstMatch
+        if !saved.waitForExistence(timeout: 5) || !saved.isHittable { app.swipeUp() }
+        XCTAssertTrue(saved.waitForExistence(timeout: 12))
+        capture("Upgrade comparison")
+        let measure = app.buttons["measureCatalog"]
+        if !measure.exists || !measure.isHittable { app.swipeUp() }
+        XCTAssertTrue(measure.waitForExistence(timeout: 15))
+        if !measure.isHittable { app.swipeUp() }
+        measure.tap()
+        // A virtualized List only exposes rows near the viewport. Wait
+        // for the first result before scrolling down to the final row.
+        let first = app.descendants(matching: .any).matching(identifier: "firstMeasurement").firstMatch
+        app.swipeUp()
+        XCTAssertTrue(first.waitForExistence(timeout: 150))
+        let share = app.descendants(matching: .any).matching(identifier: "shareMeasurements").firstMatch
+        if !share.exists || !share.isHittable { app.swipeUp() }
+        XCTAssertTrue(share.waitForExistence(timeout: 12))
+        capture("Fixed query timings")
+    }
+}

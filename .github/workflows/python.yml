@@ -1,0 +1,114 @@
+name: Agent SDK and paper production
+on:
+  workflow_call:
+    inputs:
+      wheels:
+        type: boolean
+        required: true
+      data:
+        type: boolean
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.wheels && '["ubuntu-24.04","ubuntu-24.04-arm","windows-2025","windows-11-arm","macos-26","macos-26-intel"]' || '["ubuntu-24.04"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - run: python -m pip install uv==0.14.0
+      - run: uv sync --locked --no-install-project --python 3.12
+      - run: uv run --no-sync maturin develop --locked --release
+      - name: Lint the SDK, compiler and acceptance tools
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          uv run --no-sync ruff check confpapers tools paperdata tests core/notices.py
+          uv run --no-sync ruff format --check confpapers tools paperdata tests core/notices.py
+          uv run --no-sync python -m tools.schemas --check
+          uv run --no-sync mypy confpapers paperdata --exclude 'paperdata/pipeline/'
+      - run: uv run --no-sync python -m pytest -q
+      - name: Build the offline abi3 distribution
+        if: inputs.wheels
+        run: uv run --no-sync maturin build --release --locked --out dist ${{ runner.os == 'Linux' && '--compatibility manylinux_2_34' || '' }}
+        env:
+          SOURCE_DATE_EPOCH: "1798243200"
+      - name: Install the wheel in isolation and replay an offline task
+        if: inputs.wheels
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          python -m pip install --no-index --no-deps ./*.whl
+          python -c "import hashlib,pathlib; p, = pathlib.Path().glob('*.whl'); print(hashlib.file_digest(p.open('rb'), 'sha256').hexdigest(), '', p.name)" > SHA256SUMS
+          cd "$RUNNER_TEMP"
+          python -I -m confpapers status
+          python -I -m confpapers verify
+          python -I "$GITHUB_WORKSPACE/tools/accept_wheel.py"
+          python -I -m confpapers export retrieval --edition acl/2023 --format review --output review.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: inputs.wheels
+        with:
+          name: confpapers-${{ matrix.os }}
+          path: dist/
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+      - name: Recompile from evidence and prepare the independent offline update
+        if: inputs.data && matrix.os == 'ubuntu-24.04'
+        run: |
+          . .venv/bin/activate
+          snapshot=$(python -c 'import json;print(json.load(open("paperdata/pin.json"))["snapshot"])')
+          python -m paperdata.pipeline.rebuild paperdata/release --snapshot "$snapshot" --output "$RUNNER_TEMP/rebuilt"
+          diff -qr paperdata/release "$RUNNER_TEMP/rebuilt"
+          python -m tools.assess paperdata/release --snapshot "$snapshot" --reports publication/assessment
+          python -m paperdata.pipeline.package paperdata/release publication/data.zip > publication/receipt.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: inputs.data && matrix.os == 'ubuntu-24.04'
+        with:
+          name: catalog-offline
+          path: publication/
+          compression-level: 0
+          if-no-files-found: error
+
+  interpreters:
+    if: inputs.wheels
+    needs: verify
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.13", "3.14", "3.15"]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: confpapers-ubuntu-24.04
+          path: dist
+      - name: Consume the identical Linux wheel without compiling
+        run: |
+          cd dist
+          sha256sum -c SHA256SUMS
+          python -m pip install --no-index --no-deps ./*.whl
+          cd "$RUNNER_TEMP"
+          python -I -m confpapers status
+          python -I -m confpapers verify
+          python -I "$GITHUB_WORKSPACE/tools/accept_wheel.py"
+          python -I -m confpapers export retrieval --edition acl/2023 --format review --output review.json

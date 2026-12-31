@@ -11,15 +11,15 @@ import jsonschema
 import pytest
 
 from confpapers import Catalog, CatalogError, IntegrityError, InvalidQuery, NotFound, Query, sync
-from confpapers.codec import digest, encode
 from confpapers.export import cite_key
-from confpapers.query import spans, words
 from confpapers.schema import MANIFEST, PAPER, REVIEW, command
-from confpapers.verify import positions, verify
-from tools.compile import build_release, fixture, forms, vocabulary
+from paperdata.codec import digest, encode
+from paperdata.index import spans, words
+from paperdata.pipeline.compile import build_release, fixture, forms, vocabulary
+from paperdata.pipeline.package import pack
+from paperdata.pipeline.records import admit
+from paperdata.verify import positions, verify
 from tools.oracle import generate
-from tools.package import pack
-from tools.records import admit
 
 BASE = Path(__file__).resolve().parents[1]
 A, B, C = ("iclr-2025-" + c for c in "abc")
@@ -39,7 +39,7 @@ def db(tiny):
 
 
 def test_oracle(db):
-    cases = json.loads((BASE / "contracts/vectors.json").read_bytes())
+    cases = json.loads((BASE / "contracts/catalog/vectors.json").read_bytes())
     assert cases == generate() and len(cases) >= 200
     for case in cases:
         if "error" in case:
@@ -320,9 +320,9 @@ def test_citations(db, tmp_path):
 
 
 def test_metadata_edits_need_evidence_and_leave_the_source_intact(monkeypatch):
-    from tools.records import DECISIONS, check_edition
+    from paperdata.pipeline.records import DECISIONS, check_edition
 
-    raw = json.loads((BASE / "sources/example.json").read_bytes())[0]
+    raw = json.loads((BASE / "paperdata/sources/example.json").read_bytes())[0]
     edition = fixture()[1][0]
     edit = dict(title="New title", authors=["N. Author"], pdf_url="https://example.org/p.pdf")
     monkeypatch.setitem(DECISIONS, raw["id"], edit)
@@ -339,10 +339,10 @@ def test_metadata_edits_need_evidence_and_leave_the_source_intact(monkeypatch):
 
 
 def test_retracted_text_never_enters_the_index(tmp_path, monkeypatch):
-    from tools.records import DECISIONS
+    from paperdata.pipeline.records import DECISIONS
 
     rows, eds = fixture()
-    raw = json.loads((BASE / "sources/example.json").read_bytes())[0]
+    raw = json.loads((BASE / "paperdata/sources/example.json").read_bytes())[0]
     raw.update(abstract="withdrawnphrase")
     monkeypatch.setitem(
         DECISIONS, A, {"status": "retracted", "notice": "https://papers.example.invalid/notice"}
@@ -374,7 +374,7 @@ def test_retracted_text_never_enters_the_index(tmp_path, monkeypatch):
 
 
 def test_release_compiler_rejects_unpinned_unicode(tmp_path, monkeypatch):
-    monkeypatch.setattr("tools.compile.unicodedata.unidata_version", "16.0.0")
+    monkeypatch.setattr("paperdata.pipeline.compile.unicodedata.unidata_version", "16.0.0")
     destination = tmp_path / "release"
     with pytest.raises(ValueError, match="pinned CPython 3.12"):
         build_release(destination, *fixture(), "unpinned")
@@ -466,7 +466,7 @@ def test_repair_only_replaces_after_validation(tiny, tmp_path):
 
 
 def test_withdrawn_snapshot_never_loads_or_changes_an_active_selection(tmp_path):
-    from confpapers.snapshot import WITHDRAWN
+    from paperdata.snapshot import WITHDRAWN
 
     old = next(iter(WITHDRAWN))
     pointer = tmp_path / "active"
@@ -484,7 +484,7 @@ def test_withdrawn_snapshot_never_loads_or_changes_an_active_selection(tmp_path)
 
 
 def test_versioned_references_and_unresolved_dois_are_searchable_offline():
-    from confpapers.snapshot import PIN
+    from paperdata.snapshot import PIN
 
     with Catalog.open(snapshot=PIN["snapshot"]) as db:
         for value in ("arXiv:2302.02091", "https://arxiv.org/pdf/2302.02091v1.pdf"):
@@ -537,7 +537,7 @@ def test_exploration_matches_content_and_reports_what_can_be_searched(db):
 
 
 def test_technical_symbols_and_combining_marks_are_searchable():
-    from confpapers.native import scalar
+    from paperdata.native import scalar
 
     text = "A* vs ScanNet++ and QuIP# by İşler"
     terms = words(text)

@@ -6,7 +6,7 @@ from random import Random
 import pytest
 
 from confpapers import Catalog, CatalogError, Query
-from confpapers.codec import SHARDS, digest
+from paperdata.codec import SHARDS, digest
 
 
 def test_transport_covers_every_original_block_exactly_once():

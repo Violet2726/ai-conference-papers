@@ -13,8 +13,9 @@ from tempfile import TemporaryDirectory
 
 from confpapers import Catalog, CatalogError, Query
 
-from .dataset import REPO_DIR
 from .oracle import scan_many
+
+REPO_DIR = Path(__file__).resolve().parents[1]
 
 SEARCHES = [
     "C++",

@@ -1,0 +1,15 @@
+.build/
+.swiftpm/
+DerivedData/
+xcuserdata/
+.DS_Store
+.builds/
+App/NOTICES.txt
+App/CatalogSeed.json
+*.xcresult
+*.ipa
+*.mobileprovision
+*.p12
+*.p8
+.env*
+__pycache__/

@@ -10,10 +10,10 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import IO
 
-from .codec import MAX_FILE, MAX_MANIFEST, SAFE_PATH
-from .errors import CatalogError, IntegrityError
-from .snapshot import BUNDLED, PIN, check_snapshot, home, parse_manifest
-from .verify import verify
+from paperdata.codec import MAX_FILE, MAX_MANIFEST, SAFE_PATH
+from paperdata.errors import CatalogError, IntegrityError
+from paperdata.snapshot import BUNDLED, PIN, check_snapshot, home, parse_manifest
+from paperdata.verify import verify
 
 MAX_PACKAGE = 2 * 1024**3
 MAX_ENTRIES = 60_000

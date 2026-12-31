@@ -1,0 +1,99 @@
+# Reproducing the service checks
+
+Use a fresh checkout, a new disposable environment and Python 3.12. Commands run from the source root. Test identities are generated in memory. Test scripts create their own temporary data directories, listen on loopback, and do not read the operator's configured provider list. Do not use credentials or a running production data directory.
+
+## Text and recovery
+
+~~~bash
+uv sync --locked --python 3.12 --no-dev
+.venv/bin/scisvc doctor
+.venv/bin/scisvc openapi | cmp - docs/openapi.json
+.venv/bin/python -m scripts.http_acceptance
+.venv/bin/python -m scripts.recovery_acceptance
+~~~
+
+The first HTTP test starts Uvicorn, exercises a CORS preflight, reads capabilities, authenticates a temporary client, translates a reference sample using fixed responses, replays the operation, checks the artifact digest and deletes the result. The recovery test discards the response to a submission, restarts its own test instance during another job, and checks that recovery never causes another model request. No model quality can be inferred from these tests.
+
+## Engine and fixtures
+
+~~~bash
+uv sync --locked --python 3.12 --extra pdf --group fixtures
+.venv/bin/ruff check src scripts tests
+.venv/bin/ruff format --check src scripts tests
+.venv/bin/python -m pytest -q -m 'not engine'
+~~~
+
+For engine tests use a local Linux environment with working unprivileged namespaces. Prepare the cache and binary in [Operations](operations.md). Export SCISVC_TEST_ASSETS and SCISVC_TEST_BWRAP with absolute paths to the cache and Bubblewrap. A skipped engine test is not a pass.
+
+~~~bash
+export SCISVC_TEST_ASSETS=/absolute/path/to/babeldoc
+export SCISVC_TEST_BWRAP=/usr/bin/bwrap
+.venv/bin/python -m pytest -q
+.venv/bin/python -m scripts.http_acceptance --pdf \
+  --assets "$SCISVC_TEST_ASSETS" --bwrap "$SCISVC_TEST_BWRAP"
+~~~
+
+## Full workspace check
+
+[The system workflow](../.github/workflows/system.yml) runs on service changes and can be called by the frontend branch. It logs both revisions and the SDK pin, uses the production build, runs Bubblewrap and BabelDOC, and drives upload, receipt recovery, reading and verified downloads in Chromium. The Ubuntu runner loads the distribution's Bubblewrap AppArmor profile and tests network isolation before installing the engine. The model is a local fixed responder. No hosted key, private paper or deployment is involved.
+
+To repeat the browser step, build the frontend with its pinned catalog, install Playwright Chromium and run the final workflow step from that checkout. Set `ACP_TEST_SERVICE` to this checkout with the PDF environment above. The public layout assets are checked against the locked engine's digest inventory before rendering.
+
+## Optional local experiments
+
+[Public layout inputs](../scripts/layout_acceptance.py) are identified by their digest and original publication. Obtain them separately under the [applicable terms](third-party-notices.md). The layout experiment does not translate. It exercises range extraction, processing and separate checks of the resulting files. Use a new output directory each time.
+
+~~~bash
+.venv/bin/python -m scripts.layout_acceptance --sources "$SOURCES" --output "$OUT/layout" \
+  --assets "$SCISVC_TEST_ASSETS" --bwrap "$SCISVC_TEST_BWRAP"
+~~~
+
+## Identities, quotas and lookup
+
+Run these from the source checkout with the base environment. The CLI exercise uses three fresh server processes on the same temporary data directory. It creates a client, verifies that online rotation is refused, rotates the token offline and revokes the client. The claim test compares 200 altered passages with 200 controls across 20 authored patterns. It distinguishes structural rejection from an advisory review cue.
+
+~~~bash
+.venv/bin/python -m scripts.cli_acceptance
+.venv/bin/python -m scripts.corpus.claims
+~~~
+
+The catalog check needs a read-only copy of the SDK data and an independently trusted manifest SHA-256. It reads the verified details directory one block at a time, checks every locator field against its record, distinguishes missing links and inactive publications and refuses any network request. It cannot establish that a publisher will serve a PDF.
+
+~~~bash
+.venv/bin/python -m scripts.catalog_acceptance --catalog "$CATALOG" --snapshot "$SNAPSHOT"
+~~~
+
+## Reproducible page layouts
+
+Use the PDF environment with the fixtures group. Set OUT to a private working directory and create it first. The following commands generate their own English test documents without a provider key or network access outside loopback. Use a fresh output path. The driver deletes its test-service uploads and results but retains a separate copy of the synthetic outputs for inspection.
+
+~~~bash
+.venv/bin/python -m scripts.corpus.run --start 1 --count 60 \
+  --assets "$SCISVC_TEST_ASSETS" --bwrap "$SCISVC_TEST_BWRAP" --output "$OUT/layouts"
+.venv/bin/python -m scripts.corpus.report "$OUT/layouts" > "$OUT/summary.json"
+.venv/bin/python -m scripts.corpus.manuscript "$OUT/study.pdf"
+~~~
+
+The 60 five-page examples cover 15 layout families. The last three families are separate from the 48 development examples. Subsequent regression runs on the same inputs are no longer blind. The layout driver uses the real API, isolated renderer and local fixed replies. Only the runner uses the service. The report regenerates each input, verifies file hashes, reopens both outputs and checks page mappings, searchable text, number and phrase associations, relevant links, table cells, formula labels, chart geometry and margin numbers. Run the report only against the trusted synthetic files created by this procedure.
+
+Stage start times are observed by polling. Short stages can go unobserved. Timings include queue and local work. The fixed response timer excludes network and renderer time. The sampled RSS sum can count shared pages more than once. Neither the timing nor the stub token counts predict a remote model bill.
+
+The two-page study is separate. Generating it makes no translation request. For an authorized model trial, verify the target, set a budget and record the model, prompt revision, selection, measured usage, errors and any unanswered dispatches. Never substitute automated checks for an independent bilingual assessment. Have two readers review aligned source and target passages, record errors and their severity separately, and adjudicate disagreements before reporting a quality rate.
+
+## Comparing model runs
+
+Hold the original SHA-256, page range, requested files, model profile, reasoning settings and caller limits fixed. Alternate engine versions over several fresh runs. Count rejected attempts separately and report the median and spread of successful runs, requested and reused responses, repairs and actual provider usage. A checkpoint replay measures recovery. Keep it outside the fresh-run timing series. Account exports can be compared locally with the [frontend comparison tool](https://github.com/Violet2726/ai-conference-papers/blob/frontend/tools/compare-translations.ts). Keep exports private.
+
+## Visual checks on translated pages
+
+Compare the source, translated page and both halves of the bilingual output at reading size. Check an algorithm's identifiers, aligned comments and line numbers together. In a measurement grid, compare row and column order, metric names, units, decimal points and emphasised scores. The renderer can preserve the numeric grid while translating its caption. A retained label can still require interpretation.
+
+Where a caption defines the fields of an experimental prompt, compare the field names in the caption with the body. Original examples can include intentional translation errors. Verify those examples against the source in both PDFs. For a long text cell, follow one answer through every printed line and check where the next row begins. A footnote link can remain clickable even if the verb next to it is missing. Check both sides of the link. Compare every dot in grouped identifiers and calls to numbered sections across page breaks. Look for a directional claim in which a response falls as another quantity rises. The relation must survive even if the translation reverses the order of the variables. Read a wrapped equation with the preceding noun phrase and the following operand. When an exponent or overprint is in doubt, compare the visible glyph, the searchable text and the same expression on the source half of the bilingual page.
+
+For aligned examples marked as correct or incorrect, compare the actual words under the line and through the strike in each output. Include a control with only underlines. Check that printed examples stay in their original language while their surrounding explanation is translated.
+
+For a statement broken by a matrix, read the introductory phrase, the expression and the predicate as a single sentence. Confirm that a moved citation opens the same reference from the translated half. A nearby repeated author or formula number is not sufficient evidence for a jump. Check both repeated references and the link target on a neighbouring page. In the text layer, independently compare a short indexed variable with the same letters printed as a word.
+
+A column of plots and the descriptions beside them may be detected together. Verify the uninterrupted table edges and one-to-one alignment of descriptions with images. A hanging mark outside an isolated text cell can be fitted with its formula strokes as one unit when both page frames agree. The worker discards the change if text, neighbouring operations or link positions differ. In a mathematical algorithm, check the two branches separately and verify the operands below every fraction bar.
+
+A thin separator can land across text after reflow. The worker moves an isolated source stroke only into a measured neighbouring gap. It checks the ordered text, links and rendered page outside the two stroke locations. An unverified adjustment is discarded. Check any reported overlap on the downloaded page, including near footnotes. Pixel checks at one scale cannot guarantee correctness in every viewer.

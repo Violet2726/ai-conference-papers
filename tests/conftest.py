@@ -3,8 +3,8 @@ from pathlib import Path
 
 import pytest
 
-from tools import stats
-from tools.acquire.text import paper_record
+from paperdata.pipeline import stats
+from paperdata.pipeline.acquire.text import paper_record
 
 
 def make_record(**overrides) -> dict:
@@ -73,8 +73,8 @@ SAMPLE = [
 
 
 def write_dataset(root: Path, records) -> Path:
-    from tools.dataset import VENUES
-    from tools.schema import sort_key
+    from paperdata.pipeline.dataset import VENUES
+    from paperdata.pipeline.schema import sort_key
 
     groups = {}
     for record in records:

@@ -1,0 +1,163 @@
+import json
+import re
+
+from scisvc.translation.prompts import _complete_terminal_math_quantifier
+from scisvc.translation.routing import RowContext
+from tests.translation.support import _batch_texts, _translator_with_completion
+
+
+def test_math_fragment_completes_a_split_terminal_universal_quantifier(monkeypatch):
+    source = "{v1} for every"
+
+    def completion(messages, *, json_mode=False):
+        assert json_mode is False
+        marker = re.search(r"\[\[V[1-9][0-9]*\]\]", messages[-1]["content"])
+        assert marker
+        return f"{marker.group()} 对"
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    translator._batch_rows[source] = RowContext("fallback_line")
+    translated = translator.do_translate(source)
+
+    assert translated == "{v1} 对于每个"
+
+
+def test_batched_formula_placeholders_keep_short_fallback_prose_translatable(monkeypatch):
+    source = "{v1}<style id='2'>,</style>{v4}. If {v5}({v6}), n"
+    prompt = (
+        "Role block.\n\n## Structure Rules\nKeep row order.\n## Here is the input:\n\n"
+        + json.dumps([{"id": 7, "input": source, "layout_label": "fallback_line"}])
+    )
+
+    def completion(messages, *, json_mode=False):
+        assert json_mode is False
+        rows = _batch_texts(messages[-1]["content"])
+        assert len(rows) == 1
+        protected = rows[7]
+        assert re.search(r"\[\[V[1-9][0-9]*\]\]", protected)
+        translated = protected.replace("If ", "如果 ")
+        return json.dumps({7: translated}, ensure_ascii=False)
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    result = translator.do_llm_translate(prompt, {"request_json_mode": True})
+
+    assert json.loads(result) == [
+        {"id": 7, "output": "{v1}<style id='2'>, </style>{v4}. 如果 {v5}({v6}), n"}
+    ]
+
+
+def test_quantifier_with_its_object_in_the_row_is_not_completed_again():
+    # Adam theorem rows reach the callback as "{v1}for all {v2}"
+    # (G-infinity, then theta in R^d): the object is in this row and
+    # the model already translated the quantifier. Judging "terminal"
+    # after stripping placeholders appended a second 对所有 after the
+    # object in every such row.
+    assert (
+        _complete_terminal_math_quantifier("{v1}for all {v2}", "{v1}对于所有 {v2}")
+        == "{v1}对于所有 {v2}"
+    )
+    assert (
+        _complete_terminal_math_quantifier(
+            "{v1}for all {v2} and distance between any {v3} is bounded",
+            "{v1}对于所有 {v2}，任意 {v3} 之间的距离有界",
+        )
+        == "{v1}对于所有 {v2}，任意 {v3} 之间的距离有界"
+    )
+    # A quantifier genuinely split from its object still completes.
+    assert _complete_terminal_math_quantifier("{v1}for all", "{v1} 对") == "{v1} 对所有"
+    assert _complete_terminal_math_quantifier("{v1} for every", "{v1}") == "{v1} 对于每个"
+
+
+def test_non_formula_fragment_does_not_infer_a_terminal_quantifier(monkeypatch):
+    source = "We have evidence for every"
+
+    def completion(_messages, *, json_mode=False):
+        assert json_mode is False
+        return "我们有证据"
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    translator._batch_rows[source] = RowContext("fallback_line")
+    translated = translator.do_translate(source)
+
+    assert translated == "我们有证据"
+
+
+def test_formula_markers_in_theorem_prose_trigger_repair_after_echo(monkeypatch):
+    source = (
+        "Therefore, <style id='1'>H</style>{v3}<style id='4'>H</style>{v6}with probability one."
+    )
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        [{"id": 0, "input": source, "layout_label": "plain text"}]
+    )
+    calls = []
+
+    def completion(messages, *, json_mode=False):
+        if json_mode:
+            request = json.loads(messages[-1]["content"])
+            translated = (
+                request["protected_source"]
+                .replace("Therefore,", "因此，")
+                .replace("with probability one.", "以概率一成立。")
+            )
+            return json.dumps({"translation": translated}, ensure_ascii=False)
+        rows = _batch_texts(messages[-1]["content"])
+        calls.append(rows[0])
+        return json.dumps(rows, ensure_ascii=False)
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    translated = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
+
+    assert len(calls) == 1
+    assert "因此" in translated[0]["output"]
+    assert "以概率一成立" in translated[0]["output"]
+    assert "with probability one" not in translated[0]["output"]
+
+
+def test_functions_keep_arguments_punctuation_and_style_inside_one_slot():
+    from scisvc.protection import protect, restore
+
+    call = "{v1}({v2}<style id='3'>,</style>{v5})"
+    equation = f"{call} {{v6}}({{v7}}, {{v8}})"
+    text = f"By the inequality, {equation}. Thus, {{v9}} (the initial value) remains."
+    protected, markers = protect(text)
+    assert (
+        protected == "By the inequality, [[V1]] [[V2]]. Thus, [[V3]] (the initial value) remains."
+    )
+    assert markers["[[V1]]"] == call
+    assert restore(protected, markers) == text
+
+
+def test_function_names_and_styled_symbolic_arguments_keep_their_spelling():
+    from scisvc.protection import protect, restore
+
+    for call in (
+        "<style id='1'>Map</style>({v2}<style id='3'>,</style>{v4})",
+        "Cost<style id='1'>(</style>{v2}<style id='3'>)</style>",
+        "Project(·, ·)",
+    ):
+        source = f"Apply {call} to the signal."
+        masked, tokens = protect(source, formulas={"{v2}": "·", "{v4}": "θ"})
+        assert masked == "Apply [[V1]] to the signal."
+        assert restore(masked, tokens) == source
+    assert protect("as shown({v2}).", formulas={"{v2}": "2024"})[0] == "as shown([[V1]])."
+
+
+def test_symbolic_label_is_not_retranslated_without_its_glyphs(monkeypatch):
+    from scisvc.classification.decision import classify_row
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("a protected symbol needs no translation")
+
+    text = "Scale<style id='1'>(</style>{v3}<style id='4'>)</style>"
+    row = dict(
+        id=0, input=text, layout_label="fallback_line", formula_placeholders_hint="{'{v3}': '·'}"
+    )
+    translator = _translator_with_completion(monkeypatch, unexpected)
+    prompt = "## Here is the input:\n" + json.dumps([row])
+    result = translator.do_llm_translate(prompt, {"request_json_mode": True})
+    assert json.loads(result) == [{"id": 0, "output": text}]
+    assert translator.do_translate(text) == text
+    assert classify_row("Scale(·)", "fallback_line").preserve
+    assert classify_row(
+        "Scale the result by the estimated factor.", "fallback_line"
+    ).should_translate

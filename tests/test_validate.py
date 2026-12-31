@@ -4,11 +4,11 @@ from pathlib import Path
 import pytest
 from conftest import SAMPLE, make_record, write_dataset
 
-from tools import schema, stats
-from tools.dataset import FIELDS, VENUES
-from tools.validate import validate
+from paperdata.pipeline import schema, stats
+from paperdata.pipeline.dataset import FIELDS, VENUES
+from paperdata.pipeline.validate import validate
 
-SCHEMA_FILE = Path(__file__).resolve().parents[1] / "schema" / "paper.schema.json"
+SCHEMA_FILE = Path(__file__).resolve().parents[1] / "paperdata/schema" / "paper.schema.json"
 
 
 def test_sample_dataset_is_valid(data_root):
@@ -126,7 +126,7 @@ def test_bundled_release_matches_schemas(monkeypatch):
     from confpapers.schema import MANIFEST, PAPER
 
     monkeypatch.delenv("CONFPAPERS_HOME", raising=False)
-    from confpapers.snapshot import PIN
+    from paperdata.snapshot import PIN
 
     with Catalog.open(PIN["snapshot"]) as db:
         jsonschema.validate(db._store.manifest, MANIFEST)

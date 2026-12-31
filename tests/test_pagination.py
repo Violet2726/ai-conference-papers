@@ -5,8 +5,8 @@ from collections.abc import Iterator
 import pytest
 
 from confpapers import Catalog, CatalogError, Query
-from confpapers.codec import CONTRACT, encode
 from confpapers.pagination import Record, _cursor, fit_page
+from paperdata.codec import CONTRACT, encode
 
 
 def test_complete_page_fits_when_nonfinal_cursor_is_larger():

@@ -22,5 +22,14 @@ Thumbs.db
 
 # Native and WebAssembly build output
 /core/target/
-/confpapers/_core*.so
-/confpapers/_core*.pyd
+/paperdata/_core*.so
+/paperdata/_core*.pyd
+
+# Node build products and local deployment configuration
+node_modules/
+*.log
+*.tsbuildinfo
+/cloud/build.json
+.vercel/
+.env*
+!.env.example

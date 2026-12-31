@@ -1,0 +1,257 @@
+import Foundation
+import Testing
+@testable import PapersCore
+
+private let owner = UUID().uuidString.lowercased()
+private func stores(_ directory: URL) async throws -> (Catalog, Paper, LibraryStore) {
+    let catalog = try testCatalog()
+    let paper = try await catalog.paper(id: "acl-2023-short.133")
+    let db = try LibraryStore(directory: directory, owner: owner)
+    return (catalog, paper, db)
+}
+
+private func receipt(_ sent: SyncBatch, revision: Int, changes: [SyncResult.Remote] = []) -> SyncResult {
+    SyncResult(cursor: changes.last?.revision ?? sent.cursor, more: false, changes: changes,
+               conflicts: [], accepted: sent.edits.map { .init(mutation: $0.mutation, revision: revision) })
+}
+
+private func remote(_ entry: LibraryEntry, _ revision: Int) -> SyncResult.Remote {
+    .init(table: "papers", key: entry.id, mutation: UUID().uuidString.lowercased(), value: .paper(entry), revision: revision)
+}
+
+@Test func queuedEditsSurviveRestartAndDelayedReceipts() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let (catalog, paper, db) = try await stores(directory)
+    try await db.change(card: paper, snapshot: catalog.info.snapshot) { $0.saved = 134 }
+    #expect(try await db.verify().pending == 1)
+    let sent = try await db.batch()
+    let edit = try #require(sent.edits.first)
+    let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(edit)) as! [String: Any]
+    let card = (json["value"] as! [String: Any])["card"] as! [String: Any]
+    #expect(card["topic"] != nil && card["presentation"] != nil && card["track"] != nil)
+    #expect(card["abstract"] == nil)
+    let reboot = try LibraryStore(directory: directory, owner: owner)
+    #expect(try await reboot.batch().edits.first?.mutation == edit.mutation)
+    try await reboot.change(card: paper, snapshot: catalog.info.snapshot) { $0.note = "结构化表格"; $0.version = 1 }
+    try await reboot.apply(receipt(sent, revision: 7), sent: sent, owner: owner)
+    let next = try await reboot.batch()
+    #expect(next.edits.first?.base == 7)
+    #expect(next.edits.first?.mutation != edit.mutation)
+    let data = try await reboot.snapshot()
+    #expect(data.entries[paper.id]?.note == "结构化表格")
+    #expect(data.pending == 1)
+    try await reboot.apply(receipt(next, revision: 8), sent: next, owner: owner)
+    #expect(try await reboot.batch().edits.isEmpty)
+    let anonymous = try LibraryStore(directory: directory)
+    #expect(try await anonymous.snapshot().entries.isEmpty)
+    await #expect(throws: LibraryError.wrongAccount) { try await anonymous.batch() }
+    await #expect(throws: LibraryError.wrongAccount) { try await db.apply(receipt(sent, revision: 1), sent: sent, owner: "other") }
+}
+
+@Test func twoWritersPreserveTagsProgressAndConflictingNotes() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let (catalog, paper, db) = try await stores(directory)
+    let initial = try await db.change(card: paper, snapshot: catalog.info.snapshot) {
+        $0.saved = 100; $0.opened = 105; $0.tags = ["待复核"]; $0.version = 1; $0.note = "原笔记"
+    }
+    let batch = try await db.batch()
+    try await db.apply(receipt(batch, revision: 10), sent: batch, owner: owner)
+    let hash = String(repeating: "f", count: 64)
+    try await db.change(card: paper, snapshot: catalog.info.snapshot) {
+        $0.note = "本机笔记"; $0.version = 2; $0.tags = ["RAG"]
+        $0.pdfPosition = PDFPosition(sha256: hash, page: 6, at: 1011)
+    }
+    var web = initial
+    web.read = true
+    web.note = "网页笔记"
+    web.version = 2
+    web.tags?.append("NLP")
+    web.pdfPosition = PDFPosition(sha256: hash, page: 3, at: 1010, first: 2, last: 4)
+    let sent = try await db.batch()
+    let change = remote(web, 11)
+    try await db.apply(.init(cursor: 11, more: false, changes: [change], conflicts: [change], accepted: []), sent: sent, owner: owner)
+    let snapshot = try await db.snapshot()
+    let entry = try #require(snapshot.entries[paper.id])
+    #expect(entry.note == "网页笔记")
+    #expect(entry.read && entry.tags == ["NLP", "RAG"])
+    #expect(entry.pdfPosition?.page == 6)
+    #expect(entry.pdfPosition?.match(hash, first: 2, last: 4)?.page == 3)
+    #expect(snapshot.pending == 1)
+    let conflict = try #require(snapshot.conflicts.first)
+    try await db.resolve(conflict, choosing: .useLocal)
+    let after = try await db.snapshot()
+    #expect(after.conflicts.isEmpty)
+    #expect(after.entries[paper.id]?.note == "本机笔记")
+    #expect(after.entries[paper.id]?.version == 3)
+    #expect(try await db.batch().edits.first?.base == 11)
+}
+
+@Test func cancellationTombstonesAndInvalidPagesAreAtomic() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let (catalog, paper, db) = try await stores(directory)
+    let entry = LibraryEntry(card: paper, snapshot: catalog.info.snapshot)
+    let first = try await db.batch()
+    let valid = remote(entry, 1)
+    var bad = remote(entry, 2)
+    var invalid = entry
+    invalid.note = String(repeating: "字", count: 64001)
+    bad.value = .paper(invalid)
+    await #expect(throws: LibraryError.oversized) {
+        try await db.apply(.init(cursor: 2, more: false, changes: [valid, bad], conflicts: [], accepted: []), sent: first, owner: owner)
+    }
+    #expect(try await db.batch().cursor == 0)
+    #expect(try await db.snapshot().entries.isEmpty)
+    try await db.apply(receipt(first, revision: 1, changes: [valid]), sent: first, owner: owner)
+    let stored = try #require(try await db.snapshot().entries[paper.id])
+    try await db.remove(.paper(stored))
+    let sent = try await db.batch()
+    let wire = String(decoding: try JSONEncoder().encode(sent), as: UTF8.self)
+    #expect(wire.contains("\"value\":null"))
+    try await db.apply(receipt(sent, revision: 2), sent: sent, owner: owner)
+    #expect(try await db.importMissing([.paper(entry)]) == 0)
+    #expect(try await db.snapshot().entries.isEmpty)
+}
+@Test func interruptedImportAndPartialReceiptsLeaveMemoryInStepWithDisk() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let (catalog, paper, db) = try await stores(directory)
+    let other = try await catalog.paper(id: "aaai-2023-25070")
+    let pin = catalog.info.snapshot
+    var a = LibraryEntry(card: paper, snapshot: pin)
+    var b = LibraryEntry(card: other, snapshot: pin)
+    a.saved = 20
+    b.saved = 25
+    #expect(try await db.snapshot().entries.isEmpty)
+    let forged = SavedSearch(id: pin, snapshot: pin, query: Query("retrieval"), at: 12, pinned: true)
+    await #expect(throws: LibraryError.invalid) {
+        _ = try await db.importMissing([.paper(a), .query(forged)])
+    }
+    #expect(try await db.snapshot().entries.isEmpty)
+    #expect(try await db.batch().edits.isEmpty)
+    #expect(try await db.importMissing([.paper(a), .paper(b)]) == 2)
+    let sent = try await db.batch()
+    #expect(sent.edits.map(\.key) == [paper.id, other.id])
+    let first = remote(a, 1)
+    // Simulate the Web response stopping at its byte budget. The conflict
+    // resolves to the same content. The next edit has not been evaluated.
+    try await db.apply(.init(cursor: 1, more: false, changes: [first], conflicts: [first], accepted: []),
+                       sent: sent, owner: owner)
+    let next = try await db.batch()
+    #expect(next.edits.map(\.key) == [other.id])
+    #expect(try await db.snapshot().pending == 1)
+    try await db.apply(receipt(next, revision: 2), sent: next, owner: owner)
+    let memory = try await db.snapshot()
+    let disk = try await LibraryStore(directory: directory, owner: owner).snapshot()
+    #expect(memory.entries == disk.entries)
+    #expect(memory.pending == 0 && disk.pending == 0)
+    #expect(memory.conflicts.isEmpty)
+}
+
+@Test func unorderedPagesAndMissingAcknowledgementsNeverAdvanceTheCursor() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let (catalog, paper, db) = try await stores(directory)
+    let other = try await catalog.paper(id: "aaai-2023-25070")
+    let pin = catalog.info.snapshot
+    let initial = try await db.batch()
+    let changes = [remote(LibraryEntry(card: paper, snapshot: pin), 3),
+                   remote(LibraryEntry(card: other, snapshot: pin), 2)]
+    await #expect(throws: LibraryError.invalid) {
+        try await db.apply(receipt(initial, revision: 0, changes: changes), sent: initial, owner: owner)
+    }
+    #expect(try await db.batch().cursor == 0)
+    try await db.change(card: paper, snapshot: pin) { $0.note = "待复核"; $0.version = 1 }
+    let pending = try await db.batch()
+    let edit = try #require(pending.edits.first)
+    let ack = SyncResult.Receipt(mutation: edit.mutation, revision: 1)
+    for invalid in [[], [ack, ack]] {
+        await #expect(throws: LibraryError.invalid) {
+            try await db.apply(.init(cursor: 0, more: false, changes: [], conflicts: [], accepted: invalid),
+                               sent: pending, owner: owner)
+        }
+    }
+    #expect(try await db.batch().edits.first?.mutation == edit.mutation)
+    #expect(try await db.snapshot().entries[paper.id]?.note == "待复核")
+}
+
+@Test func cleanRecordRemembersTheServerBaseWhenReopened() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let (catalog, paper, db) = try await stores(directory)
+    let pin = catalog.info.snapshot
+    var entry = try await db.change(card: paper, snapshot: pin) {
+        $0.note = "保留"; $0.version = 1; $0.tags = ["已看", "复现"]
+    }
+    let batch = try await db.batch()
+    try await db.apply(receipt(batch, revision: 1), sent: batch, owner: owner)
+    let reboot = try LibraryStore(directory: directory, owner: owner)
+    try await reboot.change(card: paper, snapshot: pin) { $0.tags = ["复现"] }
+    let sent = try await reboot.batch()
+    entry.note = "网页编辑"; entry.version = 2; entry.tags?.append("ACL")
+    let web = remote(entry, 2)
+    try await reboot.apply(.init(cursor: 2, more: false, changes: [web], conflicts: [web], accepted: []),
+                           sent: sent, owner: owner)
+    let state = try await reboot.snapshot()
+    #expect(state.conflicts.isEmpty)
+    #expect(state.entries[paper.id]?.note == "网页编辑")
+    #expect(state.entries[paper.id]?.tags == ["复现", "ACL"])
+    #expect(state.pending == 1)
+}
+@Test func sameVersionDifferentTextCannotOverwriteAReviewersChanges() async throws {
+    let catalog = try testCatalog()
+    let paper = try await catalog.paper(id: "acl-2023-short.133")
+    var entry = LibraryEntry(card: paper, snapshot: catalog.info.snapshot)
+    try entry.updateNote("TableQA", replacing: "", version: 0, at: 2)
+    try entry.updateNote("TableQA", replacing: "", version: 0, at: 3)
+    #expect(entry.version == 1 && entry.modified == 2)
+    #expect(throws: LibraryError.conflict) {
+        try entry.updateNote("Replaced", replacing: "Retrieval", version: 1, at: 4)
+    }
+    try entry.setTag("  待复核  ", included: true, at: 5)
+    try entry.setTag("待复核", included: true, at: 6)
+    #expect(entry.note == "TableQA" && entry.tags == ["待复核"] && entry.saved == 5)
+    try entry.setTag("待复核", included: false, at: 7)
+    try entry.setTag("待复核", included: false, at: 8)
+    #expect(entry.tags == nil && entry.saved == 5)
+    #expect(throws: LibraryError.oversized) {
+        try entry.setTag(String(repeating: "📝", count: 33), included: true, at: 9)
+    }
+}
+
+@Test func combiningNotesKeepsOtherEditsButRefusesASecondConcurrentChange() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let (catalog, paper, db) = try await stores(directory)
+    var web = try await db.change(card: paper, snapshot: catalog.info.snapshot) {
+        try $0.updateNote("初稿", replacing: "", version: 0, at: 1)
+    }
+    let initial = try await db.batch()
+    try await db.apply(receipt(initial, revision: 1), sent: initial, owner: owner)
+    try await db.change(card: paper, snapshot: web.snapshot) {
+        try $0.updateNote("对照公式", replacing: "初稿", version: 1, at: 2)
+    }
+    try web.updateNote("核对数据", replacing: "初稿", version: 1, at: 3)
+    let sent = try await db.batch()
+    let change = remote(web, 2)
+    try await db.apply(.init(cursor: 2, more: false, changes: [change], conflicts: [change], accepted: []),
+                       sent: sent, owner: owner)
+    let dispute = try #require(try await db.snapshot().conflicts.first)
+    try await db.change(card: paper, snapshot: web.snapshot) {
+        try $0.setTag("核对", included: true, at: 4)
+        try $0.updateNote("其他改动", replacing: "核对数据", version: 2, at: 4)
+    }
+    await #expect(throws: LibraryError.conflict) { try await db.resolve(dispute, choosing: .combineNotes) }
+    #expect(try await db.snapshot().conflicts.count == 1)
+    try await db.change(card: paper, snapshot: web.snapshot) {
+        try $0.updateNote("核对数据", replacing: "其他改动", version: 3, at: 5)
+    }
+    try await db.resolve(dispute, choosing: .combineNotes)
+    let state = try await db.snapshot()
+    #expect(state.entries[paper.id]?.note == "核对数据\n\n对照公式")
+    #expect(state.entries[paper.id]?.tags == ["核对"])
+    #expect(state.entries[paper.id]?.version == 5)
+    #expect(state.conflicts.isEmpty && state.pending == 1)
+}

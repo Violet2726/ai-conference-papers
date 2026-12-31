@@ -5,8 +5,8 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from confpapers import Catalog, InvalidQuery, Query
-from confpapers.native import scalar
-from confpapers.query import identifier, words
+from paperdata.index import identifier, words
+from paperdata.native import scalar
 
 
 @pytest.mark.parametrize(
@@ -68,7 +68,7 @@ def test_real_titles_round_trip_links_and_use_normal_scope():
         "neurips-2026-nkjdb8wfBD",
         "sigir-2024-3626772.3657872",
     )
-    from confpapers.snapshot import PIN
+    from paperdata.snapshot import PIN
 
     with Catalog.open(snapshot=PIN["snapshot"]) as db:
         for pid in ids:
@@ -83,7 +83,7 @@ def test_real_titles_round_trip_links_and_use_normal_scope():
 
 
 def test_whole_title_precedes_extensions_only_for_relevance():
-    from confpapers.snapshot import PIN
+    from paperdata.snapshot import PIN
 
     with Catalog.open(snapshot=PIN["snapshot"]) as db:
         pid = "iccv-2023-Kirillov_Segment_Anything_ICCV_2023_paper"
@@ -98,7 +98,7 @@ def test_whole_title_precedes_extensions_only_for_relevance():
 
 
 def test_complete_title_lookup_preserves_longer_matches_and_token_equivalence():
-    from confpapers.query import title_postings
+    from paperdata.index import title_postings
 
     assert title_postings(
         ["β–Models", "beta model", "A Survey of β Models", "Model β", "Beta model, beta model"]
@@ -112,7 +112,7 @@ def test_complete_title_lookup_preserves_longer_matches_and_token_equivalence():
 
 
 def test_ambiguous_title_must_be_attested_and_pass_author_and_scope_filters():
-    from confpapers.snapshot import PIN
+    from paperdata.snapshot import PIN
 
     with Catalog.open(snapshot=PIN["snapshot"]) as db:
         for pid in ("acl-2024-long.585", "icml-2023-25126", "aaai-2023-25070"):

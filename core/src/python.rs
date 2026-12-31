@@ -2,7 +2,7 @@ use crate::api::Session;
 use crate::text;
 use pyo3::{prelude::*, types::PyBytes};
 
-#[pyclass(name = "Session", module = "confpapers._core")]
+#[pyclass(name = "Session", module = "paperdata._core")]
 struct Native {
     session: Session,
 }

@@ -1,0 +1,86 @@
+name: PDF processing and end-to-end translation
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  pdf:
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ github.ref == 'refs/heads/dev/monorepo' && github.event_name == 'push' && contains(github.event.head_commit.message, '[model-check]') && 300 || 32 }}
+    env:
+      SCISVC_TEST_BWRAP: /usr/bin/bwrap
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: confpapers-wasm
+          path: core/target/wasm32-unknown-unknown/release
+      - run: cd core/target/wasm32-unknown-unknown/release && sha256sum -c SHA256SUMS
+      - name: Install the locked engine and test the namespace boundary
+        working-directory: translation
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap apparmor-profiles
+          sudo apparmor_parser --replace /usr/share/apparmor/extra-profiles/bwrap-userns-restrict
+          bwrap --unshare-all --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 /usr/bin/true
+          python -m pip install uv==0.14.0
+          uv sync --locked --python 3.12 --extra pdf --group fixtures
+          echo "SCISVC_TEST_ASSETS=$HOME/.cache/babeldoc" >> "$GITHUB_ENV"
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        id: assets
+        with:
+          path: ~/.cache/babeldoc
+          key: babeldoc-${{ runner.os }}-${{ hashFiles('translation/uv.lock') }}
+      - name: Prepare public layout assets
+        if: steps.assets.outputs.cache-hit != 'true'
+        working-directory: translation
+        run: .venv/bin/babeldoc --warmup
+      - name: Exercise isolated parsing, layout, cancellation and artifact delivery
+        working-directory: translation
+        run: |
+          .venv/bin/python -m pytest -q -m engine -rs
+          .venv/bin/python -m scripts.http_acceptance --pdf --assets "$SCISVC_TEST_ASSETS" --bwrap "$SCISVC_TEST_BWRAP"
+      - name: Build the browser client with the same engine and data
+        run: |
+          npm ci
+          npm run identity -w cloud
+          cd web
+          ../node_modules/.bin/vite build
+          ../node_modules/.bin/playwright install --with-deps chromium
+      - name: Browser to service to sandbox with fixed loopback replies
+        working-directory: web
+        run: |
+          export ACP_TEST_SERVICE="$GITHUB_WORKSPACE/translation"
+          export ACP_TEST_ASSETS="$SCISVC_TEST_ASSETS"
+          export ACP_TEST_BWRAP="$SCISVC_TEST_BWRAP"
+          export ACP_DATA="$GITHUB_WORKSPACE/paperdata/release"
+          test -f "$ACP_DATA/manifest.json"
+          npx --no-install playwright test translation.spec.ts --project chromium --workers 1 --forbid-only
+      - name: Run real translation on public research papers
+        if: github.ref == 'refs/heads/dev/monorepo' && github.event_name == 'push' && contains(github.event.head_commit.message, '[model-check]')
+        working-directory: translation
+        env:
+          SELECTION: >-
+            ${{ contains(github.event.head_commit.message, '[statistics]') && 'statistics' ||
+                contains(github.event.head_commit.message, '[page-range]') && 'range' || 'article' }}
+        run: scripts/live_regression.sh "$RUNNER_TEMP/live-model" "$SELECTION"
+      - name: Collect public translations and machine checks for review
+        if: always() && github.ref == 'refs/heads/dev/monorepo' && github.event_name == 'push' && contains(github.event.head_commit.message, '[model-check]')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: public-model-evaluation
+          path: ${{ runner.temp }}/live-model
+          retention-days: 7
+          if-no-files-found: error

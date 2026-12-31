@@ -14,7 +14,7 @@ import pytest
 
 from confpapers import Catalog, Query
 from confpapers.export import FORMATS, _write_stream
-from confpapers.snapshot import PIN
+from paperdata.snapshot import PIN
 
 
 @pytest.fixture(scope="module")

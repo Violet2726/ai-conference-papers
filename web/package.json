@@ -1,0 +1,36 @@
+{
+  "name": "ai-conference-papers-web",
+  "version": "1.1.0",
+  "description": "Static, snapshot-bound research workspace for AI conference papers",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "wasm": "bash ../core/build-wasm.sh",
+    "dev": "npm run wasm && vite --host 127.0.0.1",
+    "typecheck": "vue-tsc --noEmit",
+    "build": "npm run typecheck && npm run wasm && vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "test": "npm run wasm && node --test tests/*.test.ts",
+    "test:e2e": "playwright test",
+    "dev:demo": "npm run wasm && vite --host 127.0.0.1 --mode demo",
+    "build:demo": "npm run typecheck && npm run wasm && vite build --mode demo"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "5.3.2",
+    "@lucide/vue": "1.94.0",
+    "katex": "0.19.1",
+    "pdfjs-dist": "6.5.438",
+    "vue": "3.5.48"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@playwright/test": "1.65.2",
+    "@vitejs/plugin-vue": "6.1.2",
+    "vite": "8.4.5",
+    "vue-tsc": "3.4.4"
+  }
+}

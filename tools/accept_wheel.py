@@ -20,8 +20,8 @@ from tempfile import TemporaryDirectory
 
 import confpapers
 from confpapers import Catalog, CatalogError, Query
-from confpapers.codec import encode
 from confpapers.schema import PAPER, REQUESTS, SCHEMA, command
+from paperdata.codec import encode
 
 
 def offline(event, _args):
@@ -30,9 +30,16 @@ def offline(event, _args):
 
 
 def check_install():
-    data = Path(confpapers.__file__).parent / "data"
-    if data.resolve().is_relative_to(Path(__file__).resolve().parents[1] / "confpapers"):
+    from paperdata.snapshot import BUNDLED
+
+    data = BUNDLED
+    if data.resolve().is_relative_to(Path(__file__).resolve().parents[1] / "paperdata"):
         raise SystemExit("Run from outside the checkout with a wheel-only interpreter.")
+    # The wheel is a reader, not a copy of the compiler, Web adapter or sources.
+    assert not any(
+        (data.parent / part).exists() for part in ("pipeline", "sources", "schema", "reader")
+    )
+    assert not list(data.parent.glob("*.ts"))
     with Catalog.open() as db:
         status = db.describe()
         assert version("confpapers") == confpapers.__version__

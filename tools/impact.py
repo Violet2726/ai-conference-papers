@@ -1,0 +1,87 @@
+"""Plan independent builds from a complete Git diff, including both sides of moves."""
+
+import os
+import re
+import subprocess
+from pathlib import Path
+
+# First match wins. The outputs are consumers, not folders to build recursively.
+ALL = "rust python wheels data web accounts interop translation pdf iphone".split()
+RULES = [
+    ((".github/", "tools/impact.py", "tests/test_impact.py"), " ".join(ALL)),
+    (("ios/Tests/Interop/", "ios/Scripts/test-web."), "interop"),
+    (("ios/Sources/", "ios/Scripts/build-core."), "iphone interop"),
+    (("ios/README", "ios/INSTALL"), ""),
+    (("ios/",), "iphone"),
+    (("core/tests/", "core/notices."), "rust"),
+    (("LICENSE", "core/NOTICES.txt"), "rust wheels web iphone"),
+    (("core/build-wasm.",), "rust web interop"),
+    (("core/", "rust-toolchain.toml"), "rust wheels data web interop iphone"),
+    (("paperdata/pipeline/", "paperdata/schema/", "paperdata/sources/"), "data"),
+    # Existing installations select a new publication without recompiling the app.
+    (("paperdata/release/", "paperdata/pin.json"), "data web interop pdf"),
+    (("paperdata/reader/", "paperdata/publish."), "web interop"),
+    (("paperdata/",), "wheels data interop"),
+    (("confpapers/", "pyproject.toml", "uv.lock", "README.en.md"), "wheels interop"),
+    (("contracts/catalog/",), "data web interop"),
+    (("tools/", "tests/"), "python"),
+    (("cloud/tests/",), "accounts"),
+    (("cloud/", "api/"), "interop"),
+    (("translation/src/", "translation/uv.lock", "translation/pyproject."), "translation pdf accounts"),
+    (("translation/tests/layout/", "translation/scripts/"), "translation pdf"),
+    (("translation/",), "translation"),
+    (("web/tests/account.",), "accounts"),
+    (("web/tests/translation.",), "pdf"),
+    (("web/tests/",), "web"),
+    (("web/src/translation/", "web/package.json"), "web interop pdf"),
+    (("web/README", "web/docs/images/"), ""),
+    (("web/",), "web interop"),
+    (
+        ("contracts/", "package", "tsconfig.", ".prettierrc", "vercel.", ".vercelignore"),
+        "web interop pdf",
+    ),
+    (("docs/", "README.md", "CITATION.", "CHANGELOG."), ""),
+]
+
+
+def plan(paths: list[str], *, live: bool = False, reader: bool = False) -> set[str]:
+    selected: set[str] = set()
+    if live:
+        selected.add("pdf")
+    if reader:
+        selected.add("iphone")
+    for name in paths:
+        for prefixes, jobs in RULES:
+            if name.startswith(prefixes):
+                selected.update(jobs.split())
+                break
+        else:
+            selected.update(ALL)
+    if selected.intersection({"data", "wheels"}):
+        selected.add("python")
+    if "interop" in selected:
+        selected.add("accounts")
+    if selected.intersection({"rust", "web", "accounts", "pdf", "data"}):
+        selected.add("wasm")
+    return selected
+
+
+def changes(base: str) -> list[str]:
+    if not base or not base.strip("0"):
+        return ["<full>"]
+    if not re.fullmatch("[a-f0-9]{40}", base):
+        raise ValueError("Expected a commit ID")
+    raw = subprocess.check_output(["git", "diff", "--name-only", "-z", "--no-renames", base, "HEAD"])
+    return [os.fsdecode(name) for name in raw.split(b"\0") if name]
+
+
+if __name__ == "__main__":
+    paths = changes(os.getenv("BASE", ""))
+    jobs = plan(
+        paths, live=os.getenv("LIVE_PAPERS") == "true", reader=os.getenv("READER_PAPERS") == "true"
+    )
+    print("Changed paths:", len(paths), "Consumers:", " ".join(sorted(jobs)))
+    if out := os.getenv("GITHUB_OUTPUT"):
+        with Path(out).open("a") as f:
+            for job in [*ALL, "wasm"]:
+                print(f"{job}={str(job in jobs).lower()}", file=f)

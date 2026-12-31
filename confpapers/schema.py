@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from .codec import CONTRACT, PAPER_FIELDS, ROOT_ROLES
-from .codec import PAGE as PAGE_SIZE
-from .errors import RULES, CatalogError
+from paperdata.codec import CONTRACT, PAPER_FIELDS, ROOT_ROLES
+from paperdata.codec import PAGE as PAGE_SIZE
+from paperdata.errors import RULES, CatalogError
+
 from .export import FORMATS
 from .query import FACETS, MULTI, SORTS
 

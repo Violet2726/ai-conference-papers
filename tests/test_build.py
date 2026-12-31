@@ -1,8 +1,8 @@
 import pytest
 from conftest import make_record
 
-from tools.acquire import BuildError, build, pipeline
-from tools.validate import validate
+from paperdata.pipeline.acquire import BuildError, build, pipeline
+from paperdata.pipeline.validate import validate
 
 
 def test_build_skips_off_cycle_editions_and_reports_missing_results(tmp_path, monkeypatch):

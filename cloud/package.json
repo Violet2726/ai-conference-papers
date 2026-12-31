@@ -1,0 +1,27 @@
+{
+  "name": "ai-conference-papers-cloud",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": "24.x"
+  },
+  "dependencies": {
+    "@descope/node-sdk": "3.4.0",
+    "@vercel/blob": "3.0.1",
+    "@vercel/functions": "4.0.8",
+    "@vercel/queue": "0.12.1",
+    "@vercel/sandbox": "5.4.1",
+    "postgres": "4.4.0"
+  },
+  "scripts": {
+    "identity": "node tools/identity.ts",
+    "typecheck": "npm run identity && tsc --noEmit",
+    "build": "npm run typecheck",
+    "test": "npm run identity && node --test tests/*.test.ts",
+    "db:apply": "node tools/schema.ts",
+    "db:rotate": "node tools/rotate-keys.ts",
+    "image": "node tools/image.ts"
+  }
+}

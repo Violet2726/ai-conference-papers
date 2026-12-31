@@ -1,88 +1,131 @@
-name: Offline catalog
-
+name: AI Conference Papers
 on:
   push:
-    branches: [sdk, dev/sdk]
+    branches: [dev/monorepo]
   pull_request:
-    branches: [sdk, dev/sdk]
+    branches: [dev/monorepo]
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
-  core:
+  scope:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 4
+    outputs:
+      rust: ${{ steps.plan.outputs.rust }}
+      python: ${{ steps.plan.outputs.python }}
+      wheels: ${{ steps.plan.outputs.wheels }}
+      data: ${{ steps.plan.outputs.data }}
+      web: ${{ steps.plan.outputs.web }}
+      accounts: ${{ steps.plan.outputs.accounts }}
+      interop: ${{ steps.plan.outputs.interop }}
+      translation: ${{ steps.plan.outputs.translation }}
+      pdf: ${{ steps.plan.outputs.pdf }}
+      iphone: ${{ steps.plan.outputs.iphone }}
+      wasm: ${{ steps.plan.outputs.wasm }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - run: rustup component add rustfmt clippy && rustup target add wasm32-unknown-unknown
-      - run: cargo fmt --manifest-path core/Cargo.toml --check
-      - run: cargo clippy --manifest-path core/Cargo.toml --locked --all-targets -- -D warnings
-      - run: cargo test --manifest-path core/Cargo.toml --locked
-      - run: python3 -m tools.notices --check
-      - run: tools/build-wasm.sh
-      - name: Package the exact worker dependency
+          fetch-depth: 0
+          sparse-checkout: tools/impact.py
+          sparse-checkout-cone-mode: false
+      - id: plan
+        env:
+          BASE: ${{ github.event.before || github.event.pull_request.base.sha }}
+          LIVE_PAPERS: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[model-check]') }}
+          READER_PAPERS: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[reader-check ') }}
+        run: python3 tools/impact.py
+
+  core:
+    needs: scope
+    if: needs.scope.outputs.wasm == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check native engine, layout, ABI and dependency licenses
+        if: needs.scope.outputs.rust == 'true'
+        working-directory: core
         run: |
-          mkdir web
-          cp core/target/wasm32-unknown-unknown/release/confpapers_core.wasm confpapers/NOTICES.txt web/
-          cd web && sha256sum confpapers_core.wasm NOTICES.txt > SHA256SUMS
+          rustup component add rustfmt clippy
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          python3 notices.py --check
+      - name: Compile the worker once for this commit
+        run: |
+          core/build-wasm.sh
+          cd core/target/wasm32-unknown-unknown/release
+          cp "$GITHUB_WORKSPACE/core/NOTICES.txt" .
+          sha256sum confpapers_core.wasm NOTICES.txt > SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: confpapers-wasm
-          path: web/
+          path: |
+            core/target/wasm32-unknown-unknown/release/confpapers_core.wasm
+            core/target/wasm32-unknown-unknown/release/NOTICES.txt
+            core/target/wasm32-unknown-unknown/release/SHA256SUMS
           if-no-files-found: error
 
-  verify:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2025, windows-11-arm, macos-26, macos-26-intel]
-        python: ["3.12"]
-        include:
-          - { os: ubuntu-24.04, python: "3.13" }
-          - { os: ubuntu-24.04, python: "3.14" }
-          - { os: ubuntu-24.04, python: "3.15" }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 35
+  sdk:
+    needs: scope
+    if: needs.scope.outputs.python == 'true'
+    uses: ./.github/workflows/python.yml
+    with:
+      wheels: ${{ needs.scope.outputs.wheels == 'true' }}
+      data: ${{ needs.scope.outputs.data == 'true' }}
+
+  publication:
+    needs: [scope, core]
+    if: needs.scope.outputs.data == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          python-version: ${{ matrix.python }}
-      - run: rustc -Vv
-      - run: python -m pip install uv==0.14.0
-      - run: uv sync --locked --no-install-project --python ${{ matrix.python }}
-      - run: uv run --no-sync maturin develop --locked --release
-      - run: uv run --no-sync ruff check confpapers tools tests
-      - run: uv run --no-sync ruff format --check confpapers tools tests
-      - run: uv run --no-sync python -m tools.schemas --check
-      - run: uv run --no-sync mypy confpapers
-      - run: uv run --no-sync python -m pytest -q
-      - run: uv run --no-sync maturin build --release --locked --out dist ${{ runner.os == 'Linux' && '--compatibility manylinux_2_34' || '' }}
-        env:
-          SOURCE_DATE_EPOCH: "1798243200"
-      - name: Install outside the checkout and replay a real task without downloading data
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd dist
-          python -m pip install --no-index --no-deps ./*.whl
-          python -c "import hashlib,pathlib; p, = pathlib.Path().glob('*.whl'); print(hashlib.file_digest(p.open('rb'), 'sha256').hexdigest(), '', p.name)" > SHA256SUMS
-          cd "$RUNNER_TEMP"
-          python -I -m confpapers status
-          python -I -m confpapers verify
-          python -I "$GITHUB_WORKSPACE/tools/accept_wheel.py"
-          python -I -m confpapers export retrieval --edition acl/2023 --format review --output review.json
+          node-version: 24
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: confpapers-wasm
+          path: core/target/wasm32-unknown-unknown/release
+      - run: cd core/target/wasm32-unknown-unknown/release && sha256sum -c SHA256SUMS
+      - run: node paperdata/publish.ts dist/catalog
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: matrix.python == '3.12'
         with:
-          name: confpapers-${{ matrix.os }}
-          path: dist/
+          name: catalog-ranges
+          path: dist/catalog
           compression-level: 0
-          retention-days: 14
           if-no-files-found: error
+
+  clients:
+    needs: [scope, core]
+    if: needs.scope.outputs.web == 'true' || needs.scope.outputs.accounts == 'true'
+    uses: ./.github/workflows/web.yml
+    with:
+      web: ${{ needs.scope.outputs.web == 'true' }}
+      accounts: ${{ needs.scope.outputs.accounts == 'true' }}
+      interop: ${{ needs.scope.outputs.interop == 'true' }}
+
+  translation:
+    needs: scope
+    if: needs.scope.outputs.translation == 'true'
+    uses: ./.github/workflows/translation.yml
+
+  pdf:
+    needs: [scope, core]
+    if: needs.scope.outputs.pdf == 'true'
+    uses: ./.github/workflows/system.yml
+
+  ios:
+    needs: scope
+    if: needs.scope.outputs.iphone == 'true'
+    uses: ./.github/workflows/ios.yml

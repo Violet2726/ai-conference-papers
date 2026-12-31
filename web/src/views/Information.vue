@@ -1,0 +1,269 @@
+<script setup lang="ts">
+import PaperText from '../ui/PaperText.vue'
+import { computed, ref } from 'vue'
+import {
+  BookmarkPlus,
+  BookOpenCheck,
+  Link2,
+  List,
+  ArrowUpRight,
+  Copy,
+  Check,
+  Download,
+  Languages,
+  FileText,
+  Quote,
+} from '@lucide/vue'
+import {
+  sheet,
+  repositoryUrl,
+  info,
+  searchPinned as saved,
+  problem,
+  busy,
+  selected,
+  go,
+  openPaper,
+  route,
+  search,
+  apply,
+  onlyUnread,
+  reading,
+} from '../workspace.ts'
+import { rememberQuery, items, markRead } from '../library/library.ts'
+import { count, copy, t, density } from '../ui/preferences.ts'
+import { searchPath } from '../data/exchange.ts'
+import { emptyQuery } from '../../../contracts/query.ts'
+import Modal from '../ui/Modal.vue'
+import SavedSearches from './SavedSearches.vue'
+function save() {
+  void rememberQuery(route.value.q, info.value!.snapshot, !saved.value)
+  sheet.value = ''
+}
+const title = computed(() =>
+  sheet.value === 'result'
+    ? t('检索结果', 'Search results')
+    : sheet.value === 'sources'
+      ? t('目录与来源', 'Catalog and sources')
+      : sheet.value === 'actions'
+        ? t('论文操作', 'Paper actions')
+        : sheet.value === 'saved'
+          ? t('检索记录', 'Search history')
+          : t('检索帮助', 'Search tips'),
+)
+const examples = computed(() => [
+  ['"retrieval augmented generation"', t('连续短语', 'Exact token phrase')],
+  [
+    'title:RAG OR title:retrieval -survey',
+    t('题名二选一，排除 survey', 'Either title term, excluding survey'),
+  ],
+  ['author:"Wei Li"', t('同一作者的姓名，保留顺序', 'An author name in this order')],
+  ['abstract:reasoning', t('只查本目录可用的摘要', 'Available abstracts only')],
+  ['C#', t('保留 # 和 ++ 等专有写法', 'Punctuation in C# and C++ is significant')],
+  [
+    'retriev*',
+    t('前缀至少三个字符，最多匹配 32 个词', 'Prefix of at least three letters, up to 32 terms'),
+  ],
+])
+const link = computed(() =>
+  selected.value
+    ? new URL(
+        searchPath(info.value!.snapshot, emptyQuery(), selected.value.id).slice(1),
+        document.baseURI,
+      ).href
+    : '',
+)
+const success = ref(false),
+  manual = ref('')
+async function duplicate(value: string) {
+  success.value = await copy(value)
+  if (!success.value) manual.value = value
+}
+function example(q: string, explore = false) {
+  sheet.value = ''
+  void search({ q, explore }, { remember: true })
+}
+const catalog = info.value!
+function toggleDensity() {
+  density.value = density.value === 'regular' ? 'compact' : 'regular'
+  sheet.value = ''
+}
+async function changeRead() {
+  if (!selected.value) return
+  const before = route.value
+  await markRead(selected.value, info.value!.snapshot)
+  if (sheet.value !== 'actions' || route.value !== before) return
+  sheet.value = ''
+  if (onlyUnread.value && !reading.value)
+    void search(before.q, { mode: 'replace', keepUnread: true, page: before.page })
+}
+function readSelection() {
+  sheet.value = ''
+  if (selected.value) openPaper(selected.value.id)
+}
+function toggleExpansion() {
+  sheet.value = ''
+  apply({ expand: !route.value.q.expand })
+}
+</script>
+<template>
+  <Modal :title="title" @close="sheet = ''">
+    <div v-if="sheet === 'result'" class="menu-list">
+      <button @click="save">
+        <BookmarkPlus />
+        {{ saved ? t('取消保存检索', 'Unpin search') : t('保存检索', 'Save search') }}
+      </button>
+      <button :disabled="busy || !!problem" @click="sheet = 'share'">
+        <Link2 />
+        {{ t('分享检索', 'Share search') }}
+      </button>
+      <button :disabled="busy || !!problem" @click="sheet = 'export'">
+        <Download />
+        {{ t('导出结果', 'Export results') }}
+      </button>
+      <button @click="toggleDensity">
+        <List />
+        {{ density === 'regular' ? t('紧凑列表', 'Compact list') : t('显示摘要', 'Show snippets') }}
+      </button>
+    </div>
+    <div v-else-if="sheet === 'actions' && selected" class="menu-list">
+      <h3 lang="en"><PaperText :text="selected.title" math /></h3>
+      <button v-if="route.paper !== selected.id" @click="readSelection">
+        <FileText />
+        {{ t('打开论文', 'Read paper') }}
+      </button>
+      <button @click="changeRead">
+        <BookOpenCheck />
+        {{ items.get(selected.id)?.read ? t('标为未读', 'Mark unread') : t('标为已读', 'Mark read') }}
+      </button>
+      <a target="_blank" :href="selected.url" rel="noreferrer">
+        <ArrowUpRight />
+        {{ t('论文主页', 'Paper page') }}
+      </a>
+      <a v-if="selected.pdf_url" target="_blank" :href="selected.pdf_url" rel="noreferrer">
+        <ArrowUpRight />
+        PDF
+      </a>
+      <button @click="duplicate(link)">
+        <Check v-if="success" />
+        <Copy v-else />
+        {{ success ? t('已复制', 'Copied') : t('复制论文链接', 'Copy paper link') }}
+      </button>
+      <button @click="sheet = 'cite'">
+        <Quote />
+        {{ t('引用论文', 'Cite') }}
+      </button>
+      <button @click="sheet = 'translate'">
+        <Languages />
+        {{ t('翻译', 'Translate') }}
+      </button>
+      <button v-if="route.view === 'search'" @click="sheet = 'export'">
+        <Download />
+        {{ t('导出检索结果', 'Export search results') }}
+      </button>
+      <textarea
+        v-if="manual"
+        readonly
+        :value="manual"
+        :aria-label="t('手动复制', 'Copy manually')"
+      ></textarea>
+    </div>
+    <div v-else-if="sheet === 'saved'"><SavedSearches /></div>
+    <div v-else-if="sheet === 'sources'" class="form-flow">
+      <h3>AI Conference Papers</h3>
+      <dl class="facts">
+        <dt>{{ t('目录版本', 'Release') }}</dt>
+        <dd>{{ catalog.release }}</dd>
+        <dt>{{ t('核验日期', 'As of') }}</dt>
+        <dd>{{ catalog.observed_on }}</dd>
+        <dt>{{ t('会议届次', 'Editions') }}</dt>
+        <dd>{{ catalog.editions.length }}</dd>
+        <dt>{{ t('书目', 'Papers') }}</dt>
+        <dd>{{ count(catalog.records) }}</dd>
+        <dt>{{ t('可检索摘要', 'Abstracts') }}</dt>
+        <dd>{{ count(catalog.editions.reduce((n, e) => n + e.coverage.abstract, 0)) }}</dd>
+        <dt>{{ t('PDF 地址', 'PDF links') }}</dt>
+        <dd>{{ count(catalog.editions.reduce((n, e) => n + e.coverage.pdf_url, 0)) }}</dd>
+      </dl>
+      <p v-if="catalog.synthetic" class="notice">
+        {{ t('这是用于测试的合成样本。', 'This is a synthetic test catalog.') }}
+      </p>
+      <p v-else>
+        {{
+          t(
+            '书目来自会议日程和正式论文集。每篇摘要都附有来源。预印本可能与出版稿不同，引用结论时请核对原文。',
+            'Records come from conference programs and proceedings. Each abstract links to its source. Preprints may differ from the published work. Verify claims in the paper before citing them.',
+          )
+        }}
+      </p>
+      <p class="hint">
+        {{
+          t(
+            '搜索覆盖题名、作者、主题和可用摘要，不搜索 PDF 正文。链接可用性由出版方决定，缺少本地摘要不代表论文没有摘要。',
+            'Search covers titles, authors, topics and available abstracts. PDF text is not indexed. External availability depends on the publisher.',
+          )
+        }}
+      </p>
+      <details>
+        <summary>{{ t('目录指纹', 'Snapshot fingerprint') }}</summary>
+        <pre class="code">{{ catalog.snapshot }}</pre>
+        <button class="link" @click="duplicate(catalog.snapshot)">
+          {{ success ? t('已复制', 'Copied') : t('复制 SHA-256', 'Copy SHA-256') }}
+        </button>
+      </details>
+      <div class="row">
+        <button class="button" @click="go('venues')">{{ t('查看会议覆盖', 'View coverage') }}</button>
+        <a class="text" :href="repositoryUrl" target="_blank" rel="noreferrer">
+          GitHub
+          <ArrowUpRight />
+        </a>
+      </div>
+    </div>
+    <div v-else class="form-flow">
+      <p>
+        {{
+          t(
+            '可直接粘贴题名、DOI、论文 ID 或原文链接。点放大镜可查题名或摘要中的连续词。按作者检索时姓名顺序不限，可省略重音。',
+            'Paste a title, DOI, paper ID or source URL. Use the magnifying glass to find a phrase in a title or abstract. Enter an author’s name in either order, with or without accents.',
+          )
+        }}
+      </p>
+      <div class="example-list">
+        <button @click="example('How can retrieval help question answering?', true)">
+          <code>How can retrieval help question answering?</code>
+          <small>{{ t('主题探索 · 允许部分匹配', 'Explore topics · partial matches') }}</small>
+        </button>
+        <button v-for="e in examples" :key="e[0]" @click="example(e[0]!)">
+          <code>{{ e[0] }}</code>
+          <small>{{ e[1] }}</small>
+        </button>
+      </div>
+      <p class="hint">
+        {{
+          t(
+            '综合检索要求所有词都匹配。主题探索按题名、摘要和主题中的词及相邻短语排序，不解析检索语法。以上示例在全库中运行。',
+            'All terms must match by default. Explore ranks partial matches and adjacent phrases in titles, abstracts and topics. Operators are treated as text. Examples search the whole catalog.',
+          )
+        }}
+      </p>
+      <button v-if="route.view === 'search'" class="link align-left" @click="toggleExpansion">
+        {{
+          route.q.expand
+            ? t('关闭缩写扩展', 'Disable expansion')
+            : t('同时检索缩写及其全称', 'Expand acronyms')
+        }}
+      </button>
+      <h3>{{ t('键盘操作', 'Keyboard') }}</h3>
+      <dl class="facts">
+        <dt>Ctrl / ⌘ K</dt>
+        <dd>{{ t('定位搜索框', 'Focus search') }}</dd>
+        <dt>↑ ↓ / K J</dt>
+        <dd>{{ t('在题名间移动', 'Move between titles') }}</dd>
+        <dt>Space / X</dt>
+        <dd>{{ t('预览 / 加入比较', 'Preview / compare') }}</dd>
+        <dt>Esc</dt>
+        <dd>{{ t('关闭当前层或返回列表', 'Dismiss or return to list') }}</dd>
+      </dl>
+    </div>
+  </Modal>
+</template>

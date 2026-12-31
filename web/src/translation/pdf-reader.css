@@ -1,0 +1,383 @@
+.pdf-reader {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  padding: 0;
+  border: 0;
+  background: var(--paper);
+  color: var(--ink);
+  max-width: none;
+  max-height: none;
+  width: 100%;
+  height: 100dvh;
+  overscroll-behavior: contain;
+}
+.pdf-reader[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.pdf-reader header,
+.pdf-reader footer {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px max(7px, env(safe-area-inset-right)) 6px max(7px, env(safe-area-inset-left));
+}
+.pdf-top {
+  min-width: 0;
+}
+.pdf-reader header {
+  padding-top: max(6px, env(safe-area-inset-top));
+  border-bottom: 1px solid var(--line);
+}
+.pdf-reader h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex: none;
+  font-size: 1rem;
+}
+.pdf-reader h2 small {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--dim);
+}
+.pdf-crop {
+  display: flex;
+  align-items: stretch;
+  margin-inline: auto;
+  padding: 3px;
+  background: var(--tint);
+  border-radius: 10px;
+}
+.pdf-crop button {
+  color: var(--dim);
+  font-size: 13px;
+  font-weight: 600;
+  background: none;
+  min-width: 42px;
+  min-height: 33px;
+  border: 0;
+  padding: 0 6px;
+  border-radius: 8px;
+}
+.pdf-crop button[aria-pressed='true'] {
+  color: var(--key);
+  background: var(--paper);
+  box-shadow: 0 1px 5px #1d35591a;
+}
+.pdf-reader footer {
+  padding-bottom: max(6px, env(safe-area-inset-bottom));
+  font-variant-numeric: tabular-nums;
+}
+.pdf-reader .icon {
+  min-width: 0;
+  width: 42px;
+  height: 42px;
+  flex: none;
+}
+.pdf-reader .grow {
+  margin-left: auto;
+}
+.pdf-page-number {
+  white-space: nowrap;
+  font-size: 14px;
+}
+.pdf-page-number input {
+  width: 52px;
+  padding: 4px;
+  min-height: 32px;
+  text-align: center;
+  font-size: 16px;
+  appearance: textfield;
+}
+.pdf-page-number input::-webkit-inner-spin-button {
+  appearance: none;
+}
+.pdf-context {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--dim);
+  font-size: 0.8rem;
+  line-height: 1.4;
+  padding-inline: 10px;
+  flex: 1;
+  min-width: 0;
+}
+.pdf-context time {
+  white-space: nowrap;
+}
+.pdf-context span {
+  text-wrap: balance;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+@media (max-width: 49rem) {
+  .pdf-reader header {
+    flex-wrap: wrap;
+  }
+  .pdf-context {
+    order: 1;
+    flex-basis: 100%;
+    gap: 9px;
+  }
+}
+.pdf-context .link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  color: var(--key);
+  min-height: 32px;
+  font-weight: 550;
+  position: relative;
+  font-size: inherit;
+}
+.pdf-context .change-copy {
+  white-space: nowrap;
+}
+@media (max-width: 28rem) {
+  .pdf-context .change-copy {
+    order: 2;
+  }
+  .pdf-context:has(.change-copy) span {
+    flex: 1;
+  }
+  .pdf-context:has(.change-copy):has(.return-link) {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+  .pdf-context span {
+    font-size: 0.8rem;
+  }
+  .pdf-context:has(.change-copy):has(.return-link) span {
+    order: 3;
+    flex: 1 0 100%;
+  }
+}
+.pdf-context .quality-open {
+  white-space: nowrap;
+}
+.pdf-context .quality-open.here {
+  color: var(--attention);
+}
+.pdf-review .hint {
+  overflow-wrap: anywhere;
+}
+.pdf-review .job-review {
+  font-size: var(--label);
+  gap: 0.85rem;
+}
+.pdf-review .quality-report {
+  margin-top: 0.8rem;
+}
+.pdf-review .review-flag + .job-review {
+  padding: 0;
+  margin-top: 0.9rem;
+}
+.pdf-review .quality-signal {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.45rem;
+}
+.pdf-review .review-pages {
+  max-width: 100%;
+}
+.pdf-review .review-jump {
+  min-width: 2.6rem;
+  min-height: 2.6rem;
+}
+@media (max-width: 28rem) {
+  .pdf-context .quality-open {
+    order: 2;
+  }
+  .pdf-context:has(time),
+  .pdf-context:has(.quality-open):has(.pdf-outline) {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+  .pdf-context:has(time) span,
+  .pdf-context:has(.quality-open):has(.pdf-outline) span {
+    order: 3;
+    flex: 1 0 100%;
+  }
+}
+.pdf-context svg {
+  width: 16px;
+  height: 16px;
+}
+.pdf-viewport {
+  /* Canvas height depends on clientWidth. A classic scrollbar must not
+     change the input of the ResizeObserver when that height crosses the
+     viewport edge. Overlay scrollbars don't reserve any space. */
+  scrollbar-gutter: stable;
+  overflow-anchor: none;
+  touch-action: pan-x pan-y;
+  align-content: start;
+  background: color-mix(in srgb, var(--bg) 86%, #4a566b);
+  overflow: auto;
+  overscroll-behavior: contain;
+  min-width: 0;
+  position: relative;
+  padding: 6px;
+}
+@supports not (scrollbar-gutter: stable) {
+  .pdf-viewport {
+    overflow-y: scroll;
+  }
+}
+.pdf-surface {
+  margin: 0 auto;
+  background: white;
+  box-shadow: 0 2px 10px #0002;
+  position: relative;
+  line-height: 0;
+}
+.pdf-selection {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  line-height: 1;
+  text-align: left;
+  text-size-adjust: none;
+  letter-spacing: normal;
+  word-spacing: normal;
+  transform-origin: 0 0;
+  --min-font-size: 1;
+}
+.pdf-selection :is(span, br) {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  user-select: text;
+  transform-origin: 0 0;
+  font-size: calc(var(--total-scale-factor) * var(--min-font-size) * var(--font-height, 0px));
+  transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1)) scale(calc(1 / var(--min-font-size)));
+}
+.pdf-links {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.pdf-links :is(button, a) {
+  display: block;
+  position: absolute;
+  pointer-events: auto;
+  border: none;
+  padding: 0;
+  margin: 0;
+  min-height: 0;
+  min-width: 0;
+  cursor: pointer;
+  background: transparent;
+  border-radius: 1px;
+  box-shadow: inset 0 -1px #174cb344;
+}
+.pdf-links :is(button, a):is(:hover, :focus-visible, :active) {
+  outline: 1px solid #2667bb;
+  background: #438bf433;
+}
+.pdf-selection ::selection {
+  background: #548df95e;
+  color: transparent;
+}
+.pdf-reader .pdf-wait {
+  position: absolute;
+  bottom: 84px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--paper);
+  border-radius: 12px;
+  padding: 8px 14px;
+  box-shadow: 0 2px 18px #0002;
+  max-width: calc(100% - 24px);
+  width: max-content;
+  font-size: var(--label);
+  line-height: 1.5;
+  pointer-events: none;
+}
+.pdf-viewport p {
+  background: var(--paper);
+  padding: 16px;
+}
+@media (max-width: 360px) {
+  .pdf-reader .icon {
+    width: 36px;
+  }
+  .pdf-page-number input {
+    width: 44px;
+  }
+  .pdf-reader header,
+  .pdf-reader footer {
+    gap: 2px;
+  }
+  .pdf-crop button {
+    min-width: 36px;
+    padding-inline: 4px;
+  }
+  .pdf-reader footer .icon {
+    width: clamp(32px, 11.3vw, 39px);
+  }
+  .pdf-page-number {
+    font-size: 13px;
+  }
+}
+
+/* Keep PDF.js search ranges measurable on both sides, while limiting
+   selection, keyboard focus and assistive navigation to the visible copy. */
+.pdf-viewport[data-reading-side='right'] [data-pdf-side='left'],
+.pdf-viewport[data-reading-side='left'] [data-pdf-side='right'] {
+  visibility: hidden;
+}
+
+.pdf-viewport.reading {
+  padding: 0;
+  overflow-x: hidden;
+  touch-action: pan-y;
+  background: white;
+}
+.pdf-viewport.reading .pdf-surface {
+  overflow: clip;
+  box-shadow: none;
+}
+
+.pdf-context bdi {
+  white-space: nowrap;
+}
+.pdf-viewport:focus-visible {
+  outline-offset: -3px;
+}
+.pdf-viewport .pdf-failure {
+  position: fixed;
+  bottom: max(68px, env(safe-area-inset-bottom));
+  inset-inline: 10px;
+  width: fit-content;
+  margin-inline: auto;
+  box-shadow: 0 2px 18px #0002;
+  border-radius: 10px;
+}
+@media (orientation: landscape) and (max-height: 35rem) and (min-width: 38rem) {
+  .pdf-reader header,
+  .pdf-reader footer {
+    flex-wrap: nowrap;
+    padding-block: 2px;
+  }
+  .pdf-reader .pdf-context {
+    order: 0;
+    flex: 1 1 auto;
+    gap: 8px;
+  }
+  .pdf-reader .pdf-context span {
+    font-size: 12px;
+  }
+  .pdf-reader footer {
+    max-width: 48rem;
+    width: 100%;
+    margin-inline: auto;
+  }
+}

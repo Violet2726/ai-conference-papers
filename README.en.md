@@ -1,14 +1,25 @@
 # AI Conference Papers
 
-[Search papers](https://ai-conference-papers-web.vercel.app/) · [Catalog](confpapers/data/manifest.json) · [Web source](https://github.com/Violet2726/ai-conference-papers/tree/frontend) · [Optional translation service](https://github.com/Violet2726/ai-conference-papers/tree/services)
+[Search papers](https://ai-conference-papers-web.vercel.app/) · [中文](README.md) · [Catalog](paperdata/release/manifest.json) · [Coverage](docs/sources.md) · [Queries and evidence](docs/schema.md) · [Reproduction](docs/maintenance.md)
 
-[中文](README.md) · [Agent guide](confpapers/AGENT.md) · [Contract](docs/schema.md) · [Rebuild the catalog](docs/maintenance.md)
+Find a paper, inspect the matching text and its source, and read the original alongside a translation. The public catalog works without an account. Web and iPhone share private library entries, model settings, translation jobs and documents through the same account.
+
+| Start here | Build or distribution |
+| --- | --- |
+| [Web](web/README.en.md) | Run `npm ci && npm run dev` at the repository root. Production files go to `web/dist`. |
+| [iPhone](ios/README.md) | A native iOS 26 reader with on-demand catalogs and documents. Separate device and simulator builds. |
+| [Agent SDK and CLI](confpapers/AGENT.md) | Install the Python wheel for your platform and work offline. |
+| [Translation engine](translation/README.md) | Build independently in `translation/`. PDF processing is optional. |
+
+The [core](core/) runs retrieval, ranking, evidence location and layout analysis in native, WebAssembly and Python builds. [Paper data](paperdata/) compiles, verifies and publishes indexes from source records. The [cloud](cloud/) owns authentication, sync, storage and job coordination through the [API](api/). [Shared contracts](contracts/) have no UI dependencies. These components change together in one commit and [build independently](tools/impact.py).
+
+## Offline search for agents
 
 The Python SDK and CLI let agents find conference papers, verify sources and hand an ordered list to a researcher. The wheel includes the offline catalog and the native search core shared with the browser and iOS. No other Python runtime dependencies, account, remote search process, model or telemetry.
 
-## Start with a verified collection
+### Start with a verified collection
 
-Sign in to GitHub and choose a green `dev/sdk` commit in [Offline catalog](https://github.com/Violet2726/ai-conference-papers/actions/workflows/ci.yml?query=branch%3Adev%2Fsdk). Unzip the `confpapers-*` artifact for your system. In that directory, use a regular CPython 3.12+ virtual environment. Installation, verification and the first query all work offline.
+Sign in to GitHub and choose a green `dev/monorepo` commit in [GitHub Actions](https://github.com/Violet2726/ai-conference-papers/actions/workflows/ci.yml?query=branch%3Adev%2Fmonorepo). Unzip the `confpapers-*` artifact for your system. In that directory, use a regular CPython 3.12+ virtual environment. Installation, verification and the first query all work offline.
 
 ~~~sh
 python -m pip install --force-reinstall --no-index --find-links . confpapers
@@ -29,7 +40,7 @@ confpapers search 'ScanNet++' --venue ICCV
 confpapers search --author 'Bernhard Scholkopf' --fields title,authors,match
 ~~~
 
-Data lives in `confpapers/data/` and its manifest pin in `confpapers/pin.json`. Queries verify the blocks they read. To validate the whole catalog and locate a paper from a different venue, run the following commands.
+Data lives in `paperdata/release/` and its manifest pin in `paperdata/pin.json`. Queries verify the blocks they read. To validate the whole catalog and locate a paper from a different venue, run the following commands.
 
 ~~~sh
 confpapers verify
@@ -70,6 +81,6 @@ Share a review file or append the public fragment returned by `link` to a matchi
 
 ## Boundaries and licensing
 
-The [MIT license](LICENSE) covers the code. Follow `evidence.abstract.locator` to the text source. A separate `evidence.preprint` link identifies a related revision. Check the publication before citing a claim. See [coverage and limits](docs/sources.md) and [attribution](docs/data-disclaimer.md).
+The [MIT license](LICENSE) covers the SDK and clients. The [translation engine](translation/LICENSE) uses AGPL-3.0-only. Follow `evidence.abstract.locator` to the text source. A separate `evidence.preprint` link identifies a related revision. Check the publication before citing a claim. See [coverage and limits](docs/sources.md) and [attribution](docs/data-disclaimer.md).
 
-The static reader and optional self-hosted translation service are developed separately. A model host may have its own cost and terms. The SDK neither installs nor calls either product. Report corrections with the public ID, snapshot and source through the [project issue tracker](https://github.com/Violet2726/ai-conference-papers/issues).
+A model host may have its own cost and terms. The SDK neither installs nor calls either product. Report corrections with the public ID, snapshot and source through the [project issue tracker](https://github.com/Violet2726/ai-conference-papers/issues).

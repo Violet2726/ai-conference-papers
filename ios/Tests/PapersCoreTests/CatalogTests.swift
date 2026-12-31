@@ -1,0 +1,156 @@
+import Foundation
+import Testing
+@testable import PapersCore
+
+let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+let source = root.appending(path: "../paperdata/release")
+
+final class TemporaryCatalog: Sendable {
+    let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    deinit { try? FileManager.default.removeItem(at: url) }
+}
+
+func testCatalog(source data: URL = source, allowFixture: Bool = false) throws -> Catalog {
+    let cache = TemporaryCatalog()
+    let transport = CatalogTransport(site: false) { [cache] path, _, _, _ in
+        _ = cache
+        let tail = path.split(separator: "/").dropFirst(2).joined(separator: "/")
+        return try Data(contentsOf: data.appending(path: tail))
+    }
+    let manifest = try CatalogManifest(Data(contentsOf: data.appending(path: "manifest.json")),
+                                       allowFixture: allowFixture)
+    return try Catalog(directory: cache.url, manifest: manifest, transport: transport)
+}
+
+private struct Vector: Decodable {
+    let query: Query
+    let limit: Int?
+    let total: Int?
+    let ids: [String]?
+    let error: String?
+    let matches: [[SearchMatch]]?
+    let counts: [String: [String: Int]]?
+}
+
+@Test(arguments: ["vectors", "real"])
+func sdkParity(_ name: String) async throws {
+    let fixture = name == "vectors"
+    let db = try testCatalog(source: fixture ? root.appending(path: ".builds/Fixture") : source, allowFixture: fixture)
+    let data = try Data(contentsOf: root.appending(path: ".builds/\(name).json"))
+    let cases = try JSONDecoder().decode([Vector].self, from: data)
+    #expect(cases.count >= (fixture ? 290 : 41))
+    if !fixture {
+        #expect(cases.compactMap(\.counts).count >= 5)
+        if cases.contains(where: { $0.limit == 18 }) {
+            #expect(cases.filter { $0.limit == 18 }.count >= 500)
+        }
+    }
+    for test in cases {
+        let q = test.query
+        do {
+            let page = try await db.search(q, limit: test.limit ?? 50, explaining: !fixture)
+            #expect(test.error == nil, "\(q)")
+            #expect(page.total == (test.total ?? test.ids?.count), "\(q)")
+            #expect(page.items.map(\.id) == test.ids, "\(q)")
+            if let matches = test.matches {
+                #expect(page.items.count == matches.count)
+                for (paper, expected) in zip(page.items, matches) {
+                    let actual = page.evidence[paper.id]?.matches ?? []
+                    #expect(actual == expected, "Match offsets for \(paper.id) and \(q)")
+                }
+            }
+            if let counts = test.counts {
+                for axis in Facet.allCases {
+                    #expect(try await db.counts(for: axis, in: q) == counts[axis.rawValue], "\(q), \(axis)")
+                }
+            }
+        } catch let error as CatalogError {
+            let code: String
+            switch error {
+            case .missing: code = "NOT_FOUND"
+            case .ambiguous: code = "AMBIGUOUS_ID"
+            case .invalid: code = "INVALID_QUERY"
+            case .integrity: throw error
+            }
+            #expect(code == test.error, "\(q) \(error.localizedDescription)")
+        }
+    }
+}
+
+@Test func releaseIntegrityAndEvidence() async throws {
+    let db = try testCatalog()
+    try await db.verify()
+    let pin = try JSONDecoder().decode([String:String].self, from: Data(contentsOf: root.appending(path: "../paperdata/pin.json")))
+    #expect(db.info.snapshot == pin["snapshot"])
+    #expect(db.info.release == pin["release"])
+    #expect(db.info.records == 97150)
+    #expect(db.info.editions.count == 42)
+    #expect(db.info.editions.reduce(0) { $0 + $1.coverage.abstract } == 97036)
+    let paper = try await db.paper(id: "acl-2023-short.133")
+    #expect(paper.evidence?.source == "acl/2023")
+    #expect(paper.abstract != nil)
+    #expect(paper.evidence?.abstract?.locator.hasPrefix("https://") == true)
+    #expect(throws: CatalogError.integrity) { try testCatalog(source: root.appending(path: ".builds/Fixture")) }
+}
+
+@Test func paginationAfterEviction() async throws {
+    let db = try testCatalog()
+    let q = Query("retrieval")
+    let first = try await db.search(q, limit: 20)
+    await db.releaseCaches()
+    let next = try await db.search(q, offset: 20, limit: 20)
+    let all = try await db.search(q, limit: 40)
+    #expect(first.items + next.items == all.items)
+    #expect(try await db.search(q, offset: all.total).items.isEmpty)
+}
+
+extension Catalog {
+    fileprivate func containsRoot(_ name: String) throws -> Bool {
+        struct Roots: Decodable { let files: [CatalogBlock] }
+        let files = try JSONDecoder().decode(Roots.self, from: manifest.data).files
+        return files.contains { $0.role == name && disk.has($0) }
+    }
+}
+
+@Test func identifierSearchDoesNotDownloadPostingsOrLexicon() async throws {
+    let db = try testCatalog()
+    let id = "acl-2023-short.133"
+    for input in [id, "10.18653/v1/2023.acl-short.133", "https://aclanthology.org/2023.acl-short.133.pdf"] {
+        let page = try await db.search(Query(input), explaining: true)
+        #expect(page.items.first?.id == id)
+        #expect(page.total == 1 && page.scope == 97150 && page.abstracts == 97036)
+        #expect(page.evidence[id]?.matches.first?.field == "identifier")
+        #expect(try await db.search(Query(input), offset: 1).items.isEmpty)
+        #expect(try await db.containsRoot("postings") == false)
+        #expect(try await db.containsRoot("lexicon") == false)
+    }
+    var limited = Query(id)
+    limited.years = [2026]
+    #expect(try await db.search(limited).outsideScope)
+    #expect(try await db.containsRoot("facets"))
+}
+@Test func scientificNamesAreResolvedOnlyOnEntryAndReplayedVerbatim() async throws {
+    let db = try testCatalog()
+    for (typed, title, id) in [
+        ("K²VAE", "$K^2$VAE", "icml-2025-71Mm8GDGYd"),
+        ("A₂DEPT", "$A_2$DEPT", "icml-2026-IymM8s8Dme"),
+        ("P2C2Net", "P$^2$C$^2$Net", "neurips-2024-motImXq3B1"),
+        ("3DGS2-TR", "3DGS$^2$-TR", "icml-2026-Kaliw0BQL9")
+    ] {
+        let raw = Query(typed)
+        let page = try await db.search(raw, explaining: true, input: .text)
+        #expect(page.items.map(\.id) == [id])
+        #expect(page.query.q == "title:\"\(title)\"")
+        #expect(page.evidence[id]?.matches.first?.field == "title")
+        let replay = try await db.search(page.query, explaining: true)
+        #expect(page.evidence == replay.evidence && replay.items == page.items)
+        #expect(try await db.search(raw).total == 0)
+    }
+    let title = try await db.paper(id: "acl-2023-short.133").title
+    let pasted = try await db.search(Query(title), input: .paste)
+    #expect(pasted.query.q.hasPrefix("title:\""))
+    var scoped = Query("K2VAE")
+    scoped.editions = ["icml/2024"]
+    #expect(try await db.search(scoped, input: .text).total == 0)
+    #expect(try await db.search(Query("K₂VAE"), input: .text).total == 0)
+}

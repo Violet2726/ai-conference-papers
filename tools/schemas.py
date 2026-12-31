@@ -2,6 +2,7 @@
 
 import argparse
 import json
+from pathlib import Path
 
 from confpapers.schema import (
     ERROR,
@@ -14,7 +15,7 @@ from confpapers.schema import (
     command,
 )
 
-from .dataset import REPO_DIR
+REPO_DIR = Path(__file__).resolve().parents[1]
 
 
 def build(check=False):
@@ -28,7 +29,7 @@ def build(check=False):
     outputs = {name + ".schema.json": {"$schema": SCHEMA, **spec} for name, spec in definitions.items()}
     outputs["commands.json"] = {name: command(name) for name in REQUESTS}
     for name, spec in outputs.items():
-        file = REPO_DIR / "contracts" / name
+        file = REPO_DIR / "contracts" / "catalog" / name
         raw = (
             json.dumps(
                 spec, ensure_ascii=False, sort_keys=True, indent=2 if name != "commands.json" else None

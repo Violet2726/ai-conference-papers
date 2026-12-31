@@ -1,0 +1,253 @@
+import Foundation
+import Testing
+@testable import PapersCore
+
+/// A network boundary around the unmodified release. Offers, directory reads,
+/// transfers and errors use the same paths as the public distribution.
+private actor Delivery {
+    let manifest: CatalogManifest
+    private(set) var requested = [String]()
+    private(set) var cellular = 0
+    var remaining = Int.max
+    var invalid: String?
+
+    init() throws {
+        manifest = try CatalogManifest(Data(contentsOf: source.appending(path: "manifest.json")))
+    }
+
+    func interrupt(after count: Int, corrupt: String? = nil) {
+        remaining = count
+        invalid = corrupt
+        requested.removeAll()
+        cellular = 0
+    }
+
+    nonisolated func open(in directory: URL, seed: CatalogManifest? = nil) throws -> Catalog {
+        try Catalog(directory: directory, manifest: seed ?? manifest, transport: CatalogTransport(site: false) { path, limit, flag, _ in
+            try await self.read(path, limit: limit, flag: flag)
+        })
+    }
+
+    private func read(_ path: String, limit: Int, flag: Bool) throws -> Data {
+        if flag { cellular += 1 }
+        requested.append(path)
+        if remaining == 0 { throw CatalogDeliveryError.offline }
+        remaining -= 1
+        if path == "catalog.json" { return try Data(contentsOf: source.deletingLastPathComponent().appending(path: "pin.json")) }
+        let relative = path.split(separator: "/").dropFirst(2).joined(separator: "/")
+        var data = try Data(contentsOf: source.appending(path: relative))
+        guard data.count <= limit else { throw CatalogError.integrity }
+        if relative == invalid { data[0] ^= 1 }
+        return data
+    }
+}
+
+@Test func selectableEditionsRetainGlobalScoresAndSurviveAnInterruptedUpgrade() async throws {
+    let host = try Delivery()
+    let root = TemporaryCatalog()
+    let directory = root.url.appending(path: "Directory")
+    let db = try host.open(in: directory)
+    let initial = try await db.storage()
+    #expect(initial.offlineBytes == 0 && initial.cacheBytes == 0)
+    #expect(await host.requested.isEmpty)
+    let range: Set<String> = ["acl/2023"]
+    let all = Set(db.info.editions.map(\.key))
+    let plan = try await db.plan(.latest)
+    let subset = plan.estimate(range), full = plan.estimate(all)
+    #expect(subset.bytes < full.bytes && subset.shared == full.shared && subset.shared > 0)
+    #expect(subset.download < subset.bytes)
+    #expect(await host.requested.count == 5)
+
+    await host.interrupt(after: 18)
+    await #expect(throws: CatalogDeliveryError.offline) { _ = try await db.install(plan, editions: range) }
+    let paused = try await db.storage()
+    #expect(paused.editions.isEmpty && paused.interrupted == range && paused.readyBytes > 0)
+    #expect(await host.cellular == 0)
+    let received = Set(await host.requested.prefix(18))
+    let resumed = try host.open(in: directory)
+    await host.interrupt(after: Int.max)
+    let next = try await resumed.plan(.interrupted)
+    #expect(next.estimate(range).download == subset.bytes - paused.readyBytes)
+    let saved = try await resumed.install(next, editions: range)
+    let after = try await saved.storage()
+    #expect(after.editions == range && after.interrupted == nil && !after.needsRepair)
+    #expect(after.offlineBytes == subset.bytes)
+    #expect(await host.cellular == 0)
+    // A response may be cancelled just before its atomic write. Durable
+    // requests are reused, even if several concurrent transfers were cancelled.
+    #expect(received.subtracting(await host.requested).count >= 12)
+    try await saved.clearCache()
+    await host.interrupt(after: 0)
+
+    let offline = try host.open(in: directory)
+    try await offline.verify()
+    var q = Query("retrieval augmented generation")
+    q.editions = ["acl/2023"]
+    let page = try await offline.search(q, explaining: true)
+    #expect(page.scope == 1075 && page.total == 5)
+    #expect(page.items.first?.id == "acl-2023-short.133")
+    let ref = try testCatalog()
+    let expected = try await ref.search(q, explaining: true)
+    #expect(expected.items == page.items)
+    for row in page.items {
+        #expect(page.evidence[row.id]?.matches == expected.evidence[row.id]?.matches)
+    }
+    let byYear = try await offline.counts(for: .years, in: q)
+    #expect(byYear == ["2023": 5])
+    #expect(try await offline.paper(id: "acl-2023-short.133").evidence?.source == "acl/2023")
+    #expect(await host.requested.isEmpty)
+    await #expect(throws: CatalogDeliveryError.offline) { _ = try await offline.paper(id: "aaai-2023-25070") }
+
+    let additions = try await offline.plan()
+    await host.interrupt(after: 12)
+    await #expect(throws: CatalogDeliveryError.offline) { _ = try await offline.install(additions, editions: all) }
+    #expect(try await offline.storage().editions == range)
+    try await offline.verify()
+    try await offline.discardInterrupted()
+    #expect(try await offline.search(q).items == page.items)
+
+    let library = try LibraryStore(directory: root.url.appending(path: "Library"))
+    let card = try #require(page.items.first)
+    try await library.change(card: card, snapshot: offline.info.snapshot) {
+        $0.note = "keep annotations"
+        $0.tags = ["evidence"]
+        $0.saved = 31
+        $0.version = 1
+    }
+    try await offline.removeDownloads()
+    let cleared = try await offline.storage()
+    #expect(cleared.editions.isEmpty && cleared.cacheBytes == 0 && cleared.offlineBytes == 0)
+    let state = try await library.verify()
+    #expect(state.entries[card.id]?.note == "keep annotations")
+    #expect(state.entries[card.id]?.tags == ["evidence"])
+}
+
+@Test func badDigestNeverPublishesAndUpdateCanBeResumedAfterRelaunch() async throws {
+    let host = try Delivery()
+    let root = TemporaryCatalog()
+    let input = try #require(String(data: host.manifest.data, encoding: .utf8))
+    let earlier = try CatalogManifest(Data(input.replacingOccurrences(of: host.manifest.info.release,
+                                                                      with: "data-before-update").utf8))
+    let db = try host.open(in: root.url, seed: earlier)
+    let update = try await db.plan(.latest)
+    #expect(update.changesVersion)
+    let scope: Set<String> = ["acl/2023"]
+    let block = try #require(update.layout.shared.first { $0.path.contains("search/terms/") })
+    await host.interrupt(after: Int.max, corrupt: block.path)
+    await #expect(throws: CatalogError.integrity) { _ = try await db.install(update, editions: scope) }
+    let resumed = try host.open(in: root.url, seed: earlier)
+    #expect(resumed.info.snapshot == earlier.info.snapshot)
+    await host.interrupt(after: Int.max)
+    let continuation = try await resumed.plan(.interrupted)
+    let changed = try await resumed.install(continuation, editions: scope)
+    #expect(changed.info.snapshot == host.manifest.info.snapshot)
+    await #expect(throws: CatalogDeliveryError.outdated) { _ = try await resumed.search(Query()) }
+    #expect(try host.open(in: root.url, seed: earlier).info.snapshot == changed.info.snapshot)
+    let damage = root.url.appending(path: "blocks/" + block.sha256)
+    var bytes = try Data(contentsOf: damage)
+    bytes[0] ^= 1
+    try bytes.write(to: damage)
+    await host.interrupt(after: 0)
+    await #expect(throws: CatalogError.integrity) { try await changed.verify() }
+    #expect(await host.requested.isEmpty)
+    #expect(try await changed.storage().needsRepair)
+    let repair = try await changed.plan()
+    #expect(repair.estimate(scope).download == block.bytes)
+    await host.interrupt(after: Int.max)
+    let repaired = try await changed.install(repair, editions: scope)
+    #expect(await host.requested.count == 1)
+    try await repaired.verify()
+    #expect(try await !repaired.storage().needsRepair)
+
+    // After a successful verification, a missing object must not be treated
+    // as cached solely because the process still knows its digest.
+    try FileManager.default.removeItem(at: damage)
+    #expect(try await repaired.storage().needsRepair)
+    let afterDeletion = try await repaired.plan()
+    #expect(afterDeletion.estimate(scope).download == block.bytes)
+    await host.interrupt(after: Int.max)
+    let restored = try await repaired.install(afterDeletion, editions: scope)
+    #expect(await host.requested.count == 1)
+    try await restored.verify()
+}
+
+@Test func overlappingRequestsShareImmutableDownloads() async throws {
+    let host = try Delivery()
+    let root = TemporaryCatalog()
+    let db = try host.open(in: root.url)
+    #expect(await host.requested.isEmpty)
+    try await withThrowingTaskGroup(of: Paper.self) { group in
+        for _ in 0..<10 {
+            group.addTask { try await db.paper(id: "acl-2023-short.133") }
+        }
+        for try await row in group { #expect(row.evidence?.source == "acl/2023") }
+    }
+    let paths = await host.requested
+    #expect(paths.count == 4 && Set(paths).count == 4)
+    #expect(paths.allSatisfy { !$0.contains("?") && !$0.contains("acl-2023-short.133") })
+    #expect(try await db.storage().offlineBytes == 0)
+    #expect(try await db.storage().cacheBytes > 0)
+}
+
+@Test func downloadedScopeCanOnlyRestrictTheQuery() {
+    var query = Query("retrieval")
+    query.author = "Lin"
+    query.venues = ["acl"]
+    query.years = [2023]
+    let saved: Set<String> = ["acl/2023", "icml/2025"]
+    var expected = query
+    expected.editions = saved.sorted()
+    #expect(query.restricted(to: saved) == expected)
+    query.editions = ["acl/2024", "acl/2023"]
+    expected.editions = ["acl/2023"]
+    #expect(query.restricted(to: saved) == expected)
+    #expect(query.restricted(to: ["neurips/2024"]) == nil)
+    #expect(Query().restricted(to: []) == nil)
+}
+@Test func switchingVersionsWaitsForTheOriginalPaperAndSupportsPausingAtCommit() async throws {
+    let host = try Delivery()
+    let root = TemporaryCatalog()
+    let input = try #require(String(data: host.manifest.data, encoding: .utf8))
+    let prior = try CatalogManifest(Data(input.replacingOccurrences(of: host.manifest.info.release,
+                                                                    with: "before-handoff").utf8))
+    let (started, announce) = AsyncStream<Void>.makeStream()
+    let (gate, resume) = AsyncStream<Void>.makeStream()
+    defer { resume.finish() }
+    let network = CatalogTransport(site: false) { path, _, _, _ in
+        if path == "catalog.json" {
+            return try Data(contentsOf: source.deletingLastPathComponent().appending(path: "pin.json"))
+        }
+        if path.contains("/search/details/") {
+            announce.yield()
+            announce.finish()
+            for await _ in gate { break }
+        }
+        let relative = path.split(separator: "/").dropFirst(2).joined(separator: "/")
+        return try Data(contentsOf: source.appending(path: relative))
+    }
+    let db = try Catalog(directory: root.url, manifest: prior, transport: network)
+    let plan = try await db.plan(.latest)
+    let reading = Task {
+        defer { announce.finish() }
+        return try await db.paper(id: "acl-2023-short.133")
+    }
+    for await _ in started { break }
+    func startUpdate() async throws -> Task<Catalog, Error> {
+        let update = Task { try await db.install(plan, editions: []) }
+        let deadline = ContinuousClock.now + .seconds(10)
+        while await !db.updating, ContinuousClock.now < deadline { await Task.yield() }
+        try #require(await db.updating)
+        return update
+    }
+    let paused = try await startUpdate()
+    paused.cancel()
+    await #expect(throws: CancellationError.self) { _ = try await paused.value }
+    #expect(try host.open(in: root.url, seed: prior).info.snapshot == prior.info.snapshot)
+    let update = try await startUpdate()
+    resume.finish()
+    let paper = try await reading.value
+    let current = try await update.value
+    #expect(paper.id == "acl-2023-short.133")
+    #expect(current.info.snapshot == host.manifest.info.snapshot)
+    await #expect(throws: CatalogDeliveryError.outdated) { _ = try await db.search(Query()) }
+}

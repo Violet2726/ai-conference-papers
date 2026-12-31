@@ -2,8 +2,8 @@ import json
 
 import pytest
 
-from tools.acquire import acm, acm_metadata
-from tools.schema import check_record
+from paperdata.pipeline.acquire import acm, acm_metadata
+from paperdata.pipeline.schema import check_record
 
 
 def test_acm_toc_uses_published_volume_and_tracks():

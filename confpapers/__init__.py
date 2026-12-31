@@ -1,7 +1,8 @@
 """Offline, snapshot-bound discovery of AI conference papers."""
 
+from paperdata.errors import CatalogError, IntegrityError, InvalidQuery, NotFound
+
 from .catalog import Catalog
-from .errors import CatalogError, IntegrityError, InvalidQuery, NotFound
 from .install import sync
 from .pagination import Page, Record
 from .query import Query

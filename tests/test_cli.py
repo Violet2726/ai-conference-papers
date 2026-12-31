@@ -30,7 +30,7 @@ def run(base: Path, *args: str, data: str | None = None, code: int = 0):
 @pytest.fixture(scope="module")
 def sample(tmp_path_factory):
     root = tmp_path_factory.mktemp("cli")
-    from confpapers.snapshot import PIN
+    from paperdata.snapshot import PIN
 
     (root / "active").write_text(PIN["snapshot"], encoding="ascii")
     return root

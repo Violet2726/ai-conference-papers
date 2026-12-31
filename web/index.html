@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; img-src 'self' data:; font-src 'self' data:; worker-src 'self'; object-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'"
+    />
+    <meta
+      name="description"
+      content="检索 AI 会议论文，核对原始出处，整理阅读清单并导出文献。无需账号。"
+    />
+    <title>AI Conference Papers · 论文检索</title>
+    <link rel="icon" type="image/svg+xml" href="./src/mark.svg" />
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <noscript>
+      请启用 JavaScript 并通过本机或 HTTPS 站点打开。也可使用 confpapers 离线 SDK 和命令行工具。
+    </noscript>
+  </body>
+</html>

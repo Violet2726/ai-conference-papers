@@ -1,0 +1,156 @@
+import Foundation
+import Testing
+@testable import PapersCore
+
+@Test func preservesSpreadAndSourceCoordinates() {
+    let center = PDFPoint(x: 0.27, y: 0.62)
+    let translated = center.mirrored(fromSpread: false)
+    #expect(abs(translated.x - 0.635) < 0.000001)
+    #expect(abs(translated.mirrored(fromSpread: true).x - center.x) < 0.000001)
+    #expect(ReadingRegion.full.inSpread(translated: true).contains(translated))
+    #expect(!ReadingRegion.full.inSpread(translated: false).contains(translated))
+    #expect(ReadingLayout.regions(gray: [], width: 432, height: 612, characters: 400) == [.full])
+}
+
+@Test func splitOnlyAtSustainedGutter() {
+    let w = 432, h = 612
+    var data = [UInt8](repeating: 255, count: w*h)
+    func fill(_ range: Range<Int>, _ rows: Range<Int>) {
+        for row in rows {
+            for x in range { data[row*w + x] = 30 }
+        }
+    }
+    fill(80..<360, 24..<40)
+    for y in stride(from: 61, to: 420, by: 8) {
+        fill(50..<208, y..<y+5)
+        fill(225..<385, y..<y+5)
+    }
+    fill(50..<385, 450..<560)
+    let regions = ReadingLayout.regions(gray: data, width: w, height: h, characters: 4300)
+    #expect(regions.map(\.part) == [.span, .left, .right, .span])
+    #expect(ReadingLayout.regions(gray: data, width: w, height: h, characters: 10) == [.full])
+    for y in stride(from: 61, to: 420, by: 8) { fill(195..<249, y..<y+4) }
+    #expect(ReadingLayout.regions(gray: data, width: w, height: h, characters: 4300) == [.full])
+}
+
+@Test func readStaggeredColumnsAroundSpanningTableWithoutStoppingAtFolio() {
+    let width = 432, height = 560
+    var pixels = [UInt8](repeating: 255, count: width * height)
+    func fill(_ columns: Range<Int>, _ rows: Range<Int>) {
+        for row in rows {
+            for x in columns { pixels[row * width + x] = 0 }
+        }
+    }
+    for start in [54, 325] {
+        for y in stride(from: start, to: start + 160, by: 8) {
+            fill(38..<207, y..<y+5)
+            fill(226..<395, y+4..<y+9)
+        }
+    }
+    fill(38..<395, 226..<307)
+    fill(208..<224, 514..<521)
+    let regions = ReadingLayout.regions(gray: pixels, width: width, height: height, characters: 3400)
+    #expect(regions.map(\.part) == [.left, .right, .span, .left, .right])
+    #expect(regions.contains { $0.part == .span && $0.x < 0.1 && $0.right > 0.9 })
+}
+
+@Test func alignedPicturesAboveSingleColumnTextStayTogether() {
+    let width = 432, height = 560
+    var pixels = [UInt8](repeating: 255, count: width * height)
+    for y in 45..<180 {
+        let offset = y % 65
+        if offset >= 39 && offset % 5 >= 2 { continue }
+        for x in 48..<384 where x < 204 || x > 224 { pixels[y * width + x] = 80 }
+    }
+    for y in 194..<500 where y % 8 < 5 {
+        for x in 48..<384 { pixels[y * width + x] = 40 }
+    }
+    #expect(ReadingLayout.regions(gray: pixels, width: width, height: height, characters: 2600) == [.full])
+}
+
+@Test func viewportsFollowTheSourcePageThroughBilingualAndPartialFiles() {
+    let original = ReadingViewport(page: 12, point: PDFPoint(x: 0.72, y: 0.33), widthRatio: 2.42, region: 1)
+    let left = original.mapped(to: 3, fromSpread: false, toSpread: true, translated: false)
+    let right = original.mapped(to: 3, fromSpread: false, toSpread: true, translated: true)
+    #expect(left.point == PDFPoint(x: 0.36, y: 0.33))
+    #expect(left.widthRatio == 4.84)
+    #expect(right.point == PDFPoint(x: 0.86, y: 0.33))
+    #expect(right.region == nil)
+    let single = right.mapped(to: 12, fromSpread: true, toSpread: false, translated: true)
+    #expect(!single.near(original))
+    #expect(single.near(ReadingViewport(page: 12, point: PDFPoint(x: 0.721, y: 0.33), widthRatio: 2.42)))
+    #expect(!single.near(ReadingViewport(page: 12, point: PDFPoint(x: 0.72, y: 0.33), widthRatio: 1.0)))
+    #expect(ReadingViewport(page: 1, widthRatio: .infinity, region: -1) == ReadingViewport(page: 1))
+    #expect(ReadingViewport(page: 1, widthRatio: 19).widthRatio == 12)
+}
+
+@Test func pdfMatchesUseOriginalUTF16OffsetsAcrossLineBreaksAndLigatures() {
+    // Strings split across real lines on ACL 2023 short.133.
+    let page = "🧠 Open-\ndomain re-\ntriever, signiﬁcant and typi-\ncally.\n检索\n增强。"
+    func selected(_ term: String) -> [String] {
+        PDFTextSearch(term).ranges(in: page, limit: 4).map { (page as NSString).substring(with: $0) }
+    }
+    #expect(selected("retriever") == ["re-\ntriever"])
+    #expect(selected("open-domain") == ["Open-\ndomain"])
+    #expect(selected("significant") == ["signiﬁcant"])
+    #expect(selected("and typically") == ["and typi-\ncally"])
+    #expect(selected("检索增强") == ["检索\n增强"])
+    #expect(selected("🧠").first?.utf16.count == 2)
+    #expect(PDFTextSearch("x2").ranges(in: "x²", limit: 1).isEmpty)
+    #expect(PDFTextSearch("alpha").ranges(in: "alpha alpha alpha", limit: 2).count == 2)
+    #expect(PDFTextSearch(" ").ranges(in: " ", limit: 1).isEmpty)
+}
+
+@Test func jumpHistoryRestoresColumnZoomAndDropsSupersededBranch() {
+    var trail = ReadingTrail()
+    let first = ReadingViewport(page: 2, point: PDFPoint(x: 0.75, y: 0.615), widthRatio: 2.64, region: 1)
+    let second = ReadingViewport(page: 1, point: PDFPoint(x: 0.3, y: 0.8))
+    let third = ReadingViewport(page: 6)
+    trail.leave(first)
+    trail.leave(first)
+    trail.leave(second)
+    #expect(trail.back(from: third) == second)
+    #expect(trail.back(from: second) == first)
+    #expect(!trail.canReturn)
+    #expect(trail.canAdvance)
+    #expect(trail.forward(from: first) == second)
+    trail.leave(second)
+    #expect(!trail.canAdvance)
+    #expect(trail.back(from: second) == first)
+    #expect(trail.back(from: first) == nil)
+    for n in 1...100 { trail.leave(.init(page: n)) }
+    var points = [Int]()
+    while let last = trail.back(from: third) { points.append(last.page) }
+    #expect(points == Array((69...100).reversed()))
+}
+@Test func partialEditionsMapSourcePagesWithoutTransferringAnUnrelatedPosition() throws {
+    let source = String(repeating: "a", count: 64)
+    let article = "acl-2025-long.502"
+    let job = UUID().uuidString
+    func file(_ kind: PDFKind, _ paper: String?, digest: String) -> PDFFile {
+        let original = kind == .original
+        return PDFFile(origin: .init(title: "Study", paper: paper, kind: kind, task: original ? nil : job,
+                                     hash: original ? nil : source, first: original ? nil : 4, last: original ? nil : 7),
+                       digest: digest, pages: original ? 16 : 4, bytes: 12, added: .now)
+    }
+    let original = file(.original, article, digest: source)
+    let translation = file(.monolingual, article, digest: String(repeating: "b", count: 64))
+    let spread = file(.bilingual, article, digest: String(repeating: "c", count: 64))
+    let input = ReadingViewport(page: 5, point: PDFPoint(x: 0.32, y: 0.67), widthRatio: 1.7, region: 1)
+    let partial = try #require(translation.position(from: original, viewport: input, translated: false))
+    #expect(partial.page == 2 && partial.point == input.point && partial.region == nil)
+    let both = try #require(spread.position(from: translation, viewport: partial, translated: true))
+    #expect(both.page == 2 && both.point == PDFPoint(x: 0.66, y: 0.67) && both.widthRatio == 3.4)
+    let back = try #require(original.position(from: spread, viewport: both, translated: true))
+    #expect(back.page == 5 && abs((back.point?.x ?? 0) - 0.32) < 0.00001)
+    #expect(back.widthRatio == 1.7 && back.point?.y == 0.67)
+    #expect(spread.position(from: translation, viewport: .init(page: 1), translated: true)?.point?.x == 0.75)
+    for page in [1, 3, 8, 16] {
+        #expect(translation.position(from: original, viewport: .init(page: page), translated: false) == nil)
+    }
+    let other = file(.original, article, digest: String(repeating: "d", count: 64))
+    let differentPaper = file(.original, "acl-2023-short.44", digest: source)
+    #expect(translation.position(from: differentPaper, viewport: input, translated: false) == nil)
+    #expect(translation.position(from: other, viewport: input, translated: false) == nil)
+    #expect(translation.position(from: file(.original, nil, digest: source), viewport: input, translated: false) == partial)
+}

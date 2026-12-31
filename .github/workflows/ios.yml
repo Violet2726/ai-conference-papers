@@ -1,0 +1,111 @@
+name: Papers for iPhone
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+  actions: read
+
+defaults:
+  run:
+    working-directory: ios
+
+jobs:
+  iphone:
+    permissions:
+      contents: read
+      actions: read
+    runs-on: macos-26-intel
+    timeout-minutes: 120
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install uv==0.14.0
+      - name: Verify the native SDK, offline storage and Swift integration
+        run: Scripts/test-core.sh --extended
+      - name: Build and inspect unsigned iPhone application
+        run: Scripts/apple.sh device
+      - name: Fetch the requested public paper translations for offline reader verification
+        if: github.event_name == 'push' && github.ref == 'refs/heads/dev/monorepo' && contains(github.event.head_commit.message, '[reader-check ')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(git log -1 --format=%B | sed -nE 's/^.*\[reader-check ([0-9]+)\].*$/\1/p')
+          [[ "$run" =~ ^[1-9][0-9]+$ ]]
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" \
+            --jq '[.head_repository.full_name,.path,.head_branch,.event,.conclusion]|join(" ")')" \
+            = "$GITHUB_REPOSITORY .github/workflows/ci.yml dev/monorepo push success"
+          gh run download "$run" -R "$GITHUB_REPOSITORY" -n public-model-evaluation -D .builds/reader
+          test -s .builds/reader/paper.json
+      - name: Exercise native UI on iPhone 17 (iOS 26.5)
+        run: Scripts/apple.sh simulator
+      - name: Export test captures
+        if: always() && hashFiles('ios/.builds/Tests.xcresult/Info.plist') != ''
+        run: |
+          xcrun xcresulttool export attachments --path .builds/Tests.xcresult --output-path .builds/captures
+          xcrun xcresulttool get test-results summary --path .builds/Tests.xcresult | tee .builds/captures/Summary.json
+          if [[ -s .builds/Updated.png ]]; then mv .builds/Updated.png .builds/captures/; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && hashFiles('ios/.builds/captures/**') != ''
+        with:
+          name: iPhone-17-simulator
+          path: ios/.builds/captures
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: success() && github.ref == 'refs/heads/dev/monorepo' && github.event_name == 'push'
+        with:
+          name: Papers-iPhone-${{ github.run_number }}
+          path: ios/.builds/delivery
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 30
+
+  windows:
+    name: Verify download with Windows PowerShell 5.1
+    if: github.ref == 'refs/heads/dev/monorepo' && github.event_name == 'push'
+    needs: iphone
+    runs-on: windows-2025
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check the actual Actions ZIP and repeated download
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSVersionTable.PSVersion
+          $status = .\Scripts\Prepare-Windows.ps1
+          if (-not $status.Windows -or $status.VerifiedInstaller) { throw 'Unexpected Windows preflight status' }
+          $repo = $env:GITHUB_REPOSITORY
+          $run = $env:GITHUB_RUN_ID
+          $list = gh api "repos/$repo/actions/runs/$run/artifacts" | ConvertFrom-Json
+          $file = @($list.artifacts | Where-Object { $_.name -eq "Papers-iPhone-$env:GITHUB_RUN_NUMBER" })
+          if ($file.Count -ne 1) { throw 'Missing build artifact' }
+          # PowerShell 5.1 text redirection would corrupt the binary stream.
+          cmd.exe /d /c "gh api repos/$repo/actions/artifacts/$($file[0].id)/zip > delivery.zip"
+          if ($LASTEXITCODE -ne 0) { throw 'Artifact download failed' }
+          $rejected = $false
+          try {
+            .\Scripts\Prepare-Windows.ps1 -Archive .\delivery.zip -Destination "$env:RUNNER_TEMP\stage"
+          } catch { $rejected = $_.Exception.Message -eq 'Expected the official AltInstaller ZIP.' -or
+                                $_.Exception.Message -eq 'Unexpected archive size.' }
+          if (-not $rejected) { throw 'Windows setup must reject an unrelated archive' }
+          $first = .\Scripts\Get-Papers.ps1 -Archive .\delivery.zip -Destination "$env:RUNNER_TEMP\papers"
+          $second = .\Scripts\Get-Papers.ps1 -Archive .\delivery.zip -Destination "$env:RUNNER_TEMP\papers"
+          if ($first.Commit -cne $env:GITHUB_SHA -or $first.Signed -or $first.PreviousDownload -ne 0 -or
+              $first.SHA256 -cne $second.SHA256 -or $second.PreviousDownload -ne $env:GITHUB_RUN_NUMBER) {
+            throw 'Inconsistent build or repeat download'
+          }
+          $second | Select-Object Version, Device, BundleBeforeSigning, Commit, SHA256, Signed

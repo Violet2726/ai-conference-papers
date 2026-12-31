@@ -1,6 +1,6 @@
-from tools.acquire import aaai, acl, proceedings, virtual
-from tools.acquire.text import clean, title_key
-from tools.schema import check_record
+from paperdata.pipeline.acquire import aaai, acl, proceedings, virtual
+from paperdata.pipeline.acquire.text import clean, title_key
+from paperdata.pipeline.schema import check_record
 
 ACL_XML = b"""<?xml version='1.0' encoding='UTF-8'?>
 <collection id="2024.acl">
@@ -159,7 +159,7 @@ def test_aaai_oai_windows_isolate_a_broken_record(tmp_path):
     import datetime as dt
     from urllib.parse import parse_qs, urlparse
 
-    from tools.acquire.http import FetchError
+    from paperdata.pipeline.acquire.http import FetchError
 
     stamps = {"1": "2026-03-17T10:00:00Z", "2": "2026-03-17T12:00:00Z", "3": "2026-03-18T01:00:00Z"}
     broken = "2026-03-17T11:00:00Z"  # OJS fails on any page that would contain this record
@@ -296,7 +296,7 @@ def test_program_reports_unresolved_title_prefix_for_publication_check():
     records = virtual.build_records("iclr", 2026, {"results": [event]}, {}, log=lambda *_: None)
     assert len(records) == 1
     assert records[0]["id"] == "iclr-2026-eXidGkRUFt"
-    from tools.acquire.byline import needs_front_matter
+    from paperdata.pipeline.acquire.byline import needs_front_matter
 
     assert records[0]["title"] == event["name"]
     assert needs_front_matter(records[0])

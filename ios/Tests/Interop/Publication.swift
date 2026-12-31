@@ -1,0 +1,71 @@
+import Foundation
+
+/// Exercise the actual website's static server and URLSession. A cold search
+/// must request byte ranges, while an installation can fetch whole packs.
+private actor Traffic {
+    var whole = 0, partial = 0
+    var received = 0
+
+    func record(_ path: String, _ data: Data, _ range: Range<Int>?) throws {
+        if let range {
+            guard data.count == range.count else { throw CatalogError.integrity }
+            partial += 1
+        } else if path.hasSuffix(".bin") {
+            whole += 1
+        }
+        received += data.count
+    }
+}
+
+extension Exchange {
+    static func testPublication(_ directory: URL, port: String) async throws {
+        guard let local = UInt16(port) else { throw CatalogError.integrity }
+        let source = URL(fileURLWithPath: "../paperdata/release/manifest.json")
+        let manifest = try CatalogManifest(Data(contentsOf: source))
+        let root = directory.appending(path: "Catalog")
+        let traffic = Traffic()
+        let http = CatalogTransport.website(URL(string: "http://127.0.0.1:\(local)/")!)
+        let measured = CatalogTransport(site: true) { path, limit, cellular, range in
+            let body = try await http.send(path, limit, cellular, range)
+            try await traffic.record(path, body, range)
+            return body
+        }
+        let catalog = try Catalog(directory: root, manifest: manifest, transport: measured)
+        let q = Query("C++")
+        let online = try await catalog.search(q, limit: SearchPage.firstBatch, explaining: true)
+        guard online.total > 0, !online.items.isEmpty, !online.evidence.isEmpty,
+              await traffic.partial > 0, await traffic.whole == 0 else { throw CatalogError.integrity }
+        print("Cold search read \(await traffic.received) bytes, including \(await traffic.partial) ranges.")
+        let next = try await catalog.search(online.query, offset: online.items.count,
+                                            limit: SearchPage.nextBatch, explaining: true)
+        let plan = try await catalog.plan(.latest)
+        let all = Set(plan.info.editions.map(\.key))
+        let estimate = plan.estimate(all)
+        let before = await traffic.received
+        let installed = try await catalog.install(plan, editions: all)
+        let transferred = await traffic.received - before
+        let state = try await installed.storage()
+        guard !state.needsRepair, state.editions == all, state.offlineBytes == estimate.bytes,
+              transferred == estimate.download, await traffic.whole > 0 else { throw CatalogError.integrity }
+        print("Verified \(state.offlineBytes) bytes across \(all.count) editions. Read \(transferred) additional bytes.")
+        // Reopen the installed selection with all network access disabled.
+        let offline = CatalogTransport(site: false) { _, _, _, _ in throw CatalogDeliveryError.offline }
+        let fresh = try Catalog(directory: root, manifest: manifest, transport: offline)
+        try await fresh.verify()
+        let repeated = try await fresh.search(q, explaining: true)
+        guard online.total == repeated.total, online.items + next.items == repeated.items,
+              online.evidence.merging(next.evidence, uniquingKeysWith: { a, _ in a }) == repeated.evidence
+        else { throw CatalogError.integrity }
+        let other = try await fresh.search(Query(#""graph neural networks""#), explaining: true)
+        guard other.total > 0, !other.evidence.isEmpty else { throw CatalogError.integrity }
+        var selected = Query("retrieval")
+        selected.editions = ["acl/2023"]
+        let reference = try await fresh.search(selected, explaining: true)
+        let partial = try await fresh.plan()
+        let smaller = try await fresh.install(partial, editions: Set(selected.editions))
+        let result = try await smaller.search(selected, explaining: true)
+        guard result.items == reference.items, result.total == reference.total, result.scope == reference.scope,
+              result.scope < fresh.info.records, result.total > 0 else { throw CatalogError.integrity }
+        print("Verified full and partial offline queries after relaunch. \(await traffic.whole) packs and \(await traffic.partial) ranges.")
+    }
+}

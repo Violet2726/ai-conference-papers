@@ -1,13 +1,13 @@
 cff-version: 1.2.0
 message: "Cite the software and each paper used. Record the catalog snapshot for reproducibility."
 type: software
-title: "AI Conference Papers"
+title: "AI Conference Papers Agent SDK"
 abstract: "Offline, snapshot-bound conference paper search and evidence exchange."
 authors:
   - name: "Violet2726"
 repository-code: "https://github.com/Violet2726/ai-conference-papers"
 license: MIT
-version: "2026.12.28.2"
+version: "2026.12.31"
 keywords:
   - agent-sdk
   - literature-search

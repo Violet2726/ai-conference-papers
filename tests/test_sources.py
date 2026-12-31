@@ -5,12 +5,12 @@ from hashlib import sha256
 
 import pytest
 
-from tools.acquire import acm_guide, byline, cvf, guide, ieee
-from tools.acquire.crossref import deposits
-from tools.acquire.fulltext import read_abstract
-from tools.acquire.http import Fetcher, FetchError, MissingResource
-from tools.acquire.text import author_name, clean
-from tools.volumes import published
+from paperdata.pipeline.acquire import acm_guide, byline, cvf, guide, ieee
+from paperdata.pipeline.acquire.crossref import deposits
+from paperdata.pipeline.acquire.fulltext import read_abstract
+from paperdata.pipeline.acquire.http import Fetcher, FetchError, MissingResource
+from paperdata.pipeline.acquire.text import author_name, clean
+from paperdata.pipeline.volumes import published
 
 
 def test_entities_and_controls_are_not_part_of_author_names():
@@ -62,8 +62,8 @@ def test_unregistered_abstract_evidence_cannot_enter_another_volume(tmp_path, mo
         sha256=sha256(data).hexdigest(),
         articles=[dict(url="https://aclanthology.org/2025.acl-long.2.pdf")],
     )
-    from tools import volumes
-    from tools.acquire.acl import parse
+    from paperdata.pipeline import volumes
+    from paperdata.pipeline.acquire.acl import parse
 
     monkeypatch.setitem(volumes.VOLUMES, "acl/2025", pin)
     with pytest.raises(ValueError, match="unresolved article"):
@@ -75,7 +75,7 @@ def test_published_correction_changes_only_the_attested_span(tmp_path, monkeypat
 
     import pypdf
 
-    from tools.acquire.fulltext import from_pdf
+    from paperdata.pipeline.acquire.fulltext import from_pdf
 
     path = tmp_path / "evidence.pdf"
     path.write_bytes(b"fixture")
@@ -209,7 +209,7 @@ def test_mm_matches_only_registered_papers():
 def _unpublished_text():
     from conftest import make_record
 
-    from tools.records import admit
+    from paperdata.pipeline.records import admit
 
     row = make_record(title="Ranking C++ Methods in Real Applications", abstract=None)
     return admit(row, "iclr/2025", {"observed_on": "2026-01-01", "status": "published"})
@@ -227,8 +227,8 @@ def _preprint(**overrides):
 
 
 def test_preprint_identity_and_evidence_are_version_bound():
-    from confpapers.verify import check_abstract
-    from tools.abstracts import arxiv
+    from paperdata.pipeline.abstracts import arxiv
+    from paperdata.verify import check_abstract
 
     item = _unpublished_text()
     arxiv([item], [_preprint()])
@@ -254,7 +254,7 @@ def test_preprint_identity_and_evidence_are_version_bound():
     ],
 )
 def test_preprint_must_match_the_paper_and_have_no_recall_notice(changes):
-    from tools.abstracts import arxiv
+    from paperdata.pipeline.abstracts import arxiv
 
     item = _unpublished_text()
     arxiv([item], [_preprint(**changes)])
@@ -263,7 +263,7 @@ def test_preprint_must_match_the_paper_and_have_no_recall_notice(changes):
 
 
 def test_multiple_preprints_and_doi_conflicts_are_not_guessed():
-    from tools.abstracts import arxiv
+    from paperdata.pipeline.abstracts import arxiv
 
     item = _unpublished_text()
     arxiv([item], [_preprint(), _preprint(id="2501.23457")])
@@ -274,8 +274,8 @@ def test_multiple_preprints_and_doi_conflicts_are_not_guessed():
 
 
 def test_archived_abstract_needs_matching_identity_and_keeps_the_published_text():
-    from confpapers.verify import check_abstract
-    from tools.abstracts import archived, arxiv
+    from paperdata.pipeline.abstracts import archived, arxiv
+    from paperdata.verify import check_abstract
 
     row = _unpublished_text()
     old = {**row, "abstract": _preprint()["abstract"] + " The camera-ready text adds this result."}
@@ -301,7 +301,7 @@ def test_archived_abstract_needs_matching_identity_and_keeps_the_published_text(
 
 
 def test_retracted_preprint_does_not_erase_a_separate_conference_abstract():
-    from tools.abstracts import archived, arxiv
+    from paperdata.pipeline.abstracts import archived, arxiv
 
     row = _unpublished_text()
     archived(row, {**row, "abstract": _preprint()["abstract"]}, "2026-12-01")
@@ -310,7 +310,7 @@ def test_retracted_preprint_does_not_erase_a_separate_conference_abstract():
 
 
 def test_inactive_papers_and_withdrawn_notes_cannot_restore_text():
-    from tools.abstracts import openreview
+    from paperdata.pipeline.abstracts import openreview
 
     row = _unpublished_text()
     note = {
@@ -331,7 +331,7 @@ def test_inactive_papers_and_withdrawn_notes_cannot_restore_text():
 
 
 def test_abstract_boundaries_preserve_mathematical_comparisons_and_real_words():
-    from tools.acquire.text import clean_abstract
+    from paperdata.pipeline.acquire.text import clean_abstract
 
     body = "Abstract visual reasoning is evaluated at thresholds < 0.05 and > 0.8. " * 2
     assert clean_abstract(r"\begin{abstract}" + body + r"\end{abstract}") == body.strip()

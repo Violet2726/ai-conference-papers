@@ -9,13 +9,15 @@ from pathlib import Path
 from typing import Self
 from urllib.parse import urlencode
 
-from .codec import CARD_FIELDS, CONTRACT, PAPER_FIELDS, digest, encode
-from .errors import CatalogError, NotFound
-from .native import Reader, scalar
+from paperdata.codec import CARD_FIELDS, CONTRACT, PAPER_FIELDS, digest, encode
+from paperdata.errors import CatalogError, NotFound
+from paperdata.index import identifier
+from paperdata.native import Reader, scalar
+from paperdata.snapshot import Store, locate
+from paperdata.verify import verify
+
 from .pagination import Page, Record, cursor_offset, fit_page, page_start
-from .query import FACETS, Query, identifier
-from .snapshot import Store, locate
-from .verify import verify
+from .query import FACETS, Query
 
 DEFAULT = ("id", "title", "venue", "year")
 

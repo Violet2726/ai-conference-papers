@@ -8,9 +8,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from confpapers import Catalog, CatalogError, Query
-from confpapers.codec import CONTRACT, compress, encode
 from confpapers.export import FORMATS, cite_key
-from confpapers.snapshot import PIN
+from paperdata.codec import CONTRACT, compress, encode
+from paperdata.snapshot import PIN
 
 
 def cases(name: str):

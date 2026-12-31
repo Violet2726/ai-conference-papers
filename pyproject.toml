@@ -8,6 +8,7 @@ version = "2026.12.31"
 description = "Main-conference papers from 11 CCF-A AI venues (2023–2026) with offline, reproducible bibliographic search."
 readme = "README.en.md"
 license = "MIT"
+license-files = ["LICENSE", "core/NOTICES.txt"]
 requires-python = ">=3.12"
 dependencies = []
 keywords = ["dataset", "papers", "literature search", "NeurIPS", "ICML", "ICLR", "CVPR", "ICCV", "ACL", "AAAI", "KDD", "ACM MM", "WWW", "SIGIR"]
@@ -28,7 +29,9 @@ Homepage = "https://github.com/Violet2726/ai-conference-papers"
 
 [tool.maturin]
 manifest-path = "core/Cargo.toml"
-module-name = "confpapers._core"
+module-name = "paperdata._core"
+python-packages = ["confpapers","paperdata"]
+exclude = ["paperdata/pipeline/**", "paperdata/sources/**", "paperdata/schema/**", "paperdata/*.ts", "paperdata/reader/**"]
 python-source = "."
 features = ["python"]
 bindings = "pyo3"

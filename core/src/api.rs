@@ -172,7 +172,7 @@ impl Session {
             serde_json::from_slice::<Command>(cmd).map_err(|_| fail("INVALID_ARGUMENT"))?;
         match request {
             Command::Version => response(
-                json!({"abi":ABI,"contract":crate::catalog::CONTRACT,"packs":crate::publication::PACK_VERSION,"version":env!("CARGO_PKG_VERSION"),"unicode":RULES.unicode}),
+                json!({"abi":ABI,"contract":crate::catalog::CONTRACT,"packs":crate::publication::PACK_VERSION,"version":env!("CARGO_PKG_VERSION"),"unicode":RULES.unicode,"withdrawn":&*crate::catalog::WITHDRAWN}),
             ),
             // Preserve the compiler's canonical lexical mapping order.
             Command::Rules => response(

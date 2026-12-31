@@ -8,8 +8,8 @@ import re
 from collections.abc import Callable, Iterator
 from typing import Any
 
-from .codec import CONTRACT, encode
-from .errors import CatalogError
+from paperdata.codec import CONTRACT, encode
+from paperdata.errors import CatalogError
 
 MAX_BYTES = 8 * 1024**2
 

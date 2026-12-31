@@ -12,9 +12,10 @@ from itertools import batched
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO
 
-from .codec import CONTRACT, encode
-from .errors import CatalogError
-from .native import scalar
+from paperdata.codec import CONTRACT, encode
+from paperdata.errors import CatalogError
+from paperdata.native import scalar
+
 from .query import Query
 
 if TYPE_CHECKING:

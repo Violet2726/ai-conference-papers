@@ -1,0 +1,122 @@
+name: Web, cloud and client interoperability
+on:
+  workflow_call:
+    inputs:
+      web:
+        type: boolean
+        required: true
+      accounts:
+        type: boolean
+        required: true
+      interop:
+        type: boolean
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  browser:
+    if: inputs.web
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [demo, production]
+    env:
+      ACP_OFFLINE_ALL: "1"
+      ACP_DATA: ${{ github.workspace }}/paperdata/release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: confpapers-wasm
+          path: core/target/wasm32-unknown-unknown/release
+      - run: cd core/target/wasm32-unknown-unknown/release && sha256sum -c SHA256SUMS
+      - run: npm ci
+      - name: Validate contracts, client, worker, server and API routes
+        if: matrix.mode == 'production'
+        run: |
+          npm run typecheck
+          npm run lint
+          cd web
+          node --test tests/*.test.ts
+      - name: Build the workspace
+        working-directory: web
+        run: ../node_modules/.bin/vite build --mode ${{ matrix.mode }}
+      - name: Exercise a real two-edition to complete catalog upgrade
+        if: matrix.mode == 'production'
+        run: |
+          python -m pip install uv==0.14.0
+          uv sync --locked --no-install-project --python 3.12
+          uv run --no-sync maturin develop --locked --release
+          cd web
+          ../.venv/bin/python -B tools/test_update.py --seed
+          ACP_DATA=.playwright/seed/data ACP_PIN=.playwright/seed/pin.json ../node_modules/.bin/vite build --outDir .playwright/previous
+      - name: Exercise the installed site in three browser engines
+        working-directory: web
+        run: |
+          python3 -I -B tools/serve.py --check
+          ../node_modules/.bin/playwright install --with-deps chromium firefox webkit
+          ../node_modules/.bin/playwright test --workers 2 --forbid-only
+
+  accounts:
+    if: inputs.accounts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+      ACP_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+      VITE_ACCOUNTS: '1'
+      ACP_DATA: ${{ github.workspace }}/paperdata/release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: confpapers-wasm
+          path: core/target/wasm32-unknown-unknown/release
+      - run: cd core/target/wasm32-unknown-unknown/release && sha256sum -c SHA256SUMS
+      - run: npm ci
+      - name: Verify the business API against ephemeral PostgreSQL
+        run: |
+          npm run db:apply
+          npm run typecheck -w cloud
+          npm test -w cloud
+          cd web
+          ../node_modules/.bin/vite build
+      - name: Exercise login, private library and cloud tasks
+        working-directory: web
+        run: |
+          ../node_modules/.bin/playwright install --with-deps chromium firefox webkit
+          ../node_modules/.bin/playwright test tests/account.spec.ts --workers 2 --forbid-only
+      - name: Round-trip Swift and Web data, citations, models, queries and translated pages
+        if: inputs.interop
+        run: |
+          swift --version
+          ios/Scripts/build-core.sh host
+          ios/Scripts/test-web.sh

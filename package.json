@@ -1,0 +1,34 @@
+{
+  "name": "ai-conference-papers",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": "24.x"
+  },
+  "workspaces": [
+    "cloud",
+    "web"
+  ],
+  "scripts": {
+    "build": "npm run build -w cloud && npm run build -w web",
+    "dev": "npm run dev -w web",
+    "typecheck": "npm run typecheck --workspaces && tsc --noEmit",
+    "test": "npm test --workspaces",
+    "test:e2e": "npm run test:e2e -w web --",
+    "format": "prettier --write \"{web/src,web/tools,web/tests,cloud,api,contracts,paperdata/reader}/**/*.{vue,css,ts}\" \"web/*.config.ts\" web/index.html web/package.json web/tsconfig.json cloud/package.json cloud/tsconfig.json package.json tsconfig.json vercel.json paperdata/publish.ts",
+    "check": "npm run typecheck && npm test && npm run lint",
+    "db:apply": "npm run db:apply -w cloud",
+    "db:rotate": "npm run db:rotate -w cloud",
+    "catalog": "npm run wasm -w web && node paperdata/publish.ts",
+    "lint": "prettier --check \"{web/src,web/tools,web/tests,cloud,api,contracts,paperdata/reader}/**/*.{vue,css,ts}\" \"web/*.config.ts\" web/index.html web/package.json web/tsconfig.json cloud/package.json cloud/tsconfig.json package.json tsconfig.json vercel.json paperdata/publish.ts"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "typescript": "6.0.3",
+    "prettier": "3.10.3"
+  },
+  "overrides": {
+    "playwright-core": "1.65.2"
+  }
+}

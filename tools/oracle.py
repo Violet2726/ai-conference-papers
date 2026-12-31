@@ -352,9 +352,9 @@ def scan_many(rows: Iterable[dict], queries: list[dict], lexicon: dict) -> list[
 
 
 def generate() -> list[dict]:
-    from .compile import forms
+    from paperdata.pipeline.compile import forms
 
-    rows = json.loads((ROOT / "sources/example.json").read_bytes())
+    rows = json.loads((ROOT / "paperdata/sources/example.json").read_bytes())
     queries = [
         {"q": f"{field}{term}"}
         for field, term in product(("", "author:", "title:", "abstract:", "topic:"), WORDS + PHRASES)
@@ -425,5 +425,5 @@ def generate() -> list[dict]:
 
 
 if __name__ == "__main__":
-    out = ROOT / "contracts/vectors.json"
+    out = ROOT / "contracts/catalog/vectors.json"
     out.write_text(json.dumps(generate(), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
