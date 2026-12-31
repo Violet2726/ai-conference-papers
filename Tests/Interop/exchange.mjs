@@ -12,6 +12,7 @@ process.env.DATABASE_URL = url.href
 delete process.env.ACP_DATABASE_NAME
 const load = (name) => import(pathToFileURL(resolve(web, 'server', name + '.ts')).href)
 const { database } = await load('db')
+const { validateBackup, backupFiles } = await import(pathToFileURL(resolve(web, 'src/library/backup.ts')).href)
 const { features, orderFor, initial } = await load('policy')
 const { updateModel } = await load('models')
 const { sync } = await load('library')
@@ -74,6 +75,16 @@ try {
   write('reply', final)
   swift('done')
   assert.equal(read('batch').edits.length, 0)
+  const native = read('from-iphone')
+  const records = await validateBackup(native)
+  assert.equal(records.length, capture ? 3 : 2)
+  const data = { papers: [], queries: [], translations: [] }
+  for (const row of records) data[row.table].push(row.value)
+  const parts = await backupFiles(data)
+  assert.equal(parts.length, 1)
+  writeFileSync(join(work, 'from-web'), new Uint8Array(await parts[0].arrayBuffer()))
+  swift('restore')
+  console.log('Verified iOS backup → Web validation → Web export → new native library and repeat import.')
   console.log('Swift ↔ Web PostgreSQL passed. Orders, source digest, pinned query, PDF position, retry and concurrent note/tag edits.')
 } finally {
   await sql`DELETE FROM accounts WHERE subject=${subject}`

@@ -6,6 +6,7 @@ cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 flags=(-I Sources/CPlatform)
+if [[ $(uname) == Linux ]]; then flags+=(-lcrypto); fi
 if [[ $(uname) == Linux && -e "$HOME/.local/include/sqlite3.h" ]]; then
   flags+=(-Xcc "-I$HOME/.local/include" -L "$HOME/.local/lib")
 fi

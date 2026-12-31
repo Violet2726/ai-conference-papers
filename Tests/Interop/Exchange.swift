@@ -42,6 +42,18 @@ import Foundation
             }
             return
         }
+        if step == "restore" {
+            let part = try Data(contentsOf: directory.appending(path: "from-web"))
+            let backup = try LibraryBackup.read(part)
+            let fresh = try LibraryStore(directory: directory)
+            guard try await fresh.importMissing(backup) == backup.count,
+                  try await fresh.importMissing(backup) == 0 else { throw LibraryError.invalid }
+            let restored = try await fresh.snapshot()
+            let source = try await library.snapshot()
+            guard restored.entries == source.entries, restored.translations == source.translations,
+                  restored.queries == source.queries, restored.pending == 0 else { throw LibraryError.invalid }
+            return
+        }
         if step == "save" {
             let reply: TranslationJob = try read("job")
             _ = try reply.checked()
@@ -62,7 +74,8 @@ import Foundation
                 $0.tags = ["TableQA", "检索"]
                 $0.position = .init(snapshot: pin, section: ".abstract-block", ratio: 0.12, at: 511)
                 $0.pdfPosition = PDFPosition(sha256: "d4e9e7ebb223af1fcdb4933e9a177e62a304647576984bcba6615bd6212b2358",
-                                             page: 2, at: 512)
+                                             page: 2, at: 512, copy: .init(
+                                                id: reply.id, kind: "bilingual", point: PDFPoint(x: 1.04e-6, y: 1e-8)))
             }
         } else {
             try await library.apply(read("reply"), sent: read("batch"), owner: config.owner)
@@ -87,6 +100,9 @@ import Foundation
             case "done":
                 guard state.pending == 0, state.conflicts.isEmpty, entry.note.hasSuffix("iPhone"), entry.read,
                       entry.tags?.count == 4 else { throw LibraryError.invalid }
+                try LibraryBackup.export(state) { data in
+                    try data.write(to: directory.appending(path: "from-iphone"), options: .atomic)
+                }
             default: throw LibraryError.invalid
             }
         }

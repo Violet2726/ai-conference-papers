@@ -7,7 +7,8 @@ let package = Package(
     products: [.library(name: "PapersCore", targets: ["PapersCore"])],
     targets: [
         .systemLibrary(name: "CPlatform"),
-        .target(name: "PapersCore", dependencies: ["CPlatform"]),
+        .target(name: "PapersCore", dependencies: ["CPlatform"],
+                linkerSettings: [.linkedLibrary("crypto", .when(platforms: [.linux]))]),
         .testTarget(name: "PapersCoreTests", dependencies: ["PapersCore"])
     ]
 )

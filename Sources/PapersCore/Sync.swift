@@ -47,22 +47,52 @@ public enum LibraryValue: Sendable, Equatable, Codable {
     }
 
     func checked() throws {
-        guard !key.isEmpty, !key.contains("/"), key.utf8.count < 512 else { throw LibraryError.invalid }
+        func paperID(_ id: String) -> Bool {
+            id.utf8.count <= 160 && id.matches(#"^[a-z][a-z0-9]{1,15}-[0-9]{4}-[A-Za-z0-9_-][A-Za-z0-9_.-]*\z"#)
+        }
+        func time(_ n: Int) -> Bool { (0...9_007_199_254_740_991).contains(n) }
+        func hash(_ id: String) -> Bool {
+            id.utf8.count == 64 && id.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+        }
         switch self {
         case .paper(let entry):
             guard entry.note.utf16.count <= 64000, (entry.tags ?? []).allSatisfy({
                 !$0.isEmpty && $0 == $0.trimmed && $0.utf16.count <= 64
             }) else { throw LibraryError.oversized }
-            guard entry.snapshot.matches("^[0-9a-f]{64}$"), entry.version >= 0, entry.saved >= 0,
-                  entry.modified >= 0, entry.opened >= 0, (entry.pdfPosition == nil || entry.opened > 0)
-            else { throw LibraryError.invalid }
-        case .query(let saved):
-            guard saved.snapshot.matches("^[0-9a-f]{64}$"), saved.id.matches("^[0-9a-f]{64}$") else {
-                throw LibraryError.invalid
+            guard paperID(entry.id), !entry.card.title.trimmed.isEmpty, time(entry.card.year),
+                  hash(entry.snapshot), time(entry.version), time(entry.saved), time(entry.modified), time(entry.opened),
+                  entry.searchId.map({ hash($0) && entry.opened > 0 }) ?? true else { throw LibraryError.invalid }
+            if let p = entry.position {
+                guard [".reader-page", ".abstract-block", ".notes-area"].contains(p.section),
+                      (0...1).contains(p.ratio), time(p.at), hash(p.snapshot) else { throw LibraryError.invalid }
             }
+            if let p = entry.pdfPosition {
+                guard entry.opened > 0 else { throw LibraryError.invalid }
+                var seen = Set<String>()
+                for (i, part) in ([p] + (p.others ?? [])).enumerated() {
+                    guard i == 0 || part.others == nil, hash(part.sha256), part.page > 0, time(part.page),
+                          time(part.at), seen.insert(part.key).inserted else { throw LibraryError.invalid }
+                    if part.first != nil || part.last != nil {
+                        guard let start = part.first, let end = part.last, start > 0, time(end),
+                              start <= part.page, part.page <= end else { throw LibraryError.invalid }
+                    }
+                    if let copy = part.copy {
+                        guard UUID(uuidString: copy.id) != nil, ["monolingual", "bilingual"].contains(copy.kind),
+                              (0...1).contains(copy.point?.x ?? 0), (0...1).contains(copy.point?.y ?? 0) else {
+                            throw LibraryError.invalid
+                        }
+                    }
+                }
+            }
+        case .query(let saved):
+            guard hash(saved.snapshot), hash(saved.id), time(saved.at) else { throw LibraryError.invalid }
+            _ = try saved.query.libraryQuery()
         case .translation(let t):
-            guard t.target == "zh-CN", t.key.matches("^[0-9a-f]{64}$"),
-                  t.sourceHash.matches("^[0-9a-f]{64}$") else { throw LibraryError.invalid }
+            guard t.target == "zh-CN", hash(t.key), hash(t.sourceHash), time(t.created), paperID(t.paperId),
+                  !t.title.isEmpty, t.title.utf16.count <= 64000, t.abstract.utf16.count <= 150000,
+                  !t.model.isEmpty, t.model.utf16.count <= 8200, t.signals.allSatisfy({ signal in
+                    signal.code.utf16.count <= 4096 && signal.fields.allSatisfy { $0.utf16.count <= 4096 }
+                  }) else { throw LibraryError.invalid }
         }
     }
 

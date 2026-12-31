@@ -1,7 +1,6 @@
 import Foundation
 import SwiftUI
 import PapersCore
-import CryptoKit
 
 @MainActor @Observable
 final class Workspace {
@@ -227,8 +226,4 @@ final class Workspace {
             try await changed()
         } catch { handle(error) }
     }
-}
-
-func fingerprint(_ bytes: Data) -> String {
-    SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
 }
