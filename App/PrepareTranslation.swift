@@ -35,7 +35,10 @@ struct PrepareTranslation: View {
     @State private var busy = false
     @State private var error: String?
     @State private var result: String?
-    @State private var requests = "", input = "", output = "", seconds = ""
+    @State private var requests = ""
+    @State private var input = ""
+    @State private var output = ""
+    @State private var seconds = ""
     @State private var confirmation = false
 
     private var center: TranslationCenter { workspace.translations }
