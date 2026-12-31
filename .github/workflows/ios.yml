@@ -42,7 +42,9 @@ jobs:
         run: Scripts/apple.sh simulator
       - name: Export test captures
         if: always() && hashFiles('.builds/Tests.xcresult/Info.plist') != ''
-        run: xcrun xcresulttool export attachments --path .builds/Tests.xcresult --output-path .builds/captures
+        run: |
+          xcrun xcresulttool export attachments --path .builds/Tests.xcresult --output-path .builds/captures
+          if [[ -s .builds/Preview.mp4 ]]; then mv .builds/Preview.mp4 .builds/captures/; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always() && hashFiles('.builds/captures/**') != ''
         with:
@@ -57,3 +59,39 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 30
+
+  windows:
+    name: Verify download with Windows PowerShell 5.1
+    if: github.ref == 'refs/heads/ios'
+    needs: iphone
+    runs-on: windows-2025
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check the actual Actions ZIP and repeated download
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSVersionTable.PSVersion
+          $repo = $env:GITHUB_REPOSITORY
+          $run = $env:GITHUB_RUN_ID
+          $list = gh api "repos/$repo/actions/runs/$run/artifacts" | ConvertFrom-Json
+          $file = @($list.artifacts | Where-Object { $_.name -eq "Papers-iPhone-$env:GITHUB_RUN_NUMBER" })
+          if ($file.Count -ne 1) { throw 'Missing build artifact' }
+          # PowerShell 5.1 text redirection would corrupt the binary stream.
+          cmd.exe /d /c "gh api repos/$repo/actions/artifacts/$($file[0].id)/zip > delivery.zip"
+          if ($LASTEXITCODE -ne 0) { throw 'Artifact download failed' }
+          $first = .\Scripts\Get-Papers.ps1 -Archive .\delivery.zip -Destination "$env:RUNNER_TEMP\papers"
+          $second = .\Scripts\Get-Papers.ps1 -Archive .\delivery.zip -Destination "$env:RUNNER_TEMP\papers"
+          if ($first.Commit -cne $env:GITHUB_SHA -or $first.Signed -or $first.PreviousDownload -ne 0 -or
+              $first.SHA256 -cne $second.SHA256 -or $second.PreviousDownload -ne $env:GITHUB_RUN_NUMBER) {
+            throw 'Inconsistent build or repeat download'
+          }
+          $second | Select-Object Version, Device, BundleBeforeSigning, Commit, SHA256, Signed
