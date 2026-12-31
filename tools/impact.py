@@ -35,6 +35,10 @@ RULES = [
     (("tools/assess.", "tools/oracle."), "data"),
     (("tools/", "tests/"), "python"),
     (("cloud/tests/",), "accounts"),
+    (
+        ("cloud/tools/image.", "cloud/tools/identity.", "cloud/runtime.", "cloud/sandbox."),
+        "interop pdf",
+    ),
     (("cloud/", "api/"), "interop"),
     (("translation/src/", "translation/uv.lock", "translation/pyproject."), "translation pdf accounts"),
     (("translation/tests/layout/", "translation/scripts/"), "translation pdf"),

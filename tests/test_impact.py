@@ -31,5 +31,6 @@ def test_consumer_workflows_are_not_global_triggers():
     assert plan([".github/workflows/web.yml"]) == {"web", "interop", "accounts", "wasm"}
     assert plan([".github/workflows/translation.yml"]) == {"translation"}
     assert plan([".github/workflows/ios.yml"]) == {"iphone"}
+    assert plan(["cloud/tools/image.ts"]) == {"interop", "pdf", "accounts", "wasm"}
     assert plan([".github/workflows/ci.yml"]) == {*ALL, "wasm"}
     assert {"web", "swift", "python"} <= plan(["tools/handoff.py"])

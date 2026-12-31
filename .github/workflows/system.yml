@@ -47,6 +47,20 @@ jobs:
         if: steps.assets.outputs.cache-hit != 'true'
         working-directory: translation
         run: .venv/bin/babeldoc --warmup
+      - name: Validate the isolated runtime and the published locators without cloud credentials
+        run: |
+          dir="$RUNNER_TEMP/translator"
+          node cloud/tools/image.ts --prepare "$dir"
+          cd "$dir"
+          mkdir catalog
+          tar xf translation.tgz
+          tar xf locator.tgz -C catalog
+          uv sync --locked --no-dev --extra pdf --python 3.12
+          env -i HOME="$HOME" PATH="$PATH" LANG=C.UTF-8 \
+            CATALOG_DIR=catalog SNAPSHOT="$(cat catalog.pin)" PDF_ENABLED=true \
+            ASSETS_DIR="$SCISVC_TEST_ASSETS" BWRAP_PATH="$SCISVC_TEST_BWRAP" \
+            .venv/bin/scisvc doctor --render >report.json
+          jq -e '.pdf == "ready" and .render == "passed" and .catalog == "verified" and .providers == 0' report.json
       - name: Exercise isolated parsing, layout, cancellation and artifact delivery
         working-directory: translation
         run: |
