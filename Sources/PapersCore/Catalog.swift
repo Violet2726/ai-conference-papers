@@ -119,14 +119,17 @@ final class Archive {
         return buffer
     }
 
-    func decode<T: Decodable>(_ key: String) throws -> T {
+    func block(_ key: String) throws -> Data {
         guard let data = try bytes("SELECT data FROM blocks WHERE key=?", key) else { throw CatalogError.integrity }
-        return try decoder.decode(T.self, from: inflate(data))
+        return try inflate(data)
+    }
+
+    func decode<T: Decodable>(_ key: String) throws -> T {
+        try decoder.decode(T.self, from: block(key))
     }
 
     func integers<T: FixedWidthInteger>(_ key: String, count: Int) throws -> [T] {
-        guard let packed = try bytes("SELECT data FROM blocks WHERE key=?", key) else { throw CatalogError.integrity }
-        let raw = try inflate(packed)
+        let raw = try block(key)
         guard raw.count == count * MemoryLayout<T>.stride else { throw CatalogError.integrity }
         var values = [T](repeating: 0, count: count)
         _ = values.withUnsafeMutableBytes { raw.copyBytes(to: $0) }
@@ -183,8 +186,8 @@ final class Archive {
 public actor Catalog {
     public nonisolated let info: CatalogInfo
     let archive: Archive
-    private var pages = [String: [Paper]]()
-    private var recent = [String]()
+    private var pages = [Int: Data]()
+    private var recent = [Int]()
     var loaded: PositionalIndex?
     var last: Ranked?
     func clearPages() { pages.removeAll(); recent.removeAll() }
@@ -200,15 +203,31 @@ public actor Catalog {
 
     func record(_ ordinal: Int, detail: Bool = false) throws -> Paper {
         guard (0..<info.records).contains(ordinal) else { throw CatalogError.integrity }
-        let key = (detail ? "details/" : "cards/") + String(ordinal / 32)
-        if pages[key] == nil {
-            let page: [Paper] = try archive.decode(key)
-            guard page.count == min(32, info.records - ordinal / 32 * 32) else { throw CatalogError.integrity }
+        let page = ordinal / 32, slot = ordinal % 32
+        let data: Data
+        if let available = pages[page] {
+            data = available
+        } else {
+            data = try archive.block("papers/" + String(page))
             if recent.count >= 24 { pages.removeValue(forKey: recent.removeFirst()) }
-            pages[key] = page
-            recent.append(key)
+            pages[page] = data
+            recent.append(page)
         }
-        return pages[key]![ordinal % 32]
+        let count = min(32, info.records - 32 * page)
+        let header = 4 * (count + 1)
+        guard data.count > header else { throw CatalogError.integrity }
+        let range: Range<Int> = try data.withUnsafeBytes { raw in
+            func offset(_ i: Int) -> Int {
+                header + Int(UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: i * 4, as: UInt32.self)))
+            }
+            let start = offset(slot), end = offset(slot + 1)
+            guard start < end, end <= data.count, offset(0) == header, offset(count) == data.count else {
+                throw CatalogError.integrity
+            }
+            return start..<end
+        }
+        let record = try archive.decoder.decode(Paper.self, from: data[range])
+        return detail ? record : record.libraryCard
     }
 
     public func paper(id: String) throws -> Paper {

@@ -41,7 +41,7 @@ def terms(store):
 
 
 def compile_store(store, destination):
-    from confpapers.codec import encode
+    from confpapers.codec import CARD_FIELDS, encode
     tmp = destination.with_suffix(".sqlite.new")
     tmp.unlink(missing_ok=True)
     db = sqlite3.connect(tmp)
@@ -51,7 +51,7 @@ def compile_store(store, destination):
             PRAGMA journal_mode=OFF;
             PRAGMA synchronous=OFF;
             PRAGMA cache_size=-65536;
-            PRAGMA user_version=2;
+            PRAGMA user_version=3;
             CREATE TABLE blocks (key TEXT PRIMARY KEY, data BLOB NOT NULL) WITHOUT ROWID;
             CREATE TABLE terms (key TEXT PRIMARY KEY, data BLOB NOT NULL) WITHOUT ROWID;
             CREATE TABLE routes (key TEXT PRIMARY KEY, data BLOB NOT NULL) WITHOUT ROWID;
@@ -78,9 +78,24 @@ def compile_store(store, destination):
             integers("column/" + name, facets["columns"][name], "H")
         integers("titles", store.read(store.files["titles"], cache=False), "I")
         put("lexicon", store.read(store.files["lexicon"], cache=False))
-        for role in ("cards", "details"):
-            for page, info in enumerate(store.directory(role)):
-                put(f"{role}/{page}", store.read(info, cache=False))
+        # A single verified copy of each paper. Each compressed page begins
+        # with the byte boundaries of its JSON records, so a result never
+        # has to deserialize the other 31 papers in its block.
+        pages = zip(store.directory("cards"), store.directory("details"), strict=True)
+        for page, (card_info, detail_info) in enumerate(pages):
+            cards = store.read(card_info, cache=False)
+            details = store.read(detail_info, cache=False)
+            if len(details) != min(32, store.size - 32 * page):
+                raise ValueError("paper page size")
+            offsets = [0]
+            body = bytearray()
+            for card, paper in zip(cards, details, strict=True):
+                if card != {field: paper[field] for field in CARD_FIELDS}:
+                    raise ValueError(f"paper card mismatch on page {page}")
+                body.extend(encode(paper))
+                offsets.append(len(body))
+            header = struct.pack(f"<{len(offsets)}I", *offsets)
+            db.execute("INSERT INTO blocks VALUES (?,?)", (f"papers/{page}", compressed(header + body)))
         for block in store.directory("identifiers"):
             entries = store.read(block, cache=False)
             db.executemany("INSERT INTO routes VALUES (?,?)",
