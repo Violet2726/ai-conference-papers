@@ -1,6 +1,10 @@
 name: Papers for iPhone
 on:
   workflow_call:
+    inputs:
+      deliver:
+        type: boolean
+        required: true
 
 permissions:
   contents: read
@@ -12,6 +16,7 @@ defaults:
 
 jobs:
   iphone:
+    name: ${{ inputs.deliver && 'iPhone and native tests' || 'Native tests' }}
     permissions:
       contents: read
       actions: read
@@ -30,9 +35,10 @@ jobs:
       - name: Verify the native SDK, offline storage and Swift integration
         run: Scripts/test-core.sh --extended
       - name: Build and inspect unsigned iPhone application
+        if: inputs.deliver
         run: Scripts/apple.sh device
       - name: Fetch the requested public paper translations for offline reader verification
-        if: github.event_name == 'push' && github.ref == 'refs/heads/dev/monorepo' && contains(github.event.head_commit.message, '[reader-check ')
+        if: inputs.deliver && github.event_name == 'push' && github.ref == 'refs/heads/dev/monorepo' && contains(github.event.head_commit.message, '[reader-check ')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -44,6 +50,7 @@ jobs:
           gh run download "$run" -R "$GITHUB_REPOSITORY" -n public-model-evaluation -D .builds/reader
           test -s .builds/reader/paper.json
       - name: Exercise native UI on iPhone 17 (iOS 26.5)
+        if: inputs.deliver
         run: Scripts/apple.sh simulator
       - name: Export test captures
         if: always() && hashFiles('ios/.builds/Tests.xcresult/Info.plist') != ''
@@ -58,7 +65,7 @@ jobs:
           path: ios/.builds/captures
           retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: success() && github.ref == 'refs/heads/dev/monorepo' && github.event_name == 'push'
+        if: inputs.deliver && success() && github.ref == 'refs/heads/dev/monorepo' && github.event_name == 'push'
         with:
           name: Papers-iPhone-${{ github.run_number }}
           path: ios/.builds/delivery
@@ -68,7 +75,7 @@ jobs:
 
   windows:
     name: Verify download with Windows PowerShell 5.1
-    if: github.ref == 'refs/heads/dev/monorepo' && github.event_name == 'push'
+    if: inputs.deliver && github.ref == 'refs/heads/dev/monorepo' && github.event_name == 'push'
     needs: iphone
     runs-on: windows-2025
     timeout-minutes: 8

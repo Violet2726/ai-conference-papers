@@ -17,7 +17,29 @@ permissions:
   actions: read
 
 jobs:
+  cases:
+    if: inputs.web
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - run: python -m pip install uv==0.14.0
+      - name: Generate the shared grammar, ACL, full and upgrade cases once
+        run: npm run cases
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: catalog-conformance
+          path: .checks
+          if-no-files-found: error
+          retention-days: 2
+
   browser:
+    needs: cases
     if: inputs.web
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -44,6 +66,10 @@ jobs:
           name: confpapers-wasm
           path: core/target/wasm32-unknown-unknown/release
       - run: cd core/target/wasm32-unknown-unknown/release && sha256sum -c SHA256SUMS
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: catalog-conformance
+          path: .checks
       - run: npm ci
       - name: Validate contracts, client, worker, server and API routes
         if: matrix.mode == 'production'
@@ -58,12 +84,8 @@ jobs:
       - name: Exercise a real two-edition to complete catalog upgrade
         if: matrix.mode == 'production'
         run: |
-          python -m pip install uv==0.14.0
-          uv sync --locked --no-install-project --python 3.12
-          uv run --no-sync maturin develop --locked --release
           cd web
-          ../.venv/bin/python -B tools/test_update.py --seed
-          ACP_DATA=.playwright/seed/data ACP_PIN=.playwright/seed/pin.json ../node_modules/.bin/vite build --outDir .playwright/previous
+          ACP_DATA=../.checks/previous ACP_PIN=../.checks/previous.json ../node_modules/.bin/vite build --outDir .playwright/previous
       - name: Exercise the installed site in three browser engines
         working-directory: web
         run: |

@@ -14,14 +14,15 @@
     "build": "npm run build -w cloud && npm run build -w web",
     "dev": "npm run dev -w web",
     "typecheck": "npm run typecheck --workspaces && tsc --noEmit",
-    "test": "npm test --workspaces",
+    "test": "npm run cases && npm test --workspaces",
     "test:e2e": "npm run test:e2e -w web --",
     "format": "prettier --write \"{web/src,web/tools,web/tests,cloud,api,contracts,paperdata/reader}/**/*.{vue,css,ts}\" \"web/*.config.ts\" web/index.html web/package.json web/tsconfig.json cloud/package.json cloud/tsconfig.json package.json tsconfig.json vercel.json paperdata/publish.ts",
     "check": "npm run typecheck && npm test && npm run lint",
     "db:apply": "npm run db:apply -w cloud",
     "db:rotate": "npm run db:rotate -w cloud",
     "catalog": "npm run wasm -w web && node paperdata/publish.ts",
-    "lint": "prettier --check \"{web/src,web/tools,web/tests,cloud,api,contracts,paperdata/reader}/**/*.{vue,css,ts}\" \"web/*.config.ts\" web/index.html web/package.json web/tsconfig.json cloud/package.json cloud/tsconfig.json package.json tsconfig.json vercel.json paperdata/publish.ts"
+    "lint": "prettier --check \"{web/src,web/tools,web/tests,cloud,api,contracts,paperdata/reader}/**/*.{vue,css,ts}\" \"web/*.config.ts\" web/index.html web/package.json web/tsconfig.json cloud/package.json cloud/tsconfig.json package.json tsconfig.json vercel.json paperdata/publish.ts",
+    "cases": "uv sync --locked --no-install-project --python 3.12 && uv run --no-sync maturin develop --locked --release && uv run --no-sync python -m tools.handoff"
   },
   "devDependencies": {
     "@types/node": "24.10.1",

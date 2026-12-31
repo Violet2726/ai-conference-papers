@@ -2,7 +2,6 @@
 import argparse
 import json
 import sys
-import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -14,55 +13,29 @@ args = parser.parse_args()
 workspace = ROOT.parent
 sys.path.insert(0, str(workspace))
 from confpapers import Catalog, Query, CatalogError
-from paperdata.snapshot import Store
-from paperdata.pipeline.compile import build_release, fixture
+from paperdata.snapshot import BUNDLED, PIN, Store
+from tools.handoff import build_example, cases
 
 out = ROOT / ".builds"
 out.mkdir(exist_ok=True)
-with TemporaryDirectory() as tmp:
+with TemporaryDirectory(dir=out) as tmp:
     path = Path(tmp) / "corpus"
-    pin = build_release(path, *fixture(), "fixture-1", example=True)
+    build_example(path)
     final = out / "Fixture"
     if final.exists():
-        shutil.rmtree(final)
-    shutil.copytree(path, final)
-(out / "vectors.json").write_bytes((workspace / "contracts/catalog/vectors.json").read_bytes())
+        final.rename(Path(tmp) / "previous")
+    path.rename(final)
 
-cases = [
-    {}, {"q": "retrieval"}, {"q": "retrieval augmented generation"},
-    {"q": '"retrieval augmented generation"', "editions": ["acl/2023"]},
-    {"q": "retrieval augmented generation", "editions": ["acl/2023"]},
-    {"q": "ScanNet++", "venues": ["ICCV"]}, {"author": "Bernhard Scholkopf"},
-    {"author": "LeCun Yann"}, {"author": "Weizhe Lin", "sort": "year"},
-    {"topics": ["Deep Learning->Large Language Models"], "sort": "year"},
-    {"q": "DPO", "expand": True},
-    {"q": "How can retrieval help question answering?", "explore": True, "venues": ["ACL"]},
-    {"q": "video transformers for multimodal agents", "explore": True, "expand": True},
-    {"q": "title:retrieval OR abstract:reasoning -survey", "years": [2025, 2026]},
-    {"q": 'title:"graph neural networks"', "sort": "oldest"},
-    {"q": 'title:"language model"', "sort": "title", "with_abstract": True},
-    {"q": "https://aclanthology.org/2023.acl-short.133.pdf"},
-    {"q": "https://openreview.net/forum?id=r90KYcuB7JS"},
-    {"q": "ACL-2023-short.133"}, {"q": "10.1609/aaai.v37i1.25070"},
-    {"q": "Back to the Future: Toward a Hybrid Architecture for Ad Hoc Teamwork"},
-    {"q": "transform*"}, {"q": "contrastiv*"}, {"q": "A*"}, {"q": "C++ OR C#"},
-    {"q": "alpha β"}, {"q": "domain adaptation", "sort": "year", "venues": ["ACM MM"]},
-    {"q": "-diffusion", "editions": ["iclr/2023"]},
-    {"q": "the"}, {"q": "the the"}, {"q": "the the the the the"},
-    {"q": "title:vision abstract:learning -author:smith", "tracks": ["Main"]},
-    {"q": "rlhf OR dpo", "expand": True}, {"q": "reinforcement learning", "presentations": ["Poster"]},
-    {"q": "https://doi.org/10.1609%2Faaai.v37i1.25070"},
-    {"q": "https://arxiv.org/pdf/2310.00001.pdf"},
-    {"q": "https://unsafe.example/path/../record"},
-    {"q": "https://openreview.net/forum?id=r90KYcuB7JS&x=1"},
-    {"q": "https://doi.org/10.1609/aaai.v37i1.25070", "years": [2026]},
-    {"q": "retrieval", "years": [2023], "venues": ["ACL"], "tracks": ["Short"]},
-    {"q": "diffusion", "venues": ["ICLR", "NeurIPS"], "presentations": ["Poster"]},
-    {"q": "model", "editions": ["acl/2023"], "topics": ["__unknown__"]},
-    {"q": "rlhf", "expand": True, "years": [2024, 2025], "with_abstract": True},
-]
-checks = [(q, 50, q in cases[-4:] or not q) for q in cases]
-store = Store(workspace / "paperdata/release", json.loads((ROOT / "../paperdata/pin.json").read_bytes())["snapshot"])
+# Repeat all shared adapter cases at the native page size. Independent
+# grammar vectors and edition-stratified live queries exercise both extremes.
+checks = [(q, 50, not q.get("q") or "editions" in q or "tracks" in q) for q in cases("full")]
+store = Store(BUNDLED, PIN["snapshot"])
+coverage = {}
+for row in store.records():
+    observed = coverage.setdefault(row["evidence"]["source"], {"papers": 0, "abstracts": 0})
+    observed["papers"] += 1
+    observed["abstracts"] += bool(row.get("abstract"))
+(out / "coverage.json").write_text(json.dumps(coverage), encoding="utf-8")
 if args.extended:
     from sample import sampled_queries
     checks.extend((q, 18, i % 31 == 0) for i, q in enumerate(sampled_queries(store)))

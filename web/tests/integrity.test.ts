@@ -14,9 +14,9 @@ import type { Format } from '../../contracts/formats.ts'
 import { excerpt } from '../src/ui/snippet.ts'
 import { backupFiles, translationKey, validateBackup, byteLimit } from '../../contracts/backup.ts'
 
-const root = 'tests/sample'
+const root = '../.checks/example'
 const raw = async (name: string) => new Uint8Array(await readFile(join(root, name)))
-const pin: Pin = JSON.parse(await readFile(join(root, 'pin.json'), 'utf8'))
+const pin: Pin = JSON.parse(await readFile('../.checks/example.json', 'utf8'))
 const engine = new Engine(await Store.open(raw, pin))
 const { paper } = await engine.detail('iclr-2025-a')
 const entry = {

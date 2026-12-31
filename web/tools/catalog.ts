@@ -47,8 +47,8 @@ export async function snapshotPlugin(mode: string): Promise<Plugin> {
   ensure(isObject(release) && isPin(release.snapshot), 'invalid release')
   const wasmHash = hash(await readFile(wasm))
   const demo = mode === 'demo'
-  const source = demo ? 'tests/sample' : process.env.ACP_DATA || releaseRoot
-  const pinPath = demo ? 'tests/sample/pin.json' : process.env.ACP_PIN || releasePin
+  const source = demo ? '../.checks/example' : process.env.ACP_DATA || releaseRoot
+  const pinPath = demo ? '../.checks/example.json' : process.env.ACP_PIN || releasePin
   const catalog = await collect(resolve(source), resolve(pinPath))
   const { files, id, manifest, prefix, packVersion } = catalog
   if (

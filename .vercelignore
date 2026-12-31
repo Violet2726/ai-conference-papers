@@ -25,3 +25,4 @@ web/.playwright/
 web/dist/
 cloud/tests/
 web/docs/images/
+.checks/

@@ -3,7 +3,7 @@ import type { BrowserContext, Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 const pin = JSON.parse(readFileSync('dist/catalog.json', 'utf8'))
 import { full, expectedPage } from './production.ts'
-const sample = JSON.parse(readFileSync('tests/sample/pin.json', 'utf8')).snapshot === pin.snapshot
+const sample = JSON.parse(readFileSync('../.checks/example.json', 'utf8')).snapshot === pin.snapshot
 const firstId = sample ? 'iclr-2025-a' : 'acl-2025-long.873'
 const rows = (page: Page) => page.locator('[data-open]')
 const control = (page: Page, name: string) => page.getByRole('button', { name, exact: true })

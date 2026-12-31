@@ -22,6 +22,7 @@ import confpapers
 from confpapers import Catalog, CatalogError, Query
 from confpapers.schema import PAPER, REQUESTS, SCHEMA, command
 from paperdata.codec import encode
+from paperdata.snapshot import BUNDLED
 
 
 def offline(event, _args):
@@ -30,8 +31,6 @@ def offline(event, _args):
 
 
 def check_install():
-    from paperdata.snapshot import BUNDLED
-
     data = BUNDLED
     if data.resolve().is_relative_to(Path(__file__).resolve().parents[1] / "paperdata"):
         raise SystemExit("Run from outside the checkout with a wheel-only interpreter.")
@@ -148,10 +147,10 @@ def conformance(folder: Path, source: Path) -> dict:
     for name in ("example", "acl", "full"):
         cases = json.loads((folder / (name + "-expected.json")).read_bytes())
         pin = cases["snapshot"]
-        root = folder / name
+        root = BUNDLED if name == "full" else folder / name
         with Catalog.open(pin, root) as db:
             if name == "example":
-                vectors = json.loads((source / "contracts/vectors.json").read_bytes())
+                vectors = json.loads((source / "contracts/catalog/vectors.json").read_bytes())
                 counts["scanner"] = len(vectors)
                 target = vectors + [{"query": v["input"], **v} for v in cases["cases"]]
             else:
@@ -194,7 +193,7 @@ def conformance(folder: Path, source: Path) -> dict:
 
 def benchmark(folder: Path, samples: int) -> dict:
     pin = json.loads((folder / "full.json").read_bytes())["snapshot"]
-    root = folder / "full"
+    root = BUNDLED
     tasks = [
         "retrieval augmented generation",
         '"retrieval augmented generation"',

@@ -29,8 +29,8 @@ type Sample = {
   expansions?: Record<string, string>
   scope: unknown
 }
-const path = process.env.ACP_CONTRACTS
-const base = 'tests/sample'
+const path = '../.checks'
+const base = join(path, 'example')
 const formatter = await Core.open()
 const citeKey = (text: string) => formatter.scalar<string>({ op: 'cite_key', text })
 const parse = async (p: string) => JSON.parse(await readFile(p, 'utf8'))
@@ -56,9 +56,9 @@ async function cases<T extends { error?: string; details?: { reason?: string } }
   }
   assert.equal(errors.length, 0, errors.slice(0, 8).join('\n'))
 }
-const vectors: Vector[] = await parse(join(base, 'vectors.json'))
+const vectors: Vector[] = await parse('../contracts/catalog/vectors.json')
 test(vectors.length + ' independent scan cases', async () => {
-  const engine = await open(base, await parse(join(base, 'pin.json')))
+  const engine = await open(base, await parse(join(path, 'example.json')))
   await cases(vectors, async (c) => {
     const page = await engine.search({ q: queryFrom(c.query), limit: 20, offset: 0 })
     assert.deepEqual(
@@ -67,12 +67,10 @@ test(vectors.length + ' independent scan cases', async () => {
     )
   })
 })
-for (const key of path ? ['example', 'acl', 'full'] : ['example']) {
-  const root = path ? join(path, key) : base
-  const pin: Pin = await parse(path ? join(path, key + '.json') : join(base, 'pin.json'))
-  const values: { cases: Sample[]; snapshot: string } = await parse(
-    path ? join(path, key + '-expected.json') : join(base, 'cases.json'),
-  )
+for (const key of ['example', 'acl', 'full']) {
+  const root = key === 'full' ? '../paperdata/release' : join(path, key)
+  const pin: Pin = await parse(key === 'full' ? '../paperdata/pin.json' : join(path, key + '.json'))
+  const values: { cases: Sample[]; snapshot: string } = await parse(join(path, key + '-expected.json'))
   test(key + ' · ' + values.cases.length + ' SDK results with facets, evidence and paging', async () => {
     assert.equal(values.snapshot, pin.snapshot)
     const engine = await open(root, pin)
@@ -117,7 +115,7 @@ test('a pasted title uses a verified catalog hit and keeps filters, authors and 
         paths.push(p)
         return new Uint8Array(await readFile(join(base, p)))
       },
-      await parse(join(base, 'pin.json')),
+      await parse(join(path, 'example.json')),
     ),
   )
   const raw = 'C++ retrieval augmented generation'
@@ -154,84 +152,73 @@ test('a pasted title uses a verified catalog hit and keeps filters, authors and 
   assert.ok(paths.some((p) => p.startsWith('lookup/keys/')))
 })
 
-const full = path ? join(path, 'full') : process.env.ACP_DATA
-if (full)
-  test('verified pages bind each visible occurrence to its own source and original offsets', async () => {
-    const engine = await open(
-      full,
-      await parse(path ? join(path, 'full.json') : '../paperdata/pin.json'),
-    )
-    const titles = await engine.reviewHits(
-      ['iclr-2023-39z0zPZ0AvB'],
-      queryFrom({ q: 'title:nullspace' }),
-    )
+const full = '../paperdata/release'
+test('verified pages bind each visible occurrence to its own source and original offsets', async () => {
+  const engine = await open(full, await parse('../paperdata/pin.json'))
+  const titles = await engine.reviewHits(['iclr-2023-39z0zPZ0AvB'], queryFrom({ q: 'title:nullspace' }))
+  assert.deepEqual(
+    titles[0]!.titleHits.map((h) => [h.start, h.text]),
+    [
+      [17, 'nullspace'],
+      [28, 'Nullspace'],
+    ],
+  )
+  const item = await engine.detail(
+    'iclr-2023-CJd-BtnwtXq',
+    queryFrom({ q: 'abstract:graph OR abstract:graph OR title:missing oversmoothing' }),
+  )
+  assert.equal(item.matches.length, 1)
+  assert.deepEqual(item.matches[0], item.abstractHits[0])
+  assert.deepEqual(
+    item.abstractHits.map((h) => [h.start, h.text]),
+    [
+      [63, 'Graph'],
+      [189, 'graph'],
+      [408, 'graph'],
+      [649, 'graphs'],
+      [920, 'graphs'],
+      [1288, 'graph'],
+      [1326, 'graphs'],
+    ],
+  )
+  const original = Array.from(item.paper.abstract!)
+  for (const { start, end, text } of item.abstractHits)
+    assert.equal(original.slice(start, end).join(''), text)
+  const core = await engine.core
+  assert.throws(
+    () =>
+      core.scalar(
+        { op: 'hits', role: 'details', query: { q: 'abstract:graph' }, ordinals: [0] },
+        new TextEncoder().encode('[{}]'),
+      ),
+    (error: unknown) => error instanceof CatalogFailure && error.code === 'INVALID_ARGUMENT',
+  )
+})
+test('WebAssembly resolves printed model names only at entry and returns replayable evidence', async () => {
+  const engine = await open(full, await parse('../paperdata/pin.json'))
+  for (const [typed, raw, id] of [
+    ['K²VAE', '$K^2$VAE', 'icml-2025-71Mm8GDGYd'],
+    ['A₂DEPT', '$A_2$DEPT', 'icml-2026-IymM8s8Dme'],
+    ['P2C2Net', 'P$^2$C$^2$Net', 'neurips-2024-motImXq3B1'],
+    ['3DGS2-TR', '3DGS$^2$-TR', 'icml-2026-Kaliw0BQL9'],
+  ] as const) {
+    const request = { q: queryFrom({ q: typed }), offset: 0, limit: 5 }
+    const page = await engine.search({ ...request, fromInput: 'text' })
+    assert.equal(page.query.q, 'title:"' + raw + '"')
     assert.deepEqual(
-      titles[0]!.titleHits.map((h) => [h.start, h.text]),
-      [
-        [17, 'nullspace'],
-        [28, 'Nullspace'],
-      ],
+      page.hits.map((h) => h.card.id),
+      [id],
     )
-    const item = await engine.detail(
-      'iclr-2023-CJd-BtnwtXq',
-      queryFrom({ q: 'abstract:graph OR abstract:graph OR title:missing oversmoothing' }),
-    )
-    assert.equal(item.matches.length, 1)
-    assert.deepEqual(item.matches[0], item.abstractHits[0])
-    assert.deepEqual(
-      item.abstractHits.map((h) => [h.start, h.text]),
-      [
-        [63, 'Graph'],
-        [189, 'graph'],
-        [408, 'graph'],
-        [649, 'graphs'],
-        [920, 'graphs'],
-        [1288, 'graph'],
-        [1326, 'graphs'],
-      ],
-    )
-    const original = Array.from(item.paper.abstract!)
-    for (const { start, end, text } of item.abstractHits)
-      assert.equal(original.slice(start, end).join(''), text)
-    const core = await engine.core
-    assert.throws(
-      () =>
-        core.scalar(
-          { op: 'hits', role: 'details', query: { q: 'abstract:graph' }, ordinals: [0] },
-          new TextEncoder().encode('[{}]'),
-        ),
-      (error: unknown) => error instanceof CatalogFailure && error.code === 'INVALID_ARGUMENT',
-    )
-  })
-if (full)
-  test('WebAssembly resolves printed model names only at entry and returns replayable evidence', async () => {
-    const engine = await open(
-      full,
-      await parse(path ? join(path, 'full.json') : '../paperdata/pin.json'),
-    )
-    for (const [typed, raw, id] of [
-      ['K²VAE', '$K^2$VAE', 'icml-2025-71Mm8GDGYd'],
-      ['A₂DEPT', '$A_2$DEPT', 'icml-2026-IymM8s8Dme'],
-      ['P2C2Net', 'P$^2$C$^2$Net', 'neurips-2024-motImXq3B1'],
-      ['3DGS2-TR', '3DGS$^2$-TR', 'icml-2026-Kaliw0BQL9'],
-    ] as const) {
-      const request = { q: queryFrom({ q: typed }), offset: 0, limit: 5 }
-      const page = await engine.search({ ...request, fromInput: 'text' })
-      assert.equal(page.query.q, 'title:"' + raw + '"')
-      assert.deepEqual(
-        page.hits.map((h) => h.card.id),
-        [id],
-      )
-      const { titleHits, card } = page.hits[0]!
-      assert.ok(titleHits.length)
-      for (const m of titleHits)
-        assert.equal(Array.from(card.title).slice(m.start, m.end).join(''), m.text)
-      const replay = await engine.search({ ...request, q: page.query })
-      assert.deepEqual(replay.hits, page.hits)
-      assert.equal((await engine.search(request)).total, 0)
-    }
-    for (const q of ['K₂VAE', 'S2AM³D']) {
-      const page = await engine.search({ q: queryFrom({ q }), fromInput: 'text', offset: 0, limit: 5 })
-      assert.equal(page.query.q, q)
-    }
-  })
+    const { titleHits, card } = page.hits[0]!
+    assert.ok(titleHits.length)
+    for (const m of titleHits)
+      assert.equal(Array.from(card.title).slice(m.start, m.end).join(''), m.text)
+    const replay = await engine.search({ ...request, q: page.query })
+    assert.deepEqual(replay.hits, page.hits)
+    assert.equal((await engine.search(request)).total, 0)
+  }
+  for (const q of ['K₂VAE', 'S2AM³D']) {
+    const page = await engine.search({ q: queryFrom({ q }), fromInput: 'text', offset: 0, limit: 5 })
+    assert.equal(page.query.q, q)
+  }
+})

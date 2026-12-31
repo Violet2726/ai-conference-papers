@@ -24,6 +24,7 @@ jobs:
       interop: ${{ steps.plan.outputs.interop }}
       translation: ${{ steps.plan.outputs.translation }}
       pdf: ${{ steps.plan.outputs.pdf }}
+      swift: ${{ steps.plan.outputs.swift }}
       iphone: ${{ steps.plan.outputs.iphone }}
       wasm: ${{ steps.plan.outputs.wasm }}
     steps:
@@ -127,5 +128,7 @@ jobs:
 
   ios:
     needs: scope
-    if: needs.scope.outputs.iphone == 'true'
+    if: needs.scope.outputs.swift == 'true' || needs.scope.outputs.iphone == 'true'
     uses: ./.github/workflows/ios.yml
+    with:
+      deliver: ${{ needs.scope.outputs.iphone == 'true' }}

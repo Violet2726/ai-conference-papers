@@ -2,7 +2,6 @@ import { test, expect } from '@playwright/test'
 import { production } from './production.ts'
 import { review } from '../src/data/exchange.ts'
 import { readFile, readdir } from 'node:fs/promises'
-import { join } from 'node:path'
 import { queryFrom, wireQuery } from '../../contracts/query.ts'
 import { searchPath } from '../src/data/exchange.ts'
 import { Core } from '../../paperdata/reader/core.ts'
@@ -16,15 +15,9 @@ test('production worker matches SDK in the browser', async ({ page }) => {
   const file = (await readdir('dist/assets')).find((p) => /^worker-.*\.js$/.test(p))
   expect(file).toBeTruthy()
   const pin = await parse('dist/catalog.json')
-  const examplePin = await parse('tests/sample/pin.json')
-  const folder = process.env.ACP_CONTRACTS
-  const key = process.env.ACP_SUITE || 'full'
+  const examplePin = await parse('../.checks/example.json')
   const expected =
-    pin.snapshot === examplePin.snapshot
-      ? await parse('tests/sample/cases.json')
-      : folder
-        ? await parse(join(folder, key + '-expected.json'))
-        : production
+    pin.snapshot === examplePin.snapshot ? await parse('../.checks/example-expected.json') : production
   if (!expected) throw Error('No SDK comparison for the staged snapshot')
   expect(expected.snapshot).toBe(pin.snapshot)
   await page.goto('/')
@@ -127,7 +120,7 @@ test('production worker matches SDK in the browser', async ({ page }) => {
     }
   }
   if (pin.snapshot === examplePin.snapshot) {
-    const vectors = await parse('tests/sample/vectors.json')
+    const vectors = await parse('../contracts/catalog/vectors.json')
     for (const v of vectors) {
       const r = await engine.evaluate(
         (worker, q) => worker.ask('page', { q, offset: 0, limit: 20 }),

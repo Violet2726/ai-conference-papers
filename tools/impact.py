@@ -6,10 +6,16 @@ import subprocess
 from pathlib import Path
 
 # First match wins. The outputs are consumers, not folders to build recursively.
-ALL = "rust python wheels data web accounts interop translation pdf iphone".split()
+ALL = "rust python wheels data web accounts interop translation pdf swift iphone".split()
 RULES = [
+    ((".github/workflows/ios.",), "iphone"),
+    ((".github/workflows/python.",), "wheels data"),
+    ((".github/workflows/web.",), "web interop"),
+    ((".github/workflows/translation.",), "translation"),
+    ((".github/workflows/system.",), "pdf"),
     ((".github/", "tools/impact.py", "tests/test_impact.py"), " ".join(ALL)),
     (("ios/Tests/Interop/", "ios/Scripts/test-web."), "interop"),
+    (("ios/Tests/", "ios/Scripts/oracle.", "ios/Scripts/sample.", "ios/Scripts/test-core."), "swift"),
     (("ios/Sources/", "ios/Scripts/build-core."), "iphone interop"),
     (("ios/README", "ios/INSTALL"), ""),
     (("ios/",), "iphone"),
@@ -19,16 +25,20 @@ RULES = [
     (("core/", "rust-toolchain.toml"), "rust wheels data web interop iphone"),
     (("paperdata/pipeline/", "paperdata/schema/", "paperdata/sources/"), "data"),
     # Existing installations select a new publication without recompiling the app.
-    (("paperdata/release/", "paperdata/pin.json"), "data web interop pdf"),
+    (("paperdata/release/", "paperdata/pin.json"), "data web interop pdf swift"),
     (("paperdata/reader/", "paperdata/publish."), "web interop"),
     (("paperdata/",), "wheels data interop"),
     (("confpapers/", "pyproject.toml", "uv.lock", "README.en.md"), "wheels interop"),
-    (("contracts/catalog/",), "data web interop"),
+    (("contracts/catalog/",), "data web interop swift"),
+    (("tools/handoff.",), "python web swift"),
+    (("tools/accept_wheel.",), "wheels"),
+    (("tools/assess.", "tools/oracle."), "data"),
     (("tools/", "tests/"), "python"),
     (("cloud/tests/",), "accounts"),
     (("cloud/", "api/"), "interop"),
     (("translation/src/", "translation/uv.lock", "translation/pyproject."), "translation pdf accounts"),
     (("translation/tests/layout/", "translation/scripts/"), "translation pdf"),
+    (("translation/README", "translation/docs/"), ""),
     (("translation/",), "translation"),
     (("web/tests/account.",), "accounts"),
     (("web/tests/translation.",), "pdf"),
@@ -40,7 +50,7 @@ RULES = [
         ("contracts/", "package", "tsconfig.", ".prettierrc", "vercel.", ".vercelignore"),
         "web interop pdf",
     ),
-    (("docs/", "README.md", "CITATION.", "CHANGELOG."), ""),
+    ((".gitignore", "docs/", "README.md", "CITATION.", "CHANGELOG."), ""),
 ]
 
 

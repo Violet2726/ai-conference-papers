@@ -5,7 +5,7 @@ import { AxeBuilder } from '@axe-core/playwright'
 import { review } from '../src/data/exchange.ts'
 import { queryFrom } from '../../contracts/query.ts'
 const pin = JSON.parse(readFileSync('dist/catalog.json', 'utf8'))
-const example = pin.snapshot === JSON.parse(readFileSync('tests/sample/pin.json', 'utf8')).snapshot
+const example = pin.snapshot === JSON.parse(readFileSync('../.checks/example.json', 'utf8')).snapshot
 import { full, expectedPage } from './production.ts'
 const q = 'retrieval augmented generation'
 const title = (p: Page) => p.locator('[data-open]')

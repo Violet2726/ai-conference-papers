@@ -36,7 +36,8 @@ private struct Vector: Decodable {
 func sdkParity(_ name: String) async throws {
     let fixture = name == "vectors"
     let db = try testCatalog(source: fixture ? root.appending(path: ".builds/Fixture") : source, allowFixture: fixture)
-    let data = try Data(contentsOf: root.appending(path: ".builds/\(name).json"))
+    let path = fixture ? "../contracts/catalog/vectors.json" : ".builds/real.json"
+    let data = try Data(contentsOf: root.appending(path: path))
     let cases = try JSONDecoder().decode([Vector].self, from: data)
     #expect(cases.count >= (fixture ? 290 : 41))
     if !fixture {
@@ -83,9 +84,16 @@ func sdkParity(_ name: String) async throws {
     let pin = try JSONDecoder().decode([String:String].self, from: Data(contentsOf: root.appending(path: "../paperdata/pin.json")))
     #expect(db.info.snapshot == pin["snapshot"])
     #expect(db.info.release == pin["release"])
-    #expect(db.info.records == 97150)
-    #expect(db.info.editions.count == 42)
-    #expect(db.info.editions.reduce(0) { $0 + $1.coverage.abstract } == 97036)
+    struct Coverage: Decodable { let papers, abstracts: Int }
+    let observed = try JSONDecoder().decode([String: Coverage].self,
+        from: Data(contentsOf: root.appending(path: ".builds/coverage.json")))
+    #expect(Set(db.info.editions.map(\.key)) == Set(observed.keys))
+    #expect(db.info.records == observed.values.reduce(0) { $0 + $1.papers })
+    for edition in db.info.editions {
+        let coverage = try #require(observed[edition.key])
+        #expect(edition.records == coverage.papers)
+        #expect(edition.coverage.abstract == coverage.abstracts)
+    }
     let paper = try await db.paper(id: "acl-2023-short.133")
     #expect(paper.evidence?.source == "acl/2023")
     #expect(paper.abstract != nil)
@@ -118,7 +126,8 @@ extension Catalog {
     for input in [id, "10.18653/v1/2023.acl-short.133", "https://aclanthology.org/2023.acl-short.133.pdf"] {
         let page = try await db.search(Query(input), explaining: true)
         #expect(page.items.first?.id == id)
-        #expect(page.total == 1 && page.scope == 97150 && page.abstracts == 97036)
+        #expect(page.total == 1 && page.scope == db.info.records)
+        #expect(page.abstracts == db.info.editions.reduce(0) { $0 + $1.coverage.abstract })
         #expect(page.evidence[id]?.matches.first?.field == "identifier")
         #expect(try await db.search(Query(input), offset: 1).items.isEmpty)
         #expect(try await db.containsRoot("postings") == false)

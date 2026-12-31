@@ -9,9 +9,9 @@ import { excerpt, fragments, richText, mathSpans } from '../src/ui/snippet.ts'
 import { searchText, searchInput, listFilter, listMarks, inList } from '../src/ui/search.ts'
 import { notebook } from '../src/library/notebook.ts'
 
-const sample = async (path: string) => new Uint8Array(await readFile('tests/sample/' + path))
+const sample = async (path: string) => new Uint8Array(await readFile('../.checks/example/' + path))
 const engine = new Engine(
-  await Store.open(sample, JSON.parse(await readFile('tests/sample/pin.json', 'utf8'))),
+  await Store.open(sample, JSON.parse(await readFile('../.checks/example.json', 'utf8'))),
 )
 const core = await engine.core
 

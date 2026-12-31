@@ -8,24 +8,6 @@ import threading
 from serve import Handler, HOST, LocalServer, Site
 
 
-def seed() -> None:
-    """Compile two complete editions from the verified snapshot for the first install."""
-    root = Path(__file__).resolve().parents[2]
-    sys.path.insert(0, str(root))
-    from paperdata.snapshot import Store
-    from paperdata.pipeline.compile import build_release
-
-    source = root / "paperdata"
-    store = Store(source / "release", json.loads((source / "pin.json").read_bytes())["snapshot"])
-    editions = store.manifest["editions"][:2]
-    keys = {e["key"] for e in editions}
-    rows = [row for row in store.records() if row["evidence"]["source"] in keys]
-    output = Path(".playwright/seed")
-    pin = build_release(output / "data", rows, editions, "two-editions")
-    (output / "pin.json").write_text(json.dumps(pin), encoding="utf-8")
-    print(sorted(keys), len(rows), pin["snapshot"])
-
-
 class InterruptedRelease(Site):
     damaged = ""
     stale_worker: bytes | None = None
@@ -70,7 +52,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--seed"]:
-        seed()
-    else:
-        main()
+    main()

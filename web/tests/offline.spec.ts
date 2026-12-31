@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 const release = JSON.parse(readFileSync('dist/catalog.json', 'utf8'))
-const example = JSON.parse(readFileSync('tests/sample/pin.json', 'utf8')).snapshot === release.snapshot
+const example = JSON.parse(readFileSync('../.checks/example.json', 'utf8')).snapshot === release.snapshot
 test.use({ trace: 'off' })
 test('the server returns precisely the requested bytes of an immutable data pack', async ({
   request,

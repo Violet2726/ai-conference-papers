@@ -6,6 +6,8 @@ from tools.impact import ALL, plan
 def test_release_can_ship_without_rebuilding_an_installed_client():
     data = plan(["paperdata/pin.json", "paperdata/release/manifest.json"])
     assert {"data", "python", "wasm", "interop", "web", "pdf"} <= data
+    assert "swift" in data
+    assert plan(["ios/Tests/PapersCoreTests/CatalogTests.swift"]) == {"swift"}
     assert data.isdisjoint({"iphone", "wheels", "translation"})
     assert plan(["paperdata/pipeline/compile.py"]) == {"python", "data", "wasm"}
 
@@ -23,3 +25,11 @@ def test_changes_follow_implementations_and_consumers():
     assert "iphone" not in plan(["web/src/views/Reader.vue"])
     paths = [f"paperdata/release/{i}.gz" for i in range(6000)]
     assert "iphone" in plan(paths + ["ios/App/Reader.swift"])
+
+
+def test_consumer_workflows_are_not_global_triggers():
+    assert plan([".github/workflows/web.yml"]) == {"web", "interop", "accounts", "wasm"}
+    assert plan([".github/workflows/translation.yml"]) == {"translation"}
+    assert plan([".github/workflows/ios.yml"]) == {"iphone"}
+    assert plan([".github/workflows/ci.yml"]) == {*ALL, "wasm"}
+    assert {"web", "swift", "python"} <= plan(["tools/handoff.py"])

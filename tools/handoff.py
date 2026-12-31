@@ -9,8 +9,8 @@ from tempfile import TemporaryDirectory
 
 from confpapers import Catalog, CatalogError, Query
 from confpapers.export import FORMATS, cite_key
-from paperdata.codec import CONTRACT, compress, encode
-from paperdata.snapshot import PIN
+from paperdata.codec import CONTRACT, encode
+from paperdata.snapshot import BUNDLED, PIN, Store
 
 
 def cases(name: str):
@@ -223,6 +223,43 @@ def cases(name: str):
                 dict(q="C++", with_abstract=True),
                 dict(q="diffusion", editions=["icml/2023"], years=[2024]),
                 dict(q="RAG", expand=True, tracks=["Long", "Short"], venues=["acl"]),
+                dict(q="retrieval"),
+                dict(q='"retrieval augmented generation"', editions=["acl/2023"]),
+                dict(q="retrieval augmented generation", editions=["acl/2023"]),
+                dict(q="ScanNet++", venues=["ICCV"]),
+                dict(q="", author="LeCun Yann"),
+                dict(q="", author="Weizhe Lin", sort="year"),
+                dict(q="", topics=["Deep Learning->Large Language Models"], sort="year"),
+                dict(q="DPO", expand=True),
+                dict(q="How can retrieval help question answering?", explore=True, venues=["ACL"]),
+                dict(q="video transformers for multimodal agents", explore=True, expand=True),
+                dict(q="title:retrieval OR abstract:reasoning -survey", years=[2025, 2026]),
+                dict(q='title:"graph neural networks"', sort="oldest"),
+                dict(q='title:"language model"', sort="title", with_abstract=True),
+                dict(q="https://aclanthology.org/2023.acl-short.133.pdf"),
+                dict(q="ACL-2023-short.133"),
+                dict(q="10.1609/aaai.v37i1.25070"),
+                dict(q="transform*"),
+                dict(q="contrastiv*"),
+                dict(q="A*"),
+                dict(q="alpha β"),
+                dict(q="domain adaptation", sort="year", venues=["ACM MM"]),
+                dict(q="-diffusion", editions=["iclr/2023"]),
+                dict(q="the"),
+                dict(q="the the"),
+                dict(q="the the the the the"),
+                dict(q="title:vision abstract:learning -author:smith", tracks=["Main"]),
+                dict(q="rlhf OR dpo", expand=True),
+                dict(q="reinforcement learning", presentations=["Poster"]),
+                dict(q="https://doi.org/10.1609%2Faaai.v37i1.25070"),
+                dict(q="https://arxiv.org/pdf/2310.00001.pdf"),
+                dict(q="https://unsafe.example/path/../record"),
+                dict(q="https://openreview.net/forum?id=r90KYcuB7JS&x=1"),
+                dict(q="https://doi.org/10.1609/aaai.v37i1.25070", years=[2026]),
+                dict(q="retrieval", years=[2023], venues=["ACL"], tracks=["Short"]),
+                dict(q="diffusion", venues=["ICLR", "NeurIPS"], presentations=["Poster"]),
+                dict(q="model", editions=["acl/2023"], topics=["__unknown__"]),
+                dict(q="rlhf", expand=True, years=[2024, 2025], with_abstract=True),
             ]
         )
     return common
@@ -244,12 +281,9 @@ def exports(db: Catalog, query: Query, ids: list[str]) -> dict:
         return {"review": review, "sha256": hashes}
 
 
-def generate(name: str, folder: Path | None = None) -> dict:
-    pin = (
-        json.loads((folder / (name + ".json")).read_bytes())["snapshot"] if folder else PIN["snapshot"]
-    )
+def generate(name: str, root: Path, pin: str) -> dict:
     results = []
-    with Catalog.open(pin, folder / name if folder else None) as db:
+    with Catalog.open(pin, root) as db:
         for spec in cases(name):
             try:
                 query = Query(**spec)
@@ -308,25 +342,63 @@ def generate(name: str, folder: Path | None = None) -> dict:
     return dict(snapshot=pin, contract=CONTRACT, cases=results)
 
 
+def build_example(path: Path) -> dict:
+    """The adversarial grammar fixture is identical for every runtime."""
+    from paperdata.pipeline.compile import build_release, fixture
+
+    return build_release(path, *fixture(), f"contract-{CONTRACT}-example", example=True)
+
+
+def prepare(folder: Path, example_only: bool) -> None:
+    """Generate adapter checks without making another copy of the release."""
+    from paperdata.pipeline.compile import build_release
+
+    folder.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=folder) as directory:
+        staging = Path(directory)
+        pins = {"example": build_example(staging / "example")}
+        if not example_only:
+            store = Store(BUNDLED, PIN["snapshot"])
+            editions = store.manifest["editions"]
+            # Exercise both a single complete venue-year and an incremental
+            # upgrade from two whole editions. Read each source block once.
+            acl = [e for e in editions if e["key"] == "acl/2023"]
+            previous = editions[:2]
+            keep = {e["key"] for e in [*acl, *previous]}
+            subsets: dict[str, list[dict]] = {key: [] for key in keep}
+            for record in store.records():
+                key = record["evidence"]["source"]
+                if key in subsets:
+                    subsets[key].append(record)
+
+            def compile_subset(name: str, selected: list[dict]) -> dict:
+                if not selected or any(len(subsets[e["key"]]) != e["records"] for e in selected):
+                    raise ValueError(f"Incomplete {name} release")
+                rows = [row for e in selected for row in subsets[e["key"]]]
+                return build_release(staging / name, rows, selected, f"contract-{CONTRACT}-{name}")
+
+            pins["acl"] = compile_subset("acl", acl)
+            older = compile_subset("previous", previous)
+            (staging / "previous.json").write_bytes(encode(older) + b"\n")
+            pins["full"] = PIN
+
+        for name, pin in pins.items():
+            source = BUNDLED if name == "full" else staging / name
+            vector = generate(name, source, pin["snapshot"])
+            (staging / (name + ".json")).write_bytes(encode(pin) + b"\n")
+            raw = encode(vector) + b"\n"
+            (staging / (name + "-expected.json")).write_bytes(raw)
+            print(name, pin["snapshot"], len(vector["cases"]), "cases", flush=True)
+        # Replace only artifacts owned by this check. Temporary (failed)
+        # compilations must never replace the previous known-good inputs.
+        for item in list(staging.iterdir()):
+            previous = folder / item.name
+            if previous.is_dir():
+                previous.rename(staging / ("old-" + item.name))
+            item.replace(previous)
+
+
 if __name__ == "__main__":
-    cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("folder", type=Path, nargs="?")
-    cli.add_argument(
-        "--installed",
-        type=Path,
-        metavar="FILE.json.gz",
-        help="Generate the real browser fixture from the installed SDK",
-    )
-    args = cli.parse_args()
-    if bool(args.folder) == bool(args.installed):
-        cli.error("Supply a prepared directory or --installed FILE.json.gz")
-    if args.installed:
-        vector = generate("full")
-        args.installed.write_bytes(compress(encode(vector)))
-        print(vector["snapshot"], len(vector["cases"]), "cases")
-        raise SystemExit
-    for name in ("example", "acl", "full"):
-        vector = generate(name, args.folder)
-        file = args.folder / (name + "-expected.json")
-        file.write_bytes(encode(vector) + b"\n")
-        print(name, len(vector["cases"]), file.stat().st_size)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--example-only", action="store_true", help="Only prepare synthetic edge cases")
+    prepare(Path(__file__).resolve().parents[1] / ".checks", parser.parse_args().example_only)
