@@ -95,8 +95,8 @@ extension TranslationCenter {
         let result = try await workspace.pdfs.download(spec, origin: origin, expectedPages: count)
         // The per-file grant can carry a more recent desktop position than the last sync.
         if let position = spec.position, position.sha256 == result.source, position.at > result.visited,
-           let (page, point) = result.position(for: position), workspace.tracking {
-            try await workspace.pdfs.progress(result, page: page, point: point, at: position.at)
+           let location = result.position(for: position), workspace.tracking {
+            try await workspace.pdfs.progress(result, viewport: location, at: position.at)
         }
         try await workspace.refreshFiles()
         return workspace.documents.first(where: { $0.id == result.id }) ?? result

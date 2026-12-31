@@ -25,6 +25,7 @@ final class Workspace {
     private var dirty = false
     private var active = true
     private var refreshNumber = 0
+    private var clearedAt = 0
 
     init(catalog: Catalog, cloud: Cloud, account: Account?) throws {
         self.catalog = catalog
@@ -67,13 +68,13 @@ final class Workspace {
         documents = try await pdfs.list()
     }
 
-    func saveReading(_ file: PDFFile, page: Int, point: PDFPoint, stamp: Int, card: Paper?) async throws {
-        guard tracking, active else { return }
-        try await pdfs.progress(file, page: page, point: point, at: stamp)
+    func saveReading(_ file: PDFFile, viewport: ReadingViewport, stamp: Int, card: Paper?) async throws {
+        guard tracking, active, stamp > clearedAt,
+              try await pdfs.progress(file, viewport: viewport, at: stamp) else { return }
         try await refreshFiles()
-        guard let card else { return }
-        let copy = file.origin.task.map { PDFPosition.Copy(id: $0, kind: file.origin.kind.rawValue, point: point) }
-        let next = PDFPosition(sha256: file.source, page: file.start + page - 1, at: stamp,
+        guard let card, tracking, stamp > clearedAt else { return }
+        let copy = file.origin.task.map { PDFPosition.Copy(id: $0, kind: file.origin.kind.rawValue, point: viewport.point) }
+        let next = PDFPosition(sha256: file.source, page: file.start + viewport.page - 1, at: stamp,
                                first: file.origin.first, last: file.origin.last, copy: copy)
         try await edit(card) {
             $0.opened = max($0.opened, stamp)
@@ -171,6 +172,7 @@ final class Workspace {
     }
 
     func clearHistory() async throws {
+        clearedAt = now
         try await store.clearHistory()
         try await pdfs.clearPositions()
         try await refreshFiles()

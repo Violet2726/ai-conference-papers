@@ -32,6 +32,8 @@ struct PDFFile: Codable, Identifiable, Hashable, Sendable {
     var page = 1
     var x: Double?
     var y: Double?
+    var widthRatio: Double?
+    var region: Int?
     var visited: Int = 0
 
     var source: String { origin.hash ?? digest }
@@ -43,17 +45,22 @@ struct PDFFile: Codable, Identifiable, Hashable, Sendable {
         return PDFPoint(x: x, y: y)
     }
 
-    func startPosition(in entry: LibraryEntry?) -> (Int, PDFPoint?) {
+    func startPosition(in entry: LibraryEntry?) -> ReadingViewport {
         guard let saved = entry?.pdfPosition?.match(source, first: origin.first, last: origin.last),
-              saved.at > visited, let place = position(for: saved) else { return (page, point) }
+              saved.at > visited, let place = position(for: saved) else {
+            return ReadingViewport(page: page, point: point, widthRatio: widthRatio, region: region)
+        }
         return place
     }
 
-    func position(for saved: PDFPosition) -> (Int, PDFPoint?)? {
+    func position(for saved: PDFPosition) -> ReadingViewport? {
         guard saved.sha256 == source && (start...end).contains(saved.page) else { return nil }
         let number = saved.page - start + 1
-        guard let copy = saved.copy, copy.id == origin.task, let focus = copy.point else { return (number, nil) }
-        return (number, copy.kind == origin.kind.rawValue ? focus : focus.mirrored(fromSpread: copy.kind == "bilingual"))
+        guard let copy = saved.copy, copy.id == origin.task, let focus = copy.point else {
+            return ReadingViewport(page: number)
+        }
+        let target = copy.kind == origin.kind.rawValue ? focus : focus.mirrored(fromSpread: copy.kind == "bilingual")
+        return ReadingViewport(page: number, point: target)
     }
 }
 
@@ -155,15 +162,19 @@ actor PDFLibrary {
         return path
     }
 
-    func progress(_ file: PDFFile, page: Int, point: PDFPoint?, at: Int) throws {
+    @discardableResult
+    func progress(_ file: PDFFile, viewport: ReadingViewport, at: Int) throws -> Bool {
         var rows = try list()
-        guard let i = rows.firstIndex(where: { $0.id == file.id }), (1...file.pages).contains(page),
-              rows[i].visited < at else { return }
-        rows[i].page = page
-        rows[i].x = point?.x
-        rows[i].y = point?.y
+        guard let i = rows.firstIndex(where: { $0.id == file.id }), (1...file.pages).contains(viewport.page),
+              rows[i].visited < at else { return false }
+        rows[i].page = viewport.page
+        rows[i].x = viewport.point?.x
+        rows[i].y = viewport.point?.y
+        rows[i].widthRatio = viewport.widthRatio
+        rows[i].region = viewport.region
         rows[i].visited = at
         try commit(rows)
+        return true
     }
 
     func clearPositions() throws {
@@ -173,6 +184,8 @@ actor PDFLibrary {
             rows[i].page = 1
             rows[i].x = nil
             rows[i].y = nil
+            rows[i].widthRatio = nil
+            rows[i].region = nil
         }
         try commit(rows)
     }

@@ -148,7 +148,7 @@ struct PaperDocuments: View {
             if let failure { Text(failure).foregroundStyle(.red).font(.callout) }
             if let first = preferred {
                 let position = first.startPosition(in: workspace.data.entries[paper.id])
-                Label("\(first.origin.kind.label) · 第 \(position.0) / \(first.pages) 页 · 可离线阅读",
+                Label("\(first.origin.kind.label) · 第 \(position.page) / \(first.pages) 页 · 可离线阅读",
                       systemImage: "checkmark.circle").foregroundStyle(.secondary).font(.footnote)
             }
         }

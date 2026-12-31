@@ -16,7 +16,6 @@ struct PDFReader: View {
             Group {
                 if let session {
                     ReadingControls(session: session) { next in
-                        session.close()
                         Task { await open(next, from: session) }
                     }
                     .id(session.file.id)
@@ -48,11 +47,13 @@ struct PDFReader: View {
             }
             var start = next.startPosition(in: entry)
             if let previous, next.source == previous.file.source, (next.start...next.end).contains(previous.sourcePage) {
-                start = (previous.sourcePage - next.start + 1, nil)
+                start = previous.location(in: next)
             } else if let requestedPage, (next.start...next.end).contains(requestedPage) {
-                start = (requestedPage - next.start + 1, nil)
+                start = ReadingViewport(page: requestedPage - next.start + 1)
             }
-            session = try ReadingSession(file: next, url: url, workspace: workspace, card: card, start: start)
+            let opened = try ReadingSession(file: next, url: url, workspace: workspace, card: card, start: start)
+            previous?.close()
+            session = opened
         } catch {
             if let previous { previous.issue = error.localizedDescription }
             else { failure = error.localizedDescription }

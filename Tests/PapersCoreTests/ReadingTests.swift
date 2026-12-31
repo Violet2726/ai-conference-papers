@@ -32,3 +32,19 @@ import Testing
     for y in stride(from: 61, to: 420, by: 8) { fill(195..<249, y..<y+4) }
     #expect(ReadingLayout.regions(gray: data, width: w, height: h, characters: 4300) == [.full])
 }
+
+@Test func viewportsFollowTheSourcePageThroughBilingualAndPartialFiles() {
+    let original = ReadingViewport(page: 12, point: PDFPoint(x: 0.72, y: 0.33), widthRatio: 2.42, region: 1)
+    let left = original.mapped(to: 3, fromSpread: false, toSpread: true, translated: false)
+    let right = original.mapped(to: 3, fromSpread: false, toSpread: true, translated: true)
+    #expect(left.point == PDFPoint(x: 0.36, y: 0.33))
+    #expect(left.widthRatio == 4.84)
+    #expect(right.point == PDFPoint(x: 0.86, y: 0.33))
+    #expect(right.region == nil)
+    let single = right.mapped(to: 12, fromSpread: true, toSpread: false, translated: true)
+    #expect(!single.near(original))
+    #expect(single.near(ReadingViewport(page: 12, point: PDFPoint(x: 0.721, y: 0.33), widthRatio: 2.42)))
+    #expect(!single.near(ReadingViewport(page: 12, point: PDFPoint(x: 0.72, y: 0.33), widthRatio: 1.0)))
+    #expect(ReadingViewport(page: 1, widthRatio: .infinity, region: -1) == ReadingViewport(page: 1))
+    #expect(ReadingViewport(page: 1, widthRatio: 19).widthRatio == 12)
+}

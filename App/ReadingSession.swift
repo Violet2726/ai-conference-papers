@@ -10,7 +10,10 @@ final class ReadingSession {
     @ObservationIgnored let view = PDFView(frame: .zero)
     @ObservationIgnored private var analysisTask: Task<Void, Never>?
     @ObservationIgnored private var saveTask: Task<Void, Never>?
-    @ObservationIgnored private var lastSaved: (page: Int, point: PDFPoint)?
+    @ObservationIgnored private var lastSaved: ReadingViewport?
+    @ObservationIgnored private var saving: ReadingViewport?
+    @ObservationIgnored private var lastWrite = 0
+    @ObservationIgnored private var positioning = false
     @ObservationIgnored private var restoring = true
     @ObservationIgnored private var oldWidth: CGFloat = 0
     private(set) var page: Int
@@ -22,7 +25,7 @@ final class ReadingSession {
     var selection: String?
     var issue: String?
     var chrome = true
-    let initialPoint: PDFPoint?
+    private let initial: ReadingViewport
     let workspace: Workspace
     let card: Paper?
     var spread: Bool { file.origin.kind == .bilingual }
@@ -42,15 +45,15 @@ final class ReadingSession {
     var canGoBack: Bool { page > 1 || (focusing && area > 0) }
     var canGoForward: Bool { page < file.pages || (focusing && area + 1 < areas.count) }
 
-    init(file: PDFFile, url: URL, workspace: Workspace, card: Paper?, start: (Int, PDFPoint?)) throws {
+    init(file: PDFFile, url: URL, workspace: Workspace, card: Paper?, start: ReadingViewport) throws {
         self.file = file
         self.url = url
         self.workspace = workspace
         self.card = card
         analysis = DocumentAnalysis(url: url)
-        page = min(file.pages, max(1, start.0))
-        initialPoint = start.1
-        translated = file.origin.kind == .bilingual && (start.1?.x ?? 0) >= 0.5
+        page = min(file.pages, max(1, start.page))
+        initial = start
+        translated = file.origin.kind == .bilingual && (start.point?.x ?? 0) >= 0.5
         guard let doc = PDFDocument(url: url), doc.pageCount == file.pages else { throw PDFError.unreadable }
         view.displayMode = .singlePageContinuous
         view.displayDirection = .vertical
@@ -65,12 +68,18 @@ final class ReadingSession {
 
     func resize() {
         guard view.bounds.width > 0, view.bounds.height > 0, abs(view.bounds.width - oldWidth) > 1 else { return }
+        let old = oldWidth
         oldWidth = view.bounds.width
         if restoring {
             restoring = false
-            position(at: page, region: base, point: initialPoint)
+            position(at: page, region: base, point: initial.point, widthRatio: initial.widthRatio)
+            if let region = initial.region {
+                focusing = true
+                inspect(page, navigate: false, point: initial.point, restoringRegion: region)
+            }
         } else {
-            position(at: page, region: focusing ? areas[area] : base, point: currentPoint())
+            let point = viewport(relativeTo: old)
+            position(at: page, region: focusing ? areas[area] : base, point: point?.point, widthRatio: point?.widthRatio)
         }
     }
 
@@ -78,27 +87,39 @@ final class ReadingSession {
         spread ? .full.inSpread(translated: translated) : .full
     }
 
-    private func currentPoint() -> PDFPoint? {
+    private func viewport(relativeTo width: CGFloat? = nil) -> ReadingViewport? {
         guard let current = view.document?.page(at: page - 1) else { return nil }
         let frame = view.convert(current.bounds(for: .cropBox), from: current).standardized
-        guard frame.width > 0, frame.height > 0, frame.intersects(view.bounds) else { return nil }
-        return PDFPoint(x: (view.bounds.midX - frame.minX) / frame.width,
-                        y: (view.bounds.midY - frame.minY) / frame.height)
+        guard frame.width > 0, frame.height > 0, frame.intersects(view.bounds), view.bounds.width > 0 else { return nil }
+        let center = PDFPoint(x: (view.bounds.midX - frame.minX) / frame.width,
+                              y: (view.bounds.midY - frame.minY) / frame.height)
+        return ReadingViewport(page: page, point: center, widthRatio: frame.width / (width ?? view.bounds.width),
+                               region: focusing ? area : nil)
     }
 
-    private func position(at index: Int, region: ReadingRegion, point: PDFPoint? = nil) {
+    func location(in copy: PDFFile) -> ReadingViewport {
+        let here = viewport() ?? ReadingViewport(page: page)
+        let right = spread ? translated : file.origin.kind == .monolingual
+        return here.mapped(to: sourcePage - copy.start + 1, fromSpread: spread,
+                           toSpread: copy.origin.kind == .bilingual, translated: right)
+    }
+
+    private func position(at index: Int, region: ReadingRegion, point: PDFPoint? = nil, widthRatio: Double? = nil) {
         guard let target = view.document?.page(at: index - 1), view.bounds.width > 0 else { return }
         let bounds = target.bounds(for: .cropBox)
         let rotated = target.rotation % 180 != 0
         let w = rotated ? bounds.height : bounds.width
         let h = rotated ? bounds.width : bounds.height
         guard w > 0 && h > 0 else { return }
+        positioning = true
+        defer { positioning = false }
         page = index
         let fit = view.bounds.width / w
         view.autoScales = false
         view.minScaleFactor = max(0.01, fit * (spread ? 0.98 : 0.92))
         view.maxScaleFactor = max(8, fit * 12)
-        view.scaleFactor = min(view.maxScaleFactor, fit / (region.right - region.x))
+        let ratio = widthRatio ?? (1 / (region.right - region.x))
+        view.scaleFactor = min(view.maxScaleFactor, max(view.minScaleFactor, fit * ratio))
         view.layoutIfNeeded()
         let scaled = view.convert(bounds, from: target).standardized
         let x = point.map { $0.x * scaled.width - view.bounds.width / 2 } ?? region.x * scaled.width
@@ -111,7 +132,7 @@ final class ReadingSession {
     }
 
     func changePage() {
-        guard !restoring, let current = view.currentPage, let pdf = view.document else { return }
+        guard !restoring, !positioning, let current = view.currentPage, let pdf = view.document else { return }
         let index = pdf.index(for: current)
         guard index >= 0 && index < pdf.pageCount, index + 1 != page else { return }
         page = index + 1
@@ -132,19 +153,18 @@ final class ReadingSession {
         } else {
             analysisTask?.cancel()
             analyzing = false
-            let point = currentPoint().map { PDFPoint(x: (base.x + base.right) / 2, y: $0.y) }
+            let point = viewport()?.point.map { PDFPoint(x: (base.x + base.right) / 2, y: $0.y) }
             position(at: page, region: base, point: point)
         }
     }
 
     func flip() {
         guard spread else { return }
-        let old = currentPoint()
+        let old = viewport() ?? ReadingViewport(page: page)
         translated.toggle()
-        let x = (old?.x ?? 0.25).truncatingRemainder(dividingBy: 0.5) + (translated ? 0.5 : 0)
-        let next = PDFPoint(x: x, y: old?.y ?? 0)
-        if focusing { inspect(page, navigate: true, point: next) }
-        else { position(at: page, region: base, point: next) }
+        let next = old.mapped(to: page, fromSpread: true, toSpread: true, translated: translated)
+        if focusing { inspect(page, navigate: true, point: next.point) }
+        else { position(at: page, region: base, point: next.point, widthRatio: next.widthRatio) }
     }
 
     func move(_ step: Int) {
@@ -160,7 +180,8 @@ final class ReadingSession {
         else { position(at: index, region: base) }
     }
 
-    private func inspect(_ index: Int, navigate: Bool, last: Bool = false, point: PDFPoint? = nil) {
+    private func inspect(_ index: Int, navigate: Bool, last: Bool = false, point: PDFPoint? = nil,
+                         restoringRegion: Int? = nil) {
         analysisTask?.cancel()
         analyzing = true
         analysisTask = Task {
@@ -170,8 +191,9 @@ final class ReadingSession {
                 try Task.checkCancellation()
                 area = 0
                 areas = list
-                let target = point ?? (navigate ? nil : currentPoint())
-                if let target, let found = list.firstIndex(where: { $0.contains(target) }) { area = found }
+                let target = point ?? (navigate ? nil : viewport()?.point)
+                if let restoringRegion, list.indices.contains(restoringRegion) { area = restoringRegion }
+                else if let target, let found = list.firstIndex(where: { $0.contains(target) }) { area = found }
                 else if last { area = list.count - 1 }
                 if navigate { position(at: index, region: list[area], point: point) }
             } catch { if !Task.isCancelled { issue = error.localizedDescription } }
@@ -217,14 +239,17 @@ final class ReadingSession {
     }
 
     func save() {
-        guard workspace.tracking, !restoring, let point = currentPoint() else { return }
-        if let last = lastSaved, last.page == page, abs(last.point.x - point.x) < 0.003,
-           abs(last.point.y - point.y) < 0.003 { return }
-        lastSaved = (page, point)
-        let page = page, stamp = workspace.now
+        guard workspace.tracking, !restoring, !positioning, let here = viewport() else { return }
+        if let recent = saving ?? lastSaved, recent.near(here) { return }
+        let stamp = max(workspace.now, lastWrite + 1)
+        lastWrite = stamp
+        saving = here
         Task {
-            do { try await workspace.saveReading(file, page: page, point: point, stamp: stamp, card: card) }
-            catch { workspace.handle(error) }
+            defer { if lastWrite == stamp { saving = nil } }
+            do {
+                try await workspace.saveReading(file, viewport: here, stamp: stamp, card: card)
+                if lastWrite == stamp { lastSaved = here }
+            } catch { workspace.handle(error) }
         }
     }
 
