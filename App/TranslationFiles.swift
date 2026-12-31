@@ -29,7 +29,7 @@ extension TranslationCenter {
                 guard let url = reservation.url, let id = reservation.id, UUID(uuidString: id) != nil else {
                     throw TranslationError.invalid
                 }
-                try await library.transfer(path, to: url)
+                try await library.transfer(path, to: url, reservation: id)
                 result = try await cloud.request(.translation, "uploads/" + id, method: "POST")
                 guard result.id == id else { throw TranslationError.source }
             }

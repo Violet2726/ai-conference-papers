@@ -69,14 +69,6 @@ struct FileGrant: Decodable, Sendable {
     let sha256: String
     let bytes: Int
     let position: PDFPosition?
-
-    static func checkedURL(_ value: String) throws -> URL {
-        guard let url = URL(string: value), url.scheme == "https", let host = url.host,
-              url.port == nil, url.user == nil, url.password == nil, url.fragment == nil,
-              host.range(of: #"^[a-z0-9]+\.private\.blob\.vercel-storage\.com$"#, options: .regularExpression) != nil
-        else { throw CloudError.invalidFile }
-        return url
-    }
 }
 
 enum PDFError: LocalizedError {
@@ -116,6 +108,7 @@ private final class FileTransfer: NSObject, URLSessionDownloadDelegate {
 
 actor PDFLibrary {
     private static let maxBytes = 256 << 20
+    private let owner: String
     private let directory: URL
     private let index: URL
     private let files = FileManager.default
@@ -123,6 +116,7 @@ actor PDFLibrary {
     private let session: URLSession
 
     init(root: URL, owner: String) {
+        self.owner = owner
         directory = root.appending(path: "PDF").appending(path: owner, directoryHint: .isDirectory)
         index = directory.appending(path: "index.json")
         let configuration = URLSessionConfiguration.ephemeral
@@ -212,8 +206,8 @@ actor PDFLibrary {
     }
 
     func download(_ grant: FileGrant, origin: PDFFile.Origin, expectedPages: Int? = nil) async throws -> PDFFile {
-        let url = try FileGrant.checkedURL(grant.url)
-        guard grant.sha256.isDigest, (1...Self.maxBytes).contains(grant.bytes) else { throw CloudError.invalidFile }
+        guard let url = PDFGrant.download(grant.url, owner: owner),
+              grant.sha256.isDigest, (1...Self.maxBytes).contains(grant.bytes) else { throw CloudError.invalidFile }
         let delegate = FileTransfer(publisher: nil, limit: grant.bytes)
         let (temp, response) = try await session.download(for: URLRequest(url: url), delegate: delegate)
         defer { try? files.removeItem(at: temp) }
@@ -221,9 +215,8 @@ actor PDFLibrary {
         return try save(temp, origin: origin, grant: grant, expectedPages: expectedPages)
     }
 
-    func transfer(_ path: URL, to raw: String) async throws {
-        guard let url = URL(string: raw), url.scheme == "https", url.host == "vercel.com",
-              url.user == nil, url.password == nil, url.port == nil, url.fragment == nil,
+    func transfer(_ path: URL, to raw: String, reservation: String) async throws {
+        guard let url = PDFGrant.upload(raw, owner: owner, reservation: reservation),
               path.deletingLastPathComponent().standardizedFileURL.path == directory.standardizedFileURL.path else {
             throw CloudError.invalidFile
         }

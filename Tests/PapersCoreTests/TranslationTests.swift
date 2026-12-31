@@ -92,3 +92,20 @@ import Testing
     #expect(try await resumed.finishSummary(job, saving: result) == false)
     #expect(try await resumed.snapshot().translations.isEmpty)
 }
+
+@Test func privateTransfersAreBoundToAccountAndUploadReservation() throws {
+    let owner = UUID().uuidString.lowercased(), id = UUID().uuidString.lowercased()
+    let directory = "papers/\(owner)/uploads/\(id).pdf"
+    let query = "vercel-blob-delegation=a&vercel-blob-signature=b"
+    let receive = "https://store.private.blob.vercel-storage.com/\(directory)?\(query)"
+    let send = "https://vercel.com/api/blob/?pathname=" + directory.replacingOccurrences(of: "/", with: "%2F") + "&" + query
+    #expect(PDFGrant.download(receive, owner: owner)?.absoluteString == receive)
+    #expect(PDFGrant.upload(send, owner: owner, reservation: id)?.absoluteString == send)
+    #expect(PDFGrant.upload(send, owner: owner, reservation: UUID().uuidString) == nil)
+    #expect(PDFGrant.upload(send + "&pathname=other", owner: owner, reservation: id) == nil)
+    #expect(PDFGrant.download(receive, owner: UUID().uuidString) == nil)
+    for (a, b) in [("https:", "http:"), (".private.", ".public."), (".com/", ".com.example/"),
+                   ("uploads/", "../"), ("uploads/", "%2e%2e/"), (query, "key="), (".pdf", ".json")] {
+        #expect(PDFGrant.download(receive.replacingOccurrences(of: a, with: b), owner: owner) == nil)
+    }
+}
