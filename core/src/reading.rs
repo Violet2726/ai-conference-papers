@@ -369,5 +369,32 @@ pub fn locate(page: usize, height: f64, side: Option<Side>, body: &[u8]) -> Resu
         });
         i = next;
     }
+    // A two-column PDF can enumerate lines by drawing order or by
+    // baseline. Read down the left column first only when there is a
+    // continuous gutter throughout this set of destinations.
+    if marks.len() > 1 {
+        let min = marks.iter().map(|m| m.point.y).fold(1., f64::min);
+        let max = marks.iter().map(|m| m.point.y).fold(0., f64::max);
+        let (left, right, _) = Page::margins(lines.iter());
+        if left >= 3
+            && right >= 3
+            && !lines.iter().any(|line| {
+                (min - 0.005..=max + 0.005).contains(&line.y)
+                    && line.x < 0.495
+                    && line.right() > 0.505
+            })
+        {
+            let middle = match side {
+                Some(Side::Left) => 0.25,
+                Some(Side::Right) => 0.75,
+                None => 0.5,
+            };
+            marks.sort_by(|a, b| {
+                (a.point.x >= middle)
+                    .cmp(&(b.point.x >= middle))
+                    .then_with(|| a.point.y.total_cmp(&b.point.y))
+            });
+        }
+    }
     Ok(marks)
 }

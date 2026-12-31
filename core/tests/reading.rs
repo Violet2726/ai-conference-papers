@@ -377,3 +377,63 @@ fn detached_number_overlapping_the_next_paragraph_does_not_select_the_paragraph(
     assert!(top < 111);
     assert!((133..=135).contains(&(top + crop["height"].as_u64().unwrap())));
 }
+#[test]
+fn substitute_faces_require_hierarchy_spacing_and_a_real_body_line() {
+    let page = json!([
+        line("2.3 Joint Training", 0.12, 0.15, 0.2),
+        line("We jointly train both encoders.", 0.12, 0.172, 0.3),
+        line("3.6 million additional parameters", 0.12, 0.22, 0.30),
+        line("We report the remaining parameters.", 0.12, 0.242, 0.33),
+        line("3.6% of the total", 0.12, 0.29, 0.2),
+        line("We test each method separately.", 0.12, 0.312, 0.32),
+        line("7.2 Digit Accuracy", 0.12, 0.36, 0.21),
+        line("8.5%", 0.12, 0.382, 0.11),
+        line("9.5 Other Methods", 0.12, 0.49, 0.17),
+        line("We evaluate these models on images.", 0.12, 0.505, 0.34),
+        line("D.1", 0.12, 0.62, 0.027),
+        line("Experimental Setup", 0.16, 0.62, 0.20),
+        line("The training configurations follow.", 0.12, 0.643, 0.34),
+    ]);
+    let marks = scan(page, None)["result"].as_array().unwrap().clone();
+    assert_eq!(
+        marks
+            .iter()
+            .map(|v| v["title"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["2.3 Joint Training", "D.1 Experimental Setup"]
+    );
+    assert!(marks.iter().all(|x| x["level"] == 1));
+}
+
+#[test]
+fn joined_letters_need_witnesses_and_a_clear_gutter_recovers_column_order() {
+    let title =
+        |s: &str, x: f64, y: f64| json!({"text":s,"x":x,"y":y,"width":0.22,"size":11,"bold":false});
+    let mut rows = vec![
+        title("A Training Details", 0.12, 0.2),
+        title("C Benchmark Metrics", 0.52, 0.2),
+        title("B Tuning Results", 0.12, 0.42),
+        title("I Study Graphs", 0.52, 0.6),
+    ];
+    for i in 0..4 {
+        for x in [0.12, 0.52] {
+            rows.push(line(
+                "We report every measured configuration.",
+                x,
+                0.23 + i as f64 * 0.016,
+                0.35,
+            ));
+        }
+    }
+    let scan_order = |rows: &Vec<Value>| {
+        scan(json!(rows), None)["result"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x["title"].as_str().unwrap().chars().next().unwrap())
+            .collect::<String>()
+    };
+    assert_eq!(scan_order(&rows), "ABC");
+    rows.push(line("An illustration across both columns", 0.1, 0.355, 0.8));
+    assert_eq!(scan_order(&rows), "ACB");
+}

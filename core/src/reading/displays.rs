@@ -12,7 +12,7 @@ impl Page<'_> {
         left >= 3 && right > 0 && bridging == 0
     }
 
-    fn margins<'a>(lines: impl Iterator<Item = &'a Line>) -> (usize, usize, usize) {
+    pub(super) fn margins<'a>(lines: impl Iterator<Item = &'a Line>) -> (usize, usize, usize) {
         let (mut left, mut right, mut bridging) = (0, 0, 0);
         for l in lines {
             if l.x < 0.35 && l.width > 0.155 && (0.42..=0.50).contains(&l.right()) {

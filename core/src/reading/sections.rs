@@ -164,15 +164,70 @@ impl Page<'_> {
             && run.x - start.right() >= 0.008
     }
 
+    // PDFKit may report a single substitute face for the entire
+    // page. A hierarchical number alone can also be a decimal.
+    // Require a distinct break and an aligned paragraph immediately
+    // below it, not another cell in the same grid.
+    fn paragraph_below(&self, start: &Line) -> bool {
+        self.lines.iter().enumerate().any(|(i, run)| {
+            if !(0.0195..0.043).contains(&(run.y - start.y))
+                || (run.x - start.x).abs() >= 0.013
+                || !(0.89..1.11).contains(&(run.size / self.body))
+            {
+                return false;
+            }
+            let (text, end) = self.line(i);
+            self.lines[end - 1].right() - start.x > 0.19
+                && text.chars().filter(|c| c.is_alphabetic()).take(10).count() == 10
+        })
+    }
+
+    // A joined single letter is ambiguous ("A Comparison ...").
+    // Accept it only with matching printed siblings or a child.
+    fn appendix(&self, start: &Line, label: &str, rest: &str) -> bool {
+        if label.len() != 1
+            || !label.as_bytes()[0].is_ascii_uppercase()
+            || start.size <= self.body * 1.06
+            || !rest.starts_with(char::is_uppercase)
+        {
+            return false;
+        }
+        let letter = label.as_bytes()[0];
+        self.lines.iter().any(|other| {
+            let prefix = other.text.split(' ').next().unwrap_or_default();
+            let Some(&first) = prefix.as_bytes().first() else {
+                return false;
+            };
+            if first == letter && level(prefix, false).is_some_and(|n| n > 0) {
+                return true;
+            }
+            prefix.len() == 1
+                && first.is_ascii_uppercase()
+                && first.abs_diff(letter) == 1
+                && (other.size - start.size).abs() < 0.35
+                && other
+                    .text
+                    .get(2..)
+                    .is_some_and(|tail| tail.starts_with(char::is_uppercase))
+        })
+    }
+
     pub(super) fn section(&self, i: usize) -> Option<(String, usize, usize)> {
         let start = &self.lines[i];
-        if self.body == 0.
-            || !(0.92..=1.7).contains(&(start.size / self.body))
-            || !(start.bold
-                || start.size > self.body * 1.065
-                || (!self.font.is_empty() && !start.font.is_empty() && start.font != self.font))
-        {
+        if self.body == 0. || !(0.92..=1.7).contains(&(start.size / self.body)) {
             return None;
+        }
+        let distinct = start.bold
+            || start.size > self.body * 1.065
+            || (!self.font.is_empty() && !start.font.is_empty() && start.font != self.font);
+        if !distinct {
+            let prefix = start.text.split(' ').next()?;
+            if level(prefix, false).is_none_or(|depth| depth == 0)
+                || self.follows_body(start)
+                || !self.paragraph_below(start)
+            {
+                return None;
+            }
         }
         let (mut title, mut next) = self.line(i);
         if title.chars().count() > 160
@@ -191,8 +246,11 @@ impl Page<'_> {
             0
         } else if let Some((label, rest)) = title.split_once(' ')
             && let Some(level) = level(label, next > i + 1 && label == start.text)
+                .or_else(|| self.appendix(start, label, rest).then_some(0))
         {
-            if !self.numbered(i, next, label, rest, level) {
+            if (!distinct && rest.starts_with(char::is_lowercase))
+                || !self.numbered(i, next, label, rest, level)
+            {
                 return None;
             }
             level
