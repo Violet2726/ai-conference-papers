@@ -1,0 +1,112 @@
+import SwiftUI
+import PapersCore
+
+struct PaperView: View {
+    let card: Paper
+    let catalog: Catalog
+    @State private var details: Paper?
+    @State private var failure: String?
+    @State private var evidence = false
+    @ScaledMetric(relativeTo: .body) private var leading = 5
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                Text([card.track, card.presentation].compactMap { $0 }.joined(separator: "  ·  "))
+                    .font(.subheadline.weight(.medium)).foregroundStyle(.tint)
+                Text(verbatim: card.title).font(.title2.bold()).textSelection(.enabled)
+                    .accessibilityAddTraits(.isHeader).accessibilityIdentifier("paperTitle")
+                Text(verbatim: card.authors.joined(separator: ", "))
+                    .foregroundStyle(.secondary).textSelection(.enabled)
+                if let details {
+                    if details.inactive {
+                        Label("此论文已撤回，请核实出版记录。", systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+                    }
+                    HStack {
+                        if let url = secure(details.pdf_url) {
+                            Link(destination: url) { Label("原文 PDF", systemImage: "doc.richtext") }
+                                .buttonStyle(.borderedProminent)
+                        }
+                        if let url = secure(details.url) {
+                            Link("出版页", destination: url).buttonStyle(.bordered)
+                        }
+                    }
+                    Divider()
+                    if let abstract = details.abstract {
+                        Text("摘要").font(.headline).accessibilityAddTraits(.isHeader)
+                        Text(verbatim: abstract).font(.system(.body, design: .serif))
+                            .lineSpacing(leading).textSelection(.enabled)
+                    } else {
+                        Text("此版本没有可核实的摘要。").foregroundStyle(.secondary)
+                    }
+                    if let credit = details.evidence?.abstract {
+                        Button("摘要来源 · " + credit.provider) { evidence = true }.font(.subheadline)
+                    }
+                    if let topic = details.topic {
+                        Divider()
+                        Text(topic).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                } else if let failure {
+                    Text(failure).foregroundStyle(.red)
+                } else { ProgressView() }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20).padding(.vertical)
+        }
+        .navigationTitle("\(card.venue) \(String(card.year))")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if let details {
+                ShareLink(item: details.citation) { Label("分享引用", systemImage: "square.and.arrow.up") }
+                Button("来源证据", systemImage: "info.circle") { evidence = true }.accessibilityIdentifier("evidence")
+            }
+        }
+        .task(id: card.id) {
+            do { details = try await catalog.paper(id: card.id) }
+            catch { failure = error.localizedDescription }
+        }
+        .sheet(isPresented: $evidence) {
+            if let details { EvidenceView(paper: details, snapshot: catalog.info.snapshot) }
+        }
+    }
+}
+
+func secure(_ raw: String?) -> URL? {
+    guard let raw, let url = URL(string: raw), url.scheme == "https", url.host != nil,
+          url.user == nil, url.password == nil else { return nil }
+    return url
+}
+
+private struct EvidenceView: View {
+    let paper: Paper
+    let snapshot: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("书目") {
+                    Text(paper.id).font(.callout.monospaced())
+                    if let doi = paper.doi { Text(doi) }
+                    if let url = secure(paper.evidence?.locator) { Link("核对书目", destination: url) }
+                    if let url = secure(paper.evidence?.publication) { Link("出版记录", destination: url) }
+                    if let observed = paper.evidence?.observed_on { LabeledContent("采集日期", value: observed) }
+                    if let notice = secure(paper.evidence?.notice) { Link("出版方声明", destination: notice) }
+                }
+                if let credit = paper.evidence?.abstract {
+                    Section("摘要") {
+                        LabeledContent("来源", value: credit.provider)
+                        LabeledContent("采集日期", value: credit.observed_on)
+                        if let url = secure(credit.locator) { Link("核对原始摘要", destination: url) }
+                        if credit.provider == "arxiv" { Text("摘要来自预印本，可能与正式出版稿不同。") }
+                    }
+                }
+                if let url = secure(paper.evidence?.preprint) { Link("相关预印本", destination: url) }
+                Section("目录指纹") { Text(snapshot).font(.caption.monospaced()) }
+            }
+            .textSelection(.enabled)
+            .navigationTitle("来源证据").navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("完成") { dismiss() } }
+        }
+    }
+}

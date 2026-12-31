@@ -1,0 +1,55 @@
+"""Package an unsigned device build. Refuse simulators, profiles and missing data."""
+import hashlib
+import json
+import plistlib
+import sqlite3
+import stat
+import sys
+import zipfile
+import zlib
+from pathlib import Path
+
+app, out = map(Path, sys.argv[1:3])
+commit, build = sys.argv[3:5]
+info = plistlib.loads((app / "Info.plist").read_bytes())
+pin = json.loads(Path("Catalog.json").read_bytes())
+expected = {
+    "CFBundleIdentifier": "io.github.violet2726.papers",
+    "CFBundleVersion": build,
+    "CFBundleExecutable": "Papers",
+    "CFBundleSupportedPlatforms": ["iPhoneOS"],
+    "UIDeviceFamily": [1],
+    "MinimumOSVersion": "26.0",
+    "DTPlatformName": "iphoneos",
+}
+for name, value in expected.items():
+    if info.get(name) != value:
+        raise ValueError((name, value, info.get(name)))
+if (app / "embedded.mobileprovision").exists() or (app / "_CodeSignature").exists():
+    raise ValueError("unexpected provisioning material")
+db = sqlite3.connect((app / "Catalog.sqlite").as_uri() + "?mode=ro", uri=True)
+raw = db.execute("SELECT data FROM blocks WHERE key='info'").fetchone()[0]
+meta = json.loads(zlib.decompress(raw[4:]))
+db.close()
+if meta["snapshot"] != pin["snapshot"] or meta["synthetic"]:
+    raise ValueError("unexpected catalog")
+out.mkdir(exist_ok=True, parents=True)
+version = info["CFBundleShortVersionString"]
+ipa = out / f"Papers-{version}-{build}.ipa"
+with zipfile.ZipFile(ipa, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+    for path in sorted(app.rglob("*")):
+        if path.is_symlink():
+            raise ValueError("unexpected symlink")
+        if path.is_file():
+            archive.write(path, "Payload/Papers.app/" + path.relative_to(app).as_posix())
+with zipfile.ZipFile(ipa) as archive:
+    if archive.testzip() or not (archive.getinfo("Payload/Papers.app/Papers").external_attr >> 16) & stat.S_IXUSR:
+        raise ValueError("invalid IPA")
+with ipa.open("rb") as f:
+    sha = hashlib.file_digest(f, "sha256").hexdigest()
+receipt = dict(file=ipa.name, sha256=sha, bytes=ipa.stat().st_size, commit=commit, build=int(build),
+               version=version, bundle=info["CFBundleIdentifier"], platform="iphoneos", arch="arm64",
+               minimumOS=info["MinimumOSVersion"], sdk=info["DTSDKName"], signed=False,
+               snapshot=pin["snapshot"], papers=meta["records"])
+(out / "manifest.json").write_text(json.dumps(receipt, indent=2) + "\n")
+print(json.dumps(receipt))

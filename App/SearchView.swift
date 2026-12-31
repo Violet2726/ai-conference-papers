@@ -1,0 +1,256 @@
+import SwiftUI
+import PapersCore
+
+struct SearchView: View {
+    let catalog: Catalog
+    @State private var query = Query()
+    @State private var applied: Query?
+    @State private var page: SearchPage?
+    @State private var rows = [Paper]()
+    @State private var failure: String?
+    @State private var filters = false
+    @State private var help = false
+    @State private var year: Int?
+
+    private var hasFilters: Bool {
+        var copy = query
+        copy.q = ""
+        return copy != Query()
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if query == Query() {
+                    directory
+                } else {
+                    if hasFilters {
+                        Button {
+                            query = Query(query.q)
+                        } label: {
+                            Label(scopeLabel + " · 清除筛选", systemImage: "xmark.circle.fill").font(.subheadline)
+                        }
+                        .accessibilityIdentifier("clearFilters")
+                    }
+                    if applied != query {
+                        ProgressView().frame(maxWidth: .infinity)
+                    } else if let failure {
+                        ContentUnavailableView("暂时无法完成检索", systemImage: "magnifyingglass", description: Text(failure))
+                    } else if let page {
+                        results(page)
+                    }
+                }
+            }
+            .listStyle(.plain)
+            .scrollDismissesKeyboard(.interactively)
+            .navigationTitle("论文检索")
+            .navigationDestination(for: Paper.self) { PaperView(card: $0, catalog: catalog) }
+            .searchable(text: $query.q, prompt: "关键词、英文标题、DOI 或论文链接")
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("检索说明", systemImage: "questionmark.circle") { help = true }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("筛选与排序", systemImage: hasFilters ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle") {
+                        filters = true
+                    }.accessibilityIdentifier("filter")
+                }
+            }
+            .sheet(isPresented: $filters) {
+                FilterSheet(query: query, info: catalog.info) { query = $0 }
+            }
+            .sheet(isPresented: $help) { SearchGuide(info: catalog.info) }
+            .task(id: query) {
+                let request = query
+                applied = nil
+                failure = nil
+                page = nil
+                rows.removeAll()
+                guard request != Query() else { return }
+                do {
+                    if !request.q.isEmpty { try await Task.sleep(for: .milliseconds(240)) }
+                    let result = try await catalog.search(request)
+                    guard !Task.isCancelled && query == request else { return }
+                    rows = result.items
+                    page = result
+                } catch {
+                    guard !Task.isCancelled && query == request else { return }
+                    failure = error.localizedDescription
+                }
+                applied = request
+            }
+        }
+    }
+
+    private var scopeLabel: String {
+        var parts = query.editions + query.venues.map { $0.uppercased() } + query.years.map { String($0) }
+        if !query.author.isEmpty { parts.append(query.author) }
+        if query.explore { parts.append("探索") }
+        if query.expand { parts.append("扩展") }
+        if query.with_abstract { parts.append("有摘要") }
+        if query.sort != .relevance { parts.append(query.sort.label) }
+        return parts.isEmpty ? "已筛选" : parts.joined(separator: " · ")
+    }
+
+    @ViewBuilder private var directory: some View {
+        let info = catalog.info
+        let years = Set(info.editions.map(\.year)).sorted(by: >)
+        let selected = year ?? years.first ?? 0
+        Section {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("离线目录  ·  \(info.records.formatted()) 篇论文")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                Picker("论文年份", selection: Binding(get: { selected }, set: { year = $0 })) {
+                    ForEach(years, id: \.self) { Text(String($0)).tag($0) }
+                }.pickerStyle(.segmented)
+            }.padding(.vertical, 6)
+        }.listRowSeparator(.hidden)
+        Section {
+            ForEach(info.editions.filter { $0.year == selected }) { edition in
+                Button {
+                    query.editions = [edition.key]
+                } label: {
+                    HStack(spacing: 12) {
+                        Text(edition.venue).font(.headline).foregroundStyle(.primary)
+                        Spacer()
+                        Text(edition.records.formatted()).monospacedDigit().foregroundStyle(.secondary)
+                        Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.tertiary)
+                    }
+                    .contentShape(Rectangle())
+                    .padding(.vertical, 5)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("edition-" + edition.key)
+            }
+        } footer: {
+            Text("可在全部届次内检索标题、摘要、作者与主题。会议覆盖以已发布的目录为准。")
+        }
+    }
+
+    @ViewBuilder private func results(_ page: SearchPage) -> some View {
+        if rows.isEmpty {
+            ContentUnavailableView(page.outsideScope ? "论文在所选范围之外" : "没有匹配的论文",
+                                   systemImage: "doc.text.magnifyingglass",
+                                   description: Text("可移除筛选，或在筛选中开启探索模式。"))
+        } else {
+            Section {
+                ForEach(rows) { paper in
+                    NavigationLink(value: paper) { PaperRow(paper: paper) }.accessibilityIdentifier("hit-" + paper.id)
+                }
+                if rows.count < page.total {
+                    ProgressView().frame(maxWidth: .infinity).id(rows.count).task {
+                        let request = query, offset = rows.count
+                        do {
+                            let next = try await catalog.search(request, offset: offset)
+                            guard !Task.isCancelled && request == query && offset == rows.count else { return }
+                            rows.append(contentsOf: next.items)
+                        } catch {
+                            if !Task.isCancelled && request == query { failure = error.localizedDescription }
+                        }
+                    }
+                }
+            } header: {
+                VStack(alignment: .leading) {
+                    Text("\(page.total.formatted()) 篇 · \(query.sort.label)")
+                    if !page.unmatched.isEmpty { Text("未匹配 " + page.unmatched.joined(separator: "、")) }
+                }
+            }
+        }
+    }
+}
+
+private struct FilterSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State var query: Query
+    let info: CatalogInfo
+    let submit: (Query) -> Void
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("同一位作者的姓名", text: $query.author)
+                        .autocorrectionDisabled()
+                    Picker("排序", selection: $query.sort) {
+                        ForEach(Query.Sort.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    Toggle("仅含摘要", isOn: $query.with_abstract)
+                    Toggle("扩展学术缩写", isOn: $query.expand)
+                    Toggle("探索研究问题", isOn: $query.explore)
+                } footer: {
+                    Text(query.explore ? "探索允许部分匹配，按关键词覆盖度和相关性排序，查询语法不生效。" : "默认要求每个条件都匹配。多个会议取并集，再与年份取交集。")
+                }
+                if !query.editions.isEmpty {
+                    Section("当前届次") {
+                        Button("取消限定 " + query.editions.joined(separator: "、")) { query.editions = [] }
+                    }
+                }
+                Section("年份") {
+                    ForEach(Set(info.editions.map(\.year)).sorted(by: >), id: \.self) { value in
+                        option(String(value), value, $query.years)
+                    }
+                }
+                Section("会议") {
+                    ForEach(Set(info.editions.map(\.venue)).sorted(), id: \.self) { value in
+                        option(value, value.lowercased().replacingOccurrences(of: " ", with: ""), $query.venues)
+                    }
+                }
+                Button("清除全部筛选") { query = Query(query.q) }
+            }
+            .navigationTitle("筛选与排序").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("应用") { submit(query); dismiss() }.accessibilityIdentifier("apply")
+                }
+            }
+        }
+    }
+
+    func option<T: Hashable>(_ title: String, _ value: T, _ items: Binding<[T]>) -> some View {
+        let checked = items.wrappedValue.contains(value)
+        return Button {
+            query.editions.removeAll()
+            if checked { items.wrappedValue.removeAll { $0 == value } }
+            else { items.wrappedValue.append(value) }
+        } label: {
+            HStack {
+                Text(title).foregroundStyle(.primary)
+                Spacer()
+                if checked { Image(systemName: "checkmark") }
+            }
+        }
+        .accessibilityAddTraits(checked ? .isSelected : [])
+    }
+}
+
+private struct SearchGuide: View {
+    @Environment(\.dismiss) var dismiss
+    let info: CatalogInfo
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("严格检索") {
+                    LabeledContent("连续短语", value: "\"graph neural networks\"")
+                    LabeledContent("限定字段", value: "title:retrieval")
+                    LabeledContent("任一条件", value: "DPO OR RLHF")
+                    LabeledContent("排除词", value: "diffusion -survey")
+                    LabeledContent("前缀", value: "contrastiv*")
+                }
+                Section("定位论文") {
+                    Text("可粘贴论文 ID、DOI、OpenReview、arXiv 或收录的出版链接。检索范围不含 PDF 正文。")
+                    Text("在筛选中指定作者，姓名中的词必须出现在同一位作者名下。")
+                }
+                Section("本机目录") {
+                    Text(info.release)
+                    LabeledContent("摘要", value: info.editions.reduce(0) { $0 + $1.coverage.abstract }.formatted())
+                    Text(info.snapshot).font(.caption.monospaced()).textSelection(.enabled)
+                }
+            }
+            .navigationTitle("检索说明").navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("完成") { dismiss() } }
+        }
+    }
+}
