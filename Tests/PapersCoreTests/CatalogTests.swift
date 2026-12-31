@@ -7,6 +7,7 @@ let bundled = root.appending(path: "App/Catalog.sqlite")
 
 private struct Vector: Decodable {
     let query: Query
+    let limit: Int?
     let total: Int?
     let ids: [String]?
     let error: String?
@@ -21,11 +22,16 @@ func sdkParity(_ name: String) async throws {
     let data = try Data(contentsOf: root.appending(path: ".builds/\(name).json"))
     let cases = try JSONDecoder().decode([Vector].self, from: data)
     #expect(cases.count >= (fixture ? 290 : 41))
-    if !fixture { #expect(cases.compactMap(\.counts).count == 5) }
+    if !fixture {
+        #expect(cases.compactMap(\.counts).count >= 5)
+        if cases.contains(where: { $0.limit == 18 }) {
+            #expect(cases.filter { $0.limit == 18 }.count >= 500)
+        }
+    }
     for test in cases {
         let q = test.query
         do {
-            let page = try await db.search(q, limit: 50, explaining: !fixture)
+            let page = try await db.search(q, limit: test.limit ?? 50, explaining: !fixture)
             #expect(test.error == nil, "\(q)")
             #expect(page.total == (test.total ?? test.ids?.count), "\(q)")
             #expect(page.items.map(\.id) == test.ids, "\(q)")

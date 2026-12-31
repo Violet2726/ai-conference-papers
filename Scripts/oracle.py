@@ -1,4 +1,5 @@
 """Produce test-only input with the pinned SDK. Never copy fixtures into the app."""
+import argparse
 import json
 import sys
 from pathlib import Path
@@ -6,7 +7,11 @@ from tempfile import TemporaryDirectory
 
 from catalog import ROOT, compile_store
 
-sdk = Path(sys.argv[1]).resolve()
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("sdk", type=Path)
+parser.add_argument("--extended", action="store_true", help="sample live records across every edition")
+args = parser.parse_args()
+sdk = args.sdk.resolve()
 sys.path.insert(0, str(sdk))
 from confpapers import Catalog, Query, CatalogError
 from confpapers.snapshot import Store
@@ -51,14 +56,18 @@ cases = [
     {"q": "model", "editions": ["acl/2023"], "topics": ["__unknown__"]},
     {"q": "rlhf", "expand": True, "years": [2024, 2025], "with_abstract": True},
 ]
+checks = [(q, 50, q in cases[-4:] or not q) for q in cases]
+store = Store(sdk / "confpapers/data", json.loads((ROOT / "Catalog.json").read_bytes())["snapshot"])
+if args.extended:
+    from sample import sampled_queries
+    checks.extend((q, 18, i % 31 == 0) for i, q in enumerate(sampled_queries(store)))
 results = []
-with Catalog.open() as db:
-    for query in cases:
+with Catalog(store) as db:
+    for query, limit, counts in checks:
         try:
-            counts = query in cases[-4:] or not query
             axes = ["venues", "years", "tracks", "topics", "presentations"] if counts else []
-            page = db.search(Query(**query), limit=50, fields=["id", "match"], facets=axes, max_bytes=1_000_000)
-            row = dict(query=query, total=page.total, ids=[x.id for x in page.items],
+            page = db.search(Query(**query), limit=limit, fields=["id", "match"], facets=axes, max_bytes=1_000_000)
+            row = dict(query=query, limit=limit, total=page.total, ids=[x.id for x in page.items],
                        matches=[x["match"] for x in page.items])
             if counts:
                 row["counts"] = page.facets
@@ -66,3 +75,4 @@ with Catalog.open() as db:
         except CatalogError as err:
             results.append(dict(query=query, error=err.code))
 (out / "real.json").write_text(json.dumps(results, ensure_ascii=False), encoding="utf-8")
+print(f"{len(results)} real catalog cases, {sum(len(r.get('ids', [])) for r in results)} results")

@@ -41,6 +41,8 @@ Scripts/test-core.sh ../papers-sdk
 
 Swift 6.2+、Python 3.12+。测试在隔离环境安装 SDK 生成测试向量所需的一个锁定依赖。Linux 使用系统 SQLite、zlib 和 OpenSSL。iOS 使用系统 SQLite、zlib 和 CryptoKit，无外部 Swift 包。完整目录及测试用小型语料均为构建产物，只有正式目录会打进应用。
 
+需要扩大覆盖时，运行 `Scripts/test-core.sh ../papers-sdk --extended`。测试会从每届正式论文中按固定种子抽样，再比对 SDK 与 Swift 的总数、顺序、字段、Unicode 命中位置和分类统计。样本从已校验的 SDK 读取。
+
 跨端验证可选运行 `Scripts/test-web.sh ../frontend`。需已安装依赖的 `frontend` 工作树、支持直接运行 TypeScript 的 Node 和已初始化的**临时本机** PostgreSQL 测试库。仅在 shell 中提供 `ACP_TEST_DATABASE_URL`，不得使用线上库。脚本写入独立测试账号并在退出时清理。
 
 GitHub Actions 在推送 `ios` 和针对该分支的 PR 中验证目录、Swift 测试、Xcode 设备构建及 iPhone 17 模拟器交互。Xcode 26.6 环境可在生成目录后直接打开 `Papers.xcodeproj`，或运行 `Scripts/apple.sh device` 与 `Scripts/apple.sh simulator`。模拟器演练会访问 ACL 公开论文。设备构建不需要 Apple 凭据。

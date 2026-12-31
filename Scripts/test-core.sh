@@ -11,7 +11,7 @@ else
   if [[ ! -x "$venv/bin/python" ]]; then python3 -m venv "$venv"; fi
   "$venv/bin/python" -m pip install --disable-pip-version-check --quiet --require-hashes -r Scripts/requirements.txt
 fi
-"$venv/bin/python" Scripts/oracle.py "$sdk"
+"$venv/bin/python" Scripts/oracle.py "$@"
 flags=(-c release)
 if [[ $(uname) == Linux && -e "$HOME/.local/include/sqlite3.h" ]]; then
   flags+=(-Xcc "-I$HOME/.local/include" -Xlinker "-L$HOME/.local/lib")
