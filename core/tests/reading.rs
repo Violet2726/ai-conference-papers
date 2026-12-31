@@ -137,40 +137,40 @@ fn ink(image: &mut [u8], x: std::ops::Range<usize>, y: std::ops::Range<usize>) {
 
 #[test]
 fn detached_number_includes_the_expression_and_stacked_limits_but_not_adjacent_paragraphs() {
-    let mut pixels = vec![255; 240 * 120 * 4];
-    ink(&mut pixels, 8..232, 8..17);
-    ink(&mut pixels, 85..94, 26..31);
-    ink(&mut pixels, 14..212, 34..48);
-    ink(&mut pixels, 53..162, 50..56);
-    ink(&mut pixels, 219..231, 58..66);
-    ink(&mut pixels, 8..232, 70..80);
-    let frame = &frame(&pixels, 240, 120)["result"]["crop"];
+    let mut pixels = vec![255; 240 * 200 * 4];
+    ink(&mut pixels, 8..232, 88..97);
+    ink(&mut pixels, 85..94, 106..111);
+    ink(&mut pixels, 14..212, 114..128);
+    ink(&mut pixels, 53..162, 130..136);
+    ink(&mut pixels, 219..231, 138..146);
+    ink(&mut pixels, 8..232, 150..160);
+    let frame = &frame(&pixels, 240, 200)["result"]["crop"];
     let start = frame["y"].as_u64().unwrap();
     let end = start + frame["height"].as_u64().unwrap();
-    assert!((17..=26).contains(&start));
-    assert!((66..=70).contains(&end));
+    assert!((97..=106).contains(&start));
+    assert!((146..=150).contains(&end));
     assert!(frame["x"].as_u64().unwrap() < 14);
     assert!(frame["width"].as_u64().unwrap() > 217);
 }
 
 #[test]
 fn distinguish_successive_displays_and_decline_unsafe_crops() {
-    let mut pixels = vec![255; 240 * 120 * 4];
-    assert!(frame(&pixels, 240, 120)["result"]["crop"].is_null());
-    ink(&mut pixels, 219..231, 56..65);
-    assert!(frame(&pixels, 240, 120)["result"]["crop"].is_null());
-    ink(&mut pixels, 23..231, 24..37);
-    ink(&mut pixels, 92..114, 39..45);
-    ink(&mut pixels, 23..184, 53..66);
-    ink(&mut pixels, 92..114, 68..73);
-    let both = frame(&pixels, 240, 120);
+    let mut pixels = vec![255; 240 * 200 * 4];
+    assert!(frame(&pixels, 240, 200)["result"]["crop"].is_null());
+    ink(&mut pixels, 219..231, 136..145);
+    assert!(frame(&pixels, 240, 200)["result"]["crop"].is_null());
+    ink(&mut pixels, 23..231, 104..117);
+    ink(&mut pixels, 92..114, 119..125);
+    ink(&mut pixels, 23..184, 133..146);
+    ink(&mut pixels, 92..114, 148..153);
+    let both = frame(&pixels, 240, 200);
     let crop = &both["result"]["crop"];
     let top = crop["y"].as_u64().unwrap();
-    assert!((45..53).contains(&top));
-    assert!(top + crop["height"].as_u64().unwrap() > 73);
-    ink(&mut pixels, 0..12, 55..66);
-    assert!(frame(&pixels, 240, 120)["result"]["crop"].is_null());
-    assert_eq!(frame(&pixels, 240, 119)["code"], "INVALID_ARGUMENT");
+    assert!((125..133).contains(&top));
+    assert!(top + crop["height"].as_u64().unwrap() > 153);
+    ink(&mut pixels, 0..12, 135..146);
+    assert!(frame(&pixels, 240, 200)["result"]["crop"].is_null());
+    assert_eq!(frame(&pixels, 240, 199)["code"], "INVALID_ARGUMENT");
     assert_eq!(
         frame(&[], usize::MAX, usize::MAX)["code"],
         "INVALID_ARGUMENT"
@@ -202,6 +202,95 @@ fn equation_windows_follow_local_columns_across_a_bilingual_spread() {
     for m in [first, second] {
         let window = &m["window"];
         assert!(window["x"].as_f64().unwrap() + window["width"].as_f64().unwrap() <= 1.);
-        assert!((window["height"].as_f64().unwrap() - 0.15).abs() < 1e-8);
+        assert!((window["height"].as_f64().unwrap() - 0.25).abs() < 1e-8);
     }
+}
+#[test]
+fn full_width_derivations_keep_the_left_operand_when_the_middle_is_split_into_runs() {
+    let rows = json!([
+        line("We have the following bound", 0.10, 0.225, 0.354),
+        line("for the difference", 0.459, 0.225, 0.135),
+        line("in these distributions.", 0.598, 0.225, 0.282),
+        line("X", 0.40, 0.27, 0.024),
+        line("≤", 0.43, 0.27, 0.024),
+        line("Z", 0.49, 0.27, 0.025),
+        line("(14)", 0.85, 0.27, 0.033)
+    ]);
+    let out = scan(rows, None);
+    assert_eq!(out["result"][0]["title"], "(14)");
+    assert!(out["result"][0]["window"]["x"].as_f64().unwrap() < 0.2);
+}
+
+#[test]
+fn parenthesized_arguments_and_superscript_references_are_not_equation_numbers() {
+    let rows = json!([
+        line("For the following function", 0.10, 0.13, 0.72),
+        line("the error term is negligible", 0.10, 0.15, 0.73),
+        line("for a sufficiently large sample.", 0.10, 0.17, 0.67),
+        line("Z = g", 0.342, 0.2, 0.08),
+        line("(1)", 0.422, 0.2, 0.023),
+        line("k + h(2)", 0.377, 0.25, 0.087),
+        line("e − x", 0.369, 0.305, 0.063),
+        {"text":"(9)", "x":0.458, "y":0.30, "width":0.017, "size":7, "bold":false},
+        line("(10)", 0.85, 0.305, 0.033)
+    ]);
+    let out = scan(rows, None);
+    assert_eq!(out["result"].as_array().unwrap().len(), 1);
+    assert_eq!(out["result"][0]["title"], "(10)");
+}
+#[test]
+fn the_number_on_the_last_row_also_names_the_derivation_above_it() {
+    let mut image = vec![255; 240 * 200 * 4];
+    ink(&mut image, 9..225, 4..14);
+    ink(&mut image, 32..190, 39..61);
+    ink(&mut image, 69..190, 65..85);
+    ink(&mut image, 69..190, 90..115);
+    ink(&mut image, 69..190, 120..148);
+    ink(&mut image, 220..231, 136..145);
+    ink(&mut image, 8..232, 157..167);
+    let out = frame(&image, 240, 200);
+    let crop = &out["result"]["crop"];
+    let top = crop["y"].as_u64().unwrap();
+    assert!((14..=39).contains(&top));
+    assert!((148..=157).contains(&(top + crop["height"].as_u64().unwrap())));
+}
+
+#[test]
+fn algorithm_headers_use_spatial_evidence_independent_of_font_run_count() {
+    let mut rows = vec![line("Algorithm 2 Spectral fitting", 0.55, 0.145, 0.23)];
+    for i in 0..17 {
+        rows.push(line("x", 0.12 + i as f64 * 0.012, 0.148, 0.01));
+    }
+    rows.push(line("1: Input: observed signal", 0.56, 0.162, 0.29));
+    let out = scan(json!(rows), None);
+    assert_eq!(out["result"][0]["kind"], "algorithm");
+    rows.last_mut().unwrap()["x"] = json!(0.1);
+    assert_eq!(scan(json!(rows), None)["result"], json!([]));
+}
+#[test]
+fn a_detached_label_can_be_narrower_than_the_expression_above_it() {
+    let lines = json!([
+        line("R(S) = (A ∪ B) ∩ C,", 0.10, 0.471, 0.392),
+        line("(5)", 0.456, 0.49, 0.02),
+        line("where the value", 0.51, 0.471, 0.19),
+    ]);
+    let out = scan(lines, None);
+    let frame = &out["result"][0]["window"];
+    let right = frame["x"].as_f64().unwrap() + frame["width"].as_f64().unwrap();
+    assert!(right > 0.492 && right <= 0.5);
+}
+
+#[test]
+fn disjoint_text_near_the_top_of_an_operator_is_not_a_script() {
+    let mut image = vec![255; 480 * 400 * 4];
+    for y in 242..255 {
+        image[(y * 480 + 14) * 4..(y * 480 + 39) * 4].fill(0);
+    }
+    for y in 256..310 {
+        image[(y * 480 + 90) * 4..(y * 480 + 460) * 4].fill(0);
+    }
+    let out = frame(&image, 480, 400);
+    let rect = &out["result"]["crop"];
+    assert!(rect["x"].as_u64().unwrap() > 39);
+    assert!(rect["y"].as_u64().unwrap() >= 255);
 }

@@ -1,8 +1,13 @@
-//! Find the printed extent of a numbered display in a local, twelve-em
+//! Find the printed extent of a numbered display in a local
 //! window. This only frames an optional thumbnail. Selection, navigation
 //! and rendering of the page use the publisher's original coordinates.
 use crate::error::{Result, fail};
 use serde::Serialize;
+
+// A derivation can have several aligned rows with only the last
+// numbered. Spend more of the fixed raster budget above the anchor.
+pub(crate) const WINDOW_EM: f64 = 20.;
+pub(crate) const ANCHOR_EM: f64 = 14.;
 
 #[derive(Serialize)]
 pub struct Excerpt {
@@ -34,6 +39,10 @@ impl Band {
         // the main row than a script. Require indents on both sides
         // and keep successive numbered displays separate.
         let inset = left > 0.085 && right < 0.86;
+        if inset && (self.end - self.top) as f64 >= 1.3 * em {
+            // Stacked limits or fractions on a preceding unnumbered row.
+            return gap <= 0.56;
+        }
         if inset && (0.15..0.46).contains(&(right - left)) {
             return gap <= 0.68;
         }
@@ -53,16 +62,17 @@ pub fn crop(width: usize, height: usize, rgba: &[u8]) -> Result<Excerpt> {
     {
         return Err(fail("INVALID_ARGUMENT"));
     }
-    let em = height as f64 / 12.;
+    let em = height as f64 / WINDOW_EM;
+    // At small raster sizes the antialiased fringes of two distinct
+    // baselines can touch. Use their solid strokes for separation.
+    let threshold = if em < 12. { 720 } else { 840 };
     let mut bands: Vec<Band> = Vec::new();
     for (y, row) in rgba.chunks_exact(width * 4).enumerate() {
         // Alpha has already been composited onto opaque white.
-        let mut ink = row
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| u16::from(p[0]) + 2 * u16::from(p[1]) + u16::from(p[2]) < 840);
+        let mut ink =
+            row.as_chunks::<4>().0.iter().enumerate().filter(|(_, p)| {
+                u16::from(p[0]) + 2 * u16::from(p[1]) + u16::from(p[2]) < threshold
+            });
         let Some((left, _)) = ink.next() else {
             continue;
         };
@@ -86,7 +96,7 @@ pub fn crop(width: usize, height: usize, rgba: &[u8]) -> Result<Excerpt> {
 }
 
 fn bounds(bands: &[Band], width: usize, height: usize, em: f64) -> Option<Crop> {
-    let mid = height / 2;
+    let mid = (ANCHOR_EM * em).round() as usize;
     let (label, number) = bands
         .iter()
         .enumerate()
@@ -103,6 +113,14 @@ fn bounds(bands: &[Band], width: usize, height: usize, em: f64) -> Option<Crop> 
     while first > 0 {
         let prev = &bands[first - 1];
         let gap = bands[first].top - prev.end;
+        // The short final word of the preceding paragraph can fall
+        // level with the upper limit of a sum in another part of the row.
+        if !detached
+            && prev.left * 12 < width
+            && prev.right + (em.ceil() as usize) < bands[first].left
+        {
+            break;
+        }
         if !(prev.adjacent(gap, width, em) || (detached && gap as f64 <= em * 0.65)) {
             break;
         }

@@ -1,5 +1,6 @@
 //! On-demand navigation over one page of positioned text. Never synthesize
 //! a reading order or replace the PDF's mathematical content with OCR.
+use crate::equation::{ANCHOR_EM, WINDOW_EM};
 use crate::error::{Result, fail};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -291,10 +292,10 @@ impl<'a> Page<'a> {
             }
             if punctuation.trim().is_empty() {
                 let algorithm = kind == Kind::Algorithm
-                    && self.lines[next..].iter().take(6).any(|l| {
+                    && self.lines.iter().any(|l| {
                         (0.006..0.052).contains(&(l.y - start.y))
                             && (l.x - start.x).abs() < 0.08
-                            && rx!(r"(?i)^(?:require|ensure|inputs?|outputs?|输入|输出)\s*[:：]")
+                            && rx!(r"(?i)^(?:[0-9]{1,2}[:：.]\s*)?(?:require|ensure|inputs?|outputs?|parameters?|输入|输出|参数)\s*[:：]")
                                 .is_match(&l.text)
                     });
                 if !algorithm && (label.is_ascii() || !start.bold) {
@@ -354,19 +355,31 @@ impl<'a> Page<'a> {
         if label.right() < 0.51 {
             return (0., 0.5);
         }
-        let mut paired = false;
-        let mut spanning = 0;
+        // Glyph runs may end at the centre of a full-width derivation.
+        // Require evidence of a prose margin and look for ink crossing
+        // the gutter even when an extractor emits one word at a time.
+        let (mut left, mut right, mut bridging) = (0, 0, 0);
         for l in self
             .lines
             .iter()
             .filter(|l| (l.y - label.y).abs() < 8. * em)
         {
-            paired |= l.x < 0.35 && (0.42..=0.50).contains(&l.right());
-            if l.x < 0.42 && l.right() > 0.57 {
-                spanning += 1;
+            if l.x < 0.35 && l.width > 0.155 && (0.42..=0.50).contains(&l.right()) {
+                left += 1;
+            }
+            if (0.503..0.56).contains(&l.x)
+                && l.width > 0.1
+                && l.text.chars().filter(|c| c.is_alphabetic()).take(6).count() == 6
+            {
+                right += 1;
+            }
+            if l.x < 0.495 && l.right() > 0.505 {
+                bridging += 1;
             }
         }
-        if paired && spanning < 2 && label.right() > 0.84 {
+        let margin = left.max(right);
+        let paired = left > 0 && (bridging == 0 || (margin >= 3 && margin > bridging));
+        if paired && label.right() > 0.84 {
             (0.5, 1.)
         } else {
             (0., 1.)
@@ -380,7 +393,20 @@ impl<'a> Page<'a> {
         }
         let (edge, boundary) = self.column(label, em);
         let split = boundary - edge == 0.5;
-        let end = (label.right() + 0.015).min(boundary);
+        // A long expression can end beyond a detached number. Fit the
+        // printed overhang, without sampling the neighbouring column.
+        let right = self
+            .lines
+            .iter()
+            .filter(|l| {
+                (l.y - label.y).abs() < 2. * em
+                    && l.x >= edge
+                    && l.right() <= boundary
+                    && l.right() <= label.right() + 0.03
+            })
+            .map(Line::right)
+            .fold(label.right(), f64::max);
+        let end = (right + 0.015).min(boundary);
         let start = self
             .lines
             .iter()
@@ -396,9 +422,9 @@ impl<'a> Page<'a> {
         };
         Some(Window {
             x: offset + start * scale,
-            y: label.y - 5.45 * em,
+            y: label.y - (ANCHOR_EM - 0.55) * em,
             width: (end - start) * scale,
-            height: 12. * em,
+            height: WINDOW_EM * em,
         })
     }
 
@@ -417,14 +443,27 @@ impl<'a> Page<'a> {
                 '≔', '+', '−',
             ])
         };
-        if label.start() > 0 && !math(&line.text[..label.start()]) {
+        // Exclude superscripts, order notation and indexed variables.
+        // An attached "(n)" can be a separate PDF run even with no
+        // visible gap between the function name and its argument.
+        let em = line.size / height;
+        let prefix = &line.text[..label.start()];
+        if line.size < self.body * 0.8
+            || (!prefix.is_empty() && (!math(prefix) || prefix.ends_with(char::is_alphanumeric)))
+            || (prefix.is_empty()
+                && self.lines.iter().any(|l| {
+                    (l.y - line.y).abs() < 0.4 * em
+                        && (-0.003..0.32 * em).contains(&(line.x - l.right()))
+                        && l.x < line.x
+                }))
+        {
             return None;
         }
-        let (scope, _) = self.column(line, line.size / height);
+        let (scope, boundary) = self.column(line, em);
         if !self.lines.iter().any(|l| {
             l.x >= scope
                 && l.x < line.x + 0.002
-                && l.right() <= line.right() + 0.01
+                && l.right() <= boundary.min(line.right() + 0.03)
                 && (-0.031..0.016).contains(&(l.y - line.y))
                 && math(&l.text)
         }) {
