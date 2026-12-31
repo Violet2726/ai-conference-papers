@@ -15,10 +15,10 @@ concurrency:
 
 jobs:
   iphone:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 35
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -38,7 +38,7 @@ jobs:
         run: Scripts/test-core.sh .builds/sdk
       - name: Build and inspect unsigned iPhone application
         run: Scripts/apple.sh device
-      - name: Exercise native UI on iPhone 17 (iOS 26.2)
+      - name: Exercise native UI on iPhone 17 (iOS 26.5)
         run: Scripts/apple.sh simulator
       - name: Export test captures
         if: always() && hashFiles('.builds/Tests.xcresult/Info.plist') != ''

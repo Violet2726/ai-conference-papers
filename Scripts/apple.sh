@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 : "${GITHUB_RUN_NUMBER:=1}"
 : "${GITHUB_SHA:=$(git rev-parse HEAD)}"
-export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode_26.3.app/Contents/Developer}"
+export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode_26.6.app/Contents/Developer}"
 xcodebuild -version
 xcrun --sdk iphoneos --show-sdk-version
 out="$PWD/.builds"
@@ -21,7 +21,7 @@ case "$1" in
     python3 Scripts/package.py "$product" "$out/delivery" "$GITHUB_SHA" "$GITHUB_RUN_NUMBER"
     ;;
   simulator)
-    udid="$(xcrun simctl create Papers17 com.apple.CoreSimulator.SimDeviceType.iPhone-17 com.apple.CoreSimulator.SimRuntime.iOS-26-2)"
+    udid="$(xcrun simctl create Papers17 com.apple.CoreSimulator.SimDeviceType.iPhone-17 com.apple.CoreSimulator.SimRuntime.iOS-26-5)"
     trap 'xcrun simctl delete "$udid"' EXIT
     xcrun simctl boot "$udid"
     xcrun simctl bootstatus "$udid" -b

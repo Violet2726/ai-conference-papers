@@ -43,7 +43,7 @@ struct AccountView: View {
                 if workspace.account == nil || workspace.expired { signIn }
                 if let message { Text(message).foregroundStyle(.red).textSelection(.enabled) }
                 Section {
-                    Toggle("记录阅读历史与进度", isOn: Binding(get: { workspace.tracking }, set: workspace.setHistory))
+                    Toggle("记录阅读历史与进度", isOn: Binding(get: { workspace.tracking }, set: { workspace.setHistory($0) }))
                     Button("清除阅读与检索历史", role: .destructive) { clearHistory = true }
                     LabeledContent("离线目录", value: workspace.catalog.info.release)
                     LabeledContent("应用版本", value: appVersion)
