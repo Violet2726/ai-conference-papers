@@ -78,6 +78,59 @@ private struct ReadingControls: View {
         }
     }
 
+    private var excerptButton: some View {
+        Button("摘录", systemImage: "text.quote") {
+            Task { await session.excerpt(); added = session.issue == nil }
+        }.accessibilityIdentifier("excerpt")
+    }
+
+    @ViewBuilder private func matchTools(_ index: Int) -> some View {
+        let count = session.matches.hits.count
+        Button("上一处", systemImage: "chevron.up") { session.showMatch(index - 1) }
+            .disabled(index == 0 || session.analyzing)
+            .accessibilityIdentifier("readerPreviousMatch")
+        Button { find = true } label: {
+            Text("\(index + 1) / \(count)").font(.callout.monospacedDigit())
+        }
+        .accessibilityLabel("查找结果，第 \(index + 1) 处，共 \(count) 处")
+        .accessibilityIdentifier("matchCounter")
+        Button("下一处", systemImage: "chevron.down") { session.showMatch(index + 1) }
+            .disabled(index + 1 >= count || session.analyzing)
+            .accessibilityIdentifier("readerNextMatch")
+        Spacer()
+        if session.card != nil && session.selection != nil { excerptButton }
+        Button("结束查找", systemImage: "xmark") { session.endFind() }
+            .accessibilityIdentifier("endFind")
+    }
+
+    @ViewBuilder private var pageTools: some View {
+        Button("上一段", systemImage: "chevron.left") { session.move(-1) }
+            .disabled(!session.canGoBack || session.analyzing)
+            .accessibilityIdentifier("readerPrevious")
+        Spacer()
+        if session.card != nil && session.selection != nil {
+            excerptButton
+        } else {
+            Button { session.toggleColumns() } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: session.focusing ? "rectangle.split.2x1.fill" : "rectangle.split.2x1")
+                    Text(session.label).font(.subheadline.weight(.medium))
+                }
+            }
+            .disabled(session.analyzing)
+            .accessibilityValue(session.label)
+            .accessibilityIdentifier("readerColumn")
+            .accessibilityHint(session.focusing ? "返回整页" : "按页面内容顺序放大")
+        }
+        if session.spread {
+            Button(session.translated ? "看原文" : "看译文") { session.flip() }
+        }
+        Spacer()
+        Button("下一段", systemImage: "chevron.right") { session.move(1) }
+            .disabled(!session.canGoForward || session.analyzing)
+            .accessibilityIdentifier("readerNext")
+    }
+
     var body: some View {
         PDFSurface(session: session)
             .onGeometryChange(for: CGSize.self, of: { $0.size }) { _ in session.resize() }
@@ -133,33 +186,11 @@ private struct ReadingControls: View {
                     }
                 }
                 ToolbarItemGroup(placement: .bottomBar) {
-                    Button("上一段", systemImage: "chevron.left") { session.move(-1) }
-                        .disabled(!session.canGoBack || session.analyzing)
-                        .accessibilityIdentifier("readerPrevious")
-                    Spacer()
-                    if session.card != nil && session.selection != nil {
-                        Button("摘录", systemImage: "text.quote") {
-                            Task { await session.excerpt(); added = session.issue == nil }
-                        }.accessibilityIdentifier("excerpt")
+                    if let index = session.matches.current {
+                        matchTools(index)
                     } else {
-                        Button { session.toggleColumns() } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: session.focusing ? "rectangle.split.2x1.fill" : "rectangle.split.2x1")
-                                Text(session.label).font(.subheadline.weight(.medium))
-                            }
-                        }
-                        .disabled(session.analyzing)
-                        .accessibilityValue(session.label)
-                        .accessibilityIdentifier("readerColumn")
-                        .accessibilityHint(session.focusing ? "返回整页" : "按页面内容顺序放大")
+                        pageTools
                     }
-                    if session.spread {
-                        Button(session.translated ? "看原文" : "看译文") { session.flip() }
-                    }
-                    Spacer()
-                    Button("下一段", systemImage: "chevron.right") { session.move(1) }
-                        .disabled(!session.canGoForward || session.analyzing)
-                        .accessibilityIdentifier("readerNext")
                 }
             }
             .toolbar(session.chrome ? .visible : .hidden, for: .navigationBar, .bottomBar)
@@ -197,87 +228,5 @@ private struct ReadingControls: View {
                 set: { if !$0 { session.issue = nil } })) {
                 Button("好", role: .cancel) { session.issue = nil }
             } message: { Text(session.issue ?? "") }
-    }
-}
-
-private extension PDFHit {
-    var emphasis: AttributedString {
-        func snippet(_ source: String) -> AttributedString {
-            AttributedString(source.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression))
-        }
-        var text = snippet(before)
-        var hit = snippet(match)
-        hit.inlinePresentationIntent = .stronglyEmphasized
-        hit.foregroundColor = .accentColor
-        text.append(hit)
-        text.append(snippet(after))
-        return text
-    }
-}
-
-private struct FindSheet: View {
-    let session: ReadingSession
-    @Environment(\.dismiss) private var dismiss
-    @State private var query = ""
-    @State private var hits = [PDFHit]()
-    @State private var busy = false
-    @State private var progress: Double = 0
-    @State private var failure: String?
-
-    var body: some View {
-        NavigationStack {
-            List {
-                if !hits.isEmpty {
-                    Section(hits.count == DocumentAnalysis.hitLimit ? "仅显示前 \(hits.count) 处" : "找到 \(hits.count) 处") {
-                        ForEach(hits) { hit in
-                            Button {
-                                dismiss()
-                                session.show(hit)
-                            } label: {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text("第 \(hit.page) 页").font(.caption.weight(.semibold)).foregroundStyle(.tint)
-                                    Text(hit.emphasis).foregroundStyle(Color.primary).font(.callout).lineLimit(4)
-                                }.contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("pdfHit-\(hit.id)")
-                        }
-                    }
-                }
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .overlay(alignment: .top) {
-                if busy && progress > 0 { ProgressView(value: progress).accessibilityLabel("查找进度") }
-            }
-            .overlay {
-                if busy && hits.isEmpty { ProgressView() }
-                else if let failure { ContentUnavailableView(failure, systemImage: "doc.text") }
-                else if !query.isEmpty && hits.isEmpty { ContentUnavailableView.search(text: query) }
-            }
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "查找 PDF 文本")
-            .navigationTitle("全文查找").navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("完成") { dismiss() } }
-            .task(id: query) {
-                let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
-                hits = []
-                progress = 0
-                failure = nil
-                busy = !text.isEmpty
-                guard !text.isEmpty else { return }
-                do {
-                    try await Task.sleep(for: .milliseconds(280))
-                    try await session.analysis.find(text) { rows, page, total in
-                        guard !Task.isCancelled, text == query.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
-                        hits.append(contentsOf: rows)
-                        progress = Double(page) / Double(total)
-                    }
-                    try Task.checkCancellation()
-                } catch {
-                    if Task.isCancelled { return }
-                    failure = error.localizedDescription
-                }
-                busy = false
-            }
-        }
     }
 }

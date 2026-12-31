@@ -156,6 +156,15 @@ final class PapersUITests: XCTestCase {
         let quote = app.buttons["excerpt"]
         XCTAssertTrue(quote.waitForExistence(timeout: 10))
         capture("Wrapped selection")
+        let nextHit = app.buttons["readerNextMatch"]
+        XCTAssertTrue(nextHit.waitForExistence(timeout: 10))
+        XCTAssertTrue(nextHit.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        nextHit.tap()
+        let priorHit = app.buttons["readerPreviousMatch"]
+        XCTAssertTrue(priorHit.wait(for: \.isEnabled, toEqual: true, timeout: 12))
+        priorHit.tap()
+        XCTAssertTrue(nextHit.wait(for: \.isEnabled, toEqual: true, timeout: 12))
+        XCTAssertTrue(quote.waitForExistence(timeout: 10))
         quote.tap()
         XCTAssertTrue(quote.waitForNonExistence(timeout: 8))
         let back = app.buttons["readerBack"]

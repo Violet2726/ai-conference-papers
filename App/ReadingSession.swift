@@ -7,6 +7,7 @@ final class ReadingSession {
     let file: PDFFile
     let url: URL
     let analysis: DocumentAnalysis
+    let matches: DocumentMatches
     @ObservationIgnored let view = PDFView(frame: .zero)
     @ObservationIgnored private var analysisTask: Task<Void, Never>?
     @ObservationIgnored private var saveTask: Task<Void, Never>?
@@ -53,7 +54,9 @@ final class ReadingSession {
         self.url = url
         self.workspace = workspace
         self.card = card
-        analysis = DocumentAnalysis(url: url)
+        let document = DocumentAnalysis(url: url)
+        analysis = document
+        matches = DocumentMatches(document)
         page = min(file.pages, max(1, start.page))
         initial = start
         translated = file.origin.kind == .bilingual && (start.point?.x ?? 0) >= 0.5
@@ -191,7 +194,7 @@ final class ReadingSession {
     func jump(_ index: Int, heading: PDFPoint? = nil) {
         guard index > 0 && index <= file.pages else { return }
         if let here = viewport() { trail.leave(here) }
-        view.clearSelection()
+        endFind()
         guard let heading else { turn(to: index, last: false); return }
         translated = spread && heading.x >= 0.5
         if focusing { inspect(index, navigate: true, point: heading, heading: true) }
@@ -200,6 +203,7 @@ final class ReadingSession {
 
     func followedReference(from here: ReadingViewport) {
         trail.leave(here)
+        endFind()
         chrome = true
         scheduleSave()
     }
@@ -210,7 +214,7 @@ final class ReadingSession {
         guard let destination else { return }
         analysisTask?.cancel()
         analyzing = false
-        view.clearSelection()
+        endFind()
         focusing = destination.region != nil
         translated = spread && (destination.point?.x ?? 0) >= 0.5
         area = 0
@@ -248,7 +252,7 @@ final class ReadingSession {
         analysisTask?.cancel()
         focusing = false
         translated = spread && quote.translated
-        view.clearSelection()
+        endFind()
         position(at: target, region: base)
         analyzing = true
         analysisTask = Task {
@@ -260,32 +264,64 @@ final class ReadingSession {
                     issue = "已打开" + quote.label + "。没有找到唯一匹配，请核对文件版本、页码和选文。"
                     return
                 }
-                highlight(range, on: target)
+                try await highlight(range, on: target)
             } catch { if !Task.isCancelled { issue = error.localizedDescription } }
         }
     }
 
-    func show(_ hit: PDFHit) {
-        if let here = viewport() { trail.leave(here) }
-        analysisTask?.cancel()
-        analyzing = false
-        highlight(hit.range, on: hit.page)
+    func endFind() {
+        if matches.current != nil {
+            analysisTask?.cancel()
+            analyzing = false
+            matches.current = nil
+        }
+        view.clearSelection()
+        selection = nil
     }
 
-    private func highlight(_ range: NSRange, on target: Int) {
-        guard let current = view.document?.page(at: target - 1), let mark = current.selection(for: range) else { return }
-        focusing = false
-        analyzing = false
-        page = target
+    func showMatch(_ index: Int) {
+        guard matches.hits.indices.contains(index) else { return }
+        if matches.current == nil, let here = viewport() { trail.leave(here) }
+        let hit = matches.hits[index]
+        analysisTask?.cancel()
+        view.clearSelection()
+        matches.current = index
+        analyzing = true
+        analysisTask = Task {
+            defer { if !Task.isCancelled { analyzing = false } }
+            do {
+                try await highlight(hit.range, on: hit.page)
+            } catch { if !Task.isCancelled { issue = error.localizedDescription } }
+        }
+    }
+
+    private func highlight(_ range: NSRange, on target: Int) async throws {
+        guard let current = view.document?.page(at: target - 1), NSMaxRange(range) <= current.numberOfCharacters,
+              let mark = current.selection(for: range) else { throw PDFError.mapping }
         let bounds = view.convert(current.bounds(for: .cropBox), from: current).standardized
         let match = view.convert(mark.bounds(for: current), from: current).standardized
-        if bounds.width > 0 && bounds.height > 0 {
-            let focus = PDFPoint(x: (match.midX - bounds.minX) / bounds.width, y: (match.midY - bounds.minY) / bounds.height)
-            translated = spread && focus.x >= 0.5
-            position(at: page, region: base, point: focus)
+        guard bounds.width > 0, bounds.height > 0, bounds.intersects(match) else { throw PDFError.mapping }
+        let focus = PDFPoint(x: (match.midX - bounds.minX) / bounds.width,
+                             y: (match.midY - bounds.minY) / bounds.height)
+        let right = spread && focus.x >= 0.5
+        let list = try await analysis.regions(target, spread: spread, translated: right)
+        try Task.checkCancellation()
+        translated = right
+        // Keep a wrapped match and its surrounding lines readable. A match
+        // straddling the gutter must not be split, even if its centre fits.
+        let start = (match.minX - bounds.minX) / bounds.width
+        let end = (match.maxX - bounds.minX) / bounds.width
+        let column = list.firstIndex {
+            ($0.part == .left || $0.part == .right) && $0.contains(focus) && $0.x <= start && $0.right >= end
         }
-        view.setCurrentSelection(mark, animate: true)
-        view.go(to: mark)
+        focusing = column != nil
+        areas = list
+        area = column ?? 0
+        let region = column.map { list[$0] } ?? base
+        let center = PDFPoint(x: (region.x + region.right) / 2, y: focus.y)
+        position(at: target, region: region, point: center)
+        view.setCurrentSelection(mark, animate: false)
+        updateSelection()
     }
 
     func excerpt() async {
@@ -309,7 +345,7 @@ final class ReadingSession {
                 right = side
             }
             try await workspace.appendExcerpt(selection, page: file.start + index, to: card, translated: right)
-            view.clearSelection()
+            endFind()
         } catch { issue = error.localizedDescription }
     }
 
@@ -337,6 +373,7 @@ final class ReadingSession {
     }
 
     func close() {
+        matches.close()
         analysisTask?.cancel()
         saveTask?.cancel()
         save()
