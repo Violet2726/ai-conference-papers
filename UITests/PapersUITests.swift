@@ -2,7 +2,17 @@ import XCTest
 
 @MainActor
 final class PapersUITests: XCTestCase {
-    func capture(_ name: String) {
+    private func launch() -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        return app
+    }
+
+    private func capture(_ name: String) {
         let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         image.name = name
         image.lifetime = .keepAlways
@@ -10,12 +20,8 @@ final class PapersUITests: XCTestCase {
     }
 
     func testSearchAndEvidence() throws {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
-        app.launch()
+        let app = launch()
         let field = app.searchFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 20))
         capture("Catalog")
         field.tap()
         field.typeText("acl-2023-short.133")
@@ -32,12 +38,8 @@ final class PapersUITests: XCTestCase {
     }
 
     func testSaveAndRelaunchOffline() throws {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
-        app.launch()
+        let app = launch()
         let field = app.searchFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 20))
         field.tap()
         field.typeText("aaai-2023-25070")
         let row = app.descendants(matching: .any).matching(identifier: "hit-aaai-2023-25070").firstMatch
@@ -54,6 +56,12 @@ final class PapersUITests: XCTestCase {
         notes.tap()
         let note = app.textViews["note"]
         XCTAssertTrue(note.waitForExistence(timeout: 10))
+        let tag = app.textFields["tagField"]
+        XCTAssertTrue(tag.waitForExistence(timeout: 8))
+        tag.tap()
+        tag.typeText("Agents")
+        app.buttons["addTag"].tap()
+        XCTAssertTrue(app.buttons["tag-Agents"].waitForExistence(timeout: 8))
         note.tap()
         note.typeText("Ad hoc teamwork")
         capture("Note")
@@ -69,20 +77,27 @@ final class PapersUITests: XCTestCase {
         let cell = app.descendants(matching: .any).matching(identifier: "saved-aaai-2023-25070").firstMatch
         XCTAssertTrue(cell.waitForExistence(timeout: 10))
         capture("Saved")
+        app.buttons["libraryReferences"].tap()
+        let export = app.buttons["exportReferences"]
+        XCTAssertTrue(export.waitForExistence(timeout: 12))
+        let preview = app.staticTexts["referencePreview"]
+        XCTAssertTrue(preview.waitForExistence(timeout: 8))
+        XCTAssertTrue(preview.label.contains("@inproceedings"))
+        XCTAssertFalse(preview.label.contains("Agents"))
+        capture("Bibliography")
+        app.buttons["closeReferences"].tap()
+        XCTAssertTrue(export.waitForNonExistence(timeout: 8))
         cell.tap()
         XCTAssertTrue(app.buttons["unbookmark"].waitForExistence(timeout: 8))
         app.buttons["notes"].tap()
         XCTAssertTrue(note.waitForExistence(timeout: 10))
         XCTAssertEqual(note.value as? String, "Ad hoc teamwork")
+        XCTAssertTrue(app.buttons["tag-Agents"].waitForExistence(timeout: 10))
     }
 
     func testPublishedPDFAndOfflineResume() throws {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
-        app.launch()
+        let app = launch()
         let field = app.searchFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 20))
         field.tap()
         field.typeText("acl-2023-short.133")
         let row = app.descendants(matching: .any).matching(identifier: "hit-acl-2023-short.133").firstMatch
@@ -113,13 +128,15 @@ final class PapersUITests: XCTestCase {
         let find = app.searchFields.firstMatch
         XCTAssertTrue(find.waitForExistence(timeout: 10))
         find.tap()
-        find.typeText("retriever")
+        // The publisher wraps this word across lines on page one.
+        find.typeText("typically")
         let hit = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pdfHit-'")).firstMatch
         XCTAssertTrue(hit.waitForExistence(timeout: 15))
         capture("Find")
         hit.tap()
         let quote = app.buttons["excerpt"]
         XCTAssertTrue(quote.waitForExistence(timeout: 10))
+        capture("Wrapped selection")
         quote.tap()
         XCTAssertTrue(quote.waitForNonExistence(timeout: 8))
         page.tap()
@@ -145,5 +162,25 @@ final class PapersUITests: XCTestCase {
         XCTAssertTrue(page.waitForExistence(timeout: 10))
         XCTAssertEqual(page.label, "跳至页码，当前第 3 页")
         capture("Reopened PDF")
+    }
+
+    func testVerifyLocalInstallation() throws {
+        let app = launch()
+        let settings = app.buttons["account"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 15))
+        settings.tap()
+        let check = app.descendants(matching: .any).matching(identifier: "localCheck").firstMatch
+        XCTAssertTrue(check.waitForExistence(timeout: 12))
+        if !check.isHittable { app.swipeUp() }
+        capture("Account")
+        check.tap()
+        let start = app.buttons["checkLocal"]
+        XCTAssertTrue(start.waitForExistence(timeout: 12))
+        if !start.isHittable { app.swipeUp() }
+        start.tap()
+        app.swipeUp()
+        let passed = app.descendants(matching: .any).matching(identifier: "checkPassed").firstMatch
+        XCTAssertTrue(passed.waitForExistence(timeout: 90))
+        capture("Offline verification")
     }
 }
