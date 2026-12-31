@@ -198,6 +198,7 @@ struct NoteEditor: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     let card: Paper
+    var reader: ReadingSession?
     @State private var note = ""
     @State private var tag = ""
     @State private var version = 0
@@ -230,16 +231,22 @@ struct NoteEditor: View {
                         }
                     }
                 }
+                if ready && !dirty && !writing && !note.isEmpty {
+                    ExcerptLinks(paper: card.id, note: note, reader: reader)
+                }
                 Section("标签") {
                     HStack {
-                        TextField("添加标签", text: $tag).onSubmit { addTag() }.accessibilityIdentifier("tagField")
+                        TextField("添加标签", text: $tag).onSubmit { addTag() }
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                            .accessibilityIdentifier("tagField")
                         Button("添加") { addTag() }
+                            .buttonStyle(.borderless).accessibilityIdentifier("addTag")
                             .disabled(tag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                     ForEach(entry?.tags ?? [], id: \.self) { label in
                         Button { toggle(label) } label: {
                             HStack { Text(label); Spacer(); Image(systemName: "xmark.circle") }
-                        }.accessibilityLabel("移除标签 " + label)
+                        }.accessibilityLabel("移除标签 " + label).accessibilityIdentifier("tag-" + label)
                     }
                 }
             }

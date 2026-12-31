@@ -48,3 +48,20 @@ import Testing
     #expect(ReadingViewport(page: 1, widthRatio: .infinity, region: -1) == ReadingViewport(page: 1))
     #expect(ReadingViewport(page: 1, widthRatio: 19).widthRatio == 12)
 }
+
+@Test func pdfMatchesUseOriginalUTF16OffsetsAcrossLineBreaksAndLigatures() {
+    // Strings split across real lines on ACL 2023 short.133.
+    let page = "🧠 Open-\ndomain re-\ntriever, signiﬁcant and typi-\ncally.\n检索\n增强。"
+    func selected(_ term: String) -> [String] {
+        PDFTextSearch(term).ranges(in: page, limit: 4).map { (page as NSString).substring(with: $0) }
+    }
+    #expect(selected("retriever") == ["re-\ntriever"])
+    #expect(selected("open-domain") == ["Open-\ndomain"])
+    #expect(selected("significant") == ["signiﬁcant"])
+    #expect(selected("and typically") == ["and typi-\ncally"])
+    #expect(selected("检索增强") == ["检索\n增强"])
+    #expect(selected("🧠").first?.utf16.count == 2)
+    #expect(PDFTextSearch("x2").ranges(in: "x²", limit: 1).isEmpty)
+    #expect(PDFTextSearch("alpha").ranges(in: "alpha alpha alpha", limit: 2).count == 2)
+    #expect(PDFTextSearch(" ").ranges(in: " ", limit: 1).isEmpty)
+}

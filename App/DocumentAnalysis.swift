@@ -5,7 +5,7 @@ import PapersCore
 struct PDFHit: Identifiable, Sendable {
     let page: Int
     let range: NSRange
-    let term, context: String
+    let before, match, after: String
     var id: String { "\(page)-\(range.location)" }
 }
 
@@ -48,31 +48,52 @@ actor DocumentAnalysis {
         return result
     }
 
+    func uniqueMatch(for quote: PDFExcerpt, index: Int, spread: Bool) throws -> NSRange? {
+        try Task.checkCancellation()
+        guard let document = PDFDocument(url: url), let page = document.page(at: index - 1),
+              let text = page.string else { return nil }
+        let matches = PDFTextSearch(quote.text).ranges(in: text, limit: spread ? 12 : 2)
+        if !spread { return matches.count == 1 ? matches.first : nil }
+        guard matches.count < 12 else { return nil }
+        let bounds = page.bounds(for: .cropBox)
+        let candidates = matches.filter { range in
+            guard let selection = page.selection(for: range) else { return false }
+            let rect = selection.bounds(for: page)
+            return quote.translated ? rect.minX >= bounds.midX : rect.maxX <= bounds.midX
+        }
+        return candidates.count == 1 ? candidates.first : nil
+    }
+
     static let hitLimit = 300
 
-    func find(_ query: String) throws -> [PDFHit] {
-        guard !query.isEmpty, let document = PDFDocument(url: url) else { return [] }
+    /// Release page objects eagerly and publish incremental, ordered hits.
+    func find(_ query: String, update: @MainActor @Sendable ([PDFHit], Int, Int) -> Void) async throws {
+        guard !query.isEmpty, let document = PDFDocument(url: url) else { throw PDFError.unreadable }
+        let search = PDFTextSearch(query)
         var hits = [PDFHit]()
+        var count = 0
         for index in 0..<document.pageCount {
             try Task.checkCancellation()
             autoreleasepool {
-                guard let text = document.page(at: index)?.string as NSString? else { return }
-                var start = 0
-                while start < text.length && hits.count < Self.hitLimit {
-                    let match = text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive],
-                                           range: NSRange(location: start, length: text.length - start))
-                    guard match.location != NSNotFound, match.length > 0 else { break }
-                    let low = max(0, match.location - 45)
-                    let stop = min(text.length, NSMaxRange(match) + 70)
-                    let around = text.rangeOfComposedCharacterSequences(for: NSRange(location: low, length: stop - low))
-                    let snippet = text.substring(with: around)
-                        .replacingOccurrences(of: "\n", with: " ")
-                    hits.append(PDFHit(page: index + 1, range: match, term: text.substring(with: match), context: snippet))
-                    start = NSMaxRange(match)
+                guard let page = document.page(at: index)?.string else { return }
+                let text = page as NSString
+                for range in search.ranges(in: page, limit: Self.hitLimit - count) {
+                    let start = max(0, range.location - 42)
+                    let end = min(text.length, NSMaxRange(range) + 66)
+                    let context = text.rangeOfComposedCharacterSequences(for: NSRange(location: start, length: end - start))
+                    let before = NSRange(location: context.location, length: range.location - context.location)
+                    let after = NSRange(location: NSMaxRange(range), length: NSMaxRange(context) - NSMaxRange(range))
+                    hits.append(PDFHit(page: index + 1, range: range, before: text.substring(with: before),
+                                       match: text.substring(with: range), after: text.substring(with: after)))
+                    count += 1
                 }
             }
-            if hits.count >= Self.hitLimit { break }
+            if count == Self.hitLimit || index == 0 || index % 8 == 7 || index + 1 == document.pageCount {
+                try Task.checkCancellation()
+                await update(hits, index + 1, document.pageCount)
+                hits.removeAll(keepingCapacity: true)
+            }
+            if count == Self.hitLimit { break }
         }
-        return hits
     }
 }

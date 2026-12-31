@@ -14,7 +14,7 @@ struct AbstractView: View {
     private func excerpt(_ text: String, translated: Bool) {
         Task {
             do {
-                try await workspace.appendExcerpt(text, page: nil, to: paper, label: translated ? "译文" : "原文")
+                try await workspace.appendExcerpt(text, page: nil, to: paper, translated: translated)
                 added = true
             } catch { workspace.handle(error) }
         }

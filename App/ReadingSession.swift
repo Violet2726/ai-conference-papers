@@ -23,6 +23,7 @@ final class ReadingSession {
     private(set) var analyzing = false
     private(set) var translated = false
     var selection: String?
+    var openingExcerpt: PDFExcerpt?
     var issue: String?
     var chrome = true
     private let initial: ReadingViewport
@@ -73,7 +74,10 @@ final class ReadingSession {
         if restoring {
             restoring = false
             position(at: page, region: base, point: initial.point, widthRatio: initial.widthRatio)
-            if let region = initial.region {
+            if let quote = openingExcerpt {
+                openingExcerpt = nil
+                locate(quote)
+            } else if let region = initial.region {
                 focusing = true
                 inspect(page, navigate: false, point: initial.point, restoringRegion: region)
             }
@@ -200,12 +204,39 @@ final class ReadingSession {
         }
     }
 
-    func show(_ hit: PDFHit) {
-        guard let current = view.document?.page(at: hit.page - 1), let mark = current.selection(for: hit.range) else { return }
-        focusing = false
+    func locate(_ quote: PDFExcerpt) {
+        guard quote.accepts(file) else { return }
+        let target = quote.page - file.start + 1
         analysisTask?.cancel()
+        focusing = false
+        translated = spread && quote.translated
+        view.clearSelection()
+        position(at: target, region: base)
+        analyzing = true
+        analysisTask = Task {
+            defer { if !Task.isCancelled { analyzing = false } }
+            do {
+                let range = try await analysis.uniqueMatch(for: quote, index: target, spread: spread)
+                guard !Task.isCancelled, page == target else { return }
+                guard let range else {
+                    issue = "已打开" + quote.label + "。没有找到唯一匹配，请核对文件版本、页码和选文。"
+                    return
+                }
+                highlight(range, on: target)
+            } catch { if !Task.isCancelled { issue = error.localizedDescription } }
+        }
+    }
+
+    func show(_ hit: PDFHit) {
+        analysisTask?.cancel()
+        highlight(hit.range, on: hit.page)
+    }
+
+    private func highlight(_ range: NSRange, on target: Int) {
+        guard let current = view.document?.page(at: target - 1), let mark = current.selection(for: range) else { return }
+        focusing = false
         analyzing = false
-        page = hit.page
+        page = target
         let bounds = view.convert(current.bounds(for: .cropBox), from: current).standardized
         let match = view.convert(mark.bounds(for: current), from: current).standardized
         if bounds.width > 0 && bounds.height > 0 {
@@ -220,12 +251,24 @@ final class ReadingSession {
     func excerpt() async {
         guard let card, let selection else { return }
         do {
-            var source = sourcePage
-            if let first = view.currentSelection?.pages.first, let index = view.document?.index(for: first), index < file.pages {
-                source = file.start + index
+            guard let mark = view.currentSelection, let first = mark.pages.first,
+                  let index = view.document?.index(for: first), (0..<file.pages).contains(index) else { return }
+            var right = file.origin.kind == .monolingual
+            if spread {
+                var sides = Set<Bool>()
+                for selectedPage in mark.pages {
+                    let pageRect = view.convert(selectedPage.bounds(for: .cropBox), from: selectedPage).standardized
+                    let rect = view.convert(mark.bounds(for: selectedPage), from: selectedPage).standardized
+                    if rect.minX < pageRect.midX { sides.insert(false) }
+                    if rect.maxX > pageRect.midX { sides.insert(true) }
+                }
+                guard sides.count == 1, let side = sides.first else {
+                    issue = "选文同时跨越原文和译文，请分别摘录。"
+                    return
+                }
+                right = side
             }
-            let label = spread ? (translated ? "译文" : "原文") : file.origin.kind.label
-            try await workspace.appendExcerpt(selection, page: source, to: card, label: label)
+            try await workspace.appendExcerpt(selection, page: file.start + index, to: card, translated: right)
             view.clearSelection()
         } catch { issue = error.localizedDescription }
     }

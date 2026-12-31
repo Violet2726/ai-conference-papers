@@ -8,6 +8,7 @@ struct PDFReader: View {
     @Environment(\.scenePhase) private var phase
     let file: PDFFile
     var requestedPage: Int?
+    var excerpt: PDFExcerpt?
     @State private var session: ReadingSession?
     @State private var failure: String?
 
@@ -52,6 +53,7 @@ struct PDFReader: View {
                 start = ReadingViewport(page: requestedPage - next.start + 1)
             }
             let opened = try ReadingSession(file: next, url: url, workspace: workspace, card: card, start: start)
+            if previous == nil { opened.openingExcerpt = excerpt }
             previous?.close()
             session = opened
         } catch {
@@ -170,7 +172,7 @@ private struct ReadingControls: View {
             .sensoryFeedback(.success, trigger: added) { _, active in active }
             .sheet(isPresented: $jump) { PageOverview(session: session) }
             .sheet(isPresented: $find) { FindSheet(session: session) }
-            .sheet(isPresented: $notes) { if let card = session.card { NoteEditor(card: card) } }
+            .sheet(isPresented: $notes) { if let card = session.card { NoteEditor(card: card, reader: session) } }
             .alert("无法完成此操作", isPresented: Binding(get: { session.issue != nil },
                 set: { if !$0 { session.issue = nil } })) {
                 Button("好", role: .cancel) { session.issue = nil }
@@ -180,11 +182,15 @@ private struct ReadingControls: View {
 
 private extension PDFHit {
     var emphasis: AttributedString {
-        var text = AttributedString(context)
-        if let location = text.range(of: term, options: [.caseInsensitive, .diacriticInsensitive]) {
-            text[location].inlinePresentationIntent = .stronglyEmphasized
-            text[location].foregroundColor = .accentColor
+        func snippet(_ source: String) -> AttributedString {
+            AttributedString(source.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression))
         }
+        var text = snippet(before)
+        var hit = snippet(match)
+        hit.inlinePresentationIntent = .stronglyEmphasized
+        hit.foregroundColor = .accentColor
+        text.append(hit)
+        text.append(snippet(after))
         return text
     }
 }
@@ -195,6 +201,7 @@ private struct FindSheet: View {
     @State private var query = ""
     @State private var hits = [PDFHit]()
     @State private var busy = false
+    @State private var progress: Double = 0
     @State private var failure: String?
 
     var body: some View {
@@ -209,7 +216,7 @@ private struct FindSheet: View {
                             } label: {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text("第 \(hit.page) 页").font(.caption.weight(.semibold)).foregroundStyle(.tint)
-                                    Text(hit.emphasis).foregroundStyle(.primary).font(.callout).lineLimit(4)
+                                    Text(hit.emphasis).foregroundStyle(Color.primary).font(.callout).lineLimit(4)
                                 }.contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -218,8 +225,12 @@ private struct FindSheet: View {
                     }
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
+            .overlay(alignment: .top) {
+                if busy && progress > 0 { ProgressView(value: progress).accessibilityLabel("查找进度") }
+            }
             .overlay {
-                if busy { ProgressView() }
+                if busy && hits.isEmpty { ProgressView() }
                 else if let failure { ContentUnavailableView(failure, systemImage: "doc.text") }
                 else if !query.isEmpty && hits.isEmpty { ContentUnavailableView.search(text: query) }
             }
@@ -229,14 +240,18 @@ private struct FindSheet: View {
             .task(id: query) {
                 let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
                 hits = []
+                progress = 0
                 failure = nil
                 busy = !text.isEmpty
                 guard !text.isEmpty else { return }
                 do {
                     try await Task.sleep(for: .milliseconds(280))
-                    let results = try await session.analysis.find(text)
+                    try await session.analysis.find(text) { rows, page, total in
+                        guard !Task.isCancelled, text == query.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+                        hits.append(contentsOf: rows)
+                        progress = Double(page) / Double(total)
+                    }
                     try Task.checkCancellation()
-                    hits = results
                 } catch {
                     if Task.isCancelled { return }
                     failure = error.localizedDescription
