@@ -1,0 +1,58 @@
+import Foundation
+import Testing
+@testable import PapersCore
+
+@Test func modelOriginsStayCanonical() {
+    #expect(CloudModel.endpoint("https://API.example.org:443/v1///") == "https://api.example.org/v1")
+    for invalid in ["http://api.example.org", "https://user@api.example.org", "https://api.example.org/a?token",
+                    "https://10.0.0.1", "https://host.internal", "https://dev.local", "https://api.example.org//v1",
+                    "https://api.example.org/v1/chat/completions", "https://api.example.org/./v1", "https://api.example.org/v1/models"] {
+        #expect(CloudModel.endpoint(invalid) == nil)
+    }
+}
+
+@Test func ordersKeepCatalogTextAndRespectCloudLimits() async throws {
+    let catalog = try Catalog(url: bundled)
+    let paper = try await catalog.paper(id: "acl-2023-short.133")
+    let profile = CloudModel(id: "m" + String(repeating: "1", count: 32), model: "compatible/test", label: "Model",
+                             base_url: "https://model.example.org/v1", version: 2, reasoning: false, is_default: true,
+                             has_key: true, legacy_max_tokens: false, json_mode: true)
+    let limits = Features.Limits(max_pdf_bytes: 96000000, max_pdf_pages: 1000, max_active_jobs: 10, requests: 10000,
+                                 input_tokens: 500000, output_tokens: 500000, seconds: 3600)
+    let features = Features(instance_id: "32e07b53-858d-4bd0-85e0-e07cc7066569", api_version: "1",
+                            snapshot: catalog.info.snapshot, engine: nil, ready: true, pdf: true, summary: true,
+                            paper_source: true, target_languages: ["zh-CN"], limits: limits)
+    let budget = ModelBudget(requests: 3, input: 60000, output: 20000, seconds: 300)
+    let order = try TranslationOrder(source: .text(paper), profile: profile, features: features, budget: budget, consent: true)
+    #expect(order.source["abstract"] == paper.abstract)
+    #expect(order.outputs == ["text"])
+    let encoded = try JSONEncoder().encode(TranslationRequest(order: order, profile: profile, key: nil, keep: true, label: nil))
+    let object = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+    #expect(object["key"] == nil)
+    #expect(object["retain"] == nil)
+    #expect((object["order"] as? [String: Any])?["pages"] == nil)
+    #expect(throws: TranslationError.permission) {
+        try TranslationOrder(source: .text(paper), profile: profile, features: features, budget: budget, consent: false)
+    }
+    #expect(throws: TranslationError.limits) {
+        try TranslationOrder(source: .text(paper), profile: profile, features: features,
+                             budget: ModelBudget(requests: 4, input: 2000, output: 2000, seconds: 300), consent: true)
+    }
+    #expect(throws: TranslationError.stale) {
+        try TranslationOrder(source: .paper(paper, "different"), profile: profile, features: features, budget: budget, consent: true)
+    }
+    let file = Upload(origin: "aclanthology.org", label: nil, expires_at: nil, upload_id: UUID().uuidString.lowercased(),
+                      sha256: "d4e9e7ebb223af1fcdb4933e9a177e62a304647576984bcba6615bd6212b2358", bytes: 269586, pages: 10)
+    let upload = TranslationOrder.Source.upload(file, paper: paper.id)
+    let partial = try TranslationOrder(source: upload, profile: profile, features: features, budget: budget, consent: true,
+                                       pages: .pages(2, 3), translated: false)
+    #expect(partial.outputs == ["bilingual"])
+    #expect(partial.source["upload_id"] == file.id)
+    #expect(throws: TranslationError.pages) {
+        try TranslationOrder(source: upload, profile: profile, features: features, budget: budget, consent: true, pages: .pages(2, 11))
+    }
+    #expect(throws: TranslationError.empty) {
+        try TranslationOrder(source: upload, profile: profile, features: features, budget: budget, consent: true,
+                             translated: false, bilingual: false)
+    }
+}

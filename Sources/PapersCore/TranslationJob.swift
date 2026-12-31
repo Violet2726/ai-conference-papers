@@ -1,0 +1,137 @@
+import Foundation
+
+public struct TranslationJob: Decodable, Identifiable, Sendable {
+    public enum Status: String, Codable, Sendable { case queued, running, succeeded, failed, cancelling, cancelled }
+    public enum Artifact: String, Codable, Sendable { case none, available, expired, deleted, unavailable }
+    public struct Source: Decodable, Sendable {
+        public let type: String
+        public let paper_id, reader_paper_id, upload_id, snapshot, arxiv_id, origin: String?
+    }
+    public struct Progress: Decodable, Sendable {
+        public let stage: String?
+        public let percent: Double
+        public let page, page_count, part_first, part_last, blocks_done, blocks_total: Int?
+    }
+    public struct Usage: Decodable, Sendable {
+        public struct Metrics: Decodable, Sendable {
+            public let seconds: [String: Double]
+            public let completed: [String: Int]
+        }
+        public let model_requests, unreported_requests: Int
+        public let total_tokens, prompt_tokens, completion_tokens, retries, reused: Int?
+        public let estimated_cost_usd: Double?
+        public let metrics: Metrics?
+    }
+    public struct Quality: Decodable, Sendable {
+        public struct Mapping: Decodable, Sendable {
+            public let output_page, source_page: Int
+        }
+        public enum Level: String, Decodable, Sendable { case checked, review, retained_only }
+        public struct Reason: Decodable, Sendable {
+            public struct Term: Decodable, Sendable {
+                public let src, tgt: String
+                public let source_rows, rendered_rows: Int
+            }
+            public let code: String
+            public let fields: [String]?
+            public let source_pages, output_pages: [Int]?
+            public let terminology_terms: [Term]?
+            public let unverified_source_char_share: Double?
+            public let terminology_term_count, unverified_block_count: Int?
+        }
+        public let level: Level
+        public let reasons: [Reason]
+        public let semantic_review: String
+        public let page_mapping: [Mapping]
+    }
+    public struct Failure: Decodable, Sendable {
+        public let code: String
+        public let stage: String?
+        public let attempts, http_status: Int?
+    }
+
+    public let id, kind, provider_id, model, target_language, source_sha256: String
+    public let status: Status
+    public let artifact_state: Artifact
+    public let source: Source
+    public let source_pages, profile_version, segments, saved_responses: Int?
+    public let temporary_key, retain: Bool?
+    public let pages: PageSelection?
+    public let progress: Progress
+    public let usage: Usage
+    public let usage_state, created_at, updated_at: String
+    public let published_at, expires_at, engine, source_version, source_origin, source_match: String?
+    public let repair_from, resumed_from, file_label, preprint_id: String?
+    public let limits: ModelBudget
+    public let error: Failure?
+    public let quality: Quality?
+    public let outputs, available_outputs: [String]
+
+    public var active: Bool { [.queued, .running, .cancelling].contains(status) }
+    public var paper: String? { source.paper_id ?? source.reader_paper_id }
+    public var summary: Bool { kind == "summary" }
+    public var readable: Bool { status == .succeeded && artifact_state == .available }
+    public var start: Int { if case .pages(let first, _) = pages { return first }; return 1 }
+    public var end: Int? { if case .pages(_, let last) = pages { return last }; return source_pages }
+    public var partial: Bool { repair_from != nil || start != 1 || end != source_pages }
+    public var displayModel: String {
+        (provider_id.matches("^m[a-f0-9]{32}$") ? "BYOK" : provider_id) + " / " + model
+    }
+    public var token: String { updated_at + "/" + artifact_state.rawValue }
+
+    public func checked() throws -> Self {
+        guard UUID(uuidString: id) != nil, kind == "summary" || kind == "pdf",
+              target_language == "zh-CN", source_sha256.matches("^[0-9a-f]{64}$"),
+              ["paper", "upload", "text"].contains(source.type),
+              !model.isEmpty, !provider_id.isEmpty, (0...100).contains(progress.percent),
+              usage.model_requests >= 0, usage.unreported_requests >= 0, !created_at.isEmpty, !updated_at.isEmpty,
+              (outputs + available_outputs).allSatisfy({ ["text", "monolingual", "bilingual"].contains($0) })
+        else { throw TranslationError.invalid }
+        if let upload = source.upload_id, UUID(uuidString: upload) == nil { throw TranslationError.invalid }
+        if let count = source_pages, count < 1 || count > Int32.max || (end ?? count) > count { throw TranslationError.pages }
+        if let q = quality {
+            guard q.semantic_review == "not_performed" else { throw TranslationError.quality }
+            let map = q.page_mapping
+            if !map.isEmpty {
+                guard !summary, end == nil || end == map.last?.source_page else { throw TranslationError.quality }
+                for (i, row) in map.enumerated() {
+                    guard row.output_page == i + 1 && row.source_page == start + i else { throw TranslationError.quality }
+                }
+            }
+            for signal in q.reasons {
+                let original = signal.source_pages ?? [], output = signal.output_pages ?? []
+                guard !signal.code.isEmpty,
+                      original == Array(Set(original)).sorted(), output == Array(Set(output)).sorted(),
+                      original.allSatisfy({ $0 >= start && $0 < start + map.count }),
+                      output.allSatisfy({ $0 >= 1 && $0 <= map.count }),
+                      original.isEmpty || output.isEmpty || output.map({ map[$0 - 1].source_page }) == original,
+                      (0...1).contains(signal.unverified_source_char_share ?? 0),
+                      (signal.unverified_block_count ?? 0) >= 0,
+                      (signal.terminology_term_count ?? 0) >= 0 else { throw TranslationError.quality }
+            }
+        }
+        return self
+    }
+
+    public func translationKeyBytes() throws -> Data {
+        guard let paper, summary else { throw TranslationError.source }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        return try encoder.encode([paper, source_sha256, target_language, displayModel])
+    }
+}
+
+public struct TextArtifact: Codable, Sendable {
+    public let title, abstract, target_language: String
+
+    public func libraryRecord(for paper: Paper, job: TranslationJob, sourceHash: String, key: String,
+                              created: Int) throws -> Translation {
+        guard job.readable, job.summary, job.source.reader_paper_id == paper.id, sourceHash == job.source_sha256,
+              target_language == "zh-CN", !title.isEmpty, title.utf16.count <= 4096, abstract.utf16.count <= 150000,
+              key.matches("^[0-9a-f]{64}$") else { throw TranslationError.source }
+        return Translation(key: key, paperId: paper.id, sourceHash: sourceHash, title: title, abstract: abstract,
+                           model: job.displayModel, created: created, signals: job.quality?.reasons.map {
+            Translation.Signal(code: $0.code, fields: $0.fields ?? [])
+        } ?? [], retainedOnly: job.quality?.level == .retained_only)
+    }
+}

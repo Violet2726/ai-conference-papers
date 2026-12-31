@@ -90,6 +90,14 @@ public actor LibraryStore {
         return entry
     }
 
+    public func saveTranslation(_ value: Translation) throws {
+        let prior = try row("translations", value.key)
+        if case .translation(let previous) = prior.value,
+           previous.created > value.created || (previous.title == value.title && previous.abstract == value.abstract &&
+            previous.retainedOnly == value.retainedOnly && previous.signals == value.signals) { return }
+        try save(.translation(value))
+    }
+
     public func save(_ value: LibraryValue) throws {
         var current = try row(value.table, value.key)
         if current.value == value { return }
