@@ -28,31 +28,9 @@ case "$1" in
     destination=(-configuration Debug -destination "platform=iOS Simulator,id=$udid")
     xcodebuild "${common[@]}" "${destination[@]}" "$version" -quiet build-for-testing
     xcrun simctl bootstatus "$udid" -b
-    python3 - "$udid" "$out/Preview.mp4" xcodebuild "${common[@]}" "${destination[@]}" "$version" \
+    xcodebuild "${common[@]}" "${destination[@]}" "$version" \
       -resultBundlePath "$out/Tests.xcresult" -parallel-testing-enabled NO \
-      -test-timeouts-enabled YES -default-test-execution-time-allowance 300 -quiet test-without-building <<'PY'
-import signal
-import subprocess
-import sys
-from pathlib import Path
-
-# Keep simctl in the foreground process group so it can finalize the
-# capture on SIGINT, and bound its cleanup even if the recorder stalls.
-device, recording, *tests = sys.argv[1:]
-video = subprocess.Popen(["xcrun", "simctl", "io", device, "recordVideo", "--codec=h264", "--force", recording])
-try:
-    result = subprocess.run(tests)
-finally:
-    video.send_signal(signal.SIGINT)
-    try:
-        video.wait(timeout=15)
-    except subprocess.TimeoutExpired:
-        video.kill()
-        video.wait()
-        Path(recording).unlink(missing_ok=True)
-        print("Screen recorder stalled. Inspect the XCTest attachments.")
-sys.exit(result.returncode)
-PY
+      -test-timeouts-enabled YES -default-test-execution-time-allowance 420 -quiet test-without-building
     xcodebuild "${common[@]}" "${destination[@]}" "CURRENT_PROJECT_VERSION=$((GITHUB_RUN_NUMBER + 1))" -quiet build
     python3 Scripts/check-update.py "$udid" "$out/DerivedData/Build/Products/Debug-iphonesimulator/Papers.app" "$GITHUB_RUN_NUMBER"
     ;;

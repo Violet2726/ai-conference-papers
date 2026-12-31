@@ -12,6 +12,18 @@ final class PapersUITests: XCTestCase {
         return app
     }
 
+    private func type(_ text: String, in field: XCUIElement, app: XCUIApplication) {
+        field.tap()
+        // Activating iOS 26's tab-bar search field animates a replacement
+        // text field. Wait for a keyboard, then type into the focused app.
+        let keyboard = app.keyboards.firstMatch
+        if !keyboard.waitForExistence(timeout: 15) {
+            field.tap()
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 15))
+        }
+        app.typeText(text)
+    }
+
     private func capture(_ name: String) {
         let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         image.name = name
@@ -23,8 +35,7 @@ final class PapersUITests: XCTestCase {
         let app = launch()
         let field = app.searchFields.firstMatch
         capture("Catalog")
-        field.tap()
-        field.typeText("acl-2023-short.133")
+        type("acl-2023-short.133", in: field, app: app)
         let row = app.descendants(matching: .any).matching(identifier: "hit-acl-2023-short.133").firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 25))
         capture("Exact match")
@@ -40,8 +51,7 @@ final class PapersUITests: XCTestCase {
     func testSaveAndRelaunchOffline() throws {
         let app = launch()
         let field = app.searchFields.firstMatch
-        field.tap()
-        field.typeText("aaai-2023-25070")
+        type("aaai-2023-25070", in: field, app: app)
         let row = app.descendants(matching: .any).matching(identifier: "hit-aaai-2023-25070").firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 25))
         row.tap()
@@ -58,12 +68,11 @@ final class PapersUITests: XCTestCase {
         XCTAssertTrue(note.waitForExistence(timeout: 10))
         let tag = app.textFields["tagField"]
         XCTAssertTrue(tag.waitForExistence(timeout: 8))
-        tag.tap()
-        tag.typeText("Agents")
+        type("Agents", in: tag, app: app)
         app.buttons["addTag"].tap()
         XCTAssertTrue(app.buttons["tag-Agents"].waitForExistence(timeout: 8))
-        note.tap()
-        note.typeText("Ad hoc teamwork")
+        type("Ad hoc teamwork", in: note, app: app)
+        XCTAssertTrue(app.textViews.matching(NSPredicate(format: "identifier == 'note' AND value == 'Ad hoc teamwork'")).firstMatch.waitForExistence(timeout: 12))
         capture("Note")
         let done = app.buttons["finishNote"]
         XCTAssertTrue(done.waitForExistence(timeout: 10))
@@ -98,8 +107,7 @@ final class PapersUITests: XCTestCase {
     func testPublishedPDFAndOfflineResume() throws {
         let app = launch()
         let field = app.searchFields.firstMatch
-        field.tap()
-        field.typeText("acl-2023-short.133")
+        type("acl-2023-short.133", in: field, app: app)
         let row = app.descendants(matching: .any).matching(identifier: "hit-acl-2023-short.133").firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 20))
         row.tap()
@@ -127,9 +135,8 @@ final class PapersUITests: XCTestCase {
         app.buttons["readerFind"].tap()
         let find = app.searchFields.firstMatch
         XCTAssertTrue(find.waitForExistence(timeout: 10))
-        find.tap()
         // The publisher wraps this word across lines on page one.
-        find.typeText("typically")
+        type("typically", in: find, app: app)
         let hit = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pdfHit-'")).firstMatch
         XCTAssertTrue(hit.waitForExistence(timeout: 15))
         capture("Find")

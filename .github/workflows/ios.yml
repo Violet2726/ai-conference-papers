@@ -45,9 +45,7 @@ jobs:
         run: |
           xcrun xcresulttool export attachments --path .builds/Tests.xcresult --output-path .builds/captures
           xcrun xcresulttool get test-results summary --path .builds/Tests.xcresult | tee .builds/captures/Summary.json
-          for file in .builds/{Preview.mp4,Updated.png}; do
-            if [[ -s "$file" ]]; then mv "$file" .builds/captures/; fi
-          done
+          if [[ -s .builds/Updated.png ]]; then mv .builds/Updated.png .builds/captures/; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always() && hashFiles('.builds/captures/**') != ''
         with:
