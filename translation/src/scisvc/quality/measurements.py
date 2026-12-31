@@ -80,17 +80,22 @@ def _units(text: str) -> dict[str, set[str]]:
 
 # Keep a timing and its method together even when Chinese puts the
 # method first. Parse only explicit rates sharing the same construction.
+_TIME_UNIT = r"hours?|hrs?|h|minutes?|mins?|seconds?|secs?|ms|μs|ns|s"
 _DURATION = re.compile(
     rf"(?<![A-Za-z0-9.,])({MARKER_PATTERN.pattern}|\d+(?:\.\d+)?)\s*"
-    r"(hours?|hrs?|h|minutes?|mins?|seconds?|secs?|ms|μs|ns|s)\s*"
+    rf"({_TIME_UNIT}|{MARKER_PATTERN.pattern})\s*"
     r"(?:per\s+|/\s*)([a-zA-Z]{2,24})\s+(?:with|using|for|on)\s*"
     rf"({MARKER_PATTERN.pattern}|[a-zA-Z][a-zA-Z0-9_-]{{1,47}})(?![a-zA-Z0-9_-])"
 )
 
 
-def _rates(source: str) -> dict[str, tuple[str, str, str]]:
+def _rates(source: str, markers: dict[str, str] | None = None) -> dict[str, tuple[str, str, str]]:
     rates = {}
     for value, unit, basis, name in _DURATION.findall(source):
+        if MARKER_PATTERN.fullmatch(unit) and not re.fullmatch(
+            _TIME_UNIT, (markers or {}).get(unit, "")
+        ):
+            continue
         if not any(c.isupper() for c in name):
             continue
         if name in rates:
@@ -99,23 +104,73 @@ def _rates(source: str) -> dict[str, tuple[str, str, str]]:
     return rates if len(rates) > 1 else {}
 
 
-def timing_roles(source: str) -> dict[str, str]:
+def timing_roles(source: str, markers: dict[str, str] | None = None) -> dict[str, str]:
     """Describe pairings using only the public text and opaque marker IDs."""
     return {
-        name.strip("[]"): f"{value.strip('[]')} {unit} per {basis}"
-        for name, (value, unit, basis) in _rates(source).items()
+        name.strip("[]"): f"{value.strip('[]')} {unit.strip('[]')} per {basis}"
+        for name, (value, unit, basis) in _rates(source, markers).items()
     }
 
 
 _BASIS = {
-    "epoch": r"(?:个\s*)?(?:训练)?轮(?:次)?|个\s*训练周期",
-    "step": r"(?:一)?步",
-    "iteration": r"(?:次|轮)?迭代",
-    "run": r"(?:次|轮)运行",
-    "batch": r"(?:个)?批次",
-    "sample": r"(?:个)?样本",
-    "image": r"(?:张|幅)?图像",
+    # A bare 每轮 also describes a run. It cannot disprove a different basis.
+    "epoch": ("每个 epoch", r"(?:个\s*)?(?:训练轮次?|训练周期)"),
+    "step": ("每步", r"(?:一)?步"),
+    "iteration": ("每次迭代", r"(?:次|轮)?迭代"),
+    "run": ("每次运行", r"(?:次|轮)运行"),
+    "batch": ("每个批次", r"(?:个)?批次"),
+    "sample": ("每个样本", r"(?:个)?样本"),
+    "image": ("每张图像", r"(?:张|幅)?图像"),
 }
+
+
+def bind_timings(source: str, markers: dict[str, str]) -> tuple[str, dict[str, str]] | None:
+    """Make each *complete* rate in a parallel list one indivisible noun.
+
+    Only used for retranslation after a witnessed swap. Never infer a
+    shared unit, a multi-word subject or a denominator from context.
+    """
+    spans = list(_DURATION.finditer(source))
+    if len(spans) < 2 or not re.match(r"\s*(?:[.;)]|$)", source[spans[-1].end() :]):
+        return None
+    changed = dict(markers)
+    methods = set()
+    parts = []
+    end = 0
+    for span in spans:
+        gap = source[end : span.start()]
+        if end and not re.fullmatch(r"\s*(?:,|,?\s*(?:and|or|versus))\s*", gap):
+            return None
+        number, scale, basis, subject = span.groups()
+        value = markers.get(number, "")
+        unit = markers.get(scale, scale)
+        name = markers.get(subject, subject)
+        if (
+            not re.fullmatch(r"\[\[V[1-9]\d*\]\]", number)
+            or not re.fullmatch(r"\d+(?:\.\d+)?", value)
+            or not re.fullmatch(_TIME_UNIT, unit)
+            or basis not in _BASIS
+            or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{1,47}", name)
+            or not any(c.isupper() for c in name)
+            or name in methods
+        ):
+            return None
+        methods.add(name)
+        key = number.replace("[[", "[[Rate_")
+        if key in markers:
+            return None
+        for token in MARKER_PATTERN.findall(span[0]):
+            if changed.pop(token, None) is None:
+                return None
+        changed[key] = f"{name}（{_BASIS[basis][0]} {value} {_UNITS[unit]}）"
+        parts.extend((gap, key))
+        end = span.end()
+    parts.append(source[end:])
+    reduced = "".join(parts)
+    order = MARKER_PATTERN.findall(reduced)
+    if len(order) != len(changed) or set(order) != changed.keys():
+        return None
+    return reduced, {m: changed[m] for m in order}
 
 
 def timing_alignment(source: str, target: str) -> bool | None:
@@ -134,12 +189,17 @@ def timing_alignment(source: str, target: str) -> bool | None:
     verified = set()
     for name, (value, unit, basis) in rates.items():
         for label in re.finditer(
-            rf"(?:使用|采用|对于|利用|在|用|^|(?<=[。；]))\s*{re.escape(name)}"
-            r"(?:\s*(?:时|下|而言|中))?\s*[，,：:]?\s*每",
+            rf"(?<![a-zA-Z0-9_-]){re.escape(name)}\s*[（(]\s*每|"
+            rf"(?:使用|采用|对于|利用|在|用|^|(?<=[。；，,;]))\s*{re.escape(name)}"
+            r"(?:\s*(?:时|下|而言|中))?\s*[，,：:]?\s*"
+            # Accept a timing noun between a named subject and the rate,
+            # without crossing another entity, comparison or predicate.
+            r"(?:(?:其|平均)?(?:训练|运行|推理|处理|执行|计算|测试)?"
+            r"(?:时间|耗时|用时|时长|延迟)(?:大约|约|平均)?(?:为|是)?\s*)?每",
             target,
         ):
             clause = re.split(
-                r"[。；，,;!?！？\n]", target[label.end() : label.end() + 54], maxsplit=1
+                r"[。；，,;!?！？）)\n]", target[label.end() : label.end() + 54], maxsplit=1
             )[0]
             if any(other in clause for other in rates):
                 continue
@@ -152,18 +212,27 @@ def timing_alignment(source: str, target: str) -> bool | None:
                 continue
             # Only explicit, unambiguous denominators can prove a swap.
             explicit = re.match(
-                r"\s*(?:个|次)?\s*(epoch|iteration|step|run|batch|sample|image)(?![a-z])",
+                rf"\s*(?:个|次)?\s*({'|'.join(_BASIS)})(?![a-z])",
                 clause,
                 re.I,
             )
+            denominator = (
+                explicit[1].casefold()
+                if explicit
+                else next(
+                    (
+                        key
+                        for key, (_, pattern) in _BASIS.items()
+                        if re.match(rf"\s*(?:{pattern})(?!迭代|运行)", clause)
+                    ),
+                    None,
+                )
+            )
             if measured != (value, _UNITS[unit]) or (
-                explicit and basis in _BASIS and explicit[1].casefold() != basis
+                denominator and basis in _BASIS and denominator != basis
             ):
                 return False
-            zh = _BASIS.get(basis)
-            if (explicit and explicit[1].casefold() == basis) or (
-                zh and re.match(rf"\s*(?:{zh})(?!迭代|运行)", clause)
-            ):
+            if denominator == basis:
                 verified.add(name)
     return True if len(verified) == len(rates) else None
 

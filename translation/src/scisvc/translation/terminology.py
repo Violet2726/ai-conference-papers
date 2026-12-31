@@ -252,7 +252,7 @@ class DocumentGlossary:
                 RICH_TAG_PATTERN.sub("", markers.get(token, "")).strip() for token in roles.values()
             ):
                 context["relation"] = {role: token[2:-2] for role, token in roles.items()}
-        if timing := timing_roles(source):
+        if timing := timing_roles(source, markers):
             context["time_by_method"] = timing
         if "factor" in source.casefold():
             for slot in MARKER_PATTERN.finditer(source):

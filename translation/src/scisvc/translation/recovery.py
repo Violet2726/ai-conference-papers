@@ -274,7 +274,11 @@ def repair_translation(
             else " The previous candidate failed a completeness or structure check."
         )
         + (
-            " A duration was assigned to a different method. Check time_by_method. "
+            " Each Rate marker is a complete method name followed by its timing in parentheses. "
+            "It functions as a noun. Keep it exactly once in the sentence and do not add "
+            "methods, units or numbers around it."
+            if details.get("bound_rates")
+            else " A duration was assigned to a different method. Check time_by_method. "
             "For each method start a new sentence in the form "
             "'使用 METHOD 时，每个 BASIS 耗时 VALUE UNIT。' Keep the source name "
             "and use the original English basis. Distinguish "
@@ -382,7 +386,7 @@ def repair_translation(
     }
     for key, values in (
         ("extra_markers", list(actual - expected)),
-        ("missing_markers", list(expected - actual)),
+        ("missing_markers", list(expected - actual) if candidate else []),
         ("untranslated_fragments", untranslated_fragments),
         ("added_values", added_values),
     ):
@@ -409,7 +413,9 @@ def repair_translation(
         return parsed["translation"]
 
     translated = complete_repair()
-    if not translated.strip() and not details.get("incomplete_clause"):
+    if not translated.strip() and not (
+        details.get("incomplete_clause") or details.get("changed_timing")
+    ):
         session._record_repair_diagnostic(
             {
                 "stage": "paragraph_repair_empty_retry",

@@ -645,7 +645,9 @@ def test_timing_repair_must_prove_each_method_duration_and_basis(monkeypatch, re
         return json.dumps({"translation": revision})
 
     session = _translator_with_completion(monkeypatch, complete)
-    source = "Training takes 3 hours per epoch with CNN and 14 minutes per iteration with MLP."
+    source = (
+        "Training takes 3 hours per epoch with CNN. It takes 14 minutes per iteration with MLP."
+    )
     protected, markers = session._protect_engine_input(source)
     claim = (
         "使用 [[V4]] 时，每个 epoch 耗时 [[V1]] 小时。使用 [[V2]] 时，每次迭代耗时 [[V3]] 分钟。"
@@ -656,3 +658,79 @@ def test_timing_repair_must_prove_each_method_duration_and_basis(monkeypatch, re
     assert result.startswith(
         "使用 MLP 时，每个 iteration" if accepted else "使用 MLP 时，每个 epoch"
     )
+
+
+def test_recovered_markers_do_not_hide_reassigned_measurements(monkeypatch):
+    from scisvc.quality.measurements import timing_alignment
+    from scisvc.translation.paragraphs import validate_candidate
+
+    source = "Inference takes 9 seconds per batch with CPU and 12 ms per image with GPU."
+    swapped = "使用 [[V5]] 时，推理时间约为每个 batch [[V1]] 秒，每张图像 [[V2]] 和 [[V3]] [[V4]]。"
+    corrected = "推理用时分别为 [[Rate_V3]] 和 [[Rate_V1]]。"
+    calls = []
+
+    def complete(messages, **opts):
+        payload = json.loads(messages[-1]["content"])
+        calls.append(opts["request_kind"])
+        if len(calls) == 1:
+            return json.dumps({"translation": swapped})
+        assert payload["candidate"] == ""
+        assert "missing_markers" not in payload
+        assert payload["expected_markers"] == ["[[Rate_V1]]", "[[Rate_V3]]"]
+        assert payload["protected_source"] == "Inference takes [[Rate_V1]] and [[Rate_V3]]."
+        assert "time_by_method" not in payload
+        return json.dumps({"translation": corrected})
+
+    session = _translator_with_completion(monkeypatch, complete)
+    protected, markers = session._protect_engine_input(source)
+    result = validate_candidate(session, source, protected, swapped + " [[V2]]", markers)
+    assert calls == ["paragraph_repair", "paragraph_repair"]
+    assert timing_alignment(source, result) is True
+    assert (
+        timing_alignment(source, "使用 GPU 和 CPU，推理时间约为每个 batch 9 秒，另一个为 12 ms。")
+        is None
+    )
+    assert (
+        timing_alignment(
+            source, "比较 CPU 和 GPU 时，推理时间取决于硬件，每个 batch 9 秒或 12 ms。"
+        )
+        is None
+    )
+
+
+def test_indivisible_rates_preserve_surrounding_claim_and_reject_ambiguous_groups():
+    from scisvc.protection import restore
+    from scisvc.quality.measurements import bind_timings, timing_alignment, timing_roles
+
+    source = (
+        "It took [[V1]] seconds per image on [[V2]] and [[V3]] [[V4]] per step on Algo-B. "
+        "Evaluation took [[V5]] minutes on Algo-B."
+    )
+    markers = {"[[V1]]": "1.5", "[[V2]]": "GPU", "[[V3]]": "23", "[[V4]]": "ms", "[[V5]]": "4"}
+    assert timing_roles(source, markers) == {
+        "V2": "V1 seconds per image",
+        "Algo-B": "V3 V4 per step",
+    }
+    reduced, slots = bind_timings(source, markers)
+    assert (
+        reduced == "It took [[Rate_V1]] and [[Rate_V3]]. Evaluation took [[V5]] minutes on Algo-B."
+    )
+    text = restore("耗时为 [[Rate_V3]] 和 [[Rate_V1]]。用 Algo-B 评估耗时 [[V5]] 分钟。", slots)
+    original = restore(source, markers)
+    assert (
+        text
+        == "耗时为 Algo-B（每步 23 毫秒） 和 GPU（每张图像 1.5 秒）。用 Algo-B 评估耗时 4 分钟。"
+    )
+    assert timing_alignment(original, text) is True
+    assert timing_alignment(original, text.replace("每步", "每张图像")) is False
+    with pytest.raises(ServiceError, match="protected"):
+        restore("[[Rate_V1]] [[Rate_V1]] [[V5]]", slots)
+    for ambiguous in (
+        source.replace("step", "job"),
+        source.replace("Algo-B.", "Algo-B Large."),
+        source.replace(" and ", " with memory and "),
+        source.replace("[[V3]]", "[[V1]]"),
+    ):
+        assert bind_timings(ambiguous, markers) is None
+    for key, value in (("[[V4]]", "kg"), ("[[V1]]", "1–2"), ("[[V2]]", "Algo-B")):
+        assert bind_timings(source, {**markers, key: value}) is None

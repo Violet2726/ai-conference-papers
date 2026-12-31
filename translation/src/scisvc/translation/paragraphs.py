@@ -16,7 +16,7 @@ from scisvc.paragraph_validation import validate_paragraph
 from scisvc.protection import restore
 from scisvc.quality.claims import needs_claim_review, reversed_condition, reversed_predicate
 from scisvc.quality.language import incomplete_clause, unfinished_link
-from scisvc.quality.measurements import timing_alignment
+from scisvc.quality.measurements import bind_timings, timing_alignment
 from scisvc.quality.rich_text import fit_formula_styles, space_rich_boundaries
 from scisvc.translation.contents import _render_dotted_leaders
 from scisvc.translation.markers import (
@@ -128,53 +128,6 @@ def validate_candidate(
             )
             translated = ""
 
-    # An ellipsis alone is reviewable, not proof of an omission. In
-    # quoted model answers the source itself may end mid-sentence.
-    unfinished = translated and unfinished_link(source, translated)
-    conflict = translated and not unfinished and reversed_predicate(protected_source, candidate)
-    timing = translated and timing_alignment(source, translated) is False
-    if unfinished or timing or (conflict and needs_claim_review(source, translated)):
-        # The first candidate passed every structural check. Try once,
-        # keeping it for review if the edit loses content or introduces
-        # a new warning. Never start a cascade of speculative repairs.
-        try:
-            if conflict and not timing:
-                revision = review_predicate(session, candidate, conflict)
-            else:
-                revision = repair_translation(
-                    session,
-                    protected_source,
-                    candidate,
-                    markers,
-                    validation_details={
-                        "incomplete_clause": bool(unfinished),
-                        "changed_timing": bool(timing),
-                    },
-                )
-            revised = restore(_space_glued_markers(revision, protected_source, markers), markers)
-            revised = fit_formula_styles(source, revised)
-            validate_paragraph(
-                source,
-                revised,
-                layout_label=layout_label,
-                required=classification.should_translate,
-                minimum_han_source=minimum_han_source,
-            )
-            if (
-                not incomplete_clause(source, revised)
-                and (not timing or timing_alignment(source, revised) is True)
-                and not needs_claim_review(source, revised)
-                and not reversed_condition(source, revised)
-            ):
-                translated = revised
-        except ServiceError as error:
-            if error.code not in {
-                "MODEL_OUTPUT_INVALID",
-                "MODEL_OUTPUT_INCOMPLETE",
-                "MODEL_LANGUAGE_MISMATCH",
-                "PROTECTED_CONTENT_MISMATCH",
-            }:
-                raise
     if not translated:
         try:
             repaired = repair_translation(
@@ -183,9 +136,7 @@ def validate_candidate(
             # The repair candidate is model output like any other: route
             # it through marker repair instead of failing the paragraph
             # when the model drops or duplicates a protected marker.
-            translated, _repaired_candidate = restore_model_text(
-                session, repaired, protected_source, markers
-            )
+            translated, candidate = restore_model_text(session, repaired, protected_source, markers)
             translated = fit_formula_styles(source, translated)
             translated = _complete_terminal_math_quantifier(source, translated.strip())
             validate_paragraph(
@@ -219,6 +170,9 @@ def validate_candidate(
                     "layout_label": layout_label or "unknown",
                 }
             )
+            # Sentence recovery supplies restored text, not one protected
+            # candidate. A model must not review the rejected paragraph.
+            candidate = ""
             translated = translate_by_sentence(
                 session,
                 source,
@@ -270,6 +224,59 @@ def validate_candidate(
                     "marker_count": len(markers),
                 }
             )
+    # A marker or structural repair can preserve every literal while
+    # assigning it to the wrong subject. Review the accepted candidate.
+    # An ellipsis alone is reviewable, not proof of an omission. In
+    # quoted model answers the source itself may end mid-sentence.
+    unfinished = candidate and unfinished_link(source, translated)
+    conflict = candidate and not unfinished and reversed_predicate(protected_source, candidate)
+    timing = candidate and timing_alignment(source, translated) is False
+    if unfinished or timing or (conflict and needs_claim_review(source, translated)):
+        # The first candidate passed every structural check. Try once,
+        # keeping it for review if the edit loses content or introduces
+        # a new warning. Never start a cascade of speculative repairs.
+        try:
+            grouped = bind_timings(protected_source, markers) if timing else None
+            prompt, slots = grouped or (protected_source, markers)
+            if conflict and not timing:
+                revision = review_predicate(session, candidate, conflict)
+            else:
+                revision = repair_translation(
+                    session,
+                    prompt,
+                    # Do not prime a new translation with the wrong assignments.
+                    "" if timing else candidate,
+                    slots,
+                    validation_details={
+                        "incomplete_clause": bool(unfinished),
+                        "changed_timing": bool(timing),
+                        "bound_rates": bool(grouped),
+                    },
+                )
+            revised = restore(_space_glued_markers(revision, prompt, slots), slots)
+            revised = fit_formula_styles(source, revised)
+            validate_paragraph(
+                source,
+                revised,
+                layout_label=layout_label,
+                required=classification.should_translate,
+                minimum_han_source=minimum_han_source,
+            )
+            if (
+                not incomplete_clause(source, revised)
+                and (not timing or timing_alignment(source, revised) is True)
+                and not needs_claim_review(source, revised)
+                and not reversed_condition(source, revised)
+            ):
+                translated = revised
+        except ServiceError as error:
+            if error.code not in {
+                "MODEL_OUTPUT_INVALID",
+                "MODEL_OUTPUT_INCOMPLETE",
+                "MODEL_LANGUAGE_MISMATCH",
+                "PROTECTED_CONTENT_MISMATCH",
+            }:
+                raise
     return _restore_source_surface(
         source,
         _render_dotted_leaders(source, space_rich_boundaries(translated)),
