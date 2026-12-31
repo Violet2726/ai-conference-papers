@@ -30,6 +30,13 @@ struct AccountView: View {
                         LabeledContent("同步", value: workspace.syncLabel)
                         Button("立即同步", systemImage: "arrow.triangle.2.circlepath") { run { await workspace.sync() } }
                             .disabled(workspace.syncing || !workspace.online)
+                        if let revision = user.preference_revision {
+                            let base = user.preferences?.retain ?? false
+                            Toggle("默认长期保留云端 PDF", isOn: Binding(get: { base }, set: { value in
+                                run { try await retain(value, base: base, revision: revision) }
+                            }))
+                            .disabled(!workspace.online || workspace.syncing)
+                        }
                         Button("导入本机未登录时的资料") { confirmImport = true }
                             .disabled(!workspace.online || workspace.lastSync == nil)
                     } header: {
@@ -45,6 +52,9 @@ struct AccountView: View {
                 Section {
                     Toggle("记录阅读历史与进度", isOn: Binding(get: { workspace.tracking }, set: { workspace.setHistory($0) }))
                     Button("清除阅读与检索历史", role: .destructive) { clearHistory = true }
+                    NavigationLink { BackupView() } label: {
+                        Label("备份与恢复", systemImage: "externaldrive")
+                    }.accessibilityIdentifier("backup")
                     LabeledContent("离线目录", value: workspace.catalog.info.release)
                     LabeledContent("应用版本", value: appVersion)
                     Text(Bundle.main.bundleIdentifier ?? "").font(.caption.monospaced()).textSelection(.enabled)
@@ -130,6 +140,22 @@ struct AccountView: View {
         let next = try Workspace(catalog: workspace.catalog, cloud: login, account: account)
         await workspace.cloud.invalidate()
         replace(next)
+    }
+
+    private func retain(_ value: Bool, base: Bool, revision: Int) async throws {
+        struct Change: Encodable {
+            let retain, base: Bool
+            let revision: Int
+        }
+        do {
+            let account: Account = try await workspace.cloud.post(.account, "preferences",
+                Change(retain: value, base: base, revision: revision))
+            try await workspace.cloud.update(account)
+            workspace.account = account
+        } catch {
+            await workspace.sync()
+            throw error
+        }
     }
 
     private func rename() async throws {
