@@ -47,6 +47,14 @@ extension TranslationCenter {
     }
 
     func text(for job: TranslationJob) async throws -> TextArtifact {
+        if let request = inFlight[job.id] { return try await request.value }
+        let request = Task { try await fetchText(for: job) }
+        inFlight[job.id] = request
+        defer { inFlight[job.id] = nil }
+        return try await request.value
+    }
+
+    private func fetchText(for job: TranslationJob) async throws -> TextArtifact {
         guard job.summary, job.readable, job.available_outputs.contains("text") else { throw TranslationError.invalid }
         let (bytes, response) = try await cloud.fetch(.translation, "translations/\(job.id)/artifacts/text")
         guard bytes.count <= 4 << 20,
@@ -96,14 +104,18 @@ extension TranslationCenter {
 }
 
 extension Workspace {
-    func storeText(_ text: TextArtifact, from job: TranslationJob) async throws {
+    func storeText(_ text: TextArtifact, from job: TranslationJob, automatically: Bool = false) async throws {
         guard let id = job.paper else { throw TranslationError.source }
         let card = try await catalog.paper(id: id)
         let source = fingerprint(try card.summarySourceBytes())
         let key = fingerprint(try job.translationKeyBytes())
         let stamp = serverDate(job.updated_at).map { Int($0.timeIntervalSince1970 * 1000) } ?? now
         let record = try text.libraryRecord(for: card, job: job, sourceHash: source, key: key, created: stamp)
-        try await store.saveTranslation(record)
+        if automatically {
+            guard try await translations.finish(job.id, saving: record) else { return }
+        } else {
+            try await store.saveTranslation(record)
+        }
         try await changed()
     }
 }

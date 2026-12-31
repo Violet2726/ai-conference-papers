@@ -122,7 +122,11 @@ struct TranslationsView: View {
                 Button("好", role: .cancel) { message = nil }
             } message: { Text(message ?? "") }
             .refreshable { await refresh() }
-            .task(id: phase) { if phase == .active { await center.watch(workspace) } }
+            .task(id: phase) {
+                if phase == .active, workspace.online, center.updated?.timeIntervalSinceNow ?? -.infinity < -5 {
+                    await refresh()
+                }
+            }
         }
     }
 
@@ -130,8 +134,7 @@ struct TranslationsView: View {
         NavigationLink { JobView(id: item.id) } label: { JobRow(item: item) }
     }
     private func refresh() async {
-        do { try await center.refresh() }
-        catch { if !Task.isCancelled { center.alert = error.localizedDescription } }
+        await center.poll(workspace)
     }
 }
 

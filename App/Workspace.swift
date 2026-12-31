@@ -103,6 +103,28 @@ final class Workspace {
         debounce?.cancel()
     }
 
+    /// A single foreground loop follows the account even after the submission
+    /// sheet or task closes. Idle checks do not issue a network request.
+    func foreground() async {
+        let clock = ContinuousClock()
+        var nextSync = clock.now
+        var nextPoll = clock.now
+        while !Task.isCancelled && online && active {
+            if clock.now >= nextSync {
+                await sync()
+                nextSync = clock.now.advanced(by: .seconds(45))
+            }
+            guard !Task.isCancelled, online, active else { return }
+            let center = translations
+            let busy = !center.current.isEmpty || !center.waiting.isEmpty
+            if clock.now >= nextPoll || busy && center.alert == nil {
+                await center.poll(self)
+                nextPoll = clock.now.advanced(by: .seconds(center.alert == nil ? 45 : 20))
+            }
+            do { try await Task.sleep(for: .seconds(5)) } catch { return }
+        }
+    }
+
     func sync() async {
         guard active, online, !syncing, let account else { return }
         syncing = true

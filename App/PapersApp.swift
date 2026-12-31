@@ -20,10 +20,7 @@ struct PapersApp: App {
                     .task(id: phase) {
                         guard phase == .active else { return }
                         do { try await session.reload(); try await session.refreshFiles() } catch { session.handle(error) }
-                        while !Task.isCancelled && session.account != nil {
-                            await session.sync()
-                            do { try await Task.sleep(for: .seconds(45)) } catch { return }
-                        }
+                        await session.foreground()
                     }
                     .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
                         Task { await session.catalog.releaseCaches() }

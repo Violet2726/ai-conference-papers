@@ -264,10 +264,49 @@ public actor LibraryStore {
         }
     }
 
-    public func saveReceipt(_ key: String, bytes: Data?) throws {
-        if let bytes { try db.put("operation/" + key, bytes) }
-        else { try db.delete("operation/" + key) }
+    public func saveReceipt(_ key: String, bytes: Data) throws {
+        guard owner != nil, UUID(uuidString: key) != nil else { throw LibraryError.invalid }
+        try db.put("operation/" + key, bytes)
     }
+
+    /// Move from request identity to accepted job identity without a crash window.
+    /// The outbox contains no source text, model credentials or file grants.
+    public func acknowledge(_ key: String, followSummary job: String? = nil) throws {
+        guard UUID(uuidString: key) != nil else { throw LibraryError.invalid }
+        try db.transaction {
+            guard try db.get("operation/" + key) != nil else { return }
+            if let job {
+                guard UUID(uuidString: job) != nil else { throw LibraryError.invalid }
+                try db.put("summary/" + job, encoder.encode(job))
+            }
+            try db.delete("operation/" + key)
+        }
+    }
+
+    public func summariesToCollect() throws -> Set<String> {
+        var ids = Set<String>()
+        try db.scan("WHERE slot LIKE 'summary/%'") { data in
+            let id = try decoder.decode(String.self, from: data)
+            guard UUID(uuidString: id) != nil else { throw LibraryError.invalid }
+            ids.insert(id)
+            return true
+        }
+        return ids
+    }
+
+    /// Only a locally submitted job still awaiting its first result can auto-save.
+    /// A delayed response must never recreate a translation removed by the reader.
+    @discardableResult
+    public func finishSummary(_ job: String, saving record: Translation? = nil) throws -> Bool {
+        guard UUID(uuidString: job) != nil else { throw LibraryError.invalid }
+        return try db.transaction {
+            guard try db.get("summary/" + job) != nil else { return false }
+            if let record { try saveTranslation(record) }
+            try db.delete("summary/" + job)
+            return true
+        }
+    }
+
     public func receipts() throws -> [Data] {
         var items = [Data]()
         try db.scan("WHERE slot LIKE 'operation/%'") { items.append($0); return true }

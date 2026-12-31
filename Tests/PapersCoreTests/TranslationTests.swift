@@ -56,3 +56,39 @@ import Testing
                              translated: false, bilingual: false)
     }
 }
+
+@Test func summaryReceiptSurvivesRelaunchAndCannotRecreateRemovedWork() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let catalog = try Catalog(url: bundled)
+    let paper = try await catalog.paper(id: "acl-2023-short.133")
+    let account = UUID().uuidString.lowercased()
+    let op = UUID().uuidString.lowercased(), job = UUID().uuidString.lowercased()
+    let receipt = Data(op.utf8)
+    let store = try LibraryStore(directory: directory, owner: account)
+    try await store.saveReceipt(op, bytes: receipt)
+    await #expect(throws: LibraryError.invalid) { try await store.acknowledge(op, followSummary: "invalid") }
+    #expect(try await store.receipts() == [receipt])
+    try await store.acknowledge(op, followSummary: job)
+    let resumed = try LibraryStore(directory: directory, owner: account)
+    #expect(try await resumed.receipts().isEmpty)
+    #expect(try await resumed.summariesToCollect() == [job])
+    #expect(try await resumed.batch().edits.isEmpty)
+    let other = try LibraryStore(directory: directory, owner: UUID().uuidString.lowercased())
+    #expect(try await other.summariesToCollect().isEmpty)
+    func record(_ key: String) -> Translation {
+        Translation(key: key, paperId: paper.id, sourceHash: catalog.info.snapshot, title: paper.title,
+                    abstract: paper.abstract ?? "", model: "original", created: 100, signals: [], retainedOnly: true)
+    }
+    let invalid = record("invalid")
+    await #expect(throws: LibraryError.invalid) { try await resumed.finishSummary(job, saving: invalid) }
+    #expect(try await resumed.summariesToCollect() == [job])
+    let result = record(String(repeating: "f", count: 64))
+    #expect(try await resumed.finishSummary(job, saving: result))
+    #expect(try await resumed.summariesToCollect().isEmpty)
+    #expect(try await resumed.batch().edits.map(\.value) == [.translation(result)])
+    try await resumed.remove(.translation(result))
+    try await resumed.acknowledge(op, followSummary: job)
+    #expect(try await resumed.finishSummary(job, saving: result) == false)
+    #expect(try await resumed.snapshot().translations.isEmpty)
+}

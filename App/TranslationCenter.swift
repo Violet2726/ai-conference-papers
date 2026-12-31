@@ -42,6 +42,8 @@ final class TranslationCenter {
     private(set) var more = false
     private var cursor: String?
     private var revision = 0
+    private(set) var waiting = Set<String>()
+    @ObservationIgnored var inFlight = [String: Task<TextArtifact, Error>]()
     var alert: String?
     var updated: Date?
 
@@ -62,6 +64,7 @@ final class TranslationCenter {
     }
 
     private func loadPending() async throws {
+        waiting = try await store.summariesToCollect()
         pending = try await store.receipts().map { try JSONDecoder().decode(PendingOperation.self, from: $0) }
             .sorted { $0.created < $1.created }
     }
@@ -73,19 +76,31 @@ final class TranslationCenter {
         let ticket = revision
         try await loadPending()
         let changes: Snapshot
-        if jobs.isEmpty {
+        // The session endpoint also accepts IDs that are no longer in the
+        // latest history page. Empty versions request their full state.
+        var watch = [String: String]()
+        for row in jobs.prefix(500) { watch[row.id] = row.token }
+        for id in waiting where watch[id] == nil { watch[id] = "" }
+        if watch.isEmpty {
             changes = try await cloud.request(.translation, "session")
         } else {
-            let watch = Dictionary(uniqueKeysWithValues: jobs.prefix(500).map { ($0.id, $0.token) })
             changes = try await cloud.post(.translation, "session", ["watch": watch])
         }
         guard changes.account.id == owner, changes.client_id == owner else { throw LibraryError.wrongAccount }
         guard changes.features.compatible, changes.models.allSatisfy(\.valid), changes.uploads.allSatisfy(\.valid) else {
             throw TranslationError.invalid
         }
-        var next = Dictionary(uniqueKeysWithValues: jobs.map { ($0.id, $0) })
-        for id in changes.removed { next[id] = nil }
-        for row in changes.active + changes.recent { next[row.id] = try row.checked() }
+        var next = [String: TranslationJob]()
+        for job in jobs { next[job.id] = job }
+        for id in changes.removed {
+            guard watch[id] != nil else { throw TranslationError.invalid }
+            next[id] = nil
+        }
+        var seen = Set(changes.removed)
+        for row in changes.active + changes.recent {
+            guard seen.insert(row.id).inserted else { throw TranslationError.invalid }
+            next[row.id] = try row.checked()
+        }
         guard ticket == revision && !working else { return }
         let first = features == nil
         features = changes.features
@@ -93,23 +108,51 @@ final class TranslationCenter {
         uploads = changes.uploads
         jobs = next.values.sorted { ($0.created_at, $0.id) > ($1.created_at, $1.id) }
         if first || changes.removed.contains(cursor ?? "") {
-            cursor = history.last?.id
+            // A watched old job must not move the cursor past unseen pages.
+            cursor = history.prefix(40).last?.id
             more = history.count >= 40
         }
         updated = Date()
         alert = nil
+        for id in changes.removed where waiting.contains(id) { try await finish(id) }
     }
 
-    func watch(_ workspace: Workspace) async {
-        while !Task.isCancelled && workspace.online {
-            do { try await refresh() }
-            catch {
-                if Task.isCancelled { return }
-                if let error = error as? CloudError, error.needsLogin { workspace.expired = true }
-                alert = error.localizedDescription
+    func poll(_ workspace: Workspace) async {
+        guard !working, !refreshing, workspace.online else { return }
+        do {
+            try await refresh()
+            for id in waiting.sorted() {
+                try Task.checkCancellation()
+                guard let job = job(id), !job.active else { continue }
+                if !job.readable || !job.summary {
+                    try await finish(id)
+                    continue
+                }
+                do {
+                    let text = try await text(for: job)
+                    try await workspace.storeText(text, from: job, automatically: true)
+                } catch TranslationError.source {
+                    // A new catalog may have replaced the source. Keep the
+                    // cloud item available, without attaching it to other text.
+                    try await finish(id)
+                    alert = "有一份译文的原文已变更，请在任务中核对。"
+                } catch {
+                    if let error = error as? CloudError, error.needsLogin { throw error }
+                    if !Task.isCancelled { alert = error.localizedDescription }
+                }
             }
-            do { try await Task.sleep(for: .seconds(current.isEmpty ? 45 : 5)) } catch { return }
+        } catch {
+            if Task.isCancelled { return }
+            if let error = error as? CloudError, error.needsLogin { workspace.expired = true }
+            alert = error.localizedDescription
         }
+    }
+
+    @discardableResult
+    func finish(_ id: String, saving record: Translation? = nil) async throws -> Bool {
+        let consumed = try await store.finishSummary(id, saving: record)
+        waiting.remove(id)
+        return consumed
     }
 
     func earlier() async throws {
@@ -119,8 +162,9 @@ final class TranslationCenter {
         let result: History = try await cloud.request(.translation, "translations",
             params: [URLQueryItem(name: "cursor", value: cursor)])
         let older = try result.items.map { try $0.checked() }
-        let known = Set(jobs.map(\.id))
-        jobs += older.filter { !known.contains($0.id) }
+        var known = Set(jobs.map(\.id))
+        jobs += older.filter { known.insert($0.id).inserted }
+        jobs.sort { ($0.created_at, $0.id) > ($1.created_at, $1.id) }
         self.cursor = result.next_cursor
         more = self.cursor != nil
         revision += 1
@@ -128,9 +172,10 @@ final class TranslationCenter {
 
     func load(_ id: String) async throws {
         guard UUID(uuidString: id) != nil else { throw TranslationError.invalid }
+        let ticket = revision
         let item: TranslationJob = try await cloud.request(.translation, "translations/" + id)
         guard item.id == id else { throw TranslationError.invalid }
-        try record(item)
+        if revision == ticket { try record(item) }
     }
 
     func change(_ item: TranslationJob, action: String) async throws {
@@ -139,8 +184,9 @@ final class TranslationCenter {
         if action == "delete" {
             let _: EmptyReply = try await cloud.request(.translation, path, method: "DELETE")
             jobs.removeAll { $0.id == item.id }
-            if cursor == item.id { cursor = history.last?.id }
+            if cursor == item.id { cursor = history.prefix(40).last?.id }
             revision += 1
+            if waiting.contains(item.id) { try await finish(item.id) }
         } else {
             let changed: TranslationJob = try await cloud.request(.translation, path + "/" + action, method: "POST")
             guard changed.id == item.id else { throw TranslationError.invalid }
@@ -192,8 +238,10 @@ final class TranslationCenter {
         }
     }
 
-    func clear(_ operation: PendingOperation) async throws {
-        try await store.saveReceipt(operation.id, bytes: nil)
+    func clear(_ operation: PendingOperation, following job: TranslationJob? = nil) async throws {
+        let id = job?.summary == true ? job?.id : nil
+        try await store.acknowledge(operation.id, followSummary: id)
+        if id != nil { waiting = try await store.summariesToCollect() }
         pending.removeAll { $0.id == operation.id }
     }
 
@@ -224,7 +272,7 @@ final class TranslationCenter {
         case "removed", "not_accepted": break
         default: throw CloudError.unresolved
         }
-        try await clear(operation)
+        try await clear(operation, following: result.task)
         return result
     }
 
@@ -234,7 +282,7 @@ final class TranslationCenter {
         do {
             let created: TranslationJob = try await cloud.post(.translation, "translations", request, key: op.id)
             try record(created)
-            try await clear(op)
+            try await clear(op, following: created)
             return created
         } catch {
             guard let receipt = try? await resolve(op) else { throw CloudError.unresolved }

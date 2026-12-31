@@ -29,10 +29,16 @@ struct JobView: View {
                         Section("摘要译文") {
                             Text(verbatim: text.title).font(.headline).textSelection(.enabled)
                             Text(verbatim: text.abstract).lineSpacing(5).textSelection(.enabled)
+                            if let bytes = try? item.translationKeyBytes(),
+                               !workspace.data.translations.contains(where: { $0.key == fingerprint(bytes) }) {
+                                Button("保存到书库", systemImage: "books.vertical") {
+                                    run { try await workspace.storeText(text, from: item) }
+                                }
+                            }
                             ShareLink(item: text.title + "\n\n" + text.abstract) { Label("分享译文", systemImage: "square.and.arrow.up") }
                         }
                     } else {
-                        Section { Button("读取并保存译文") { run { try await loadText(item) } } }
+                        Section { Button("读取译文") { run { try await loadText(item) } } }
                     }
                 }
                 if !item.summary { files(item) }
@@ -55,23 +61,15 @@ struct JobView: View {
         .disabled(busy)
         .overlay { if busy { ProgressView().padding().background(.regularMaterial, in: Circle()) } }
         .refreshable { do { try await center.load(id) } catch { message = error.localizedDescription } }
-        .task(id: phase) {
-            guard phase == .active else { return }
+        .task(id: item?.paper) {
             if let paperID = item?.paper, item?.source_match != "unconfirmed" {
                 paper = try? await workspace.catalog.paper(id: paperID)
             }
-            while !Task.isCancelled && workspace.online {
-                do {
-                    try await center.load(id)
-                    guard let item else { return }
-                    if item.summary && item.readable && text == nil { try await loadText(item) }
-                    if !item.active { break }
-                    try await Task.sleep(for: .seconds(4))
-                } catch {
-                    if !Task.isCancelled { message = error.localizedDescription }
-                    break
-                }
-            }
+        }
+        .task(id: phase == .active && item?.readable == true) {
+            guard phase == .active, workspace.online, let item, item.readable, item.summary, text == nil else { return }
+            do { try await loadText(item) }
+            catch { if !Task.isCancelled { message = error.localizedDescription } }
         }
         .sheet(item: $draft) { PrepareTranslation(draft: $0) }
         .fullScreenCover(item: $open) { PDFReader(file: $0, requestedPage: requested) }
@@ -195,9 +193,7 @@ struct JobView: View {
     }
 
     private func loadText(_ job: TranslationJob) async throws {
-        let value = try await center.text(for: job)
-        text = value
-        try await workspace.storeText(value, from: job)
+        text = try await center.text(for: job)
     }
 
     private func localFile(_ kind: PDFKind, _ job: TranslationJob) -> PDFFile? {
