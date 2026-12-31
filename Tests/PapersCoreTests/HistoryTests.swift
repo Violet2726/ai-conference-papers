@@ -45,3 +45,21 @@ import Testing
     #expect(restored.entries[saved.id]?.pdfPosition == nil)
     #expect(restored.entries[saved.id]?.note == "核对表格")
 }
+
+@Test func searchAndLibraryApplyTheSameFilterLimits() throws {
+    var query = Query(" retrieval ")
+    query.topics = Array(repeating: "Computer Vision", count: 129)
+    #expect(throws: CatalogError.self) { try query.normalized() }
+    #expect(throws: LibraryError.invalid) { try query.libraryQuery() }
+    query.topics.removeLast()
+    #expect(try query.normalized().topics == ["Computer Vision"])
+    query.editions = ["Acl/2023", "acl/2023", "ACL/2023"]
+    #expect(try query.normalized().editions == ["acl/2023"])
+    query.venues = [" "]
+    #expect(throws: CatalogError.self) { try query.normalized() }
+    query.venues = ["ACL"]
+    query.tracks = ["Main\t"]
+    #expect(throws: CatalogError.self) { try query.normalized() }
+    query.tracks = [String(repeating: "a", count: 513)]
+    #expect(throws: CatalogError.self) { try query.normalized() }
+}

@@ -2,24 +2,8 @@ import Foundation
 
 public extension Query {
     func libraryQuery() throws -> Self {
-        var q = try normalized()
-        func strings(_ values: [String]) throws -> [String] {
-            guard values.count <= 128, values.allSatisfy({ !$0.isEmpty && $0.unicodeScalars.count <= 512 &&
-                !$0.matches(#"[\x00-\x1f]"#) }) else { throw LibraryError.invalid }
-            var result = [String]()
-            for value in values.sorted(by: { $0.utf8.lexicographicallyPrecedes($1.utf8) }) {
-                if result.last?.utf8.elementsEqual(value.utf8) != true { result.append(value) }
-            }
-            return result
-        }
-        guard years.count <= 128, years.allSatisfy({ (1900...2200).contains($0) }) else { throw LibraryError.invalid }
-        q.editions = try strings(q.editions)
-        q.venues = try strings(q.venues)
-        q.years = Set(years).sorted()
-        q.tracks = try strings(q.tracks)
-        q.topics = try strings(q.topics)
-        q.presentations = try strings(q.presentations)
-        return q
+        do { return try normalized() }
+        catch { throw LibraryError.invalid }
     }
 
     /// The website hashes [snapshot, query] in emptyQuery() insertion order, including empty fields.

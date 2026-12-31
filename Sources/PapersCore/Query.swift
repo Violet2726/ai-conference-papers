@@ -37,11 +37,31 @@ public struct Query: Codable, Hashable, Sendable {
               !(q + author).matches(#"[\x00-\x08\x0B\x0C\x0E-\x1F]"#) else {
             throw CatalogError.invalid("查询最多 512 字符，作者最多 160 字符，请检查是否含有控制字符。")
         }
+        let invalid = CatalogError.invalid("请检查筛选值和年份，每一项最多可选 128 个值。")
+        func values(_ raw: [String], slug: Bool = false) throws -> [String] {
+            guard raw.count <= 128 else { throw invalid }
+            var ready = [String]()
+            for item in raw {
+                let value = slug ? item.slug : item
+                guard !value.isEmpty, item.unicodeScalars.count <= 512,
+                      !item.matches(#"[\x00-\x1f]"#) else { throw invalid }
+                ready.append(value)
+            }
+            ready.sort { $0.utf8.lexicographicallyPrecedes($1.utf8) }
+            var unique = [String]()
+            for value in ready where unique.last?.utf8.elementsEqual(value.utf8) != true { unique.append(value) }
+            return unique
+        }
+        guard years.count <= 128, years.allSatisfy({ (1900...2200).contains($0) }) else { throw invalid }
         var result = self
         result.q = q.trimmed
         result.author = author.trimmed
-        result.venues = venues.map(\.slug)
-        result.editions = editions.map(\.slug)
+        result.venues = try values(venues, slug: true)
+        result.editions = try values(editions, slug: true)
+        result.years = Set(years).sorted()
+        result.tracks = try values(tracks)
+        result.topics = try values(topics)
+        result.presentations = try values(presentations)
         return result
     }
 
