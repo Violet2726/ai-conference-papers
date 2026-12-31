@@ -1,7 +1,10 @@
 import SwiftUI
 import PapersCore
 
+@MainActor
 enum Installation {
+    static var localOpenTime: Duration?
+
     static var version: String {
         let info = Bundle.main.infoDictionary
         return (info?["CFBundleShortVersionString"] as? String ?? "") + " (" + (info?["CFBundleVersion"] as? String ?? "") + ")"
@@ -28,6 +31,10 @@ struct LocalCheck: View {
     @State private var verifiedLibrary = false
     @State private var finished: Date?
     @State private var errors = [String]()
+    @State private var timing: CatalogTiming?
+    @State private var measuring = false
+    @State private var measurementError: String?
+    @Environment(\.scenePhase) private var phase
 
     private var device: String {
         #if targetEnvironment(simulator)
@@ -68,7 +75,7 @@ struct LocalCheck: View {
                     Button("停止检查", role: .cancel) { checking = false }
                 } else {
                     Button("检查本机数据", systemImage: "checkmark.shield") { checking = true }
-                        .accessibilityIdentifier("checkLocal")
+                        .accessibilityIdentifier("checkLocal").disabled(measuring)
                 }
                 if verifiedCatalog { Label("目录结构和标识抽查通过", systemImage: "checkmark.circle") }
                 if verifiedLibrary, let saved, let notes {
@@ -92,9 +99,56 @@ struct LocalCheck: View {
             } footer: {
                 Text("检查目录、当前书库以及每份 PDF 的 SHA-256 和页数。仅在本机读取，文件较多时会需要一些时间。")
             }
+            Section {
+                if let duration = Installation.localOpenTime {
+                    LabeledContent("打开本机资料库", value: milliseconds(duration))
+                }
+                if measuring {
+                    ProgressView("正在测量本机检索")
+                    Button("取消测量", role: .cancel) { measuring = false }
+                } else {
+                    Button("测量离线检索", systemImage: "stopwatch") { measuring = true }
+                        .disabled(checking).accessibilityIdentifier("measureCatalog")
+                }
+                if let message = measurementError { Text(message).foregroundStyle(.red) }
+                if let timing {
+                    LabeledContent("清除索引缓存后首查", value: milliseconds(timing.firstSearch))
+                    ForEach(timing.samples) { sample in
+                        LabeledContent {
+                            Text(milliseconds(sample.median)).monospacedDigit()
+                        } label: {
+                            VStack(alignment: .leading) {
+                                Text(verbatim: sample.id).font(.callout)
+                                Text("\(sample.total.formatted()) 篇").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            } header: {
+                Text("本机性能")
+            } footer: {
+                Text("打开耗时包括目录、会话和书库初始化，不含系统启动或界面绘制。测量时清空应用内索引缓存，轮流检索 6 个查询。显示首次耗时和预热后 3 轮各自的中位数，包含首批书目及命中依据。仅本机显示，不写入检索历史。")
+            }
+        }
+        .onChange(of: phase) { _, state in if state != .active { measuring = false } }
+        .task(id: measuring) {
+            guard measuring else { return }
+            timing = nil
+            measurementError = nil
+            defer { if !Task.isCancelled { measuring = false } }
+            do {
+                let value = try await CatalogTiming.measure(workspace.catalog)
+                if !Task.isCancelled { timing = value }
+            } catch { if !Task.isCancelled { measurementError = error.localizedDescription } }
         }
         .navigationTitle("安装与离线检查").navigationBarTitleDisplayMode(.inline)
         .task(id: checking) { if checking { await verify() } }
+    }
+
+    private func milliseconds(_ value: Duration) -> String {
+        let (seconds, attoseconds) = value.components
+        let duration = Double(seconds) * 1_000 + Double(attoseconds) / 1e15
+        return duration.formatted(.number.precision(.fractionLength(1))) + " ms"
     }
 
     private func verify() async {

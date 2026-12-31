@@ -38,14 +38,16 @@ struct PapersApp: App {
                             guard let url = Bundle.main.url(forResource: "Catalog", withExtension: "sqlite") else {
                                 throw CatalogError.integrity
                             }
+                            let started = ContinuousClock.now
                             let catalog = try await Task.detached(priority: .userInitiated) {
                                 BackupView.removeInterruptedExports()
                                 return try Catalog(url: url)
                             }.value
-                            Installation.recordLaunch()
                             let cloud = Cloud()
                             let account = try await cloud.restore()
                             session = try Workspace(catalog: catalog, cloud: cloud, account: account)
+                            Installation.localOpenTime = started.duration(to: .now)
+                            Installation.recordLaunch()
                         } catch { failure = error.localizedDescription }
                     }
                 }
