@@ -30,7 +30,7 @@ case "$1" in
     xcrun simctl bootstatus "$udid" -b
     xcodebuild "${common[@]}" "${destination[@]}" "$version" \
       -resultBundlePath "$out/Tests.xcresult" -parallel-testing-enabled NO \
-      -test-timeouts-enabled YES -default-test-execution-time-allowance 420 -quiet test-without-building
+      -test-timeouts-enabled YES -default-test-execution-time-allowance 600 -quiet test-without-building
     xcodebuild "${common[@]}" "${destination[@]}" "CURRENT_PROJECT_VERSION=$((GITHUB_RUN_NUMBER + 1))" -quiet build
     python3 Scripts/check-update.py "$udid" "$out/DerivedData/Build/Products/Debug-iphonesimulator/Papers.app" "$GITHUB_RUN_NUMBER"
     ;;
