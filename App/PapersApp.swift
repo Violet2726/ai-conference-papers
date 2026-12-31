@@ -59,21 +59,23 @@ struct PapersTabs: View {
     let replace: (Workspace) -> Void
     @State private var selected = SectionTab.search
     @State private var query = Query()
-    @State private var account = false
 
     var body: some View {
         TabView(selection: $selected) {
             Tab("书库", systemImage: "books.vertical", value: .library) {
-                LibraryView(account: $account) { saved in
+                LibraryView(account: $workspace.presentAccount) { saved in
                     query = saved
                     selected = .search
                 }
             }
+            Tab("翻译", systemImage: "character.book.closed", value: .translation) {
+                TranslationsView(account: $workspace.presentAccount)
+            }.badge(workspace.translations.current.count)
             Tab(value: .search, role: .search) {
-                SearchView(catalog: workspace.catalog, query: $query, account: $account)
+                SearchView(catalog: workspace.catalog, query: $query, account: $workspace.presentAccount)
             }
         }
-        .sheet(isPresented: $account) { AccountView(replace: replace) }
+        .sheet(isPresented: $workspace.presentAccount) { AccountView(replace: replace) }
         .alert("未完成操作", isPresented: Binding(get: { workspace.issue != nil }, set: { if !$0 { workspace.issue = nil } })) {
             Button("好", role: .cancel) { workspace.issue = nil }
         } message: { Text(workspace.issue ?? "") }

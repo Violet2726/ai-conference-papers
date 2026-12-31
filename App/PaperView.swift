@@ -9,7 +9,7 @@ struct PaperView: View {
     @State private var details: Paper?
     @State private var failure: String?
     @State private var evidence = false
-    @ScaledMetric(relativeTo: .body) private var leading = 5
+    @State private var draft: TranslationDraft?
 
     var body: some View {
         ScrollView {
@@ -31,13 +31,7 @@ struct PaperView: View {
                         }.font(.callout)
                     }
                     Divider()
-                    if let abstract = details.abstract {
-                        Text("摘要").font(.headline).accessibilityAddTraits(.isHeader)
-                        Text(verbatim: abstract).font(.system(.body, design: .serif))
-                            .lineSpacing(leading).textSelection(.enabled)
-                    } else {
-                        Text("此版本没有可核实的摘要。").foregroundStyle(.secondary)
-                    }
+                    AbstractView(paper: details)
                     if let credit = details.evidence?.abstract {
                         Button("摘要来源 · " + credit.provider) { evidence = true }.font(.subheadline)
                     }
@@ -70,7 +64,27 @@ struct PaperView: View {
                     }
                 }
             }
-            ToolbarItem(placement: .bottomBar) {
+            ToolbarItemGroup(placement: .bottomBar) {
+                if let details {
+                    Menu("翻译", systemImage: "character.book.closed") {
+                        if workspace.online {
+                            Button("翻译题名与摘要", systemImage: "text.quote") {
+                                draft = TranslationDraft(paper: details, summary: true)
+                            }
+                            Button("翻译出版方 PDF", systemImage: "doc.richtext") {
+                                draft = TranslationDraft(paper: details)
+                            }
+                            ForEach(workspace.documents.filter { $0.origin.paper == card.id && $0.origin.kind == .original }) { file in
+                                Button("翻译本机原文 · " + String(file.digest.prefix(8))) {
+                                    draft = TranslationDraft(paper: details, local: file)
+                                }
+                            }
+                        } else {
+                            Button("登录后翻译", systemImage: "person.crop.circle") { workspace.presentAccount = true }
+                        }
+                    }.accessibilityIdentifier("translate")
+                    Spacer()
+                }
                 Button("笔记与标签", systemImage: "square.and.pencil") { notes = true }
                     .accessibilityIdentifier("notes")
             }
@@ -80,6 +94,7 @@ struct PaperView: View {
             do { details = try await catalog.paper(id: card.id) }
             catch { failure = error.localizedDescription }
         }
+        .sheet(item: $draft) { PrepareTranslation(draft: $0) }
         .sheet(isPresented: $notes) { NoteEditor(card: card) }
         .sheet(isPresented: $evidence) {
             if let details { EvidenceView(paper: details, snapshot: catalog.info.snapshot) }

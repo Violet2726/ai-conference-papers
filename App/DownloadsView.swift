@@ -19,6 +19,7 @@ struct DownloadsView: View {
     @State private var text = ""
     @State private var open: PDFFile?
     @State private var removing: PDFFile?
+    @State private var draft: TranslationDraft?
     @State private var importing = false
     @State private var working = false
 
@@ -44,6 +45,9 @@ struct DownloadsView: View {
                         Button("移除", systemImage: "trash", role: .destructive) { removing = file }
                     }
                     .contextMenu {
+                        if workspace.online && file.origin.kind == .original {
+                            Button("翻译 PDF", systemImage: "character.book.closed") { draft = TranslationDraft(local: file) }
+                        }
                         ShareLink(item: workspace.pdfs.url(file)) { Label("分享 PDF", systemImage: "square.and.arrow.up") }
                         Button("移除本机副本", systemImage: "trash", role: .destructive) { removing = file }
                     }
@@ -57,6 +61,7 @@ struct DownloadsView: View {
         }
         .overlay { if working { ProgressView() } }
         .task { do { try await workspace.refreshFiles() } catch { workspace.handle(error) } }
+        .sheet(item: $draft) { PrepareTranslation(draft: $0) }
         .fullScreenCover(item: $open) { PDFReader(file: $0) }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf]) { result in
             working = true

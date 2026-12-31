@@ -45,7 +45,12 @@ struct PDFFile: Codable, Identifiable, Hashable, Sendable {
 
     func startPosition(in entry: LibraryEntry?) -> (Int, PDFPoint?) {
         guard let saved = entry?.pdfPosition?.match(source, first: origin.first, last: origin.last),
-              saved.page <= end, saved.at > visited else { return (page, point) }
+              saved.at > visited, let place = position(for: saved) else { return (page, point) }
+        return place
+    }
+
+    func position(for saved: PDFPosition) -> (Int, PDFPoint?)? {
+        guard saved.sha256 == source && (start...end).contains(saved.page) else { return nil }
         let number = saved.page - start + 1
         guard let copy = saved.copy, copy.id == origin.task, let focus = copy.point else { return (number, nil) }
         return (number, copy.kind == origin.kind.rawValue ? focus : focus.mirrored(fromSpread: copy.kind == "bilingual"))
@@ -182,14 +187,29 @@ actor PDFLibrary {
         return try save(temp, origin: .init(title: paper.title, paper: paper.id), grant: nil)
     }
 
-    func download(_ grant: FileGrant, origin: PDFFile.Origin) async throws -> PDFFile {
+    func download(_ grant: FileGrant, origin: PDFFile.Origin, expectedPages: Int? = nil) async throws -> PDFFile {
         let url = try FileGrant.checkedURL(grant.url)
         guard grant.sha256.isDigest, (1...Self.maxBytes).contains(grant.bytes) else { throw CloudError.invalidFile }
         let delegate = FileTransfer(publisher: nil, limit: grant.bytes)
         let (temp, response) = try await session.download(for: URLRequest(url: url), delegate: delegate)
         defer { try? files.removeItem(at: temp) }
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw CloudError.service("ARTIFACT_UNAVAILABLE") }
-        return try save(temp, origin: origin, grant: grant)
+        return try save(temp, origin: origin, grant: grant, expectedPages: expectedPages)
+    }
+
+    func transfer(_ path: URL, to raw: String) async throws {
+        guard let url = URL(string: raw), url.scheme == "https", url.host == "vercel.com",
+              url.user == nil, url.password == nil, url.port == nil, url.fragment == nil,
+              path.deletingLastPathComponent().standardizedFileURL.path == directory.standardizedFileURL.path else {
+            throw CloudError.invalidFile
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "PUT"
+        request.setValue("application/pdf", forHTTPHeaderField: "Content-Type")
+        let (_, response) = try await session.upload(for: request, fromFile: path, delegate: NoRedirect())
+        guard let response = response as? HTTPURLResponse, (200...299).contains(response.statusCode) else {
+            throw CloudError.service("UPLOAD_FAILED")
+        }
     }
 
     func importFile(_ path: URL, paper: Paper?) throws -> PDFFile {
@@ -201,7 +221,7 @@ actor PDFLibrary {
     }
 
     // Stage once under file protection. Hash and bound the byte stream before parsing it.
-    private func save(_ path: URL, origin: PDFFile.Origin, grant: FileGrant?) throws -> PDFFile {
+    private func save(_ path: URL, origin: PDFFile.Origin, grant: FileGrant?, expectedPages: Int? = nil) throws -> PDFFile {
         var rows = try list()
         let staging = directory.appending(path: UUID().uuidString + ".part")
         defer { try? files.removeItem(at: staging) }
@@ -226,6 +246,7 @@ actor PDFLibrary {
         guard pdf.isUnlocked else { throw PDFError.locked }
         let count = pdf.numberOfPages
         guard count > 0, pdf.page(at: 1) != nil else { throw PDFError.unreadable }
+        if let expectedPages, expectedPages != count { throw PDFError.mapping }
         if let first = origin.first, let last = origin.last, last - first + 1 != count { throw PDFError.mapping }
         var file = PDFFile(origin: origin, digest: digest, pages: count, bytes: bytes, added: Date())
         if let saved = rows.first(where: { $0.id == file.id }) { file = saved }

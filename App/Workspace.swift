@@ -9,6 +9,8 @@ final class Workspace {
     let cloud: Cloud
     let store: LibraryStore
     let pdfs: PDFLibrary
+    let translations: TranslationCenter
+    var presentAccount = false
     var documents = [PDFFile]()
     let directory: URL
     let id = UUID()
@@ -32,6 +34,7 @@ final class Workspace {
         directory = URL.applicationSupportDirectory.appending(path: "Library", directoryHint: .isDirectory)
         pdfs = PDFLibrary(root: directory, owner: account?.id ?? "device")
         store = try LibraryStore(directory: directory, owner: account?.id)
+        translations = TranslationCenter(cloud: cloud, store: store)
         tracking = UserDefaults.standard.object(forKey: "history." + (account?.id ?? "device")) as? Bool ?? true
     }
 
