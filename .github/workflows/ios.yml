@@ -1,0 +1,59 @@
+name: Papers iOS
+
+on:
+  push:
+    branches: [ios]
+  pull_request:
+    branches: [ios]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: papers-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  iphone:
+    runs-on: macos-26
+    timeout-minutes: 35
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Resolve SDK pin
+        id: sdk
+        run: python3 -c 'import json; print("commit=" + json.load(open("Catalog.json"))["commit"])' >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ steps.sdk.outputs.commit }}
+          path: .builds/sdk
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Verify the Swift engine against the SDK
+        run: Scripts/test-core.sh .builds/sdk
+      - name: Build and inspect unsigned iPhone application
+        run: Scripts/apple.sh device
+      - name: Exercise native UI on iPhone 17 (iOS 26.5)
+        run: Scripts/apple.sh simulator
+      - name: Export test captures
+        if: always() && hashFiles('.builds/Tests.xcresult/Info.plist') != ''
+        run: xcrun xcresulttool export attachments --path .builds/Tests.xcresult --output-path .builds/captures
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && hashFiles('.builds/captures/**') != ''
+        with:
+          name: iPhone-17-simulator
+          path: .builds/captures
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: success() && github.ref == 'refs/heads/ios'
+        with:
+          name: Papers-iPhone-${{ github.run_number }}
+          path: .builds/delivery
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 30
