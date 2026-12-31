@@ -1,0 +1,217 @@
+import Foundation
+import CPlatform
+
+/// An account has exactly one database. The anonymous library is never sent on login.
+public actor LibraryStore {
+    public nonisolated let owner: String?
+    private let db: PrivateDatabase
+    private let encoder = JSONEncoder()
+    private let decoder = JSONDecoder()
+
+    private struct Row: Codable {
+        let table, key: String
+        var value: LibraryValue?
+        var revision = 0
+        var shadow: LibraryValue?
+        var mutation: String?
+        var slot: String { table + "/" + key }
+        mutating func edit(_ value: LibraryValue?, sync: Bool) {
+            self.value = value
+            mutation = sync ? UUID().uuidString.lowercased() : nil
+        }
+    }
+
+    public init(directory: URL, owner: String? = nil) throws {
+        if let owner, UUID(uuidString: owner) == nil { throw LibraryError.wrongAccount }
+        self.owner = owner
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let file = directory.appending(path: (owner ?? "device") + ".sqlite")
+        db = try PrivateDatabase(file)
+    }
+
+    private func row(_ table: String, _ key: String) throws -> Row {
+        guard let data = try db.get(table + "/" + key) else { return Row(table: table, key: key) }
+        return try decoder.decode(Row.self, from: data)
+    }
+
+    private func write(_ row: Row) throws {
+        try row.value?.checked()
+        try db.put(row.slot, encoder.encode(row), pending: row.mutation != nil)
+    }
+
+    public func snapshot() throws -> LibrarySnapshot {
+        var result = LibrarySnapshot()
+        try db.scan("WHERE slot LIKE 'papers/%' OR slot LIKE 'queries/%' OR slot LIKE 'translations/%'") { data in
+            let row = try decoder.decode(Row.self, from: data)
+            if row.mutation != nil { result.pending += 1 }
+            switch row.value {
+            case .paper(let value): result.entries[value.id] = value
+            case .query(let value): result.queries.append(value)
+            case .translation(let value): result.translations.append(value)
+            case nil: break
+            }
+            return true
+        }
+        try db.scan("WHERE slot LIKE 'dispute/%'") {
+            result.conflicts.append(try decoder.decode(LibraryConflict.self, from: $0))
+            return true
+        }
+        return result
+    }
+
+    @discardableResult
+    public func change(card: Paper, snapshot: String, _ edit: @Sendable (inout LibraryEntry) throws -> Void) throws -> LibraryEntry {
+        var current = try row("papers", card.id)
+        var entry = LibraryEntry(card: card, snapshot: snapshot)
+        if case .paper(let old) = current.value {
+            entry = old
+            if entry.snapshot != snapshot {
+                entry.snapshot = snapshot
+                entry.card = card
+                entry.position = nil
+                entry.searchId = nil
+            }
+        }
+        try edit(&entry)
+        guard entry.id == card.id else { throw LibraryError.invalid }
+        if current.value != .paper(entry) {
+            current.edit(.paper(entry), sync: owner != nil)
+            try write(current)
+        }
+        return entry
+    }
+
+    public func save(_ value: LibraryValue) throws {
+        var current = try row(value.table, value.key)
+        if current.value == value { return }
+        current.edit(value, sync: owner != nil)
+        try write(current)
+    }
+
+    public func remove(_ value: LibraryValue) throws {
+        var current = try row(value.table, value.key)
+        guard current.value == value else { throw LibraryError.conflict }
+        current.edit(nil, sync: owner != nil)
+        try write(current)
+    }
+
+    public func importMissing(_ values: [LibraryValue]) throws -> Int {
+        try db.transaction {
+            var count = 0
+            for value in values {
+                let current = try row(value.table, value.key)
+                if current.value == nil && current.revision == 0 && current.mutation == nil {
+                    try save(value)
+                    count += 1
+                }
+            }
+            return count
+        }
+    }
+
+    private func cursor() throws -> Int {
+        guard let data = try db.get("cursor") else { return 0 }
+        return try decoder.decode(Int.self, from: data)
+    }
+
+    public func batch() throws -> SyncBatch {
+        guard owner != nil else { throw LibraryError.wrongAccount }
+        var edits = [SyncBatch.Edit]()
+        var total = 0
+        try db.scan("WHERE pending=1 ORDER BY rowid LIMIT 100") { data in
+            let current = try decoder.decode(Row.self, from: data)
+            guard let mutation = current.mutation else { throw LibraryError.invalid }
+            let edit = SyncBatch.Edit(table: current.table, key: current.key, mutation: mutation,
+                                      base: current.revision, value: current.value)
+            let size = try encoder.encode(edit).count
+            if total + size > 1_400_000 {
+                if edits.isEmpty { throw LibraryError.oversized }
+                return false
+            }
+            total += size + 1
+            edits.append(edit)
+            return true
+        }
+        return SyncBatch(cursor: try cursor(), edits: edits)
+    }
+
+    /// Apply one page, including receipts and cursor, in a single durable transaction.
+    /// If the user edited while a request was in flight, acknowledge only what was sent.
+    public func apply(_ result: SyncResult, sent: SyncBatch, owner expected: String) throws {
+        guard owner == expected else { throw LibraryError.wrongAccount }
+        guard result.cursor >= sent.cursor, result.cursor == (result.changes.last?.revision ?? sent.cursor),
+              !result.more || result.cursor > sent.cursor else { throw LibraryError.invalid }
+        var incoming = [String: SyncResult.Remote]()
+        for ack in result.accepted {
+            guard let edit = sent.edits.first(where: { $0.mutation == ack.mutation }), ack.revision > 0 else {
+                throw LibraryError.invalid
+            }
+            let record = SyncResult.Remote(table: edit.table, key: edit.key, mutation: edit.mutation,
+                                           value: edit.value, revision: ack.revision)
+            incoming[record.id] = record
+        }
+        for remote in result.conflicts + result.changes {
+            guard ["papers", "translations", "queries"].contains(remote.table),
+                  !remote.key.contains("/"), !remote.key.isEmpty, remote.revision > 0,
+                  remote.value == nil || (remote.value?.table == remote.table && remote.value?.key == remote.key) else {
+                throw LibraryError.invalid
+            }
+            try remote.value?.checked()
+            if remote.revision > (incoming[remote.id]?.revision ?? 0) { incoming[remote.id] = remote }
+        }
+        try db.transaction {
+            guard try cursor() == sent.cursor else { throw LibraryError.invalid }
+            for remote in incoming.values {
+                var current = try row(remote.table, remote.key)
+                if current.revision >= remote.revision { continue }
+                if let mutation = current.mutation, mutation != remote.mutation {
+                    if !sent.edits.contains(where: { $0.mutation == remote.mutation && $0.key == remote.key && $0.table == remote.table }) {
+                        let merged = LibraryValue.reconcile(current.shadow, current.value, remote.value)
+                        if merged.conflict {
+                            let item = LibraryConflict(id: mutation, table: current.table, key: current.key,
+                                                       local: current.value, remote: remote.value)
+                            try db.put("dispute/" + mutation, encoder.encode(item))
+                        }
+                        current.edit(merged.value, sync: merged.value != remote.value)
+                    }
+                } else { current.edit(remote.value, sync: false) }
+                current.revision = remote.revision
+                current.shadow = remote.value
+                try write(current)
+            }
+            try db.put("cursor", encoder.encode(result.cursor))
+        }
+    }
+
+    public func resolve(_ dispute: LibraryConflict, keepLocal: Bool) throws {
+        try db.transaction {
+            let slot = "dispute/" + dispute.id
+            guard try db.get(slot) != nil else { throw LibraryError.conflict }
+            if keepLocal {
+                var current = try row(dispute.table, dispute.key)
+                if case .paper(let local) = dispute.local, case .paper(var currentEntry) = current.value {
+                    if case .paper(let previous) = dispute.remote, previous.note != currentEntry.note { throw LibraryError.conflict }
+                    currentEntry.note = local.note
+                    currentEntry.version = max(currentEntry.version, local.version) + 1
+                    currentEntry.modified = Int(Date().timeIntervalSince1970 * 1000)
+                    current.edit(.paper(currentEntry), sync: true)
+                } else {
+                    guard current.value == dispute.remote else { throw LibraryError.conflict }
+                    current.edit(dispute.local, sync: true)
+                }
+                try write(current)
+            }
+            try db.delete(slot)
+        }
+    }
+
+    public func saveReceipt(_ key: String, bytes: Data?) throws {
+        if let bytes { try db.put("operation/" + key, bytes) }
+        else { try db.delete("operation/" + key) }
+    }
+    public func receipts() throws -> [Data] {
+        var items = [Data]()
+        try db.scan("WHERE slot LIKE 'operation/%'") { items.append($0); return true }
+        return items
+    }
+}
