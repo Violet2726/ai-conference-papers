@@ -88,6 +88,10 @@ extension PositionalIndex {
     }
 }
 
+public enum Facet: String, CaseIterable, Sendable {
+    case venues, years, tracks, topics, presentations
+}
+
 public struct SearchPage: Sendable {
     public let items: [Paper]
     public let total, scope, abstracts: Int
@@ -135,7 +139,48 @@ extension Catalog {
                           unmatched: result.unmatched, outsideScope: result.outsideScope)
     }
 
-    private func rank(_ q: Query) throws -> Ranked {
+    /// SDK disjunctive counts freeze editions and ignore only the values on the requested axis.
+    public func counts(for facet: Facet, in query: Query) throws -> [String: Int] {
+        var q = try query.normalized()
+        let index = try index(), c = index.facets.columns, v = index.facets.values
+        let labels: [String?]
+        let codes: [UInt16]
+        switch facet {
+        case .venues:
+            q.venues.removeAll()
+            labels = info.editions.map { $0.venue.slug }
+            codes = c.edition
+        case .years:
+            q.years.removeAll()
+            labels = info.editions.map { String($0.year) }
+            codes = c.edition
+        case .topics:
+            q.topics.removeAll()
+            labels = v.topic
+            codes = c.topic
+        case .tracks:
+            q.tracks.removeAll()
+            labels = v.track
+            codes = c.track
+        case .presentations:
+            q.presentations.removeAll()
+            labels = v.presentation
+            codes = c.presentation
+        }
+        try Task.checkCancellation()
+        let rows: [Int]
+        if let last, last.query == q { rows = last.ordinals }
+        else { rows = try rank(q, ordered: false).ordinals }
+        var numbers = [Int](repeating: 0, count: labels.count)
+        for n in rows { numbers[Int(codes[n])] += 1 }
+        var result = [String: Int]()
+        for i in numbers.indices where numbers[i] > 0 {
+            result[labels[i] ?? "__unknown__", default: 0] += numbers[i]
+        }
+        return result
+    }
+
+    private func rank(_ q: Query, ordered: Bool = true) throws -> Ranked {
         let index = try index(), c = index.facets.columns, v = index.facets.values
         let venues = info.editions.map { $0.venue.slug }
         let years = info.editions.map(\.year)
@@ -189,11 +234,10 @@ extension Catalog {
             order.append(n)
         }
         try Task.checkCancellation()
-        if q.sort == .title {
-            let ranks: [Int] = try archive.decode("titles")
-            guard ranks.count == info.records else { throw CatalogError.integrity }
+        if ordered && q.sort == .title {
+            let ranks: [UInt32] = try archive.integers("titles", count: info.records)
             order.sort { (ranks[$0], $0) < (ranks[$1], $1) }
-        } else {
+        } else if ordered {
             let scores = q.sort == .relevance ? lexical ?? authors : nil
             let whole = q.sort == .relevance && order.count > 1 ? try index.wholeTitles(expr, candidates: order) : []
             let sign = q.sort == .oldest ? 1 : -1

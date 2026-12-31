@@ -46,13 +46,22 @@ cases = [
     {"q": "https://unsafe.example/path/../record"},
     {"q": "https://openreview.net/forum?id=r90KYcuB7JS&x=1"},
     {"q": "https://doi.org/10.1609/aaai.v37i1.25070", "years": [2026]},
+    {"q": "retrieval", "years": [2023], "venues": ["ACL"], "tracks": ["Short"]},
+    {"q": "diffusion", "venues": ["ICLR", "NeurIPS"], "presentations": ["Poster"]},
+    {"q": "model", "editions": ["acl/2023"], "topics": ["__unknown__"]},
+    {"q": "rlhf", "expand": True, "years": [2024, 2025], "with_abstract": True},
 ]
 results = []
 with Catalog.open() as db:
     for query in cases:
         try:
-            page = db.search(Query(**query), limit=50, fields=["id"])
-            results.append(dict(query=query, total=page.total, ids=[x.id for x in page.items]))
+            counts = query in cases[-4:] or not query
+            axes = ["venues", "years", "tracks", "topics", "presentations"] if counts else []
+            page = db.search(Query(**query), limit=50, fields=["id"], facets=axes, max_bytes=1_000_000)
+            row = dict(query=query, total=page.total, ids=[x.id for x in page.items])
+            if counts:
+                row["counts"] = page.facets
+            results.append(row)
         except CatalogError as err:
             results.append(dict(query=query, error=err.code))
 (out / "real.json").write_text(json.dumps(results, ensure_ascii=False), encoding="utf-8")

@@ -10,6 +10,7 @@ private struct Vector: Decodable {
     let total: Int?
     let ids: [String]?
     let error: String?
+    let counts: [String: [String: Int]]?
 }
 
 @Test(arguments: ["vectors", "real"])
@@ -18,7 +19,8 @@ func sdkParity(_ name: String) async throws {
     let db = try Catalog(url: fixture ? root.appending(path: ".builds/Fixture.sqlite") : bundled, allowFixture: fixture)
     let data = try Data(contentsOf: root.appending(path: ".builds/\(name).json"))
     let cases = try JSONDecoder().decode([Vector].self, from: data)
-    #expect(cases.count >= (fixture ? 290 : 37))
+    #expect(cases.count >= (fixture ? 290 : 41))
+    if !fixture { #expect(cases.compactMap(\.counts).count == 5) }
     for test in cases {
         let q = test.query
         do {
@@ -26,6 +28,11 @@ func sdkParity(_ name: String) async throws {
             #expect(test.error == nil, "\(q)")
             #expect(page.total == (test.total ?? test.ids?.count), "\(q)")
             #expect(page.items.map(\.id) == test.ids, "\(q)")
+            if let counts = test.counts {
+                for axis in Facet.allCases {
+                    #expect(try await db.counts(for: axis, in: q) == counts[axis.rawValue], "\(q), \(axis)")
+                }
+            }
         } catch let error as CatalogError {
             let code: String
             switch error {

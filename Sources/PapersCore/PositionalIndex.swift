@@ -1,11 +1,11 @@
 import Foundation
 
-struct Facets: Decodable {
+struct Facets {
     struct Values: Decodable {
         let edition, status: [String]
         let track, topic, presentation: [String?]
     }
-    struct Columns: Decodable {
+    struct Columns {
         let edition, status, track, topic, presentation, abstract_words, title_words: [UInt16]
     }
     let values: Values
@@ -64,7 +64,13 @@ final class PositionalIndex {
         self.archive = archive
         count = info.records
         lexicon = try archive.decode("lexicon")
-        facets = try archive.decode("facets")
+        func column(_ key: String) throws -> [UInt16] {
+            try archive.integers("column/" + key, count: info.records)
+        }
+        facets = try Facets(values: archive.decode("labels"), columns: .init(
+            edition: column("edition"), status: column("status"), track: column("track"), topic: column("topic"),
+            presentation: column("presentation"), abstract_words: column("abstract_words"), title_words: column("title_words")
+        ))
         let c = facets.columns, v = facets.values
         guard v.edition == info.editions.map(\.key),
               [c.edition, c.status, c.track, c.topic, c.presentation, c.abstract_words, c.title_words]

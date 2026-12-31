@@ -38,6 +38,12 @@ public struct Paper: Identifiable, Codable, Hashable, Sendable {
     public let evidence: Evidence?
     public let relations: [Relation]?
 
+    var libraryCard: Self {
+        Self(id: id, venue: venue, title: title, status: status, year: year, authors: authors,
+             track: track, topic: topic, presentation: presentation, abstract: nil, url: nil, pdf_url: nil,
+             doi: nil, openreview_id: nil, evidence: nil, relations: nil)
+    }
+
     public var inactive: Bool { status == "withdrawn" || status == "retracted" }
     public var citation: String {
         "\(authors.joined(separator: ", ")). \(title). \(venue) \(year)." +
@@ -116,6 +122,19 @@ final class Archive {
     func decode<T: Decodable>(_ key: String) throws -> T {
         guard let data = try bytes("SELECT data FROM blocks WHERE key=?", key) else { throw CatalogError.integrity }
         return try decoder.decode(T.self, from: inflate(data))
+    }
+
+    func integers<T: FixedWidthInteger>(_ key: String, count: Int) throws -> [T] {
+        guard let packed = try bytes("SELECT data FROM blocks WHERE key=?", key) else { throw CatalogError.integrity }
+        let raw = try inflate(packed)
+        guard raw.count == count * MemoryLayout<T>.stride else { throw CatalogError.integrity }
+        var values = [T](repeating: 0, count: count)
+        _ = values.withUnsafeMutableBytes { raw.copyBytes(to: $0) }
+        #if _endian(big)
+        return values.map { T(littleEndian: $0) }
+        #else
+        return values
+        #endif
     }
 
     func route(_ key: String) throws -> [Int] {

@@ -51,7 +51,7 @@ def compile_store(store, destination):
             PRAGMA journal_mode=OFF;
             PRAGMA synchronous=OFF;
             PRAGMA cache_size=-65536;
-            PRAGMA user_version=1;
+            PRAGMA user_version=2;
             CREATE TABLE blocks (key TEXT PRIMARY KEY, data BLOB NOT NULL) WITHOUT ROWID;
             CREATE TABLE terms (key TEXT PRIMARY KEY, data BLOB NOT NULL) WITHOUT ROWID;
             CREATE TABLE routes (key TEXT PRIMARY KEY, data BLOB NOT NULL) WITHOUT ROWID;
@@ -65,8 +65,19 @@ def compile_store(store, destination):
             raise ValueError("unsupported SDK contract")
         put("info", dict(snapshot=store.snapshot, release=m["release"], records=store.size,
                          editions=m["editions"], synthetic=m["synthetic"]))
-        for role in ("facets", "titles", "lexicon"):
-            put(role, store.read(store.files[role], cache=False))
+        def integers(key, values, width):
+            if len(values) != store.size:
+                raise ValueError(f"wrong vector length for {key}")
+            raw = struct.pack(f"<{len(values)}{width}", *values)
+            db.execute("INSERT INTO blocks VALUES (?,?)", (key, compressed(raw)))
+
+        # Avoid decoding hundreds of thousands of JSON numbers before the first query.
+        facets = store.read(store.files["facets"], cache=False)
+        put("labels", facets["values"])
+        for name in ("edition", "status", "track", "topic", "presentation", "title_words", "abstract_words"):
+            integers("column/" + name, facets["columns"][name], "H")
+        integers("titles", store.read(store.files["titles"], cache=False), "I")
+        put("lexicon", store.read(store.files["lexicon"], cache=False))
         for role in ("cards", "details"):
             for page, info in enumerate(store.directory(role)):
                 put(f"{role}/{page}", store.read(info, cache=False))
