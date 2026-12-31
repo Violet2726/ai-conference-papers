@@ -10,9 +10,9 @@ struct ModelsView: View {
     @State private var error: String?
 
     private struct ModelChange {
-        let action: String
+        let action: CloudModel.Operation
         let model: CloudModel
-        var title: String { action == "clear" ? "清除云端密钥" : "删除模型配置" }
+        var title: String { action == .clear ? "清除云端密钥" : "删除模型配置" }
     }
 
     var body: some View {
@@ -42,20 +42,20 @@ struct ModelsView: View {
                     }.foregroundStyle(.primary).padding(.vertical, 5)
                 }
                 .swipeActions {
-                    Button("删除", systemImage: "trash", role: .destructive) { change = .init(action: "delete", model: model) }
+                    Button("删除", systemImage: "trash", role: .destructive) { change = .init(action: .delete, model: model) }
                     if model.has_key {
-                        Button("清除密钥", systemImage: "key.slash") { change = .init(action: "clear", model: model) }.tint(.orange)
+                        Button("清除密钥", systemImage: "key.slash") { change = .init(action: .clear, model: model) }.tint(.orange)
                     }
                 }
                 .contextMenu {
                     if !model.is_default {
-                        Button("设为默认", systemImage: "checkmark.circle") { update(.init(action: "default", model: model)) }
+                        Button("设为默认", systemImage: "checkmark.circle") { update(.init(action: .preferred, model: model)) }
                     }
                     Button("编辑", systemImage: "pencil") { editing = model }
                     if model.has_key {
-                        Button("清除云端密钥", systemImage: "key.slash", role: .destructive) { change = .init(action: "clear", model: model) }
+                        Button("清除云端密钥", systemImage: "key.slash", role: .destructive) { change = .init(action: .clear, model: model) }
                     }
-                    Button("删除模型配置", systemImage: "trash", role: .destructive) { change = .init(action: "delete", model: model) }
+                    Button("删除模型配置", systemImage: "trash", role: .destructive) { change = .init(action: .delete, model: model) }
                 }
             }
             if let error { Text(error).foregroundStyle(.red) }
@@ -75,12 +75,11 @@ struct ModelsView: View {
 
     private func update(_ change: ModelChange) {
         let model = change.model
-        struct Request: Encodable, Sendable { let action, id: String; let version: Int }
         busy = true
         Task {
             defer { busy = false }
             do {
-                let request = Request(action: change.action, id: model.id, version: model.version)
+                let request = model.request(change.action)
                 let rows: [CloudModel] = try await workspace.cloud.post(.account, "models", request)
                 try workspace.translations.updateModels(rows)
                 error = nil
@@ -90,23 +89,6 @@ struct ModelsView: View {
 }
 
 private struct ModelEditor: View {
-    private struct Profile: Encodable, Sendable {
-        let id, model, base_url: String
-        let reasoning, legacy_max_tokens, json_mode: Bool
-    }
-    private struct Update: Encodable, Sendable {
-        let id, label: String
-        let action = "save"
-        let version: Int
-        let profile: Profile
-        let store, is_default: Bool
-        let key: String?
-    }
-    private struct Probe: Encodable, Sendable {
-        let profile: Profile
-        let version: Int
-        let key: String?
-    }
     private struct ProbeResult: Decodable, Sendable { let models: [String]?; let ok: Bool? }
     @Environment(Workspace.self) private var workspace
     @Environment(\.dismiss) private var dismiss
@@ -225,13 +207,13 @@ private struct ModelEditor: View {
         }
     }
 
-    private func profile(_ base: String) -> Profile {
-        Profile(id: id, model: name, base_url: base, reasoning: reasoning, legacy_max_tokens: legacy, json_mode: json)
+    private func profile(_ base: String) -> ModelProfile {
+        ModelProfile(id: id, model: name, baseURL: base, reasoning: reasoning, legacy: legacy, json: json)
     }
 
     private func probe(list: Bool) {
         guard let endpoint else { return }
-        let body = Probe(profile: profile(endpoint), version: version, key: key.isEmpty ? nil : key)
+        let body = profile(endpoint).probe(version: version, key: key)
         busy = true
         error = nil
         Task {
@@ -252,8 +234,7 @@ private struct ModelEditor: View {
 
     private func save() {
         guard let endpoint, valid else { return }
-        let payload = Update(id: id, label: trimmedLabel, version: version, profile: profile(endpoint),
-                             store: store, is_default: preferred, key: store && !key.isEmpty ? key : nil)
+        let payload = profile(endpoint).save(label: trimmedLabel, version: version, store: store, preferred: preferred, key: key)
         busy = true
         Task {
             defer { busy = false }

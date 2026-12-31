@@ -1,13 +1,7 @@
 import Foundation
 import Security
+import Synchronization
 import PapersCore
-
-struct Account: Codable, Sendable, Equatable {
-    struct Preferences: Codable, Sendable, Equatable { var retain: Bool? }
-    let id, email, name: String
-    let preferences: Preferences?
-    let preference_revision: Int?
-}
 
 enum CloudError: LocalizedError {
     case service(String), credentials, malformed, invalidFile, unresolved
@@ -40,19 +34,25 @@ enum CloudError: LocalizedError {
 }
 
 private struct LoginState: Codable {
-    struct Cookie: Codable {
-        let name, value: String
-        let expires: Date
-    }
     let account: Account
-    let cookies: [Cookie]
+    let cookies: SessionCookies
+
+    // An in-flight response from the old account cannot overwrite a new login.
+    private static let writer = Mutex<UUID?>(nil)
 
     private static var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: "io.github.violet2726.papers.session",
          kSecAttrAccount as String: "current"]
     }
-    static func load() throws -> LoginState? {
+    static func load(for session: UUID) throws -> LoginState? {
+        try writer.withLock { current in
+            let saved = try read()
+            current = saved == nil ? nil : session
+            return saved
+        }
+    }
+    private static func read() throws -> LoginState? {
         var request = query
         request[kSecReturnData as String] = true
         var result: CFTypeRef?
@@ -61,7 +61,14 @@ private struct LoginState: Codable {
         guard status == errSecSuccess, let data = result as? Data else { throw CloudError.credentials }
         return try JSONDecoder().decode(Self.self, from: data)
     }
-    func save() throws {
+    func save(for session: UUID, activating: Bool) throws {
+        try Self.writer.withLock { current in
+            guard activating || session == current else { throw LibraryError.wrongAccount }
+            try write()
+            current = session
+        }
+    }
+    private func write() throws {
         let attributes: [String: Any] = [
             kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
             kSecValueData as String: try JSONEncoder().encode(self)
@@ -72,9 +79,13 @@ private struct LoginState: Codable {
             guard SecItemAdd(insert as CFDictionary, nil) == errSecSuccess else { throw CloudError.credentials }
         } else if status != errSecSuccess { throw CloudError.credentials }
     }
-    static func clear() throws {
-        let status = SecItemDelete(query as CFDictionary)
-        if status != errSecSuccess && status != errSecItemNotFound { throw CloudError.credentials }
+    static func clear(for session: UUID) throws {
+        try writer.withLock { current in
+            guard current == session else { throw LibraryError.wrongAccount }
+            let status = SecItemDelete(query as CFDictionary)
+            if status != errSecSuccess && status != errSecItemNotFound { throw CloudError.credentials }
+            current = nil
+        }
     }
 }
 
@@ -90,9 +101,9 @@ struct EmptyReply: Decodable, Sendable {}
 /// This ephemeral session is bound to exactly one login. It is never used for publisher or Blob URLs.
 actor Cloud {
     enum API: String { case account, translation }
-    private static let host = SearchLink.host
-    private static let origin = URL(string: "https://" + host)!
-    private static let names = ["__Host-acp-session", "__Host-acp-refresh"]
+    private static let origin = SessionCookies.origin
+    private let id = UUID()
+    private var saved: SessionCookies?
     private var account: Account?
     private let session: URLSession
     private let jar: HTTPCookieStorage
@@ -101,6 +112,7 @@ actor Cloud {
     init() {
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
+        config.urlCredentialStorage = nil
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.timeoutIntervalForRequest = 40
         config.timeoutIntervalForResource = 180
@@ -109,27 +121,26 @@ actor Cloud {
         session = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
     }
 
+    deinit { session.invalidateAndCancel() }
+
     func restore() throws -> Account? {
-        guard let state = try LoginState.load() else { return nil }
+        guard !closed, account == nil else { throw LibraryError.wrongAccount }
+        guard let state = try LoginState.load(for: id) else { return nil }
         guard UUID(uuidString: state.account.id) != nil else { throw CloudError.credentials }
         account = state.account
-        for saved in state.cookies where Self.names.contains(saved.name) && saved.expires > Date() {
-            if let cookie = HTTPCookie(properties: [
-                .name: saved.name, .value: saved.value, .originURL: Self.origin, .path: "/",
-                .secure: "TRUE", .expires: saved.expires
-            ]) { jar.setCookie(cookie) }
-        }
+        saved = state.cookies
+        for cookie in state.cookies.restored() { jar.setCookie(cookie) }
         return state.account
     }
 
-    private func persist(_ user: Account) throws {
-        let cookies = (jar.cookies(for: Self.origin) ?? []).compactMap { cookie -> LoginState.Cookie? in
-            guard cookie.domain == Self.host, cookie.path == "/", cookie.isSecure, Self.names.contains(cookie.name),
-                  let expiry = cookie.expiresDate, expiry > Date() else { return nil }
-            return LoginState.Cookie(name: cookie.name, value: cookie.value, expires: expiry)
+    private func persist(_ user: Account, activating: Bool = false) throws {
+        let jarCookies = jar.cookies(for: Self.origin) ?? []
+        guard let cookies = SessionCookies(jarCookies, previous: saved) else {
+            if activating { throw CloudError.credentials }
+            throw CloudError.service("CLOUD_SIGN_IN")
         }
-        guard cookies.contains(where: { $0.name == "__Host-acp-refresh" }) else { throw CloudError.credentials }
-        try LoginState(account: user, cookies: cookies).save()
+        try LoginState(account: user, cookies: cookies).save(for: id, activating: activating)
+        saved = cookies
     }
 
     func sendCode(email: String) async throws {
@@ -140,13 +151,19 @@ actor Cloud {
         guard account == nil else { throw LibraryError.wrongAccount }
         let user: Account = try await post(.account, "verify", ["email": email, "code": code])
         guard UUID(uuidString: user.id) != nil else { throw CloudError.malformed }
-        try persist(user)
-        account = user
         return user
+    }
+
+    // Only switch the keychain after opening the correct local library.
+    func activate(_ user: Account) throws {
+        guard !closed, account == nil else { throw LibraryError.wrongAccount }
+        try persist(user, activating: true)
+        account = user
     }
 
     func update(_ user: Account) throws {
         guard !closed && account?.id == user.id else { throw LibraryError.wrongAccount }
+        if let account, account.preference_revision > user.preference_revision { return }
         if user != account { try persist(user) }
         account = user
     }
@@ -158,11 +175,12 @@ actor Cloud {
 
     func logout() async throws {
         let _: EmptyReply? = try? await request(.account, "session", method: "DELETE")
+        try LoginState.clear(for: id)
         closed = true
         session.invalidateAndCancel()
         account = nil
+        saved = nil
         jar.removeCookies(since: .distantPast)
-        try LoginState.clear()
     }
 
     func post<Body: Encodable & Sendable, Reply: Decodable & Sendable>(
@@ -185,8 +203,12 @@ actor Cloud {
         guard !closed, account != nil || (api == .account && ["code", "verify"].contains(path)) else {
             throw LibraryError.wrongAccount
         }
+        if let saved {
+            for cookie in jar.cookies ?? [] where saved.isExpired(cookie) { jar.deleteCookie(cookie) }
+        }
         let url = Self.origin.appending(path: "api/" + api.rawValue)
             .appending(queryItems: [URLQueryItem(name: "path", value: path)] + params)
+        guard SessionCookies.allows(url) else { throw CloudError.malformed }
         var request = URLRequest(url: url)
         request.mainDocumentURL = Self.origin
         request.httpMethod = method
@@ -196,10 +218,10 @@ actor Cloud {
         request.setValue(key, forHTTPHeaderField: "Idempotency-Key")
         if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         let (data, response) = try await session.data(for: request)
-        guard !closed, let http = response as? HTTPURLResponse, http.url?.host == Self.host else {
+        guard !closed, let http = response as? HTTPURLResponse, http.url == url else {
             throw CloudError.malformed
         }
-        if let account, http.value(forHTTPHeaderField: "Set-Cookie") != nil, method != "DELETE" {
+        if let account, http.value(forHTTPHeaderField: "Set-Cookie") != nil, !(api == .account && path == "session" && method == "DELETE") {
             try persist(account)
         }
         guard (200...299).contains(http.statusCode) else {

@@ -169,17 +169,26 @@ struct PrepareTranslation: View {
     private func load() async {
         defer { initial = false }
         do {
-            try await center.refresh()
-            profile = draft.prior?.provider_id ?? center.models.first?.id ?? ""
+            if let user = try await center.refresh() { try await workspace.accept(user) }
+            profile = draft.prior?.provider_id ?? center.models.first(where: \.is_default)?.id ?? center.models.first?.id ?? ""
             if chosen == nil && !draft.resume { profile = center.models.first?.id ?? "" }
-            retain = draft.prior?.retain ?? workspace.account?.preferences?.retain ?? false
+            let choices = workspace.account?.preferences
+            retain = draft.prior?.retain ?? choices?.retain ?? false
             if let prior = draft.prior {
                 mono = prior.outputs.contains("monolingual")
                 bilingual = prior.outputs.contains("bilingual")
                 if case .pages(let start, let end) = prior.pages {
                     first = String(start); last = String(end); partial = true
                 }
-            } else { last = String(min(maximum ?? 2, 2)) }
+            } else if let choices, !summary {
+                let limit = center.features?.limits.max_pdf_pages ?? Int.max
+                let pages = choices.pageSelection(maximum: min(limit, maximum ?? limit))
+                mono = choices.outputs.mono
+                bilingual = choices.outputs.bilingual
+                if case .pages(let start, let end) = pages {
+                    first = String(start); last = String(end); partial = true
+                } else { last = String(min(maximum ?? 2, 2)) }
+            }
             if let page = draft.repairPage { first = String(page); last = first; partial = true }
             if draft.resume, chosen == nil || chosen?.version != draft.prior?.profile_version {
                 error = "原模型配置已变更，不能直接续译。请新建任务。"

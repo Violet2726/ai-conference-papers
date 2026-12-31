@@ -28,6 +28,15 @@ import Foundation
         let pin = db.info.snapshot
         let step = CommandLine.arguments[2]
         if step == "prepare" {
+            let user: Account = try read("account")
+            guard user.id == config.owner, user.name == "跨端 Interop", user.preferences.retain != true,
+                  config.model.is_default, !config.model.has_key, config.model.valid else { throw LibraryError.invalid }
+            try write(user.changingRetention(to: true), "native-retain")
+            try write(["name": "  文献笔记 "], "native-profile")
+            let profile = ModelProfile(id: "m" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased(),
+                                       model: "example/multilingual", baseURL: "https://api.example.org/v1",
+                                       reasoning: false, legacy: true, json: false)
+            try write(profile.save(label: "iOS", version: 0, store: false, preferred: true, key: "not-to-be-sent"), "add-model")
             var records = [Paper]()
             var offset = 0
             for edition in db.info.editions {
@@ -85,6 +94,16 @@ import Foundation
             }
             return
         }
+        if step == "models" {
+            let models: [CloudModel] = try read("models")
+            guard models.count == 2, models.allSatisfy(\.valid), let added = models.first, added.is_default,
+                  added.model == "example/multilingual", added.json_mode == false, added.legacy_max_tokens == true,
+                  added.version == 1, !added.has_key, models.last?.id == config.model.id else { throw LibraryError.invalid }
+            try write(config.model.request(.preferred), "default-model")
+            try write(added.request(.clear), "clear-model")
+            try write(added.request(.delete), "delete-model")
+            return
+        }
         if step == "restore" {
             let part = try Data(contentsOf: directory.appending(path: "from-web"))
             let backup = try LibraryBackup.read(part)
@@ -98,6 +117,9 @@ import Foundation
             return
         }
         if step == "save" {
+            let user: Account = try read("account")
+            guard user.name == "文献笔记", user.preferences.retain == true,
+                  user.preference_revision > 0 else { throw LibraryError.invalid }
             let reply: TranslationJob = try read("job")
             _ = try reply.checked()
             if let key = config.translationID, let hash = config.sourceHash {

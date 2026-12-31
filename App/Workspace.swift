@@ -126,15 +126,21 @@ final class Workspace {
         }
     }
 
+    func accept(_ current: Account) async throws {
+        guard active, let prior = account, current.id == prior.id else { throw LibraryError.wrongAccount }
+        guard current.preference_revision >= prior.preference_revision else { return }
+        try await cloud.update(current)
+        guard active, let latest = account, current.preference_revision >= latest.preference_revision else { return }
+        self.account = current
+    }
+
     func sync() async {
         guard active, online, !syncing, let account else { return }
         syncing = true
         defer { syncing = false }
         do {
             let current: Account = try await cloud.request(.account, "session")
-            guard active, current.id == account.id else { throw LibraryError.wrongAccount }
-            try await cloud.update(current)
-            self.account = current
+            try await accept(current)
             while active {
                 dirty = false
                 let sent = try await store.batch()

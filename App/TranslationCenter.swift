@@ -38,6 +38,7 @@ final class TranslationCenter {
     private(set) var features: Features?
     private(set) var pending = [PendingOperation]()
     private(set) var refreshing = false
+    @ObservationIgnored private var refreshTask: Task<Account?, Error>?
     private(set) var working = false
     private(set) var more = false
     private var cursor: String?
@@ -69,10 +70,18 @@ final class TranslationCenter {
             .sorted { $0.created < $1.created }
     }
 
-    func refresh() async throws {
-        guard !refreshing, !working, let owner = store.owner else { return }
+    @discardableResult
+    func refresh() async throws -> Account? {
+        if let refreshTask { return try await refreshTask.value }
+        guard !working, let owner = store.owner else { return nil }
         refreshing = true
-        defer { refreshing = false }
+        let task = Task { try await fetchChanges(owner: owner) }
+        refreshTask = task
+        defer { refreshing = false; refreshTask = nil }
+        return try await task.value
+    }
+
+    private func fetchChanges(owner: String) async throws -> Account? {
         let ticket = revision
         try await loadPending()
         let changes: Snapshot
@@ -101,7 +110,7 @@ final class TranslationCenter {
             guard seen.insert(row.id).inserted else { throw TranslationError.invalid }
             next[row.id] = try row.checked()
         }
-        guard ticket == revision && !working else { return }
+        guard ticket == revision && !working else { return nil }
         let first = features == nil
         features = changes.features
         models = changes.models
@@ -115,12 +124,13 @@ final class TranslationCenter {
         updated = Date()
         alert = nil
         for id in changes.removed where waiting.contains(id) { try await finish(id) }
+        return changes.account
     }
 
     func poll(_ workspace: Workspace) async {
         guard !working, !refreshing, workspace.online else { return }
         do {
-            try await refresh()
+            if let user = try await refresh() { try await workspace.accept(user) }
             for id in waiting.sorted() {
                 try Task.checkCancellation()
                 guard let job = job(id), !job.active else { continue }
