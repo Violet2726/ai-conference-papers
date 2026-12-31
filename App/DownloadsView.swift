@@ -2,33 +2,83 @@ import SwiftUI
 import UniformTypeIdentifiers
 import PapersCore
 
-struct PDFRow: View {
+private struct PDFRow: View {
+    @Environment(Workspace.self) private var workspace
+    @Environment(\.dynamicTypeSize) private var typeSize
     let file: PDFFile
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(verbatim: file.origin.title).font(.headline).multilineTextAlignment(.leading)
-            Text("\(file.origin.kind.label) · 第 \(file.page) / \(file.pages) 页 · " +
-                 ByteCountFormatter.string(fromByteCount: Int64(file.bytes), countStyle: .file))
-                .font(.subheadline).foregroundStyle(.secondary)
-        }.foregroundStyle(.primary).padding(.vertical, 5)
+        let entry = file.origin.paper.flatMap { workspace.data.entries[$0] }
+        let page = file.startPosition(in: entry).page
+        HStack(alignment: .center, spacing: 14) {
+            if !typeSize.isAccessibilitySize {
+                PagePreview(document: DocumentAnalysis(url: workspace.pdfs.url(file)), page: page, size: 88)
+                    .frame(width: file.origin.kind == .bilingual ? 84 : 62)
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    Text(file.origin.kind.label).foregroundStyle(.tint)
+                    if let first = file.origin.first {
+                        Text("原文 \(first)–\(file.end) 页").foregroundStyle(.secondary)
+                    }
+                }.font(.subheadline.weight(.medium))
+                Text(verbatim: file.origin.title)
+                    .font(.headline).lineLimit(typeSize.isAccessibilitySize ? nil : 3)
+                Text("第 \(page) / \(file.pages) 页 · " +
+                     ByteCountFormatter.string(fromByteCount: Int64(file.bytes), countStyle: .file))
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }.multilineTextAlignment(.leading)
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(.primary)
+        .accessibilityElement(children: .combine)
+        .padding(.vertical, 6)
+        .contentShape(Rectangle())
     }
 }
 
 struct DownloadsView: View {
     @Environment(Workspace.self) private var workspace
+    private enum Order: String, CaseIterable {
+        case recent = "最近阅读", added = "下载时间", title = "文件标题", size = "文件大小"
+    }
+
     @State private var text = ""
+    @State private var kind: PDFKind?
+    @State private var order = Order.recent
+    @State private var detail: Paper?
     @State private var open: PDFFile?
     @State private var removing: PDFFile?
     @State private var draft: TranslationDraft?
     @State private var importing = false
     @State private var incoming: IncomingPDF?
 
+    private var rows: [PDFFile] {
+        let needle = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return workspace.documents.filter { file in
+            guard kind == nil || file.origin.kind == kind else { return false }
+            return needle.isEmpty || file.origin.title.localizedStandardContains(needle)
+                || file.origin.paper?.localizedStandardContains(needle) == true
+        }.sorted {
+            switch order {
+            case .recent: return ($0.visited, $0.added) > ($1.visited, $1.added)
+            case .added: return $0.added > $1.added
+            case .title: return $0.origin.title.localizedStandardCompare($1.origin.title) == .orderedAscending
+            case .size: return $0.bytes > $1.bytes
+            }
+        }
+    }
+
     var body: some View {
-        let rows = workspace.documents.filter { text.isEmpty || $0.origin.title.localizedStandardContains(text) }
-            .sorted { ($0.visited, $0.added) > ($1.visited, $1.added) }
+        let rows = self.rows
         List {
+            if let kind {
+                Button("取消筛选 · " + kind.label, systemImage: "xmark.circle") { self.kind = nil }
+            }
             if rows.isEmpty {
-                if text.isEmpty {
+                if kind != nil && text.isEmpty {
+                    ContentUnavailableView("没有此类文件", systemImage: "doc.text")
+                } else if text.isEmpty {
                     ContentUnavailableView {
                         Label("还没有 PDF", systemImage: "doc.richtext")
                     } description: {
@@ -45,6 +95,14 @@ struct DownloadsView: View {
                         Button("移除", systemImage: "trash", role: .destructive) { removing = file }
                     }
                     .contextMenu {
+                        if let id = file.origin.paper {
+                            Button("论文资料", systemImage: "doc.text.magnifyingglass") {
+                                Task {
+                                    do { detail = try await workspace.catalog.paper(id: id) }
+                                    catch { workspace.handle(error) }
+                                }
+                            }
+                        }
                         if file.origin.paper == nil && file.origin.kind == .original {
                             Button("关联论文", systemImage: "link") {
                                 incoming = IncomingPDF(url: workspace.pdfs.url(file), existing: file)
@@ -53,15 +111,28 @@ struct DownloadsView: View {
                         if workspace.online && file.origin.kind == .original {
                             Button("翻译 PDF", systemImage: "character.book.closed") { draft = TranslationDraft(local: file) }
                         }
-                        ShareLink(item: workspace.pdfs.url(file)) { Label("分享 PDF", systemImage: "square.and.arrow.up") }
+                        PDFShare(file: file, url: workspace.pdfs.url(file))
                         Button("移除本机副本", systemImage: "trash", role: .destructive) { removing = file }
                     }
             }
         }
         .listStyle(.plain)
+        .onAppear { LocalTiming.report("Downloads visible") }
         .navigationTitle("离线 PDF")
-        .searchable(text: $text, prompt: "按标题查找")
+        .navigationDestination(item: $detail) { PaperView(card: $0, catalog: workspace.catalog) }
+        .searchable(text: $text, prompt: "标题或论文 ID")
         .toolbar {
+            if workspace.documents.count > 1 || kind != nil {
+                Menu("文件排序与筛选", systemImage: kind == nil ? "arrow.up.arrow.down" : "line.3.horizontal.decrease.circle.fill") {
+                    Picker("排序", selection: $order) {
+                        ForEach(Order.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    Picker("类型", selection: $kind) {
+                        Text("全部文件").tag(nil as PDFKind?)
+                        ForEach(PDFKind.allCases, id: \.self) { Text($0.label).tag(Optional($0)) }
+                    }
+                }
+            }
             Button("导入 PDF", systemImage: "plus") { importing = true }
         }
         .modifier(PDFImportPresenter(incoming: $incoming))

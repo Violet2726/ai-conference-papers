@@ -182,7 +182,7 @@ private struct ReadingControls: View {
                             }
                         }
                         Button("隐藏工具栏", systemImage: "rectangle.expand.vertical") { session.chrome = false }
-                        ShareLink(item: session.url) { Label("分享 PDF", systemImage: "square.and.arrow.up") }
+                        PDFShare(file: session.file, url: session.url)
                     }
                 }
                 ToolbarItemGroup(placement: .bottomBar) {
