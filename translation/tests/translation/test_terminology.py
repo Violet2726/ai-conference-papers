@@ -116,6 +116,32 @@ def test_malformed_glossary_does_not_inject_unsupported_guidance(monkeypatch):
     assert translator.terminology.entries == []
 
 
+def test_malformed_entries_do_not_discard_independent_attested_terms(monkeypatch):
+    def completion(*args, **kwargs):
+        return json.dumps(
+            [
+                {"src": "retrieval", "tgt": "检索"},
+                {"tgt": "无来源"},
+                {"src": "retrieval", "tgt": []},
+                {"src": "encoder", "tgt": "编码器"},
+                {"src": "decoder", "tgt": "解码器", "extra": True},
+                None,
+                {"src": "  ", "tgt": "空"},
+                {"src": "encoder", "tgt": "编码模块"},
+                {"src": "ranking", "tgt": "排序"},
+                {"src": "not in source", "tgt": "无依据"},
+            ]
+        )
+
+    session = _translator_with_completion(monkeypatch, completion)
+    text = "The encoder and decoder support retrieval and ranking."
+    session.terminology.collect(text)
+    context = session.terminology.context(text)
+    assert session.terminology.status == "incomplete"
+    assert context["glossary"] == {"retrieval": "检索", "ranking": "排序"}
+    assert len(session.terminology.entries) == 2
+
+
 def test_later_part_terms_merge_into_glossary(monkeypatch):
     # The engine translates in 20-page parts: part-0's build must not
     # freeze the glossary, or appendix terminology from later parts

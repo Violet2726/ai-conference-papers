@@ -170,15 +170,7 @@ class DocumentGlossary:
                     request_kind="glossary",
                 )
                 parsed = model_json(response)
-                if not isinstance(parsed, list) or any(
-                    not isinstance(item, dict)
-                    or set(item) != {"src", "tgt"}
-                    or not isinstance(item.get("src"), str)
-                    or not isinstance(item.get("tgt"), str)
-                    or not item["src"].strip()
-                    or not item["tgt"].strip()
-                    for item in parsed
-                ):
+                if not isinstance(parsed, list):
                     raise ServiceError("MODEL_OUTPUT_INVALID", "Invalid glossary entries.", 422)
             except ServiceError as error:
                 # Malformed optional terminology cannot replace prior terms.
@@ -187,7 +179,18 @@ class DocumentGlossary:
                     raise
                 self.status = "incomplete"
                 return existing
-            additions = _supported_glossary_terms(parsed, full_text, limit=build_limit)
+            # A broken entry cannot supply guidance, nor should it discard
+            # independently evidenced translations in the same response.
+            entries = [
+                item
+                for item in parsed
+                if isinstance(item, dict)
+                and item.keys() == {"src", "tgt"}
+                and all(isinstance(v, str) and v.strip() for v in item.values())
+            ]
+            if len(entries) != len(parsed):
+                self.status = "incomplete"
+            additions = _supported_glossary_terms(entries, full_text, limit=build_limit)
             # Labels describe cells, not every grammatical use in the
             # document. Only a whole, independently validated match can
             # populate the table cache. Exact text and case matter here.
