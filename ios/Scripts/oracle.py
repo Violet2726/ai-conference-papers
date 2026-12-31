@@ -1,21 +1,20 @@
-"""Produce test-only input with the pinned SDK. Never copy fixtures into the app."""
+"""Produce iPhone test input from this checkout and its pinned publication. Never copy fixtures into the app."""
 import argparse
 import json
-import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+
+from confpapers import Catalog, CatalogError, Query
+from paperdata.snapshot import BUNDLED, PIN, Store
+from tools.handoff import build_example, cases
+
+from .sample import sampled_queries
 
 ROOT = Path(__file__).resolve().parents[1]
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--extended", action="store_true", help="sample live records across every edition")
 args = parser.parse_args()
-workspace = ROOT.parent
-sys.path.insert(0, str(workspace))
-from confpapers import Catalog, Query, CatalogError
-from paperdata.snapshot import BUNDLED, PIN, Store
-from tools.handoff import build_example, cases
-
 out = ROOT / ".builds"
 out.mkdir(exist_ok=True)
 with TemporaryDirectory(dir=out) as tmp:
@@ -37,7 +36,6 @@ for row in store.records():
     observed["abstracts"] += bool(row.get("abstract"))
 (out / "coverage.json").write_text(json.dumps(coverage), encoding="utf-8")
 if args.extended:
-    from sample import sampled_queries
     checks.extend((q, 18, i % 31 == 0) for i, q in enumerate(sampled_queries(store)))
 results = []
 with Catalog(store) as db:

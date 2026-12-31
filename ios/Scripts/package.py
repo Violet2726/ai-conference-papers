@@ -3,8 +3,8 @@ import hashlib
 import json
 import plistlib
 import stat
-import tomllib
 import sys
+import tomllib
 import zipfile
 from pathlib import Path
 

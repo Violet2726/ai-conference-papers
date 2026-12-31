@@ -8,13 +8,13 @@ xcodebuild -version
 xcrun --sdk iphoneos --show-sdk-version
 out="$PWD/.builds"
 mkdir -p "$out"
-Scripts/build-core.sh "$1"
+time Scripts/build-core.sh "$1"
 common=(-project Papers.xcodeproj -scheme Papers -derivedDataPath "$out/DerivedData"
         "LIBRARY_SEARCH_PATHS=\$(inherited) \"$out/native/$1\"")
 version="CURRENT_PROJECT_VERSION=$GITHUB_RUN_NUMBER"
 case "$1" in
   device)
-    xcodebuild "${common[@]}" "$version" -configuration Release -destination 'generic/platform=iOS' \
+    time xcodebuild "${common[@]}" "$version" -configuration Release -destination 'generic/platform=iOS' \
       CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO ARCHS=arm64 -quiet build
     product="$out/DerivedData/Build/Products/Release-iphoneos/Papers.app"
     test "$(xcrun lipo -archs "$product/Papers")" = arm64
@@ -37,7 +37,7 @@ case "$1" in
     arch="$(uname -m)"
     xcrun lipo "$out/native/simulator/libconfpapers_core.a" -verify_arch "$arch"
     destination=(-configuration Release -destination "platform=iOS Simulator,id=$udid" "ARCHS=$arch" ONLY_ACTIVE_ARCH=YES)
-    xcodebuild "${common[@]}" "${destination[@]}" "$version" -quiet build-for-testing
+    time xcodebuild "${common[@]}" "${destination[@]}" "$version" -quiet build-for-testing
     product="$out/DerivedData/Build/Products/Release-iphonesimulator/Papers.app"
     test "$(xcrun lipo -archs "$product/Papers")" = "$arch"
     xcrun vtool -show-build "$product/Papers" | tee "$out/simulator.txt"
@@ -52,7 +52,7 @@ case "$1" in
     else
       tests+=("-skip-testing:PapersUITests/PapersUITests/testTranslatedEditions")
     fi
-    xcodebuild "${common[@]}" "${destination[@]}" "$version" \
+    time xcodebuild "${common[@]}" "${destination[@]}" "$version" \
       "${tests[@]}" -resultBundlePath "$out/Tests.xcresult" \
       -test-timeouts-enabled YES -default-test-execution-time-allowance 900 -quiet test-without-building
     xcodebuild "${common[@]}" "${destination[@]}" "CURRENT_PROJECT_VERSION=$((GITHUB_RUN_NUMBER + 1))" -quiet build

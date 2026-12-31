@@ -20,7 +20,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    runs-on: macos-26-intel
+    runs-on: macos-26
     timeout-minutes: 120
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
