@@ -7,7 +7,7 @@ fn line(text: &str, x: f64, y: f64, w: f64) -> Value {
 
 fn scan(lines: Value, side: Option<&str>) -> Value {
     let mut engine = Session::default();
-    let order = json!({"op":"landmarks","page":1,"side":side});
+    let order = json!({"op":"landmarks","page":1,"page_height":800,"side":side});
     let result = engine.run(
         &serde_json::to_vec(&order).unwrap(),
         &serde_json::to_vec(&lines).unwrap(),
@@ -122,4 +122,86 @@ fn malformed_geometry_is_not_a_destination_or_an_error_payload() {
         "INVALID_ARGUMENT"
     );
     assert_eq!(scan(json!([]), Some("off"))["code"], "INVALID_ARGUMENT");
+}
+fn frame(pixels: &[u8], width: usize, height: usize) -> Value {
+    let order = json!({"op":"equation_crop","width":width,"height":height});
+    let result = Session::default().run(&serde_json::to_vec(&order).unwrap(), pixels);
+    serde_json::from_slice(&result).unwrap()
+}
+
+fn ink(image: &mut [u8], x: std::ops::Range<usize>, y: std::ops::Range<usize>) {
+    for row in y {
+        image[(240 * row + x.start) * 4..(240 * row + x.end) * 4].fill(0);
+    }
+}
+
+#[test]
+fn detached_number_includes_the_expression_and_stacked_limits_but_not_adjacent_paragraphs() {
+    let mut pixels = vec![255; 240 * 120 * 4];
+    ink(&mut pixels, 8..232, 8..17);
+    ink(&mut pixels, 85..94, 26..31);
+    ink(&mut pixels, 14..212, 34..48);
+    ink(&mut pixels, 53..162, 50..56);
+    ink(&mut pixels, 219..231, 58..66);
+    ink(&mut pixels, 8..232, 70..80);
+    let frame = &frame(&pixels, 240, 120)["result"]["crop"];
+    let start = frame["y"].as_u64().unwrap();
+    let end = start + frame["height"].as_u64().unwrap();
+    assert!((17..=26).contains(&start));
+    assert!((66..=70).contains(&end));
+    assert!(frame["x"].as_u64().unwrap() < 14);
+    assert!(frame["width"].as_u64().unwrap() > 217);
+}
+
+#[test]
+fn distinguish_successive_displays_and_decline_unsafe_crops() {
+    let mut pixels = vec![255; 240 * 120 * 4];
+    assert!(frame(&pixels, 240, 120)["result"]["crop"].is_null());
+    ink(&mut pixels, 219..231, 56..65);
+    assert!(frame(&pixels, 240, 120)["result"]["crop"].is_null());
+    ink(&mut pixels, 23..231, 24..37);
+    ink(&mut pixels, 92..114, 39..45);
+    ink(&mut pixels, 23..184, 53..66);
+    ink(&mut pixels, 92..114, 68..73);
+    let both = frame(&pixels, 240, 120);
+    let crop = &both["result"]["crop"];
+    let top = crop["y"].as_u64().unwrap();
+    assert!((45..53).contains(&top));
+    assert!(top + crop["height"].as_u64().unwrap() > 73);
+    ink(&mut pixels, 0..12, 55..66);
+    assert!(frame(&pixels, 240, 120)["result"]["crop"].is_null());
+    assert_eq!(frame(&pixels, 240, 119)["code"], "INVALID_ARGUMENT");
+    assert_eq!(
+        frame(&[], usize::MAX, usize::MAX)["code"],
+        "INVALID_ARGUMENT"
+    );
+}
+
+#[test]
+fn equation_windows_follow_local_columns_across_a_bilingual_spread() {
+    let rows = json!([
+        line("In the left column", 0.56, 0.245, 0.18),
+        line("x + y = 3", 0.8, 0.25, 0.12),
+        line("(3)", 0.928, 0.25, 0.012),
+        line(
+            "With an appendix that spans the entire page",
+            0.57,
+            0.628,
+            0.37
+        ),
+        line("Notation for a full width derivation", 0.57, 0.648, 0.37),
+        line("z = x + y", 0.63, 0.7, 0.25),
+        line("(4)", 0.928, 0.701, 0.012),
+    ]);
+    let out = scan(rows, Some("right"));
+    let [first, second] = out["result"].as_array().unwrap().as_slice() else {
+        panic!("{out}")
+    };
+    assert!(first["window"]["x"].as_f64().unwrap() >= 0.75);
+    assert!((0.50..0.61).contains(&second["window"]["x"].as_f64().unwrap()));
+    for m in [first, second] {
+        let window = &m["window"];
+        assert!(window["x"].as_f64().unwrap() + window["width"].as_f64().unwrap() <= 1.);
+        assert!((window["height"].as_f64().unwrap() - 0.15).abs() < 1e-8);
+    }
 }

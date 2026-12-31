@@ -1,0 +1,141 @@
+//! Find the printed extent of a numbered display in a local, twelve-em
+//! window. This only frames an optional thumbnail. Selection, navigation
+//! and rendering of the page use the publisher's original coordinates.
+use crate::error::{Result, fail};
+use serde::Serialize;
+
+#[derive(Serialize)]
+pub struct Excerpt {
+    crop: Option<Crop>,
+}
+
+#[derive(Serialize)]
+struct Crop {
+    x: usize,
+    y: usize,
+    width: usize,
+    height: usize,
+}
+
+struct Band {
+    top: usize,
+    end: usize,
+    left: usize,
+    right: usize,
+}
+
+impl Band {
+    fn adjacent(&self, gap: usize, width: usize, em: f64) -> bool {
+        let gap = gap as f64 / em;
+        let left = self.left as f64 / width as f64;
+        let right = self.right as f64 / width as f64;
+        let short = ((self.end - self.top) as f64) < em * 0.8;
+        // A continuation line is generally taller and further from
+        // the main row than a script. Require indents on both sides
+        // and keep successive numbered displays separate.
+        let inset = left > 0.085 && right < 0.86;
+        if inset && (0.15..0.46).contains(&(right - left)) {
+            return gap <= 0.68;
+        }
+        if left < 0.085 && (right - left > 0.38 || right < 0.38) {
+            return gap <= 0.06 && short;
+        }
+        (gap <= 0.54 && inset && (right - left < 0.46 || short))
+            || (gap < 0.27 && right < 0.91)
+            || (gap < 0.17 && short)
+    }
+}
+
+pub fn crop(width: usize, height: usize, rgba: &[u8]) -> Result<Excerpt> {
+    if !(32..=2048).contains(&width)
+        || !(24..=1024).contains(&height)
+        || rgba.len() != width * height * 4
+    {
+        return Err(fail("INVALID_ARGUMENT"));
+    }
+    let em = height as f64 / 12.;
+    let mut bands: Vec<Band> = Vec::new();
+    for (y, row) in rgba.chunks_exact(width * 4).enumerate() {
+        // Alpha has already been composited onto opaque white.
+        let mut ink = row
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| u16::from(p[0]) + 2 * u16::from(p[1]) + u16::from(p[2]) < 840);
+        let Some((left, _)) = ink.next() else {
+            continue;
+        };
+        let right = ink.next_back().map_or(left + 1, |(x, _)| x + 1);
+        if let Some(b) = bands.last_mut().filter(|b| b.end == y) {
+            b.end += 1;
+            b.left = b.left.min(left);
+            b.right = b.right.max(right);
+        } else {
+            bands.push(Band {
+                top: y,
+                end: y + 1,
+                left,
+                right,
+            });
+        }
+    }
+    Ok(Excerpt {
+        crop: bounds(&bands, width, height, em),
+    })
+}
+
+fn bounds(bands: &[Band], width: usize, height: usize, em: f64) -> Option<Crop> {
+    let mid = height / 2;
+    let (label, number) = bands
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| b.right * 5 > width * 4 && (b.end - b.top) as f64 > em * 0.35)
+        .min_by_key(|(_, b)| b.top.saturating_sub(mid) + mid.saturating_sub(b.end))?;
+    if (number.top.saturating_sub(mid) + mid.saturating_sub(number.end)) as f64 > em * 0.64 {
+        return None;
+    }
+    let mut first = label;
+    let mut last = label;
+    // A long display may force the number onto its own line below
+    // the denominator. Include the main expression above its limits.
+    let mut detached = number.left * 4 > width * 3;
+    while first > 0 {
+        let prev = &bands[first - 1];
+        let gap = bands[first].top - prev.end;
+        if !(prev.adjacent(gap, width, em) || (detached && gap as f64 <= em * 0.65)) {
+            break;
+        }
+        detached &= prev.left * 10 > width
+            && prev.right * 100 < width * 87
+            && ((prev.end - prev.top) as f64) < em;
+        first -= 1;
+    }
+    while let Some(next) = bands.get(last + 1) {
+        if !next.adjacent(next.top - bands[last].end, width, em) {
+            break;
+        }
+        last += 1;
+    }
+    let lines = &bands[first..=last];
+    let left = lines.iter().map(|b| b.left).min()?;
+    let right = lines.iter().map(|b| b.right).max()?;
+    let top = bands[first].top;
+    let end = bands[last].end;
+    // No reliable preview at the window edge, or if only the label
+    // could be located. The original destination remains usable.
+    if top == 0 || end == height || left == 0 || right == width || left * 4 > width * 3 {
+        return None;
+    }
+    let before = if first == 0 { 0 } else { bands[first - 1].end };
+    let after = bands.get(last + 1).map_or(height, |b| b.top);
+    let pad = (em * 0.45).ceil() as usize;
+    let x = left.saturating_sub(pad);
+    let y = top - pad.min((top - before) / 2);
+    Some(Crop {
+        x,
+        y,
+        width: (right + pad).min(width) - x,
+        height: end + pad.min((after - end) / 2) - y,
+    })
+}

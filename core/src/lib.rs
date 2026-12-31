@@ -10,6 +10,7 @@ macro_rules! rx {
 
 mod catalog;
 mod citation;
+mod equation;
 mod error;
 mod identity;
 mod page;

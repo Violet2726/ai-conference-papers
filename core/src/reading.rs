@@ -90,6 +90,18 @@ pub struct Mark {
     title: String,
     point: Point,
     placement: Placement,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    window: Option<Window>,
+}
+
+/// Twelve em centred on the printed label. Render page margins white
+/// even when part of this window lies above or below the crop box.
+#[derive(Serialize)]
+struct Window {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
 }
 
 struct Page<'a> {
@@ -336,7 +348,61 @@ impl<'a> Page<'a> {
         }
     }
 
-    fn equation(&self, i: usize) -> Option<(String, f64)> {
+    // A paper may switch from two columns to one in its appendix.
+    // Match operators and frame the thumbnail in the very same column.
+    fn column(&self, label: &Line, em: f64) -> (f64, f64) {
+        if label.right() < 0.51 {
+            return (0., 0.5);
+        }
+        let mut paired = false;
+        let mut spanning = 0;
+        for l in self
+            .lines
+            .iter()
+            .filter(|l| (l.y - label.y).abs() < 8. * em)
+        {
+            paired |= l.x < 0.35 && (0.42..=0.50).contains(&l.right());
+            if l.x < 0.42 && l.right() > 0.57 {
+                spanning += 1;
+            }
+        }
+        if paired && spanning < 2 && label.right() > 0.84 {
+            (0.5, 1.)
+        } else {
+            (0., 1.)
+        }
+    }
+
+    fn equation_window(&self, label: &Line, height: f64, side: Option<Side>) -> Option<Window> {
+        let em = label.size / height;
+        if !(0.004..=0.025).contains(&em) {
+            return None;
+        }
+        let (edge, boundary) = self.column(label, em);
+        let split = boundary - edge == 0.5;
+        let end = (label.right() + 0.015).min(boundary);
+        let start = self
+            .lines
+            .iter()
+            .filter(|l| (l.y - label.y).abs() < 8. * em)
+            .filter(|l| l.x >= edge - 0.005 && l.right() <= end + 0.005)
+            .map(|l| l.x)
+            .fold(end - (if split { 0.365 } else { 0.57 }), f64::min);
+        let start = (start - 0.018).max(edge);
+        let (offset, scale) = match side {
+            Some(Side::Left) => (0., 0.5),
+            Some(Side::Right) => (0.5, 0.5),
+            None => (0., 1.),
+        };
+        Some(Window {
+            x: offset + start * scale,
+            y: label.y - 5.45 * em,
+            width: (end - start) * scale,
+            height: 12. * em,
+        })
+    }
+
+    fn equation(&self, i: usize, height: f64) -> Option<(String, f64)> {
         let line = &self.lines[i];
         if !line.text.ends_with([')', '）'])
             || !((0.425..0.507).contains(&line.right()) || (0.77..0.957).contains(&line.right()))
@@ -354,7 +420,7 @@ impl<'a> Page<'a> {
         if label.start() > 0 && !math(&line.text[..label.start()]) {
             return None;
         }
-        let scope = if line.right() < 0.51 { 0. } else { 0.3 };
+        let (scope, _) = self.column(line, line.size / height);
         if !self.lines.iter().any(|l| {
             l.x >= scope
                 && l.x < line.x + 0.002
@@ -437,9 +503,12 @@ fn familiar(title: &str) -> bool {
     )
 }
 
-pub fn locate(page: usize, side: Option<Side>, body: &[u8]) -> Result<Vec<Mark>> {
+pub fn locate(page: usize, height: f64, side: Option<Side>, body: &[u8]) -> Result<Vec<Mark>> {
     let invalid = || fail("INVALID_ARGUMENT");
-    if !(1..=1_000_000).contains(&page) || body.len() > 4 << 20 {
+    if !(1..=1_000_000).contains(&page)
+        || !(1.0..=100_000.0).contains(&height)
+        || body.len() > 4 << 20
+    {
         return Err(invalid());
     }
     let mut lines: Vec<Line> = serde_json::from_slice(body).map_err(|_| invalid())?;
@@ -467,7 +536,7 @@ pub fn locate(page: usize, side: Option<Side>, body: &[u8]) -> Result<Vec<Mark>>
                     next,
                     (start.x + lines[next - 1].right()) / 2.,
                 )
-            } else if let Some((title, x)) = layout.equation(i) {
+            } else if let Some((title, x)) = layout.equation(i, height) {
                 (Kind::Equation, title, 0, Placement::Middle, i + 1, x)
             } else if let Some((title, level, next)) = layout.section(i) {
                 if front && matches!(title.to_ascii_lowercase().as_str(), "abstract" | "摘要") {
@@ -499,6 +568,11 @@ pub fn locate(page: usize, side: Option<Side>, body: &[u8]) -> Result<Vec<Mark>>
             page,
             placement,
             point: Point { x, y: start.y },
+            window: if kind == Kind::Equation {
+                layout.equation_window(start, height, side)
+            } else {
+                None
+            },
         });
         i = next;
     }
