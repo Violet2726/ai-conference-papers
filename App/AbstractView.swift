@@ -9,7 +9,16 @@ struct AbstractView: View {
     @State private var mode = Mode.original
     @State private var selected = ""
     @State private var digest = ""
-    @ScaledMetric(relativeTo: .body) private var leading = 5
+    @State private var added = false
+
+    private func excerpt(_ text: String, translated: Bool) {
+        Task {
+            do {
+                try await workspace.appendExcerpt(text, page: nil, to: paper, label: translated ? "译文" : "原文")
+                added = true
+            } catch { workspace.handle(error) }
+        }
+    }
 
     private var records: [Translation] {
         workspace.data.translations.filter { $0.paperId == paper.id && $0.sourceHash == digest }.sorted {
@@ -46,16 +55,26 @@ struct AbstractView: View {
             }
             if mode != .translation || active == nil {
                 if let abstract = paper.abstract, !abstract.isEmpty {
-                    Text(matches?.highlight(abstract, in: "abstract") ?? AttributedString(abstract))
-                        .font(.system(.body, design: .serif))
-                        .lineSpacing(leading).textSelection(.enabled).accessibilityIdentifier("abstract")
+                    ResearchText(text: abstract, matches: matches?.matches ?? []) { excerpt($0, translated: false) }
                 } else {
                     Text("此版本没有可核实的摘要。").foregroundStyle(.secondary)
                 }
             }
             if mode != .original, let active {
                 if mode == .compare { Divider() }
-                TranslatedAbstract(item: active)
+                TranslatedAbstract(item: active, annotate: { excerpt($0, translated: true) })
+            }
+        }
+        .sensoryFeedback(.success, trigger: added) { _, new in new }
+        .overlay(alignment: .bottom) {
+            if added {
+                Label("已添加到笔记", systemImage: "checkmark")
+                    .font(.callout.weight(.medium)).padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(.regularMaterial, in: .capsule).allowsHitTesting(false)
+                    .task {
+                        try? await Task.sleep(for: .seconds(1.5))
+                        if !Task.isCancelled { added = false }
+                    }
             }
         }
         .task(id: paper.id) {
@@ -66,6 +85,7 @@ struct AbstractView: View {
 
 private struct TranslatedAbstract: View {
     let item: Translation
+    var annotate: (@MainActor (String) -> Void)? = nil
     @ScaledMetric(relativeTo: .body) private var leading = 6
 
     var body: some View {
@@ -76,7 +96,11 @@ private struct TranslatedAbstract: View {
                     .font(.callout).foregroundStyle(.orange)
             }
             if !item.abstract.isEmpty {
-                Text(verbatim: item.abstract).lineSpacing(leading).textSelection(.enabled)
+                if let annotate {
+                    ResearchText(text: item.abstract, translated: true, annotate: annotate)
+                } else {
+                    Text(verbatim: item.abstract).lineSpacing(leading).textSelection(.enabled)
+                }
             }
             ForEach(Array(item.signals.enumerated()), id: \.offset) { _, reason in
                 Label(reviewLabel(reason.code), systemImage: "info.circle").font(.callout)

@@ -12,12 +12,17 @@ struct PaperView: View {
     @State private var failure: String?
     @State private var evidence = false
     @State private var draft: TranslationDraft?
+    @State private var scroll = ScrollPosition()
+    @State private var reading = ArticleScroll()
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                Text([card.track, card.presentation].compactMap { $0 }.joined(separator: "  ·  "))
-                    .font(.subheadline.weight(.medium)).foregroundStyle(.tint)
+                let publication = [card.track, card.presentation].compactMap { $0 }.joined(separator: "  ·  ")
+                if !publication.isEmpty {
+                    Text(verbatim: publication).font(.subheadline.weight(.medium)).foregroundStyle(.tint)
+                }
                 Text(verbatim: card.title).font(.title2.bold()).textSelection(.enabled)
                     .accessibilityAddTraits(.isHeader).accessibilityIdentifier("paperTitle")
                 Text(verbatim: card.authors.joined(separator: ", "))
@@ -27,15 +32,25 @@ struct PaperView: View {
                         Label("此论文已撤回，请核实出版记录。", systemImage: "exclamationmark.triangle").foregroundStyle(.red)
                     }
                     PaperDocuments(paper: details)
-                    if let entry = workspace.data.entries[card.id], !entry.note.isEmpty {
-                        Button { notes = true } label: {
-                            Label(entry.note, systemImage: "note.text").lineLimit(3).multilineTextAlignment(.leading)
-                        }.font(.callout)
-                    }
                     Divider()
                     AbstractView(paper: details, matches: matches)
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("paperContent")) } action: { frame in
+                            reading.restore(.abstract, frame: frame, snapshot: workspace.pin, position: &scroll)
+                        }
                     if let credit = details.evidence?.abstract {
                         Button("摘要来源 · " + credit.provider) { evidence = true }.font(.subheadline)
+                    }
+                    if let entry = workspace.data.entries[card.id], !entry.note.isEmpty {
+                        Divider()
+                        Button { notes = true } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Label("笔记与摘录", systemImage: "note.text").font(.headline)
+                                Text(verbatim: entry.note).lineLimit(5).font(.body).foregroundStyle(Color.primary)
+                            }.multilineTextAlignment(.leading)
+                        }
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("paperContent")) } action: { frame in
+                            reading.restore(.notes, frame: frame, snapshot: workspace.pin, position: &scroll)
+                        }
                     }
                     if let topic = details.topic {
                         Divider()
@@ -47,7 +62,26 @@ struct PaperView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 20).padding(.vertical)
+            .coordinateSpace(name: "paperContent")
+            .onGeometryChange(for: CGSize.self, of: { $0.size }) { size in
+                if details != nil {
+                    reading.restore(.page, frame: CGRect(origin: .zero, size: size), snapshot: workspace.pin, position: &scroll)
+                }
+            }
         }
+        .scrollPosition($scroll)
+        .onScrollGeometryChange(for: CGFloat.self) { geometry in
+            max(0, geometry.contentOffset.y + geometry.contentInsets.top)
+        } action: { _, top in reading.top = top }
+        .onScrollPhaseChange { _, next, context in
+            if next == .tracking || next == .interacting { reading.begin() }
+            if next == .idle {
+                reading.top = max(0, context.geometry.contentOffset.y + context.geometry.contentInsets.top)
+                reading.flush(card: card, workspace: workspace)
+            }
+        }
+        .onDisappear { reading.flush(card: card, workspace: workspace) }
+        .onChange(of: phase) { if phase != .active { reading.flush(card: card, workspace: workspace) } }
         .navigationTitle("\(card.venue) \(String(card.year))")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
@@ -88,12 +122,15 @@ struct PaperView: View {
                         }
                     }.accessibilityIdentifier("translate")
                     Spacer()
+                    ArticleDisplayMenu()
+                    Spacer()
                 }
                 Button("笔记与标签", systemImage: "square.and.pencil") { notes = true }
                     .accessibilityIdentifier("notes")
             }
         }
         .task(id: card.id) {
+            if workspace.tracking { reading.pending = workspace.data.entries[card.id]?.position }
             await workspace.visit(card, from: origin)
             do { details = try await catalog.paper(id: card.id) }
             catch { failure = error.localizedDescription }

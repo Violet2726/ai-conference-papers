@@ -196,7 +196,7 @@ final class Workspace {
 
     func appendExcerpt(_ quote: String, page: Int?, to card: Paper, label: String = "原文") async throws {
         let stamp = now
-        let text = (page.map { "〔\(label)第 \($0) 页〕" } ?? "〔摘要〕") + "\n" + quote
+        let text = (page.map { "〔\(label)第 \($0) 页〕" } ?? "〔\(label)摘要〕") + "\n" + quote
         try await edit(card) {
             $0.note += ($0.note.isEmpty ? "" : "\n\n") + text
             $0.version += 1

@@ -90,6 +90,15 @@ public actor LibraryStore {
         return entry
     }
 
+    @discardableResult
+    public func savePosition(_ point: LibraryEntry.Position, for paper: String) throws -> Bool {
+        guard case .paper(let entry) = try row("papers", paper).value, entry.opened > 0,
+              entry.snapshot == point.snapshot, (entry.position?.at ?? 0) < point.at else { return false }
+        if let old = entry.position, old.section == point.section, abs(old.ratio - point.ratio) < 0.001 { return false }
+        try change(card: entry.card, snapshot: entry.snapshot) { $0.position = point }
+        return true
+    }
+
     public func remember(query: Query, id: String, snapshot pin: String, at: Int, pinned: Bool? = nil) throws {
         let state = try snapshot()
         let prior = state.queries.first { $0.id == id }
