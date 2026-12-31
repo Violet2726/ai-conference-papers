@@ -1,0 +1,95 @@
+import Foundation
+
+/// Each invocation starts a new Swift process. The server sees only the real public wire format.
+@main struct Exchange {
+    struct Config: Decodable {
+        let owner: String
+        let model: CloudModel
+        let features: Features
+        let queryID, translationID, sourceHash: String?
+    }
+    static func main() async throws {
+        let directory = URL(fileURLWithPath: CommandLine.arguments[1])
+        func read<T: Decodable>(_ file: String) throws -> T {
+            try JSONDecoder().decode(T.self, from: Data(contentsOf: directory.appending(path: file)))
+        }
+        func write<T: Encodable>(_ value: T, _ file: String) throws {
+            try JSONEncoder().encode(value).write(to: directory.appending(path: file), options: .atomic)
+        }
+        let config: Config = try read("config")
+        let library = try LibraryStore(directory: directory, owner: config.owner)
+        let db = try Catalog(url: URL(fileURLWithPath: "App/Catalog.sqlite"))
+        let paper = try await db.paper(id: "acl-2023-short.133")
+        var query = Query("  \"retrieval\" OR TableQA  ")
+        query.years = [2025, 2023]
+        query.venues = ["ACL", "AA AI"]
+        query.author = " Lin "
+        query.expand = true
+        let pin = db.info.snapshot
+        let step = CommandLine.arguments[2]
+        if step == "prepare" {
+            try query.identityBytes(snapshot: pin).write(to: directory.appending(path: "identity"))
+            try paper.summarySourceBytes().write(to: directory.appending(path: "digest"))
+            let budget = ModelBudget(requests: 3, input: 4096, output: 4096, seconds: 300)
+            try write(TranslationOrder(source: .text(paper), profile: config.model, features: config.features,
+                                       budget: budget, consent: true), "text")
+            try write(TranslationOrder(source: .paper(paper, pin), profile: config.model, features: config.features,
+                                       budget: budget, consent: true, pages: .pages(2, 4)), "pdf")
+            if FileManager.default.fileExists(atPath: directory.appending(path: "completed").path) {
+                let completed: TranslationJob = try read("completed")
+                _ = try completed.checked()
+                try completed.translationKeyBytes().write(to: directory.appending(path: "translation-identity"))
+            }
+            return
+        }
+        if step == "save" {
+            let reply: TranslationJob = try read("job")
+            _ = try reply.checked()
+            if let key = config.translationID, let hash = config.sourceHash {
+                let completed: TranslationJob = try read("completed")
+                let text: TextArtifact = try read("artifact")
+                try await library.saveTranslation(text.libraryRecord(for: paper, job: completed, sourceHash: hash, key: key, created: 500))
+            }
+            let id = config.queryID!
+            try await library.remember(query: query, id: id, snapshot: pin, at: 400, pinned: true)
+            try await library.change(card: paper, snapshot: pin) {
+                $0.searchId = id
+                $0.opened = 512
+                $0.saved = 500
+                $0.note = "核对表格的检索与生成阶段"
+                $0.modified = 500
+                $0.version = 1
+                $0.tags = ["TableQA", "检索"]
+                $0.position = .init(snapshot: pin, section: ".abstract-block", ratio: 0.12, at: 511)
+                $0.pdfPosition = PDFPosition(sha256: "d4e9e7ebb223af1fcdb4933e9a177e62a304647576984bcba6615bd6212b2358",
+                                             page: 2, at: 512)
+            }
+        } else {
+            try await library.apply(read("reply"), sent: read("batch"), owner: config.owner)
+            let state = try await library.snapshot()
+            guard let entry = state.entries[paper.id], state.queries.first?.pinned == true,
+                  entry.position?.ratio == 0.12, entry.pdfPosition?.page == 2 else { throw LibraryError.invalid }
+            if let id = config.translationID, state.translations.first?.id != id { throw LibraryError.invalid }
+            switch step {
+            case "edit":
+                guard state.pending == 0 else { throw LibraryError.invalid }
+                try await library.change(card: paper, snapshot: pin) {
+                    $0.note += " · iPhone"
+                    $0.modified = 800
+                    $0.version += 1
+                    $0.tags?.append("离线")
+                }
+            case "merge":
+                guard let disagreement = state.conflicts.first, state.conflicts.count == 1,
+                      entry.note.hasSuffix("Web"), entry.read, entry.tags?.contains("离线") == true,
+                      entry.tags?.contains("网页") == true else { throw LibraryError.invalid }
+                try await library.resolve(disagreement, keepLocal: true)
+            case "done":
+                guard state.pending == 0, state.conflicts.isEmpty, entry.note.hasSuffix("iPhone"), entry.read,
+                      entry.tags?.count == 4 else { throw LibraryError.invalid }
+            default: throw LibraryError.invalid
+            }
+        }
+        try await write(library.batch(), "batch")
+    }
+}

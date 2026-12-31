@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict'
+import { createHash, randomUUID } from 'node:crypto'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+const [work, web] = process.argv.slice(2)
+const url = new URL(process.env.ACP_TEST_DATABASE_URL)
+assert.ok(['localhost', '127.0.0.1', '[::1]'].includes(url.hostname), 'Use a local, disposable Web test database')
+process.env.DATABASE_URL = url.href
+delete process.env.ACP_DATABASE_NAME
+const load = (name) => import(pathToFileURL(resolve(web, 'server', name + '.ts')).href)
+const { database } = await load('db')
+const { features, orderFor, initial } = await load('policy')
+const { updateModel } = await load('models')
+const { sync } = await load('library')
+const sql = database()
+const digest = (file) => createHash('sha256').update(readFileSync(join(work, file))).digest('hex')
+const write = (file, data) => writeFileSync(join(work, file), JSON.stringify(data))
+const read = (file) => JSON.parse(readFileSync(join(work, file)))
+const swift = (step) => execFileSync(join(work, 'Exchange'), [work, step], { stdio: 'inherit', env: { PATH: process.env.PATH } })
+const subject = randomUUID()
+try {
+  const [{ id: owner }] = await sql`INSERT INTO accounts (subject,email) VALUES (${subject},'interop@example.org') RETURNING id`
+
+  const id = 'm' + randomUUID().replaceAll('-', '')
+  const profile = { id, base_url: 'https://api.example.org/v1', model: 'compatible/academic', reasoning: false, legacy_max_tokens: false, json_mode: true }
+  const [model] = await updateModel(owner, { action: 'save', version: 0, store: false, id, label: 'Interop', profile })
+  write('config', { owner, model, features })
+  const capture = process.env.ACP_SERVICE_CAPTURE
+  if (capture) {
+    const { job, result } = JSON.parse(readFileSync(capture))
+    assert.equal(job.status, 'succeeded')
+    assert.equal(job.source.reader_paper_id, 'acl-2023-short.133')
+    write('completed', job)
+    write('artifact', result)
+  }
+  swift('prepare')
+  const text = orderFor(read('text'), profile)
+  const pdf = orderFor(read('pdf'), profile)
+  assert.deepEqual(pdf.pages, { first: 2, last: 4 })
+  assert.equal(pdf.source.snapshot, features.snapshot)
+  const job = initial(randomUUID(), text, Date.now())
+  assert.equal(digest('digest'), job.source_sha256)
+  write('job', job)
+  write('config', { owner, model, features, queryID: digest('identity'), sourceHash: job.source_sha256,
+    translationID: capture ? digest('translation-identity') : undefined })
+  swift('save')
+  const batch = read('batch')
+  const reply = await sync(owner, batch)
+  assert.equal(reply.accepted.length, capture ? 3 : 2)
+  assert.deepEqual((await sync(owner, batch)).accepted, reply.accepted)
+  write('reply', reply)
+  swift('edit')
+  if (capture) {
+    const row = reply.changes.find((r) => r.table === 'translations')
+    assert.equal(row.value.abstract, read('artifact').abstract)
+    assert.equal(row.value.title, read('artifact').title)
+    console.log('Verified Services artifact in Swift and Web library.')
+  }
+  const old = reply.changes.find((r) => r.table === 'papers')
+  const value = { ...old.value, note: old.value.note + ' · Web', version: 2, read: true,
+    modified: 810, tags: [...old.value.tags, '网页'] }
+  await sync(owner, { cursor: reply.cursor, edits: [{ key: old.key, table: old.table, value, base: old.revision, mutation: randomUUID() }] })
+  const collision = await sync(owner, read('batch'))
+  assert.equal(collision.conflicts.length, 1)
+  write('reply', collision)
+  swift('merge')
+  const final = await sync(owner, read('batch'))
+  assert.equal(final.accepted.length, 1)
+  assert.equal(final.changes[0].value.tags.length, 4)
+  assert.ok(final.changes[0].value.note.endsWith('iPhone'))
+  write('reply', final)
+  swift('done')
+  assert.equal(read('batch').edits.length, 0)
+  console.log('Swift ↔ Web PostgreSQL passed. Orders, source digest, pinned query, PDF position, retry and concurrent note/tag edits.')
+} finally {
+  await sql`DELETE FROM accounts WHERE subject=${subject}`
+  await sql.end()
+}
