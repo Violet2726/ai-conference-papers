@@ -92,20 +92,6 @@ wheels = [
 ]
 
 [[package]]
-name = "build"
-version = "1.6.1"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "colorama", marker = "os_name == 'nt'" },
-    { name = "packaging" },
-    { name = "pyproject-hooks" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/bd/67/4898a44ea4f3f8e213b0954ec0aa0a16971d62a6212d6ea3931e97115b99/build-1.6.1.tar.gz", hash = "sha256:51cc11666391ab6f092070437ac747002ff46f3e4113a3622177ee6b488bfc53", size = 113427, upload-time = "2026-09-10T07:56:00.417Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/ad/9b/9fb3585dabcd73a1b2a6267f63f62649347c9e6d072c9fde365b105abb2c/build-1.6.1-py3-none-any.whl", hash = "sha256:ecd351a4be9d35a9eaaba244a7687143c9c7d4aea6ac964e7e7ddab20cbcf4e7", size = 31179, upload-time = "2026-09-10T07:55:59.148Z" },
-]
-
-[[package]]
 name = "colorama"
 version = "0.4.6"
 source = { registry = "https://pypi.org/simple" }
@@ -116,7 +102,7 @@ wheels = [
 
 [[package]]
 name = "confpapers"
-version = "2026.12.28.2"
+version = "2026.12.31"
 source = { editable = "." }
 
 [package.optional-dependencies]
@@ -130,15 +116,13 @@ test = [
 [package.dev-dependencies]
 dev = [
     { name = "bibtexparser" },
-    { name = "build" },
     { name = "jsonschema" },
+    { name = "maturin" },
     { name = "mypy" },
     { name = "pypdf" },
     { name = "pytest" },
     { name = "ruff" },
-    { name = "setuptools" },
     { name = "snowballstemmer" },
-    { name = "wheel" },
 ]
 
 [package.metadata]
@@ -153,15 +137,13 @@ provides-extras = ["test"]
 [package.metadata.requires-dev]
 dev = [
     { name = "bibtexparser", specifier = "==2.1.0" },
-    { name = "build", specifier = "==1.6.1" },
     { name = "jsonschema", specifier = "==4.26.0" },
+    { name = "maturin", specifier = "==1.17.3" },
     { name = "mypy", specifier = "==2.5.0" },
     { name = "pypdf", specifier = "==7.2.0" },
     { name = "pytest", specifier = "==9.2.0" },
     { name = "ruff", specifier = "==0.17.8" },
-    { name = "setuptools", specifier = "==84.2.1" },
     { name = "snowballstemmer", specifier = "==3.2.1" },
-    { name = "wheel", specifier = "==0.48.0" },
 ]
 
 [[package]]
@@ -305,6 +287,27 @@ wheels = [
 ]
 
 [[package]]
+name = "maturin"
+version = "1.17.3"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/98/53/4427f05786a3c7bc83b7bad8ee4ddad0895cd10eb048908673b61318cd24/maturin-1.17.3.tar.gz", hash = "sha256:0c3eb43b2bdabbb9b2038730b7c0a6ceb1f476c396a9321aa96efa5e41067669", size = 534576, upload-time = "2026-12-29T00:04:22.084Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/52/90/e1ac15c1f6225ad5704bce0e5b11de197a5c193e7dc1ce4ec8ced60cd3bb/maturin-1.17.3-py3-none-linux_armv6l.whl", hash = "sha256:5da1b02868205c6617058cecd6def62aa78acae85ae36eb60f74f67efe783713", size = 10517897, upload-time = "2026-12-29T00:03:48.514Z" },
+    { url = "https://files.pythonhosted.org/packages/8e/89/01b2d0e62a0b279f3afeaf8cff903d9dfdbf222b77003448762d56f91709/maturin-1.17.3-py3-none-macosx_10_12_universal2.macosx_10_12_x86_64.macosx_11_0_arm64.whl", hash = "sha256:acda77fb73c018e01a65961abce7eb27e7efb79c289818d278733608bccd4d54", size = 20804294, upload-time = "2026-12-29T00:03:52.206Z" },
+    { url = "https://files.pythonhosted.org/packages/5c/d5/23e9a6c6c2d56155c64f86ae00d0aab3444bf3b299060a33fc08918c886b/maturin-1.17.3-py3-none-macosx_10_12_x86_64.whl", hash = "sha256:1f851ee515e5693d437eabda3708b2e735ad483072eafbbeb6827511d6639721", size = 10757680, upload-time = "2026-12-29T00:03:55.077Z" },
+    { url = "https://files.pythonhosted.org/packages/75/8d/57a3f85954fd0fb4fd567961716874a25d0881ddc5eef3390a2a02a1e9c6/maturin-1.17.3-py3-none-manylinux2010_i686.manylinux_2_12_i686.musllinux_1_1_i686.whl", hash = "sha256:95b603954972e299388bd90f0256dd6223e68f26f931cf5649402caab1c13124", size = 10687326, upload-time = "2026-12-29T00:03:57.855Z" },
+    { url = "https://files.pythonhosted.org/packages/dd/7f/108d9e0315119c8fb771d96ed4c883007ef539c26cb8348c8e4771c20ee2/maturin-1.17.3-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.musllinux_1_1_x86_64.whl", hash = "sha256:9b00f3605010486727a61e13927c01ea67f2028a1af50c6f72624c4726a4104f", size = 11220637, upload-time = "2026-12-29T00:04:00.049Z" },
+    { url = "https://files.pythonhosted.org/packages/55/92/a8105f00d37c9074e5b3c3fe436455e00bd6b68be421aa95d16fc8ae8d33/maturin-1.17.3-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.musllinux_1_1_aarch64.whl", hash = "sha256:77abe6afdccaa75f23c47c5927b85ab8fdbf9e29148c22110f56533e4e86e8df", size = 10643888, upload-time = "2026-12-29T00:04:02.523Z" },
+    { url = "https://files.pythonhosted.org/packages/72/da/96bd45fba76bc2be32ee62eb066a045e8da4bfa163fc64cef815f497b020/maturin-1.17.3-py3-none-manylinux2014_armv7l.manylinux_2_17_armv7l.musllinux_1_1_armv7l.whl", hash = "sha256:26251f284aecdc9c5d414c07e3244798d9c8c7122b9c0d5edbeb96d203dc4cf6", size = 10380778, upload-time = "2026-12-29T00:04:04.97Z" },
+    { url = "https://files.pythonhosted.org/packages/ff/eb/7d9c66a602f14b522f9580eca4fd5411da81872283154afe1f728714c78f/maturin-1.17.3-py3-none-manylinux2014_ppc64le.manylinux_2_17_ppc64le.musllinux_1_1_ppc64le.whl", hash = "sha256:5ea73a140145b96527ff5a8dfdb73ce7a063506e38e03f37a3cd86e6fa6c52b9", size = 16767906, upload-time = "2026-12-29T00:04:07.51Z" },
+    { url = "https://files.pythonhosted.org/packages/1b/81/5e3c0b9e54511e978844b0b76cbcd8d276720b8b660b48306ecdf914f1ac/maturin-1.17.3-py3-none-manylinux2014_s390x.manylinux_2_17_s390x.whl", hash = "sha256:e9f32f504060acc3789c4b4b01934b5fe594bf633e72da748bf96ed053416fc7", size = 11707395, upload-time = "2026-12-29T00:04:10.044Z" },
+    { url = "https://files.pythonhosted.org/packages/38/6d/718c38afea7ae120c55df2a23629751f203e632d45c97f079a9d2e7336bf/maturin-1.17.3-py3-none-manylinux_2_31_riscv64.musllinux_1_1_riscv64.whl", hash = "sha256:6e38ba8ca4409f79f3809df46d92a865197318a9fa6d6483ab0bf324f70e8a73", size = 10697583, upload-time = "2026-12-29T00:04:12.355Z" },
+    { url = "https://files.pythonhosted.org/packages/e5/a4/ec9392154be0442a452ae0cbdadb5401f7af4d5b74d978a94e0248008dd5/maturin-1.17.3-py3-none-win32.whl", hash = "sha256:496a970a4a12053d2fab3256bc4cf2d9ae2744e9b7b4bde9c6507f6cbbfdce11", size = 9322702, upload-time = "2026-12-29T00:04:15.296Z" },
+    { url = "https://files.pythonhosted.org/packages/1c/e7/57d3e2a9264a9c12754e22d061e9f62d4ea799fc1896afbfa4279db35846/maturin-1.17.3-py3-none-win_amd64.whl", hash = "sha256:d31beb731064c63581ed0ffe627b3a5209eb7010308dcadd178bff4f812bb954", size = 10771352, upload-time = "2026-12-29T00:04:18.022Z" },
+    { url = "https://files.pythonhosted.org/packages/a2/7a/2f088974f6d79cd90faa86d65435ee5e5c901715e89d181f388225f1072c/maturin-1.17.3-py3-none-win_arm64.whl", hash = "sha256:6703a55d99d8c026890fc9658c0bee056eda3d94498b9ac07b46109ba8f16d5d", size = 8887212, upload-time = "2026-12-29T00:04:20.327Z" },
+]
+
+[[package]]
 name = "mypy"
 version = "2.5.0"
 source = { registry = "https://pypi.org/simple" }
@@ -419,15 +422,6 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/89/7b/5dff016bef001c3556c5fdd7645ec80251b78bb496b049d2ab9ec497b087/pypdf-7.2.0.tar.gz", hash = "sha256:b2c637b6f0be3def1f762fd8be20118736bafdffc75badab80db003d7a9ed110", size = 7253070, upload-time = "2026-11-26T15:38:53.825Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/9d/b5/36b52010264f40f35fcd469f62586c0d88753c16682f2e156c42347f884b/pypdf-7.2.0-py3-none-any.whl", hash = "sha256:5edb9b033dd55cecead9303370e6854c1a3b979669bde1c46024cde0228405b1", size = 428449, upload-time = "2026-11-26T15:38:52.262Z" },
-]
-
-[[package]]
-name = "pyproject-hooks"
-version = "1.3.3"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/6d/5d/f2ddeef4a855a102aaae5e97826a0260007522ab504421b75addfdb1517c/pyproject_hooks-1.3.3.tar.gz", hash = "sha256:defda19b854fa0d3bd4f76ea4ddcba8abd7dcfcdd585a6690ade050744fc5f43", size = 21013, upload-time = "2026-09-16T08:58:03.999Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/85/11/044d1ae1b4ec0d7af88ee5bc91e081be1022533032b906a7bdabdbb60977/pyproject_hooks-1.3.3-py3-none-any.whl", hash = "sha256:5fc53fdac9f7bd63fbcdc868fb5f90b4784d78a53a3d3388cd738b807441a20b", size = 10724, upload-time = "2026-09-16T08:58:02.96Z" },
 ]
 
 [[package]]
@@ -594,15 +588,6 @@ wheels = [
 ]
 
 [[package]]
-name = "setuptools"
-version = "84.2.1"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/70/b3/c19426f783614d625699a4b247faf628ea9ab1db228674491767b417f9e1/setuptools-84.2.1.tar.gz", hash = "sha256:3ff8b3b5492a0aa66960f4419365a86b84e013070d4313e4d4a6894f5d64d6bc", size = 1230289, upload-time = "2026-10-20T19:01:37.742Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/ef/55/6dc6d6bb953bdfc52519a0059592c52b6e3b8ad51cf8256dffceb55b0610/setuptools-84.2.1-py3-none-any.whl", hash = "sha256:ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2", size = 876263, upload-time = "2026-10-20T19:01:35.678Z" },
-]
-
-[[package]]
 name = "snowballstemmer"
 version = "3.2.1"
 source = { registry = "https://pypi.org/simple" }
@@ -618,16 +603,4 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/f6/cc/6253133b5bb138fc3306cebfbda2c520f545d36b5be2c7255cc528bb45d6/typing_extensions-4.16.0.tar.gz", hash = "sha256:dc983d19a509c94dba722ee6abd33940f7c05a89e243c47e907eb4db6f1a43e5", size = 113555, upload-time = "2026-07-02T08:40:05.92Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl", hash = "sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8", size = 45571, upload-time = "2026-07-02T08:40:04.659Z" },
-]
-
-[[package]]
-name = "wheel"
-version = "0.48.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "packaging" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/d0/20/50ed6bdf27dec98b568a8ae25dc599f35baa3d9709f9e83fd1edb56b9a90/wheel-0.48.0.tar.gz", hash = "sha256:94800765601e9171bf5d58d066e640662842bcedcbab982b2c90787a2c987322", size = 66471, upload-time = "2026-08-11T22:02:27.327Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/2e/29/69cfbb602cd91690c55d38ba9fe53e6a7e76a6fa647bf38f19c138d25449/wheel-0.48.0-py3-none-any.whl", hash = "sha256:3217dcc807155e45db462d7ef2431f5ddda0d7273b700d05a67b271ceb1287ab", size = 33320, upload-time = "2026-08-11T22:02:26.1Z" },
 ]

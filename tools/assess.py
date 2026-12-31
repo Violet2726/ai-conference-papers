@@ -59,7 +59,7 @@ def independent(db: Catalog) -> dict:
     report = []
     for query, ordered in zip(tests, outputs, strict=True):
         page = db.search(Query(**query), limit=20)
-        idx = db._engine.execute(Query(**query)).order
+        idx = db._reader.call("rank", query=Query(**query).json())["order"]
         actual = [db._store.record(i)["id"] for i in idx]
         if ordered != actual:
             raise AssertionError(
@@ -124,7 +124,7 @@ def tasks(db: Catalog) -> dict:
         )
     for limit in range(1, 11):
         q = Query(q="retrieval", editions=["acl/2023"])
-        expected = db._engine.execute(q).order
+        expected = db._reader.call("rank", query=q.json())["order"]
         ids = []
         cursor = None
         while True:

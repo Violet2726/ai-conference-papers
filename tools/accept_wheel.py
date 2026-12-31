@@ -35,7 +35,8 @@ def check_install():
         raise SystemExit("Run from outside the checkout with a wheel-only interpreter.")
     with Catalog.open() as db:
         status = db.describe()
-        assert status["release"] == "data-" + version("confpapers") == "data-" + confpapers.__version__
+        assert version("confpapers") == confpapers.__version__
+        assert status["release"] == json.loads((data.parent / "pin.json").read_bytes())["release"]
         assert status["records"] == 97150 and not status["synthetic"]
         definitions = json.loads(gzip.decompress((data / "contracts/definitions.json.gz").read_bytes()))
         assert definitions["paper.schema.json"] == {"$schema": SCHEMA, **PAPER}

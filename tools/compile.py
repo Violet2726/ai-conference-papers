@@ -6,7 +6,6 @@ import argparse
 import itertools
 import json
 import re
-import sys
 import tempfile
 import unicodedata
 from array import array
@@ -29,7 +28,7 @@ from confpapers.codec import (
 )
 from confpapers.query import (
     FORMS,
-    GREEK,
+    RULES,
     STOP,
     normalize,
     record_keys,
@@ -249,14 +248,10 @@ def forms(rows: list[dict]) -> dict:
     for term, frequency in counts.items():
         total[term.lower()] += frequency
     pairs = inflections(counts, total)
-    # The same lexical exceptions ship to the browser. Lowercase and casefold differ.
-    exceptions = {
-        c: c.casefold() for c in map(chr, range(sys.maxunicode + 1)) if c.lower() != c.casefold()
-    }
     return {
-        "unicode": unicodedata.unidata_version,
-        "exceptions": exceptions,
-        "greek": GREEK,
+        "unicode": RULES["unicode"],
+        "exceptions": RULES["exceptions"],
+        "greek": RULES["greek"],
         "forms": FORMS,
         "aliases": aliases,
         "stop": sorted(STOP),

@@ -4,21 +4,20 @@
 
 [English](README.en.md) · [Agent 使用规约](confpapers/AGENT.md) · [查询与证据](docs/schema.md) · [来源范围](docs/sources.md) · [维护与复现](docs/maintenance.md)
 
-默认分支 `sdk` 提供面向 Agent 的 Python 库、命令行和同版离线目录。检索论文、核对出处，把同一批候选交给研究者复核。SDK 和 CLI 运行时只用 Python 标准库。无需账户、联网搜索服务、模型或付费订阅。没有遥测。
+Python SDK 和命令行面向需要定位出处、检索和交付候选清单的 Agent。安装包内含完整离线目录和 Web、iOS 共用的原生检索核心。无需额外的 Python 运行依赖、账户、远程检索服务或模型。没有遥测。
 
 ## 离线查找第一篇论文
 
-使用 Python 3.12 或更新版本。**Git 已包含完整目录和索引**。首次克隆 `sdk` 分支后即可断网查询。
+在 [Offline catalog](https://github.com/Violet2726/ai-conference-papers/actions/workflows/ci.yml?query=branch%3Adev%2Fsdk) 选择通过验证的 `dev/sdk` 提交。登录 GitHub，按系统与 CPU 下载对应的 `confpapers-*` 产物并解压。在解压目录使用标准 CPython 3.12 或更新版本的虚拟环境执行。安装、校验和首次查询均可断网。
 
 ~~~sh
-git clone --depth 1 --branch sdk https://github.com/Violet2726/ai-conference-papers.git
-cd ai-conference-papers
+python -m pip install --upgrade --no-index --find-links . confpapers
 python -m confpapers status
 python -m confpapers search '"retrieval augmented generation"' --edition acl/2023 --limit 5
 python -m confpapers get acl-2023-short.133 --fields title,authors,abstract,url,evidence
 ~~~
 
-更新时在该目录运行 `git pull --ff-only`，再执行 `python -m confpapers verify`。无需重抓会议网页。下文的 `confpapers` 可直接换成 `python -m confpapers`。要使用短命令，可在虚拟环境里运行 `python -m pip install -e .`。
+Windows x64 选 `windows-2025`，Windows ARM64 选 `windows-11-arm`。Apple Silicon 选 `macos-26`，Intel Mac 选 `macos-26-intel`。Linux 需要 glibc 2.34 或更新版，按 x86_64 和 ARM64 选择 `ubuntu-24.04` 或 `ubuntu-24.04-arm`。产物附带 SHA256SUMS。建议从源码目录外运行，升级时在新产物目录重跑安装命令并执行 `python -m confpapers verify`。开发者参见[源码构建](docs/maintenance.md)。
 
 上面的检索限定了 ACL 2023 主会长、短文 1,075 条。短语命中 2 条。去掉短语引号后，三个词可分别出现在不同字段，共 5 条。省略 `--edition` 即可搜索全部会议。
 

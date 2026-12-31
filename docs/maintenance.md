@@ -2,28 +2,45 @@
 
 ## 从 Git 核对
 
-`sdk` 的 `confpapers/data/` 包含目录、索引和定位信息，`confpapers/pin.json` 固定清单指纹。普通检索和复现现有快照不需要抓取来源。编译使用 CPython 3.12、Unicode 15.0 和 uv 0.14.0，跨机器比较完整字节时还要核对 zlib。查询运行时仅使用标准库。
+`sdk` 的 `confpapers/data/` 包含目录、索引和定位信息，`confpapers/pin.json` 固定清单指纹。普通检索和复现现有快照不需要抓取来源。编译使用 CPython 3.12、Unicode 15.0 和 uv 0.14.0，跨机器比较完整字节时还要核对 zlib。从源码构建需要 rustup。仓库在 `rust-toolchain.toml` 固定编译器，用 `core/Cargo.lock` 固定共享库依赖。日常使用可直接安装[预编译包](../README.md)。
 
 ~~~sh
 uv sync --locked --python 3.12 --no-install-project
+uv run --no-sync maturin develop --release --locked
+cargo test --locked --manifest-path core/Cargo.toml
+python3 -m tools.notices --check
 uv run --no-sync ruff check confpapers tools tests
 uv run --no-sync ruff format --check confpapers tools tests
 uv run --no-sync mypy confpapers
 uv run --no-sync python -m tools.schemas --check
 uv run --no-sync python -m pytest -q
-python3.12 -m confpapers verify
+uv run --no-sync python -m confpapers verify
 ~~~
 
-以下命令从已验证的展示记录重建全部索引。输出目录不得已存在。核对指纹后才可切换目录。
+下列命令使用上述虚拟环境。激活环境后，从已验证的展示记录重建全部索引。输出目录不得已存在。核对指纹后才可切换目录。
 
 ~~~sh
-PIN=$(python3.12 -c 'import json; print(json.load(open("confpapers/pin.json"))["snapshot"])')
-python3.12 -m tools.rebuild confpapers/data --snapshot "$PIN" --output work/rebuilt
+PIN=$(python -c 'import json; print(json.load(open("confpapers/pin.json"))["snapshot"])')
+python -m tools.rebuild confpapers/data --snapshot "$PIN" --output work/rebuilt
 diff -qr confpapers/data work/rebuilt
-python3.12 -m tools.assess work/rebuilt --snapshot "$PIN" --reports work/reports
+python -m tools.assess work/rebuilt --snapshot "$PIN" --reports work/reports
 ~~~
 
 `tools.assess` 分别输出逐篇扫描对照、客户端重放与主题相关性。`tests/relevance.json` 包含 26 个研究意图。后十项覆盖跨领域组合查询，先混排常规检索和主题探索前十，再补评改变词项覆盖、短语和距离策略带来的新候选。分级由 AI 根据题名和摘要做出，尚无独立人工复评。0 表示无关，1 仅相关背景，2 直接研究核心任务，3 同时满足具体要求。前十精度以 2 或 3 为正例，nDCG 用 `2^grade - 1` 作增益。`pool_recall_at_10` 只衡量前十找到的已评正例比例。候选池不能估计全库召回率，比较版本时须固定同一评集。出现未评条目时保留 ID，暂不汇总。按既定标准盲评补齐后再比较。可用 `--judgments` 提供相同结构的外部评集。比较检索性能时使用同一份数据、相同解释器和查询顺序，区分启动、首次查询、会话内检索和完整校验。
+
+## 核心与平台交付
+
+共享库的版本、调用协议 ABI 和数据契约独立于目录 SHA-256。Python 用 PyO3 的 CPython 稳定 ABI。iOS 直接链接静态库，网页 Worker 加载同一 crate 的独立 wasm32 产物。两个宿主通过 [C 接口](../core/confpapers.h) 各自持有会话，按需读取文件。每次调用前完整填入命令和负载，下一次写入前读完结果。WebAssembly 扩容后须重新取得内存视图。
+
+`open` 接受固定指纹及原始清单。会话仅返回清单和已校验目录所引用的分块描述。宿主收到 `need` 后，对每个原样压缩块执行 `feed` 并重放原调用。核心校验文件名、大小、SHA-256、解压边界与位置索引。选届只改变候选范围，全量词频及稀有度保持不变。书库过滤由宿主传入有序号的窗口条件，检索词和笔记无需发送到服务端。
+
+~~~sh
+rustup target add wasm32-unknown-unknown
+tools/build-wasm.sh
+uv run --no-sync maturin build --release --locked --out dist
+~~~
+
+Web 更新时在同一个 SDK 提交上取 `core/target/wasm32-unknown-unknown/release/confpapers_core.wasm` 和 `confpapers/NOTICES.txt`，更新源码引用并确认 CI 重建一致。iOS 按目标架构交叉编译。升级依赖须审阅许可并运行 `python -m tools.notices`。CI 将成功完成离线验收的各平台 wheel 与 SHA256SUMS 一同归档，不自动发布。
 
 ## 采集更新
 

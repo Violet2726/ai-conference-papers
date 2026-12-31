@@ -160,6 +160,7 @@ class Store:
         self.snapshot = snapshot
         raw = read_file(path, "manifest.json", MAX_MANIFEST, "manifest")
         self.manifest = parse_manifest(raw, snapshot)
+        self.manifest_bytes = raw
         self.files = {f["role"]: f for f in self.manifest["files"] if f["role"] != "locator"}
         self.size = self.manifest["records"]
         self._directories: dict[str, list[dict]] = {}
@@ -171,13 +172,16 @@ class Store:
         self._directories.clear()
         self._decoded = 0
 
+    def raw(self, info: dict) -> bytes:
+        return read_file(self.root, info["path"], info["bytes"], info["role"])
+
     def read(self, info: dict, *, cache: bool = True) -> Any:
         path = info["path"]
         if cache and path in self._cache:
             self._cache.move_to_end(path)
             return self._cache[path][1]
         role = info["role"]
-        raw = read_file(self.root, path, info["bytes"], role)
+        raw = self.raw(info)
         data = decode(info, raw)
         try:
             value = json.loads(data)
@@ -237,17 +241,6 @@ class Store:
         if not isinstance(page, list) or not isinstance(page[n % PAGE], dict):
             raise IntegrityError(role)
         return page[n % PAGE]
-
-    def find(self, key: str) -> list[int]:
-        bucket = int(digest(key.encode())[:2], 16)
-        for info in self.directory("identifiers"):
-            if info["bucket"] == bucket:
-                value = self.read(info).get(key, [])
-                ids = value if isinstance(value, list) else [value]
-                if any(type(i) is not int or i < 0 or i >= self.size for i in ids):
-                    raise IntegrityError("identifiers")
-                return ids
-        return []
 
     def inventory(self) -> dict[str, dict]:
         entries = self.manifest["files"] + [block for role in SHARDS for block in self.directory(role)]

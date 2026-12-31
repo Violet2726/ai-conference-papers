@@ -1,0 +1,29 @@
+[package]
+name = "confpapers-core"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.90"
+license = "MIT"
+publish = false
+
+[lib]
+name = "confpapers_core"
+crate-type = ["rlib", "cdylib", "staticlib"]
+
+[features]
+python = ["dep:pyo3"]
+
+[dependencies]
+flate2 = { version = "1.2", default-features = false, features = ["rust_backend"] }
+pyo3 = { version = "0.30", optional = true, features = ["abi3-py312"] }
+regex-lite = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value", "preserve_order"] }
+sha2 = "0.11"
+unicode-general-category = "=0.6.0"
+unicode-normalization = "=0.1.22"
+
+[profile.release]
+strip = "debuginfo"
+lto = "thin"
+codegen-units = 1

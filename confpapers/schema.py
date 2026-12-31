@@ -4,10 +4,9 @@ from __future__ import annotations
 
 from .codec import CONTRACT, PAPER_FIELDS, ROOT_ROLES
 from .codec import PAGE as PAGE_SIZE
-from .engine import FACETS
 from .errors import RULES, CatalogError
 from .export import FORMATS
-from .query import MULTI, SORTS
+from .query import FACETS, MULTI, SORTS
 
 SCHEMA = "https://json-schema.org/draft/2020-12/schema"
 TEXT = {"type": "string"}

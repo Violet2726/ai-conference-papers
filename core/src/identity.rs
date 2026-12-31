@@ -1,0 +1,204 @@
+use crate::error::{Result, invalid};
+use serde::Serialize;
+
+/// A match is an index key, never a URL to fetch. In particular, do not let a
+/// browser URL parser normalize a dot segment to a different published paper.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Route {
+    pub key: String,
+    pub optional: bool,
+}
+
+fn direct(key: String) -> Result<Option<Route>> {
+    Ok(Some(Route {
+        key,
+        optional: false,
+    }))
+}
+
+pub fn paper_id(value: &str) -> bool {
+    rx!(r"^[A-Za-z][A-Za-z0-9]{1,15}-[0-9]{4}-[A-Za-z0-9_-][A-Za-z0-9_.-]*\z").is_match(value)
+}
+
+fn forum(value: &str) -> bool {
+    (8..=14).contains(&value.len())
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+}
+
+fn arxiv(value: &str) -> bool {
+    rx!(r"^[0-9]{2}(?:0[1-9]|1[0-2])\.[0-9]{4,5}(?:v[1-9][0-9]*)?\z").is_match(value)
+}
+
+fn forbidden(c: char) -> bool {
+    c.is_whitespace() || c.is_control() || c == '\u{feff}'
+}
+
+fn doi(value: &str) -> bool {
+    rx!(r"^10\.[0-9]{4,9}/").is_match(value)
+        && value
+            .split_once('/')
+            .is_some_and(|(_, suffix)| !suffix.is_empty())
+        && !value
+            .chars()
+            .any(|c| forbidden(c) || matches!(c, '<' | '>'))
+}
+
+fn decode(value: &str) -> Result<String> {
+    let mut input = value.bytes();
+    let mut bytes = Vec::with_capacity(value.len());
+    while let Some(c) = input.next() {
+        if c == b'%' {
+            let mut digit = || {
+                input
+                    .next()
+                    .and_then(|c| (c as char).to_digit(16))
+                    .ok_or_else(|| invalid("invalid_link"))
+            };
+            bytes.push((digit()? * 16 + digit()?) as u8);
+        } else {
+            bytes.push(c);
+        }
+    }
+    String::from_utf8(bytes).map_err(|_| invalid("invalid_link"))
+}
+
+pub fn identify(text: &str) -> Result<Option<Route>> {
+    let text = text.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    if rx!(r"^[a-zA-Z][a-zA-Z0-9]{1,15}-[0-9]{4}-").is_match(text) {
+        if !paper_id(text) {
+            return Err(invalid("invalid_identifier"));
+        }
+        let (venue, tail) = text.split_once('-').unwrap();
+        return direct(format!("id:{}-{tail}", venue.to_ascii_lowercase()));
+    }
+    let labeled = text.split_once(':');
+    let doi_text = labeled.filter(|(label, _)| label.trim_end().eq_ignore_ascii_case("doi"));
+    if doi_text.is_some() || rx!(r"^10\.[0-9]{4,}").is_match(text) {
+        let value = doi_text.map_or(text, |(_, value)| value.trim_start());
+        if doi(value) {
+            return direct(format!("doi:{}", value.to_lowercase()));
+        }
+        return Err(invalid("invalid_doi"));
+    }
+    if let Some((label, value)) = labeled {
+        let value = value.trim();
+        if label.eq_ignore_ascii_case("arxiv") {
+            if arxiv(value) {
+                return direct(format!("arxiv:{value}"));
+            }
+            return Err(invalid("invalid_identifier"));
+        }
+        if label.eq_ignore_ascii_case("openreview") {
+            if forum(value) {
+                return direct(format!("or:{value}"));
+            }
+            return Err(invalid("invalid_identifier"));
+        }
+    }
+    if rx!(r"(?i)^(?:[a-z]+://|(?:dx\.)?doi\.org/|openreview\.net/|arxiv\.org/)").is_match(text) {
+        return link(text);
+    }
+    Ok(forum(text).then(|| Route {
+        key: format!("or:{text}"),
+        optional: true,
+    }))
+}
+
+fn link(text: &str) -> Result<Option<Route>> {
+    let bad = || invalid("invalid_link");
+    let clean = if text.contains("://") {
+        text.to_owned()
+    } else {
+        format!("https://{text}")
+    };
+    let m = rx!(r"(?i)^https?://([a-z0-9.-]+)(/[^?#]*)(?:\?([^#]+))?\z")
+        .captures(&clean)
+        .ok_or_else(bad)?;
+    let host = m[1].to_ascii_lowercase();
+    let path = decode(&m[2])?;
+    let query = m.get(3).map_or("", |v| v.as_str());
+    if path.chars().any(|c| forbidden(c) || c == '\\')
+        || path.split('/').any(|s| matches!(s, "." | ".."))
+    {
+        return Err(bad());
+    }
+    if host == "openreview.net"
+        && matches!(path.as_str(), "/forum" | "/pdf")
+        && let Some(id) = query.strip_prefix("id=")
+    {
+        let code = decode(id)?;
+        if forum(&code) {
+            return direct(format!("or:{code}"));
+        }
+    }
+    if !query.is_empty() || host == "openreview.net" {
+        return Err(bad());
+    }
+    if matches!(host.as_str(), "doi.org" | "dx.doi.org") {
+        if doi(&path[1..]) {
+            return direct(format!("doi:{}", path[1..].to_lowercase()));
+        }
+        return Err(bad());
+    }
+    if host == "arxiv.org" {
+        let parts = rx!(r"^/(abs|pdf)/([^/]+)/?\z")
+            .captures(&path)
+            .ok_or_else(bad)?;
+        let mut value = &parts[2];
+        if &parts[1] == "pdf" {
+            value = value.strip_suffix(".pdf").unwrap_or(value);
+        }
+        if arxiv(value) {
+            return direct(format!("arxiv:{value}"));
+        }
+        return Err(bad());
+    }
+    let path = if host == "dblp.org" && path.starts_with("/rec/") {
+        path.strip_suffix(".html").unwrap_or(&path)
+    } else {
+        &path
+    };
+    if host.len() <= 253
+        && !path.trim_matches('/').is_empty()
+        && rx!(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]\z")
+            .is_match(&host)
+    {
+        return direct(format!("url:{host}{}", path.trim_end_matches('/')));
+    }
+    Err(bad())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn preserves_publisher_path_and_rejects_nondeterministic_inputs() {
+        for url in [
+            "https://foo.com/a/../b",
+            "https://foo.com/%2e%2E/b",
+            "https://foo.com/A%tt",
+            "https://doi.org/10.1000/%ff",
+            "https://openreview.net/pdf?id=abcdefgh&x=3",
+            "https://arxiv.org/abs/2313.12121",
+            "https://user:pass@foo.com/paper",
+        ] {
+            assert!(identify(url).is_err(), "{url}");
+        }
+        assert_eq!(
+            identify("https://DBLP.org/rec/conf/acl/X.html")
+                .unwrap()
+                .unwrap()
+                .key,
+            "url:dblp.org/rec/conf/acl/X"
+        );
+        assert_eq!(
+            identify("https://doi.org/10.9999%2Fx%2Fy")
+                .unwrap()
+                .unwrap()
+                .key,
+            "doi:10.9999/x/y"
+        );
+    }
+}

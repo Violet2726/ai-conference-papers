@@ -10,10 +10,10 @@ from typing import Self
 from urllib.parse import urlencode
 
 from .codec import CARD_FIELDS, CONTRACT, PAPER_FIELDS, digest, encode
-from .engine import Engine, Results
 from .errors import CatalogError, NotFound
-from .pagination import Page, Record, fit_page, page_start
-from .query import PAPER_ID, Query, identifier
+from .native import Reader, scalar
+from .pagination import Page, Record, cursor_offset, fit_page, page_start
+from .query import FACETS, Query, identifier
 from .snapshot import Store, locate
 from .verify import verify
 
@@ -37,7 +37,7 @@ class Catalog:
 
     def __init__(self, store: Store):
         self._store = store
-        self._engine = Engine(store)
+        self._session: Reader | None = None
         self.snapshot = store.snapshot
 
     @classmethod
@@ -53,7 +53,13 @@ class Catalog:
 
     def close(self) -> None:
         self._store.clear()
-        self._engine = Engine(self._store)
+        self._session = None
+
+    @property
+    def _reader(self) -> Reader:
+        if self._session is None:
+            self._session = Reader(self._store)
+        return self._session
 
     def describe(self, *, detail: bool = False) -> dict:
         m = self._store.manifest
@@ -85,11 +91,12 @@ class Catalog:
         self.close()
         return verify(self._store.root, self.snapshot)
 
-    def _project(self, n: int, names: tuple[str, ...], result: Results | None = None) -> Record:
+    def _project(self, n: int, names: tuple[str, ...], query: Query | None = None) -> Record:
         row = self._store.record(n, full=any(k not in CARD_FIELDS for k in names))
         projected = Record((k, deepcopy(row[k])) for k in names if k != "match")
-        if "match" in names and result:
-            projected["match"] = self._engine.explain(result, row)
+        if "match" in names and query:
+            (evidence,) = self._reader.call("explain", encode([row]), query=query.json(), ordinals=[n])
+            projected["match"] = evidence["matches"]
         if "abstract" in names and not row["abstract"]:
             projected["abstract_missing"] = row["evidence"]["missing"].get("abstract", "unverified")
         return projected
@@ -102,12 +109,12 @@ class Catalog:
             or re.search(r"[\x00-\x1f\ud800-\udfff]", value)
         ):
             raise CatalogError(field="identifier")
-        if only_id and not PAPER_ID.fullmatch(value):
+        if only_id and not scalar("paper_id", text=value):
             raise CatalogError(field="id")
         route = identifier(value)
         if route is None:
             raise NotFound()
-        ids = self._store.find(route[0])
+        (ids,) = self._reader.call("lookup", keys=[route[0]])
         if not ids:
             raise NotFound()
         if len(ids) != 1:
@@ -182,18 +189,22 @@ class Catalog:
     ) -> Page:
         if type(limit) is not int or not 1 <= limit <= 50:
             raise CatalogError(field="limit", minimum=1, maximum=50)
-        if not isinstance(facets, (list, tuple)) or not all(isinstance(f, str) for f in facets):
+        if not isinstance(facets, (list, tuple)) or not all(
+            isinstance(f, str) and f in FACETS for f in facets
+        ):
             raise CatalogError(field="facets")
         names = _names(fields, DEFAULT, search=True)
         keys = tuple(dict.fromkeys(facets))
         query = Query.parse(query)
         binding = digest(encode(["search", self.snapshot, query.json(), names, keys], sort=True))
-        result = self._engine.execute(query, keys)
-        total = len(result.order)
+        offset = cursor_offset(cursor)
+        result = self._reader.call("rank", query=query.json(), offset=offset, limit=limit, keys=True)
+        total = result["total"]
 
         def key(i: int) -> tuple:
-            n = result.order[i]
-            return result.key(n, self._engine.years[self._engine.columns["edition"][n]])
+            # One additional key precedes the requested page to authenticate
+            # its cursor against this exact query, snapshot and projection.
+            return tuple(result["keys"][i - max(0, offset - 1)])
 
         start = page_start(cursor, binding, total, key)
         meta = dict(
@@ -201,36 +212,31 @@ class Catalog:
             contract=CONTRACT,
             snapshot=self.snapshot,
             query=query.json(),
-            scope=dict(result.scope),
+            scope=result["scope"],
             complete=True,
             total=total,
-            warnings=list(result.warnings),
+            warnings=result["warnings"],
         )
         if keys:
-            meta["facets"] = deepcopy(result.facets)
-        aliases = {
-            " ".join(a.terms): " ".join(a.alias)
-            for group in result.expression.groups
-            for a in group
-            if a.alias
-        }
-        if aliases:
-            meta["expansions"] = aliases
-        if result.expression.exploration:
-            meta["terms"] = [
-                a.terms[0] for a in result.expression.groups[0] if a.terms[0] not in result.unmatched
-            ]
-            if result.unmatched:
-                meta["unmatched"] = list(result.unmatched)
-        rows = (self._project(n, names, result) for n in result.order[start : start + limit])
+            counts = {k: result["facets"][k] for k in keys}
+            if "years" in counts:
+                counts["years"] = {int(year): v for year, v in counts["years"].items()}
+            meta["facets"] = counts
+        if result["expansions"]:
+            meta["expansions"] = result["expansions"]
+        if result["terms"] or result["unmatched"]:
+            meta["terms"] = result["terms"]
+            if result["unmatched"]:
+                meta["unmatched"] = result["unmatched"]
+        rows = (self._project(n, names, query) for n in result["order"])
         return fit_page(
             meta, rows, budget=max_bytes, limit=limit, start=start, key=key, binding=binding
         )
 
     def review_link(self, query: Query, *, paper: str | None = None, base: str = "") -> str:
         query = Query.parse(query)
-        result = self._engine.execute(query)
-        if paper and self._find(paper, only_id=True) not in result.order:
+        order = self._reader.call("rank", query=query.json())["order"]
+        if paper and self._find(paper, only_id=True) not in order:
             raise CatalogError(field="paper", reason="outside_query")
         if (
             not isinstance(base, str)

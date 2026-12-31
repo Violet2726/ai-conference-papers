@@ -1,0 +1,373 @@
+use crate::catalog::{Catalog, PAGE};
+use crate::error::{Failure, Result, fail, invalid};
+use crate::evidence::{self, Record};
+use crate::identity;
+use crate::positions::Lists;
+use crate::query::{Expression, Lexicon, Query, title_query};
+use crate::rank::{self, Ranked};
+use crate::score::Scores;
+use crate::text::{self, RULES};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+pub const ABI: u32 = 1;
+pub const MAX_COMMAND: usize = 2 << 20;
+pub const MAX_PAYLOAD: usize = 64 << 20;
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+enum Command {
+    Version,
+    Rules,
+    PaperId {
+        text: String,
+    },
+    CiteKey {
+        text: String,
+    },
+    Format {
+        format: crate::citation::Format,
+        #[serde(default)]
+        offset: usize,
+        start: bool,
+        end: bool,
+    },
+    Sources {
+        query: Value,
+        selected: Option<Vec<u32>>,
+    },
+    Words {
+        text: String,
+    },
+    Normalize {
+        text: String,
+    },
+    Spans {
+        text: String,
+    },
+    Identify {
+        text: String,
+    },
+    Title {
+        text: String,
+    },
+    Query {
+        query: Value,
+    },
+    Parse {
+        query: Value,
+    },
+    Open {
+        snapshot: String,
+        #[serde(default)]
+        synthetic: bool,
+    },
+    Feed {
+        path: String,
+    },
+    Plan,
+    Prime {
+        roles: Vec<String>,
+    },
+    Blocks {
+        role: String,
+        pages: Vec<usize>,
+    },
+    Lookup {
+        keys: Vec<String>,
+    },
+    Rank {
+        query: Value,
+        #[serde(default)]
+        input: String,
+        #[serde(default)]
+        offset: usize,
+        limit: Option<usize>,
+        #[serde(default)]
+        keys: bool,
+        #[serde(default)]
+        window: crate::page::Window,
+    },
+    Explain {
+        query: Value,
+        ordinals: Vec<u32>,
+        #[serde(default)]
+        card: bool,
+        #[serde(default)]
+        marks: bool,
+    },
+}
+
+fn query(value: Value) -> Result<Query> {
+    serde_json::from_value::<Query>(value)
+        .map_err(|_| invalid("invalid_option"))?
+        .checked()
+}
+
+#[derive(Default)]
+pub struct Session {
+    engine: Option<Engine>,
+}
+
+struct Engine {
+    catalog: Catalog,
+    lists: Lists,
+    scores: Scores,
+    last: Option<Ranked>,
+}
+
+fn response(value: impl Serialize) -> Result<Vec<u8>> {
+    #[derive(Serialize)]
+    struct Reply<T: Serialize> {
+        result: T,
+    }
+    serde_json::to_vec(&Reply { result: value }).map_err(|_| fail("UNEXPECTED"))
+}
+
+impl Session {
+    /// Exactly one command per call and an optional, separate binary payload.
+    /// A "need" reply describes immutable inputs for a replay of the command.
+    pub fn run(&mut self, cmd: &[u8], body: &[u8]) -> Vec<u8> {
+        let output = self.dispatch(cmd, body);
+        if let Err(Failure::Error { .. }) = &output
+            && let Some(e) = &mut self.engine
+        {
+            e.catalog.trim();
+        }
+        output.unwrap_or_else(|e| serde_json::to_vec(&e).expect("serializable error"))
+    }
+
+    fn dispatch(&mut self, cmd: &[u8], body: &[u8]) -> Result<Vec<u8>> {
+        if cmd.len() > MAX_COMMAND || body.len() > MAX_PAYLOAD {
+            return Err(fail("INVALID_ARGUMENT"));
+        }
+        let request =
+            serde_json::from_slice::<Command>(cmd).map_err(|_| fail("INVALID_ARGUMENT"))?;
+        match request {
+            Command::Version => response(
+                json!({"abi":ABI,"contract":crate::catalog::CONTRACT,"version":env!("CARGO_PKG_VERSION"),"unicode":RULES.unicode}),
+            ),
+            // Preserve the compiler's canonical lexical mapping order.
+            Command::Rules => response(
+                serde_json::from_str::<&serde_json::value::RawValue>(include_str!("../rules.json"))
+                    .expect("embedded lexical rules"),
+            ),
+            Command::PaperId { text } => response(identity::paper_id(&text)),
+            Command::CiteKey { text } => response(crate::citation::key(&text)),
+            Command::Format {
+                format,
+                offset,
+                start,
+                end,
+            } => response(crate::citation::render(format, offset, start, end, body)?),
+            Command::Normalize { text } => response(text::normalize(&text)),
+            Command::Words { text } => response(text::words(&text)),
+            Command::Spans { text } => response(text::spans(&text)),
+            Command::Identify { text } => response(identity::identify(&text)?),
+            Command::Title { text } => response(title_query(&text)?),
+            Command::Query { query: q } => response(query(q)?),
+            Command::Parse { query: q } => response(Expression::parse(
+                &query(q)?,
+                &Lexicon::default(),
+                false,
+                None,
+            )?),
+            Command::Open {
+                snapshot,
+                synthetic,
+            } => {
+                let catalog = Catalog::open(body, &snapshot, synthetic)?;
+                self.engine = Some(Engine {
+                    catalog,
+                    lists: Lists::new(16 << 20),
+                    scores: Scores::new(12 << 20),
+                    last: None,
+                });
+                response(ABI)
+            }
+            _ => self
+                .engine
+                .as_mut()
+                .ok_or_else(|| fail("SNAPSHOT_MISSING"))?
+                .execute(request, body),
+        }
+    }
+}
+
+impl Engine {
+    fn prepare(&mut self, q: Value, input: &str) -> Result<()> {
+        let query = query(q)?;
+        if !input.is_empty() || self.last.as_ref().is_none_or(|r| r.query != query) {
+            let ranked = rank::execute(
+                &mut self.catalog,
+                &mut self.lists,
+                &mut self.scores,
+                query,
+                input,
+            )?;
+            self.last = Some(ranked);
+            self.catalog.trim();
+        }
+        Ok(())
+    }
+
+    fn execute(&mut self, command: Command, body: &[u8]) -> Result<Vec<u8>> {
+        match command {
+            Command::Feed { path } => {
+                self.catalog.feed(&path, body)?;
+                response(true)
+            }
+            Command::Blocks { role, pages } => {
+                if !matches!(role.as_str(), "cards" | "details") || pages.len() > 5000 {
+                    return Err(fail("INVALID_ARGUMENT"));
+                }
+                self.catalog.request(&[&role])?;
+                let list = &self.catalog.directories[&role];
+                let items = pages
+                    .iter()
+                    .map(|&i| list.get(i).ok_or_else(|| fail("INVALID_ARGUMENT")))
+                    .collect::<Result<Vec<_>>>()?;
+                response(items)
+            }
+            Command::Prime { roles } => {
+                self.catalog
+                    .request(&roles.iter().map(String::as_str).collect::<Vec<_>>())?;
+                response(true)
+            }
+            Command::Plan => {
+                // The positional lists and identifier buckets are global. The
+                // facet column (not an assumption of contiguous ordinals)
+                // identifies every edition touching each 32-record page.
+                let c = &self.catalog;
+                c.request(&["facets", "details", "postings", "identifiers"])?;
+                let members: Vec<_> = c
+                    .facets
+                    .as_ref()
+                    .unwrap()
+                    .columns
+                    .edition
+                    .chunks(PAGE)
+                    .map(|chunk| {
+                        let mut values = chunk.to_vec();
+                        values.sort_unstable();
+                        values.dedup();
+                        values
+                    })
+                    .collect();
+                let common: Vec<_> = c
+                    .roots
+                    .values()
+                    .filter(|b| b.role != "cards")
+                    .chain(&c.directories["postings"])
+                    .chain(&c.directories["identifiers"])
+                    .collect();
+                #[derive(Serialize)]
+                struct Plan<'a> {
+                    shared: Vec<&'a crate::catalog::Block>,
+                    pages: &'a [crate::catalog::Block],
+                    editions: Vec<Vec<u16>>,
+                }
+                response(Plan {
+                    shared: common,
+                    pages: &c.directories["details"],
+                    editions: members,
+                })
+            }
+            Command::Lookup { keys } => {
+                if keys.len() > 5000 || keys.iter().any(|k| k.len() > 16384) {
+                    return Err(fail("INVALID_ARGUMENT"));
+                }
+                let hits = self.catalog.lookup(&keys)?;
+                self.catalog.trim();
+                response(hits)
+            }
+            Command::Sources { query, selected } => {
+                self.prepare(query, "")?;
+                let result = self.last.as_ref().unwrap();
+                let ordinals = selected.as_deref().unwrap_or(&result.order);
+                if selected.is_some()
+                    && (ordinals.len() > 5000
+                        || ordinals.iter().any(|&n| n as usize >= self.catalog.size))
+                {
+                    return Err(fail("INVALID_ARGUMENT"));
+                }
+                let f = self.catalog.facets.as_ref().unwrap();
+                let mut inactive = Vec::new();
+                let mut sources = std::collections::BTreeSet::new();
+                for &id in ordinals {
+                    let n = id as usize;
+                    if f.inactive(n) {
+                        inactive.push(id);
+                    }
+                    sources.insert(&self.catalog.editions[f.columns.edition[n] as usize].key);
+                }
+                response(json!({"inactive":inactive, "sources":sources}))
+            }
+            Command::Rank {
+                query,
+                input,
+                offset,
+                limit,
+                keys,
+                window,
+            } => {
+                self.prepare(query, &input)?;
+                let r = self.last.as_ref().unwrap();
+                let order = window.filter(&r.order, self.catalog.size)?;
+                let page = window.page(r, &self.catalog, &order, offset, limit, keys)?;
+                let meta = json!({
+                    "query":r.query,"scope":r.scope,"warnings":r.warnings,
+                    "facets":r.facets,"terms":r.terms,"unmatched":r.unmatched,"expansions":r.expansions,
+                    "rankable":r.rankable,"exact":r.exact,
+                    "requiresAbstract":r.expr.groups.iter().flatten().any(|a|a.fields&2!=0)
+                });
+                #[derive(Serialize)]
+                struct Page<'a> {
+                    #[serde(flatten)]
+                    meta: Value,
+                    #[serde(flatten)]
+                    slice: crate::page::Slice<'a>,
+                }
+                response(Page { meta, slice: page })
+            }
+            Command::Explain {
+                query,
+                ordinals,
+                card,
+                marks,
+            } => {
+                if ordinals.len() > 200 || ordinals.iter().any(|&n| n as usize >= self.catalog.size)
+                {
+                    return Err(fail("INVALID_ARGUMENT"));
+                }
+                self.prepare(query, "")?;
+                let rows: Vec<Record> =
+                    serde_json::from_slice(body).map_err(|_| fail("INVALID_ARGUMENT"))?;
+                if rows.len() != ordinals.len() {
+                    return Err(fail("INVALID_ARGUMENT"));
+                }
+                let lex = Lexicon::default();
+                let lex = self.catalog.lexicon.as_ref().unwrap_or(&lex);
+                let result = self.last.as_ref().unwrap();
+                let columns = &self.catalog.facets.as_ref().unwrap().columns;
+                #[derive(Serialize)]
+                struct Hit {
+                    #[serde(rename = "hasAbstract")]
+                    has_abstract: bool,
+                    #[serde(flatten)]
+                    data: evidence::Evidence,
+                }
+                let matches: Vec<_> = rows
+                    .iter()
+                    .zip(ordinals)
+                    .map(|(record, id)| Hit {
+                        has_abstract: columns.abstract_words[id as usize] > 0,
+                        data: evidence::explain(result, record, id, lex, card, marks),
+                    })
+                    .collect();
+                response(matches)
+            }
+            _ => Err(fail("INVALID_ARGUMENT")),
+        }
+    }
+}

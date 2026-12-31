@@ -19,3 +19,8 @@ Thumbs.db
 /data/
 /.mypy_cache/
 /.ruff_cache/
+
+# Native and WebAssembly build output
+/core/target/
+/confpapers/_core*.so
+/confpapers/_core*.pyd

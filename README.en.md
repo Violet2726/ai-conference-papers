@@ -4,21 +4,20 @@
 
 [中文](README.md) · [Agent guide](confpapers/AGENT.md) · [Contract](docs/schema.md) · [Rebuild the catalog](docs/maintenance.md)
 
-The default `sdk` branch provides the Python library, CLI and offline catalog for agents. Find conference papers offline, verify the source, and hand the same ordered candidates to a researcher. The Python library and CLI use only the standard library at runtime. No account, remote search process, model, payment or telemetry is required.
+The Python SDK and CLI let agents find conference papers, verify sources and hand an ordered list to a researcher. The wheel includes the offline catalog and the native search core shared with the browser and iOS. No other Python runtime dependencies, account, remote search process, model or telemetry.
 
 ## Start with a verified collection
 
-Use Python 3.12 or later. **Git contains the complete catalog and index.** Clone the `sdk` branch once. You can disconnect after cloning.
+Sign in to GitHub and choose a green `dev/sdk` commit in [Offline catalog](https://github.com/Violet2726/ai-conference-papers/actions/workflows/ci.yml?query=branch%3Adev%2Fsdk). Unzip the `confpapers-*` artifact for your system. In that directory, use a regular CPython 3.12+ virtual environment. Installation, verification and the first query all work offline.
 
 ~~~sh
-git clone --depth 1 --branch sdk https://github.com/Violet2726/ai-conference-papers.git
-cd ai-conference-papers
+python -m pip install --upgrade --no-index --find-links . confpapers
 python -m confpapers status
 python -m confpapers search '"retrieval augmented generation"' --edition acl/2023 --limit 5
 python -m confpapers get acl-2023-short.133 --fields title,authors,abstract,url,evidence
 ~~~
 
-Run `git pull --ff-only` in this checkout to update the code and data together. Verify the snapshot before resuming a research session. The examples below use `confpapers` as shorthand for `python -m confpapers`. For the standalone command, run `python -m pip install -e .` in a virtual environment.
+Choose `windows-2025` for Windows x64 or `windows-11-arm` for Windows ARM64. Use `macos-26` for Apple Silicon or `macos-26-intel` for Intel. Linux requires glibc 2.34+ and uses `ubuntu-24.04` for x86_64 or `ubuntu-24.04-arm` for ARM64. Each artifact includes SHA256SUMS. Work outside the source checkout. Repeat the install command from the new artifact and run `python -m confpapers verify` after an upgrade. For source builds see [maintenance](docs/maintenance.md).
 
 The example restricts the search to 1,075 ACL 2023 long and short papers. The phrase matches 2 papers. Without quotes, the three terms can be in different fields and there are 5 hits. Omit `--edition` to search every conference.
 

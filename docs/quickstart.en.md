@@ -2,7 +2,7 @@
 
 [中文](quickstart.md) · [Home](../README.en.md) · [Agent rules](../confpapers/AGENT.md)
 
-Run the following commands from a checked-out `sdk` branch with Python 3.12+. Use `python -m confpapers` in place of `confpapers` if the command is not installed.
+[Install the wheel](../README.en.md) and run these commands outside the source checkout. Use `python -m confpapers` in place of `confpapers` if the command is not installed.
 
 ~~~sh
 confpapers verify

@@ -63,22 +63,26 @@ def _cursor(binding: str, index: int, key: tuple) -> str:
     return base64.urlsafe_b64encode(encode([CONTRACT, binding, index, key])).decode().rstrip("=")
 
 
-def page_start(cursor: str | None, binding: str, total: int, key: Callable[[int], tuple]) -> int:
+def cursor_offset(cursor: str | None) -> int:
+    """Read the requested position. The result is untrusted until page_start."""
     if cursor is None:
         return 0
     if isinstance(cursor, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,512}", cursor):
         try:
             obj = json.loads(base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)))
             index = obj[2]
-            if (
-                type(index) is int
-                and 0 < index < total
-                and cursor == _cursor(binding, index, key(index - 1))
-            ):
+            if type(index) is int and 0 < index <= 2_000_000:
                 return index
         except (TypeError, KeyError, IndexError, ValueError, RecursionError):
             pass
     raise CatalogError("CURSOR_MISMATCH")
+
+
+def page_start(cursor: str | None, binding: str, total: int, key: Callable[[int], tuple]) -> int:
+    index = cursor_offset(cursor)
+    if cursor is not None and (index >= total or cursor != _cursor(binding, index, key(index - 1))):
+        raise CatalogError("CURSOR_MISMATCH")
+    return index
 
 
 def fit_page(

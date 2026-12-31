@@ -5,7 +5,8 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from confpapers import Catalog, InvalidQuery, Query
-from confpapers.query import identifier, parse_expression, words
+from confpapers.native import scalar
+from confpapers.query import identifier, words
 
 
 @pytest.mark.parametrize(
@@ -29,11 +30,11 @@ def test_for_title_preserves_one_literal_atom_and_all_original_terms(raw):
     query = Query.for_title(raw, years=[2024], expand=True)
     assert query.years == (2024,) and query.expand
     assert not identifier(query.q)
-    result = parse_expression(query)
-    [[atom]] = result.groups
-    assert not result.excluded and atom.fields == 1
-    assert not atom.alias and not atom.prefix
-    assert atom.terms == words(raw)
+    result = scalar("parse", query=query.json())
+    [[atom]] = result["groups"]
+    assert not result["excluded"] and atom["fields"] == 1
+    assert not atom["alias"] and not atom["prefix"]
+    assert tuple(atom["terms"]) == words(raw)
     assert Query.parse(query.json()) == query
 
 
@@ -55,8 +56,8 @@ def test_query_controls_are_exclusive_and_the_standard_parser_is_unchanged():
     with pytest.raises(InvalidQuery):
         Query.parse({"title": "graph"})
     with pytest.raises(InvalidQuery):
-        parse_expression(Query("Something: More things"))
-    assert len(parse_expression(Query("graph OR rag")).groups) == 2
+        scalar("parse", query={"q": "Something: More things"})
+    assert len(scalar("parse", query={"q": "graph OR rag"})["groups"]) == 2
 
 
 def test_real_titles_round_trip_links_and_use_normal_scope():

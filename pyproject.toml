@@ -1,10 +1,10 @@
 [build-system]
-requires = ["setuptools==84.2.1"]
-build-backend = "setuptools.build_meta"
+requires = ["maturin==1.17.3"]
+build-backend = "maturin"
 
 [project]
 name = "confpapers"
-version = "2026.12.28.2"
+version = "2026.12.31"
 description = "Main-conference papers from 11 CCF-A AI venues (2023–2026) with offline, reproducible bibliographic search."
 readme = "README.en.md"
 license = "MIT"
@@ -26,19 +26,18 @@ confpapers = "confpapers.cli:main"
 [project.urls]
 Homepage = "https://github.com/Violet2726/ai-conference-papers"
 
-[tool.setuptools]
-include-package-data = false
-
-[tool.setuptools.packages.find]
-include = ["confpapers"]
-namespaces = false
+[tool.maturin]
+manifest-path = "core/Cargo.toml"
+module-name = "confpapers._core"
+python-source = "."
+features = ["python"]
+bindings = "pyo3"
+locked = true
+strip = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
-
-[tool.setuptools.package-data]
-confpapers = ["py.typed","*.json","data/manifest.json","data/**/*.gz","AGENT.md"]
 
 [tool.ruff]
 line-length = 104
@@ -53,9 +52,7 @@ select = ["E4","E7","E9","F","I","UP","B"]
 
 [dependency-groups]
 dev = [
-    "build==1.6.1",
-    "setuptools==84.2.1",
-    "wheel==0.48.0",
+    "maturin==1.17.3",
     "mypy==2.5.0",
     "ruff==0.17.8",
     "pytest==9.2.0",

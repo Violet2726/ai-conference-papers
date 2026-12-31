@@ -537,17 +537,17 @@ def test_exploration_matches_content_and_reports_what_can_be_searched(db):
 
 
 def test_technical_symbols_and_combining_marks_are_searchable():
-    from confpapers.query import parse_expression
+    from confpapers.native import scalar
 
     text = "A* vs ScanNet++ and QuIP# by İşler"
     terms = words(text)
     assert terms == ("a*", "vs", "scannet++", "and", "quip#", "by", "i\u0307şler")
     assert [text[a:b] for _, a, b in spans(text)] == text.split()
-    assert parse_expression(Query("A*")).groups[0][0].prefix is False
-    assert parse_expression(Query("scan*")).groups[0][0].prefix
+    assert scalar("parse", query={"q": "A*"})["groups"][0][0]["prefix"] is False
+    assert scalar("parse", query={"q": "scan*"})["groups"][0][0]["prefix"]
     for syntax in ("ab*", "ab*c", "ab**"):
         with pytest.raises(InvalidQuery):
-            parse_expression(Query(syntax))
+            scalar("parse", query={"q": syntax})
 
 
 def test_reader_path_identity_and_scalar_offsets(db):

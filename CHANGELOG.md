@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.12.31
+
+- Use one versioned search engine for the SDK, the browser worker and iPhone. Keep the data-2026.12.28.2 snapshot, evidence offsets, global relevance statistics and review format.
+- Install the complete offline catalog and native extension together in a precompiled CPython wheel. Source builds use the pinned Rust toolchain and maturin.
+
 ## 2026.12.28.2
 
 - Added the 51 named SIGIR 2026 sessions as research topics for 287 papers. The schedule is linked as the source of 623 abstracts. Published titles and author order still come from the proceedings.

@@ -2,109 +2,29 @@
 
 from __future__ import annotations
 
-import csv
 import hashlib
-import io
 import os
 import sys
 import tempfile
 from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime
+from itertools import batched
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO
 
 from .codec import CONTRACT, encode
 from .errors import CatalogError
+from .native import scalar
 from .query import Query
 
 if TYPE_CHECKING:
     from .catalog import Catalog
 
 FORMATS = ("review", "bibtex", "ris", "csl-json", "csv", "jsonl")
-COLUMNS = ("id", "title", "authors", "venue", "year", "track", "status", "doi", "url", "pdf_url")
-TEX = {
-    "\\": r"\textbackslash{}",
-    "{": r"\{",
-    "}": r"\}",
-    "&": r"\&",
-    "%": r"\%",
-    "#": r"\#",
-    "_": r"\_",
-    "$": r"\$",
-    "~": r"\textasciitilde{}",
-    "^": r"\textasciicircum{}",
-}
 
 
 def cite_key(pid: str) -> str:
-    return "p" + pid.encode().hex()
-
-
-def tex(value: str) -> str:
-    # Preserve literal technical strings. Never turn an untrusted command into TeX.
-    return "".join(TEX.get(ch, ch) for ch in value)
-
-
-def bibtex(row: dict) -> bytes:
-    fields = dict(
-        title="{" + tex(row["title"]) + "}",
-        author=" and ".join("{" + tex(name) + "}" for name in row["authors"]),
-        booktitle=tex(row["venue"]),
-        year=str(row["year"]),
-        doi=tex(row["doi"] or ""),
-        url=tex(row["url"]),
-        note=row["status"] if row["status"] in ("withdrawn", "retracted") else "",
-    )
-    parts = [f"  {name} = {{{value}}}" for name, value in fields.items() if value]
-    return ("@inproceedings{" + cite_key(row["id"]) + ",\n" + ",\n".join(parts) + "\n}\n\n").encode()
-
-
-def ris(row: dict) -> bytes:
-    fields = [
-        ("TY", "CONF"),
-        ("ID", cite_key(row["id"])),
-        ("TI", row["title"]),
-        *(("AU", name) for name in row["authors"]),
-        ("T2", row["venue"]),
-        ("PY", row["year"]),
-        ("DO", row["doi"]),
-        ("UR", row["url"]),
-        ("N1", row["status"] if row["status"] in ("withdrawn", "retracted") else None),
-    ]
-    return ("".join(f"{k}  - {v}\r\n" for k, v in fields if v) + "ER  - \r\n\r\n").encode()
-
-
-def csl(row: dict) -> dict:
-    fields = {
-        "id": cite_key(row["id"]),
-        "type": "paper-conference",
-        "title": row["title"],
-        "author": [{"literal": name} for name in row["authors"]],
-        "container-title": row["venue"],
-        "issued": {"date-parts": [[row["year"]]]},
-        "URL": row["url"],
-    }
-    if row["doi"]:
-        fields["DOI"] = row["doi"]
-    if row["status"] in ("withdrawn", "retracted"):
-        fields["note"] = row["status"]
-    return fields
-
-
-def csv_line(values: Sequence) -> bytes:
-    output = io.StringIO(newline="")
-
-    def cell(value):
-        if isinstance(value, list):
-            value = "; ".join(value)
-        if isinstance(value, str) and value.lstrip().startswith(
-            ("=", "+", "-", "@", "\uff1d", "\uff0b", "\uff0d", "\uff20")
-        ):
-            return "'" + value
-        return value
-
-    csv.writer(output).writerow([cell(v) for v in values])
-    return output.getvalue().encode()
+    return scalar("cite_key", text=pid)
 
 
 def _write_stream(sink: BinaryIO, chunks: Iterator[bytes]) -> tuple[int, str]:
@@ -146,8 +66,8 @@ def export(
         raise CatalogError(field="reason")
     if not isinstance(output, (str, Path)) or not str(output) or "\x00" in str(output):
         raise CatalogError(field="output")
-    results = db._engine.execute(query)
-    order = results.order
+    results = db._reader.call("rank", query=query.json())
+    order = results["order"]
     selection = "all" if selected_ids is None else "selected"
     if selected_ids is not None:
         if (
@@ -160,9 +80,11 @@ def export(
         if len(set(chosen)) != len(chosen) or not set(chosen) <= set(order):
             raise CatalogError(field="selected_ids", reason="duplicate_or_outside_query")
         order = chosen
-    warnings = list(results.warnings)
-    inactive_rows = db._engine.columns["inactive"]
-    inactive = [db._store.record(n)["id"] for n in order if n in inactive_rows]
+    warnings = results["warnings"]
+    receipt_data = db._reader.call(
+        "sources", query=query.json(), selected=order if selected_ids is not None else None
+    )
+    inactive = [db._store.record(n)["id"] for n in receipt_data["inactive"]]
     if inactive and "INACTIVE" not in warnings:
         warnings.append("INACTIVE")
     meta = dict(
@@ -182,24 +104,21 @@ def export(
                 obj["reason"] = reason
             yield encode(obj) + b"\n"
             return
-        if format == "csl-json":
-            yield b"["
-        if format == "csv":
-            yield csv_line(COLUMNS)
-        for i, n in enumerate(order):
-            row = db._store.record(n, True)
-            if format == "bibtex":
-                yield bibtex(row)
-            elif format == "ris":
-                yield ris(row)
-            elif format == "jsonl":
-                yield encode(row) + b"\n"
-            elif format == "csl-json":
-                yield (b"," if i else b"") + encode(csl(row))
-            else:
-                yield csv_line([row[k] for k in COLUMNS])
-        if format == "csl-json":
-            yield b"]\n"
+        # Keep the output streaming and retain detail records only for one page.
+        offset = 0
+        for batch in batched(order, 32):
+            rows = [db._store.record(n, True) for n in batch]
+            yield db._reader.call(
+                "format",
+                encode(rows),
+                format=format,
+                offset=offset,
+                start=offset == 0,
+                end=offset + len(rows) == len(order),
+            ).encode()
+            offset += len(rows)
+        if not order:
+            yield db._reader.call("format", b"[]", format=format, start=True, end=True).encode()
 
     dest = None if str(output) == "-" else Path(output)
 
@@ -210,14 +129,12 @@ def export(
             **meta,
             format=format,
             records=len(order),
-            total=len(results.order),
+            total=results["total"],
             bytes=length,
             sha256=digest,
             warnings=warnings,
             inactive_ids=inactive,
-            sources=sorted(
-                {db._engine.editions[db._engine.columns["edition"][n]]["key"] for n in order}
-            ),
+            sources=receipt_data["sources"],
         )
 
     try:
