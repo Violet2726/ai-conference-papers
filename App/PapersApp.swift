@@ -42,6 +42,7 @@ struct PapersApp: App {
                                 BackupView.removeInterruptedExports()
                                 return try Catalog(url: url)
                             }.value
+                            Installation.recordLaunch()
                             let cloud = Cloud()
                             let account = try await cloud.restore()
                             session = try Workspace(catalog: catalog, cloud: cloud, account: account)

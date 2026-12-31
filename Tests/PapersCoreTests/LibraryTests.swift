@@ -24,6 +24,7 @@ private func remote(_ entry: LibraryEntry, _ revision: Int) -> SyncResult.Remote
     defer { try? FileManager.default.removeItem(at: directory) }
     let (catalog, paper, db) = try await stores(directory)
     try await db.change(card: paper, snapshot: catalog.info.snapshot) { $0.saved = 134 }
+    #expect(try await db.verify().pending == 1)
     let sent = try await db.batch()
     let edit = try #require(sent.edits.first)
     let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(edit)) as! [String: Any]

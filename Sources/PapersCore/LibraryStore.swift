@@ -41,6 +41,16 @@ public actor LibraryStore {
         try db.put(row.slot, encoder.encode(row), pending: row.mutation != nil)
     }
 
+    public func verify() throws -> LibrarySnapshot {
+        try db.verify()
+        cached = nil
+        let state = try snapshot()
+        for entry in state.entries.values { try LibraryValue.paper(entry).checked() }
+        for saved in state.queries { try LibraryValue.query(saved).checked() }
+        for text in state.translations { try LibraryValue.translation(text).checked() }
+        return state
+    }
+
     public func snapshot() throws -> LibrarySnapshot {
         if let cached { return cached }
         var result = LibrarySnapshot()

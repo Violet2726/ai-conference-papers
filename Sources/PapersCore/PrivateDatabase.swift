@@ -1,6 +1,16 @@
 import Foundation
 import CPlatform
 
+/// The single "ok" row is emitted only after SQLite has checked every page.
+func validPages(in db: OpaquePointer) -> Bool {
+    var result: OpaquePointer?
+    guard sqlite3_prepare_v2(db, "PRAGMA quick_check(1)", -1, &result, nil) == SQLITE_OK, let result else { return false }
+    defer { sqlite3_finalize(result) }
+    guard sqlite3_step(result) == SQLITE_ROW, let bytes = sqlite3_column_text(result, 0),
+          String(cString: bytes) == "ok", sqlite3_step(result) == SQLITE_DONE else { return false }
+    return true
+}
+
 /// Confined to one LibraryStore actor. Bindings are copied before Swift buffers leave scope.
 final class PrivateDatabase {
     private let handle: OpaquePointer
@@ -28,6 +38,10 @@ final class PrivateDatabase {
             """)
     }
     deinit { sqlite3_close(handle) }
+
+    func verify() throws {
+        guard validPages(in: handle) else { throw LibraryError.storage }
+    }
 
     private func execute(_ sql: String) throws {
         guard sqlite3_exec(handle, sql, nil, nil, nil) == SQLITE_OK else { throw LibraryError.storage }

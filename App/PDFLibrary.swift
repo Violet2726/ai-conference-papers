@@ -186,7 +186,7 @@ actor PDFLibrary {
         try PDFBackup.validate([file])
         guard folder.isFileURL else { throw PDFError.unavailable }
         if let existing = try list().first(where: { $0.id == file.id }),
-           (try? open(existing)) != nil { return false }
+           (try? verify(existing)) != nil { return false }
         let scope = folder.startAccessingSecurityScopedResource()
         defer { if scope { folder.stopAccessingSecurityScopedResource() } }
         let child = folder.appending(path: file.digest + ".pdf")
@@ -197,16 +197,17 @@ actor PDFLibrary {
         return true
     }
 
-    // Stage once under file protection. Hash and bound the byte stream before parsing it.
-    private func save(_ path: URL, origin: PDFFile.Origin, grant: FileGrant?, expectedPages: Int? = nil,
-                      restoring restored: PDFFile? = nil) throws -> PDFFile {
-        var rows = try list()
-        let staging = directory.appending(path: UUID().uuidString + ".part")
-        defer { try? files.removeItem(at: staging) }
-        try Data().write(to: staging, options: .completeFileProtection)
+    func verify(_ file: PDFFile) throws {
+        let path = try open(file)
+        let (bytes, digest) = try inspect(path)
+        guard file.digest == digest, file.bytes == bytes, let pdf = CGPDFDocument(path as CFURL),
+              pdf.isUnlocked, pdf.numberOfPages == file.pages else { throw PDFError.unreadable }
+    }
+
+    private func inspect(_ path: URL, copyTo staging: URL? = nil) throws -> (Int, String) {
         let input = try FileHandle(forReadingFrom: path)
         defer { try? input.close() }
-        let output = try FileHandle(forWritingTo: staging)
+        let output = try staging.map { try FileHandle(forWritingTo: $0) }
         var bytes = 0, hash = SHA256()
         do {
             while let data = try input.read(upToCount: 1 << 20), !data.isEmpty {
@@ -215,15 +216,26 @@ actor PDFLibrary {
                 bytes += data.count
                 guard bytes <= Self.maxBytes else { throw PDFError.size }
                 hash.update(data: data)
-                try output.write(contentsOf: data)
+                try output?.write(contentsOf: data)
             }
-            try output.close()
+            try output?.close()
         } catch {
-            try? output.close()
+            try? output?.close()
             throw error
         }
         let digest = hash.finalize().map { String(format: "%02x", $0) }.joined()
         guard bytes > 0 else { throw PDFError.size }
+        return (bytes, digest)
+    }
+
+    // Stage once under file protection. Hash and bound the byte stream before parsing it.
+    private func save(_ path: URL, origin: PDFFile.Origin, grant: FileGrant?, expectedPages: Int? = nil,
+                      restoring restored: PDFFile? = nil) throws -> PDFFile {
+        var rows = try list()
+        let staging = directory.appending(path: UUID().uuidString + ".part")
+        defer { try? files.removeItem(at: staging) }
+        try Data().write(to: staging, options: .completeFileProtection)
+        let (bytes, digest) = try inspect(path, copyTo: staging)
         if let grant, grant.bytes != bytes || grant.sha256 != digest { throw CloudError.invalidFile }
         if let restored, restored.bytes != bytes || restored.digest != digest { throw CloudError.invalidFile }
         guard let pdf = CGPDFDocument(staging as CFURL) else { throw PDFError.unreadable }

@@ -56,8 +56,9 @@ struct AccountView: View {
                         Label("备份与恢复", systemImage: "externaldrive")
                     }.accessibilityIdentifier("backup")
                     LabeledContent("离线目录", value: workspace.catalog.info.release)
-                    LabeledContent("应用版本", value: appVersion)
-                    Text(Bundle.main.bundleIdentifier ?? "").font(.caption.monospaced()).textSelection(.enabled)
+                    NavigationLink { LocalCheck() } label: {
+                        LabeledContent("安装与离线检查", value: Installation.version)
+                    }.accessibilityIdentifier("localCheck")
                 } footer: {
                     Text("关闭后不再写入新的位置。原有笔记、收藏和阅读记录会保留。")
                 }
@@ -116,11 +117,6 @@ struct AccountView: View {
                 NavigationLink(item.key) { ConflictView(item: item) }
             }
         }
-    }
-
-    private var appVersion: String {
-        let info = Bundle.main.infoDictionary
-        return (info?["CFBundleShortVersionString"] as? String ?? "") + " (" + (info?["CFBundleVersion"] as? String ?? "") + ")"
     }
 
     private func run(_ work: @escaping @MainActor () async throws -> Void) {

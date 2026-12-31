@@ -80,6 +80,10 @@ final class Archive {
     }
     deinit { sqlite3_close(db) }
 
+    func verify() throws {
+        guard validPages(in: db) else { throw CatalogError.integrity }
+    }
+
     private func read<T>(_ sql: String, _ key: String, _ block: (OpaquePointer) throws -> T) throws -> T {
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
@@ -228,6 +232,20 @@ public actor Catalog {
         }
         let record = try archive.decoder.decode(Paper.self, from: data[range])
         return detail ? record : record.libraryCard
+    }
+
+    /// Optional post-install check. Check all SQLite pages and round-trip
+    /// a set of evenly spaced records through the SDK identity lookup.
+    public func verify() throws {
+        try archive.verify()
+        clearPages()
+        for i in 0...info.editions.count {
+            try Task.checkCancellation()
+            let n = (info.records - 1) * i / info.editions.count
+            let card = try record(n, detail: true)
+            guard let source = card.evidence?.source, info.editions.contains(where: { $0.key == source }),
+                  try paper(id: card.id) == card else { throw CatalogError.integrity }
+        }
     }
 
     public func paper(id: String) throws -> Paper {

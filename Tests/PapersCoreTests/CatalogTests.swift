@@ -56,6 +56,7 @@ func sdkParity(_ name: String) async throws {
 
 @Test func releaseIntegrityAndEvidence() async throws {
     let db = try Catalog(url: bundled)
+    try await db.verify()
     let pin = try JSONDecoder().decode([String:String].self, from: Data(contentsOf: root.appending(path: "Catalog.json")))
     #expect(db.info.snapshot == pin["snapshot"])
     #expect(db.info.release == pin["release"])
