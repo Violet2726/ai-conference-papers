@@ -42,7 +42,6 @@ case "$1" in
       -resultBundlePath "$out/Tests.xcresult" -parallel-testing-enabled NO \
       -test-timeouts-enabled YES -default-test-execution-time-allowance 300 -quiet test-without-building
     stop_recording
-    xcrun xcresulttool get test-results summary --path "$out/Tests.xcresult"
     xcodebuild "${common[@]}" "${destination[@]}" "CURRENT_PROJECT_VERSION=$((GITHUB_RUN_NUMBER + 1))" -quiet build
     python3 Scripts/check-update.py "$udid" "$out/DerivedData/Build/Products/Debug-iphonesimulator/Papers.app" "$GITHUB_RUN_NUMBER"
     ;;

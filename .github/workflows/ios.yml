@@ -44,6 +44,7 @@ jobs:
         if: always() && hashFiles('.builds/Tests.xcresult/Info.plist') != ''
         run: |
           xcrun xcresulttool export attachments --path .builds/Tests.xcresult --output-path .builds/captures
+          xcrun xcresulttool get test-results summary --path .builds/Tests.xcresult | tee .builds/captures/Summary.json
           if [[ -s .builds/Preview.mp4 ]]; then mv .builds/Preview.mp4 .builds/captures/; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always() && hashFiles('.builds/captures/**') != ''
