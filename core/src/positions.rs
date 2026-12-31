@@ -152,21 +152,35 @@ fn requested(expr: &Expression, lex: &Lexicon, unique: bool) -> BTreeSet<Wanted>
     keys
 }
 
-fn extend(dest: &mut Vec<u64>, raw: &RawValue, limit: u64) -> Result<()> {
-    let deltas: Vec<u64> = serde_json::from_str(raw.get()).map_err(|_| damaged("postings"))?;
+#[cfg(any(test, feature = "python"))]
+pub mod audit;
+
+// The query reader and the complete release audit must reject the same
+// malformed deltas, including a repeated position at a block boundary.
+fn absolutize(deltas: &mut [u64], mut previous: Option<u64>, limit: u64) -> Result<()> {
     if deltas.is_empty() {
         return Err(damaged("postings"));
     }
-    // Each physical block restarts its delta base at zero, including the
-    // continuation of a very frequent term. Its absolute order cannot restart.
+    // A physical continuation restarts its delta base, not its order.
     let mut p = 0_u64;
-    dest.reserve(deltas.len());
-    for d in deltas {
-        p = p.checked_add(d).ok_or_else(|| damaged("postings"))?;
-        if p >= limit || dest.last().is_some_and(|&prev| prev >= p) {
+    for delta in deltas {
+        p = p.checked_add(*delta).ok_or_else(|| damaged("postings"))?;
+        if p >= limit || previous.is_some_and(|prev| prev >= p) {
             return Err(damaged("postings"));
         }
-        dest.push(p);
+        *delta = p;
+        previous = Some(p);
+    }
+    Ok(())
+}
+
+fn extend(dest: &mut Vec<u64>, raw: &RawValue, limit: u64) -> Result<()> {
+    let mut deltas: Vec<u64> = serde_json::from_str(raw.get()).map_err(|_| damaged("postings"))?;
+    absolutize(&mut deltas, dest.last().copied(), limit)?;
+    if dest.is_empty() {
+        *dest = deltas;
+    } else {
+        dest.append(&mut deltas);
     }
     Ok(())
 }

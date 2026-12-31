@@ -4,7 +4,7 @@ use crate::identity::identify;
 use crate::positions::{Lists, Positions, Prefixes};
 use crate::query::{Expression, FACETS, Lexicon, Query, Sort, title_query};
 use crate::score::{Scorer, Scores};
-use crate::text::normalize;
+use crate::text::{normalize, title_key};
 use serde::Serialize;
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -234,13 +234,7 @@ pub fn execute(
     catalog.request(&roots)?;
     let mut titles = vec![];
     if let Some(title) = &candidate {
-        let key = format!(
-            "title:{}",
-            normalize(title)
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-        );
+        let key = title_key(&normalize(title));
         titles = catalog.lookup(&[key])?.pop().unwrap();
         if in_box && !titles.is_empty() && title == &q.q {
             q.q = title_query(title)?;

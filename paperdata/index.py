@@ -6,6 +6,7 @@ import re
 from collections.abc import Iterator
 
 from . import _core
+from .errors import InvalidQuery
 from .native import scalar
 
 RULES = scalar("rules")
@@ -21,17 +22,19 @@ def words(value: str) -> tuple[str, ...]:
     return tuple(_core.words(value))
 
 
+def word_count(value: str) -> int:
+    return _core.word_count(value)
+
+
 def spans(value: str) -> Iterator[tuple[str, int, int]]:
     return iter(_core.spans(value))
 
 
 def identifier(text: str) -> tuple[str, bool] | None:
-    route = scalar("identify", text=text)
-    return (route["key"], route["optional"]) if route else None
-
-
-def title_lookup_key(value: str) -> str:
-    return "title:" + " ".join(normalize(value).split())
+    try:
+        return _core.identify(text)
+    except ValueError as error:
+        raise InvalidQuery(reason=str(error)) from None
 
 
 def title_postings(titles: list[str]) -> dict[str, list[int]]:
@@ -41,16 +44,24 @@ def title_postings(titles: list[str]) -> dict[str, list[int]]:
     well, even if they differ in punctuation, plurals or capitalization.
     """
     spellings: dict[tuple[str, ...], set[str]] = {}
+    lengths: dict[str, set[int]] = {}
+    sequences = []
     for title in titles:
-        if tokens := words(title):
-            spellings.setdefault(tokens, set()).add(title_lookup_key(title))
+        key, terms = _core.title_entry(title)
+        seq = tuple(terms)
+        sequences.append(seq)
+        if seq:
+            spellings.setdefault(seq, set()).add(key)
+            lengths.setdefault(seq[0], set()).add(len(seq))
     result: dict[str, list[int]] = {}
-    for n, title in enumerate(titles):
-        tokens = words(title)
-        for start in range(len(tokens)):
-            for end in range(start + 1, len(tokens) + 1):
-                if keys := spellings.get(tokens[start:end]):
-                    for key in sorted(keys):
+    for n, tokens in enumerate(sequences):
+        for start, word in enumerate(tokens):
+            # Probe only phrase lengths actually observed for this first word.
+            for size in lengths.get(word, ()):
+                if start + size > len(tokens):
+                    continue
+                if matches := spellings.get(tokens[start : start + size]):
+                    for key in sorted(matches):
                         hits = result.setdefault(key, [])
                         if not hits or hits[-1] != n:
                             hits.append(n)

@@ -13,12 +13,13 @@ import pytest
 from confpapers import Catalog, CatalogError, IntegrityError, InvalidQuery, NotFound, Query, sync
 from confpapers.export import cite_key
 from confpapers.schema import MANIFEST, PAPER, REVIEW, command
+from paperdata._core import PostingCheck
 from paperdata.codec import digest, encode
 from paperdata.index import spans, words
 from paperdata.pipeline.compile import build_release, fixture, forms, vocabulary
 from paperdata.pipeline.package import pack
 from paperdata.pipeline.records import admit
-from paperdata.verify import positions, verify
+from paperdata.verify import verify
 from tools.oracle import generate
 
 BASE = Path(__file__).resolve().parents[1]
@@ -432,10 +433,12 @@ def test_bounds_and_missing(tmp_path, tiny):
     with pytest.raises(CatalogError) as err:
         Catalog.open(root=tmp_path / "empty")
     assert err.value.code == "SNAPSHOT_MISSING"
-    for deltas in ([0, 0], [-1], [3 * 65536], [True], []):
-        with pytest.raises(IntegrityError):
-            list(positions(deltas, 3))
-    assert list(positions([0, 1, 1], 3)) == [0, 1, 2]
+    index = PostingCheck([3, 1, 1], [0, 0, 1])
+    for deltas in ([0, 0], [-1], [3 * 65536], [True], [], [3], [16384]):
+        assert not index.accept(json.dumps({"a": deltas}).encode(), 1, "a", "a")
+    assert index.accept(b'{"a":[0,1,1]}', 1, "a", "a")
+    assert not index.accept(b'{"a":[2]}', 1, "a", "a")
+    assert index.accept(b'{"a":[65536]}', 1, "a", "a")
     with pytest.raises(CatalogError):
         sync(source=d, snapshot=pin, root=tmp_path / "small", max_bytes=1)
     with pytest.raises(IntegrityError):

@@ -7,24 +7,11 @@ from collections import Counter
 from datetime import date
 from pathlib import Path
 
-from .codec import CARD_FIELDS, CONTRACT, PAGE, PAPER_FIELDS, digest
+from ._core import PostingCheck
+from .codec import CARD_FIELDS, CONTRACT, PAGE, PAPER_FIELDS, decode, digest
 from .errors import IntegrityError
-from .index import record_keys, title_postings, words
+from .index import record_keys, title_postings, word_count
 from .snapshot import Store
-
-
-def positions(deltas: list[int], size: int):
-    if not isinstance(deltas, list) or not deltas:
-        raise IntegrityError("postings")
-    p = 0
-    for i, delta in enumerate(deltas):
-        if type(delta) is not int or delta < 0 or i and delta == 0:
-            raise IntegrityError("postings")
-        p += delta
-        if p >= size * 65536:
-            raise IntegrityError("postings")
-        yield p
-
 
 _PREPRINT = re.compile(r"https://arxiv\.org/abs/\d{4}\.\d{4,5}v[1-9]\d*")
 
@@ -159,7 +146,7 @@ def _verify(store: Store) -> dict:
                 count = cols[key + "_words"][n]
                 if (
                     type(count) is not int
-                    or count != len(words(r[key] or ""))
+                    or count != word_count(r[key] or "")
                     or (count == 0) != (r[key] is None)
                 ):
                     raise IntegrityError(key + "_words")
@@ -219,24 +206,11 @@ def _verify(store: Store) -> dict:
         raise IntegrityError("identifiers")
     if sorted(store.read(store.files["titles"], cache=False)) != list(range(store.size)):
         raise IntegrityError("titles")
-    previous = None
-    last = -1
+    index = PostingCheck(cols["title_words"], cols["abstract_words"])
     for info in store.directory("postings"):
-        block = store.read(info, cache=False)
-        if (
-            list(block) != sorted(block)
-            or next(iter(block)) != info["first"]
-            or next(reversed(block)) != info["last"]
-        ):
+        block = decode(info, store.raw(info))
+        if not index.accept(block, info["records"], info["first"], info["last"]):
             raise IntegrityError("postings")
-        for term, deltas in block.items():
-            for p in positions(deltas, store.size):
-                field = (p >> 14) & 3
-                if field < 2 and (p & 16383) >= cols[("title_words", "abstract_words")[field]][p >> 16]:
-                    raise IntegrityError("postings")
-                if term == previous and p <= last:
-                    raise IntegrityError("postings")
-                previous, last = term, p
     return dict(
         ok=True,
         contract=CONTRACT,

@@ -33,6 +33,7 @@ from paperdata.index import (
     normalize,
     record_keys,
     title_postings,
+    word_count,
     words,
 )
 
@@ -353,7 +354,7 @@ def facets(rows: list[dict], editions: list[dict]) -> dict:
         for name, d in indices.items()
     }
     for key in ("title", "abstract"):
-        columns[key + "_words"] = [len(words(row[key] or "")) for row in rows]
+        columns[key + "_words"] = [word_count(row[key] or "") for row in rows]
     return {"values": tables, "columns": columns}
 
 

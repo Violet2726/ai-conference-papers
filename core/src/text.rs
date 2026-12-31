@@ -99,27 +99,8 @@ pub fn spans(source: &str) -> Vec<Token> {
         }
     }
     let chars: Vec<_> = text.chars().collect();
-    let is_word = |i| chars.get(i).copied().is_some_and(alnum);
-    let mut i = 0;
-    while i < chars.len() {
-        let start = i;
-        i += 1;
-        if !is_word(start) {
-            continue;
-        }
-        if chars.get(i) == Some(&'*') && !is_word(i + 1) && category(chars[start]) != DecimalNumber
-        {
-            i += 1;
-        } else {
-            while i < chars.len() && (is_word(i) || ('\u{300}'..='\u{36f}').contains(&chars[i])) {
-                i += 1;
-            }
-            if chars.get(i..i + 2) == Some(&['+', '+']) && !is_word(i + 2) {
-                i += 2;
-            } else if chars.get(i) == Some(&'#') && !is_word(i + 1) {
-                i += 1;
-            }
-        }
+    for range in boundaries(&chars) {
+        let (start, i) = (range.start, range.end);
         let term = canonical(chars[start..i].iter().collect());
         let (a, b) = if offsets.is_empty() {
             (start, i)
@@ -131,13 +112,86 @@ pub fn spans(source: &str) -> Vec<Token> {
     terms
 }
 
+// Normalization and token boundaries are shared by indexing, validation
+// and evidence. Only an evidence request needs the original scalar map.
+fn boundaries(chars: &[char]) -> impl Iterator<Item = std::ops::Range<usize>> {
+    let is_word = move |i| chars.get(i).copied().is_some_and(alnum);
+    let mut i = 0;
+    std::iter::from_fn(move || {
+        loop {
+            if i == chars.len() {
+                return None;
+            }
+            let start = i;
+            i += 1;
+            if !is_word(start) {
+                continue;
+            }
+            if chars.get(i) == Some(&'*')
+                && !is_word(i + 1)
+                && category(chars[start]) != DecimalNumber
+            {
+                i += 1;
+            } else {
+                while i < chars.len() && (is_word(i) || ('\u{300}'..='\u{36f}').contains(&chars[i]))
+                {
+                    i += 1;
+                }
+                if chars.get(i..i + 2) == Some(&['+', '+']) && !is_word(i + 2) {
+                    i += 2;
+                } else if chars.get(i) == Some(&'#') && !is_word(i + 1) {
+                    i += 1;
+                }
+            }
+            return Some(start..i);
+        }
+    })
+}
+
+/// The title route keeps punctuation in its lookup key; the posting lists
+/// still include every longer title that contains the same sequence of words.
+pub fn title_key(normalized: &str) -> String {
+    format!(
+        "title:{}",
+        normalized.split_whitespace().collect::<Vec<_>>().join(" ")
+    )
+}
+
 pub fn words(source: &str) -> Vec<String> {
-    spans(source).into_iter().map(|v| v.0).collect()
+    normalized_words(&normalize(source))
+}
+
+pub fn normalized_words(normalized: &str) -> Vec<String> {
+    let chars: Vec<_> = normalized.chars().collect();
+    boundaries(&chars)
+        .map(|range| canonical(chars[range].iter().collect()))
+        .collect()
+}
+
+#[cfg(any(feature = "python", test))]
+pub fn word_count(source: &str) -> usize {
+    let chars: Vec<_> = normalize(source).chars().collect();
+    boundaries(&chars).count()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn evidence_and_the_compiler_segment_the_same_original_text() {
+        for raw in [
+            "",
+            "Robust 3D α⋆ kernels, A* C++ C# and C++17",
+            "ß ﬂ ① İ İ́ Å",
+            "标识 β-VAE: 42",
+            "𝔾nn\u{301} 가 中文 e\u{301} x*2 \u{200b}β# 3*",
+            "A1_17 E+E ½ـB 東京🧪",
+        ] {
+            let expected: Vec<_> = spans(raw).into_iter().map(|t| t.0).collect();
+            assert_eq!(words(raw), expected);
+            assert_eq!(word_count(raw), expected.len());
+        }
+    }
     #[test]
     fn scalar_boundaries_survive_compatibility_and_composition() {
         assert_eq!(unicode_normalization::UNICODE_VERSION, (15, 0, 0));
