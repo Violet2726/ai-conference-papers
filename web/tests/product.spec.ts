@@ -1687,9 +1687,13 @@ test('repository and translation setup links work in both languages at phone and
     if (!(await address.isVisible())) await self.click()
     const guide = modal(page).getByRole('link', { name: en ? 'Setup guide' : '查看配置教程' })
     await expect(guide).toBeVisible()
-    const expected = en ? 'README.en.md#connect-a-translation-service' : 'README.md#连接翻译服务'
+    const source = process.env.VERCEL_GIT_COMMIT_SHA || process.env.GITHUB_SHA || 'dev/monorepo'
+    const file = en ? 'README.en.md' : 'README.md'
+    const heading = en ? 'Connect a translation service' : '连接翻译服务'
+    expect(readFileSync(file, 'utf8').split(/\r?\n/)).toContain('## ' + heading)
+    const expected = file + '#' + heading.toLowerCase().replaceAll(' ', '-')
     expect(decodeURI(await guide.evaluate((a) => (a as HTMLAnchorElement).href))).toBe(
-      root + '/blob/frontend/' + expected,
+      root + '/blob/' + source + '/web/' + expected,
     )
     await expect(guide).toHaveAttribute('target', '_blank')
     await expect(guide).toHaveAttribute('rel', /noreferrer/)

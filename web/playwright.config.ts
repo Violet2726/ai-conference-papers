@@ -11,6 +11,14 @@ process.env.no_proxy = process.env.NO_PROXY = [...bypass].join(',')
 export default defineConfig({
   testDir: './tests',
   testMatch: '**/*.spec.ts',
+  // Exclude integration modules before Playwright imports their server
+  // dependencies. A static reader run has no cloud image or test database.
+  testIgnore: [
+    ...(process.env.ACP_TEST_DATABASE_URL && process.env.VITE_ACCOUNTS === '1'
+      ? []
+      : ['**/account.spec.ts']),
+    ...(process.env.ACP_TEST_SERVICE ? [] : ['**/translation.spec.ts']),
+  ],
   workers: 3,
   fullyParallel: false,
   timeout: 120000,
