@@ -23,7 +23,6 @@ struct PapersApp: App {
                     .id(session.id)
                     .task(id: phase) {
                         guard phase == .active else { return }
-                        do { try await session.reload(); try await session.refreshFiles() } catch { session.handle(error) }
                         await session.foreground()
                     }
                     .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
@@ -46,10 +45,14 @@ struct PapersApp: App {
                                 BackupView.removeInterruptedExports()
                                 return try Catalog(url: url)
                             }.value
+                            LocalTiming.report("Catalog open", since: started)
                             let cloud = Cloud()
+                            let keychain = ContinuousClock.now
                             let account = try await cloud.restore()
-                            session = try Workspace(catalog: catalog, cloud: cloud, account: account)
+                            LocalTiming.report("Session restore", since: keychain)
+                            session = try await Workspace(catalog: catalog, cloud: cloud, account: account)
                             Installation.localOpenTime = started.duration(to: .now)
+                            LocalTiming.report("Workspace ready", since: started)
                             Installation.recordLaunch()
                         } catch { failure = error.localizedDescription }
                     }
@@ -93,6 +96,8 @@ struct PapersTabs: View {
                 SearchView(catalog: workspace.catalog, query: $query, account: $workspace.presentAccount)
             }
         }
+        .onAppear { LocalTiming.report("Tabs visible") }
+        .onChange(of: selected) { LocalTiming.report("Tab changed") }
         .sheet(isPresented: $workspace.presentAccount) { AccountView(replace: replace) }
         .alert("未完成操作", isPresented: Binding(get: { workspace.issue != nil }, set: { if !$0 { workspace.issue = nil } })) {
             Button("好", role: .cancel) { workspace.issue = nil }

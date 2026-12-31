@@ -120,7 +120,9 @@ struct SearchView: View {
                 guard request != Query() else { return }
                 do {
                     if !request.q.isEmpty { try await Task.sleep(for: .milliseconds(240)) }
+                    let started = ContinuousClock.now
                     let result = try await catalog.search(request, explaining: true)
+                    LocalTiming.report("First results", since: started)
                     guard !Task.isCancelled && query == request else { return }
                     evidence = result.evidence
                     rows = result.items

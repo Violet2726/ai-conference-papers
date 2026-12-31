@@ -87,6 +87,31 @@ public struct LibraryEntry: Codable, Equatable, Sendable, Identifiable {
         self.snapshot = snapshot
     }
 
+    /// An editor may be open across a sync or deletion. Compare both the text
+    /// it actually displayed and its version before replacing an existing note.
+    public mutating func updateNote(_ text: String, replacing original: String, version expected: Int, at stamp: Int) throws {
+        guard note != text else { return }
+        guard version == expected, note == original else { throw LibraryError.conflict }
+        guard text.utf16.count <= 64000 else { throw LibraryError.oversized }
+        note = text
+        modified = stamp
+        version += 1
+    }
+
+    public mutating func setTag(_ tag: String, included: Bool, at stamp: Int) throws {
+        let label = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !label.isEmpty, label.utf16.count <= 64 else { throw LibraryError.oversized }
+        var current = tags ?? []
+        if included {
+            guard !current.contains(label) else { return }
+            current.append(label)
+            if saved == 0 { saved = stamp }
+        } else {
+            current.removeAll { $0 == label }
+        }
+        tags = current.isEmpty ? nil : current
+    }
+
     /// Preserve the frontend's explicit nulls, and never duplicate the paper body in a sync record.
     private struct Card: Encodable {
         let paper: Paper

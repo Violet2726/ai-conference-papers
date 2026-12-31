@@ -60,6 +60,7 @@ final class ReadingSession {
         page = min(file.pages, max(1, start.page))
         initial = start
         translated = file.origin.kind == .bilingual && (start.point?.x ?? 0) >= 0.5
+        let started = ContinuousClock.now
         guard let doc = PDFDocument(url: url), doc.pageCount == file.pages else { throw PDFError.unreadable }
         view.displayMode = .singlePageContinuous
         view.displayDirection = .vertical
@@ -70,6 +71,7 @@ final class ReadingSession {
         view.document = doc
         view.autoScales = true
         view.accessibilityIdentifier = "pdfViewport"
+        LocalTiming.report("PDFKit opened", since: started)
     }
 
     func resize() {

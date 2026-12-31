@@ -32,13 +32,50 @@ public actor LibraryStore {
 
     private func row(_ table: String, _ key: String) throws -> Row {
         guard let data = try db.get(table + "/" + key) else { return Row(table: table, key: key) }
-        return try decoder.decode(Row.self, from: data)
+        var item = try decoder.decode(Row.self, from: data)
+        guard item.table == table, item.key == key else { throw LibraryError.invalid }
+        // On a clean row the current value already is the last server value.
+        if item.mutation == nil && item.revision > 0 { item.shadow = item.value }
+        return item
     }
 
-    private func write(_ row: Row) throws {
-        cached = nil
+    private func write(_ row: Row, over prior: Row) throws {
         try row.value?.checked()
-        try db.put(row.slot, encoder.encode(row), pending: row.mutation != nil)
+        let pending = row.mutation != nil
+        var record = row
+        if !pending { record.shadow = nil }
+        if owner == nil && record.value == nil {
+            try db.delete(record.slot)
+        } else {
+            let payload = try encoder.encode(record)
+            // The stored object encloses the full outgoing value. Only run an
+            // exact wire-size check when the envelope could exceed the limit.
+            if pending && payload.count > 1024 * 1024 { try row.value?.checkSize() }
+            try db.put(record.slot, payload, pending: pending)
+        }
+        guard cached != nil else { return }
+        if pending != (prior.mutation != nil) { cached?.pending += pending ? 1 : -1 }
+        guard prior.value != row.value else { return }
+        switch row.table {
+        case "papers":
+            cached?.entryRevision = UUID()
+            if case .paper(let entry) = row.value { cached?.entries[row.key] = entry }
+            else { cached?.entries.removeValue(forKey: row.key) }
+        case "queries":
+            cached?.queries.removeAll { $0.id == row.key }
+            if case .query(let query) = row.value { cached?.queries.append(query) }
+        case "translations":
+            cached?.translations.removeAll { $0.key == row.key }
+            if case .translation(let text) = row.value { cached?.translations.append(text) }
+        default: cached = nil
+        }
+    }
+
+    /// No suspension inside a transaction. Discard any in-memory edits if
+    /// the disk write or the final SQLite commit fails.
+    private func transaction<T>(_ body: () throws -> T) throws -> T {
+        do { return try db.transaction(body) }
+        catch { cached = nil; throw error }
     }
 
     public func verify() throws -> LibrarySnapshot {
@@ -89,13 +126,9 @@ public actor LibraryStore {
         try edit(&entry)
         guard entry.id == card.id else { throw LibraryError.invalid }
         if current.value != .paper(entry) {
-            var next = cached
-            let pending = current.mutation != nil
+            let prior = current
             current.edit(.paper(entry), sync: owner != nil)
-            try write(current)
-            next?.entries[card.id] = entry
-            if !pending && current.mutation != nil { next?.pending += 1 }
-            cached = next
+            try write(current, over: prior)
         }
         return entry
     }
@@ -114,7 +147,7 @@ public actor LibraryStore {
         let prior = state.queries.first { $0.id == id }
         let next = SavedSearch(id: id, snapshot: pin, query: try query.libraryQuery(),
                                at: at, pinned: pinned ?? prior?.pinned ?? false)
-        try db.transaction {
+        try transaction {
             try save(.query(next))
             let recent = (state.queries.filter { $0.id != id } + [next])
                 .filter { !$0.pinned }.sorted { ($0.at, $0.id) > ($1.at, $1.id) }
@@ -124,7 +157,7 @@ public actor LibraryStore {
 
     public func clearHistory() throws {
         let state = try snapshot()
-        try db.transaction {
+        try transaction {
             for q in state.queries where !q.pinned { try remove(.query(q)) }
             for entry in state.entries.values where entry.opened > 0 || entry.position != nil || entry.searchId != nil {
                 if entry.tags?.isEmpty != false && entry.saved == 0 && entry.note.isEmpty && entry.version == 0 && !entry.read {
@@ -152,19 +185,21 @@ public actor LibraryStore {
     public func save(_ value: LibraryValue) throws {
         var current = try row(value.table, value.key)
         if current.value == value { return }
+        let prior = current
         current.edit(value, sync: owner != nil)
-        try write(current)
+        try write(current, over: prior)
     }
 
     public func remove(_ value: LibraryValue) throws {
         var current = try row(value.table, value.key)
         guard current.value == value else { throw LibraryError.conflict }
+        let prior = current
         current.edit(nil, sync: owner != nil)
-        try write(current)
+        try write(current, over: prior)
     }
 
     public func importMissing(_ values: [LibraryValue]) throws -> Int {
-        try db.transaction {
+        try transaction {
             var count = 0
             for value in values {
                 let current = try row(value.table, value.key)
@@ -207,31 +242,13 @@ public actor LibraryStore {
     /// If the user edited while a request was in flight, acknowledge only what was sent.
     public func apply(_ result: SyncResult, sent: SyncBatch, owner expected: String) throws {
         guard owner == expected else { throw LibraryError.wrongAccount }
-        guard result.cursor >= sent.cursor, result.cursor == (result.changes.last?.revision ?? sent.cursor),
-              !result.more || result.cursor > sent.cursor else { throw LibraryError.invalid }
-        var incoming = [String: SyncResult.Remote]()
-        for ack in result.accepted {
-            guard let edit = sent.edits.first(where: { $0.mutation == ack.mutation }), ack.revision > 0 else {
-                throw LibraryError.invalid
-            }
-            let record = SyncResult.Remote(table: edit.table, key: edit.key, mutation: edit.mutation,
-                                           value: edit.value, revision: ack.revision)
-            incoming[record.id] = record
-        }
-        for remote in result.conflicts + result.changes {
-            guard ["papers", "translations", "queries"].contains(remote.table),
-                  !remote.key.contains("/"), !remote.key.isEmpty, remote.revision > 0,
-                  remote.value == nil || (remote.value?.table == remote.table && remote.value?.key == remote.key) else {
-                throw LibraryError.invalid
-            }
-            try remote.value?.checked()
-            if remote.revision > (incoming[remote.id]?.revision ?? 0) { incoming[remote.id] = remote }
-        }
-        try db.transaction {
+        let incoming = try result.validated(for: sent)
+        try transaction {
             guard try cursor() == sent.cursor else { throw LibraryError.invalid }
-            for remote in incoming.values {
+            for remote in incoming {
                 var current = try row(remote.table, remote.key)
                 if current.revision >= remote.revision { continue }
+                let prior = current
                 if let mutation = current.mutation, mutation != remote.mutation {
                     if !sent.edits.contains(where: { $0.mutation == remote.mutation && $0.key == remote.key && $0.table == remote.table }) {
                         let merged = LibraryValue.reconcile(current.shadow, current.value, remote.value)
@@ -239,38 +256,49 @@ public actor LibraryStore {
                             let item = LibraryConflict(id: mutation, table: current.table, key: current.key,
                                                        local: current.value, remote: remote.value)
                             try db.put("dispute/" + mutation, encoder.encode(item))
+                            cached?.conflicts.append(item)
                         }
                         current.edit(merged.value, sync: merged.value != remote.value)
                     }
                 } else { current.edit(remote.value, sync: false) }
                 current.revision = remote.revision
                 current.shadow = remote.value
-                try write(current)
+                try write(current, over: prior)
             }
             try db.put("cursor", encoder.encode(result.cursor))
         }
     }
 
-    public func resolve(_ dispute: LibraryConflict, keepLocal: Bool) throws {
-        try db.transaction {
+    public enum Resolution: Sendable { case keepCurrent, useLocal, combineNotes }
+
+    public func resolve(_ dispute: LibraryConflict, choosing action: Resolution) throws {
+        try transaction {
             let slot = "dispute/" + dispute.id
             guard try db.get(slot) != nil else { throw LibraryError.conflict }
-            if keepLocal {
+            if action != .keepCurrent {
                 var current = try row(dispute.table, dispute.key)
+                let prior = current
                 if case .paper(let local) = dispute.local, case .paper(var currentEntry) = current.value {
-                    if case .paper(let previous) = dispute.remote, previous.note != currentEntry.note { throw LibraryError.conflict }
-                    currentEntry.note = local.note
+                    guard case .paper(let previous) = dispute.remote, previous.note == currentEntry.note else {
+                        throw LibraryError.conflict
+                    }
+                    if action == .combineNotes {
+                        guard !local.note.isEmpty, !currentEntry.note.isEmpty, currentEntry.note != local.note else {
+                            throw LibraryError.conflict
+                        }
+                        currentEntry.note += "\n\n" + local.note
+                    } else { currentEntry.note = local.note }
                     currentEntry.version = max(currentEntry.version, local.version) + 1
                     currentEntry.modified = Int(Date().timeIntervalSince1970 * 1000)
                     current.edit(.paper(currentEntry), sync: true)
                 } else {
-                    guard current.value == dispute.remote else { throw LibraryError.conflict }
+                    guard action == .useLocal, current.value == dispute.remote else { throw LibraryError.conflict }
                     current.edit(dispute.local, sync: true)
                 }
-                try write(current)
+                try write(current, over: prior)
             }
-            cached = nil
             try db.delete(slot)
+            cached?.conflicts.removeAll { $0.id == dispute.id }
         }
     }
 
@@ -283,7 +311,7 @@ public actor LibraryStore {
     /// The outbox contains no source text, model credentials or file grants.
     public func acknowledge(_ key: String, followSummary job: String? = nil) throws {
         guard UUID(uuidString: key) != nil else { throw LibraryError.invalid }
-        try db.transaction {
+        try transaction {
             guard try db.get("operation/" + key) != nil else { return }
             if let job {
                 guard UUID(uuidString: job) != nil else { throw LibraryError.invalid }
@@ -309,7 +337,7 @@ public actor LibraryStore {
     @discardableResult
     public func finishSummary(_ job: String, saving record: Translation? = nil) throws -> Bool {
         guard UUID(uuidString: job) != nil else { throw LibraryError.invalid }
-        return try db.transaction {
+        return try transaction {
             guard try db.get("summary/" + job) != nil else { return false }
             if let record { try saveTranslation(record) }
             try db.delete("summary/" + job)

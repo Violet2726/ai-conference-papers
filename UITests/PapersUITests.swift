@@ -88,6 +88,7 @@ final class PapersUITests: XCTestCase {
         capture("Note")
         let done = app.buttons["finishNote"]
         XCTAssertTrue(done.waitForExistence(timeout: 10))
+        XCTAssertTrue(done.wait(for: \.isEnabled, toEqual: true, timeout: 12))
         done.tap()
         XCTAssertTrue(note.waitForNonExistence(timeout: 8))
         app.terminate()

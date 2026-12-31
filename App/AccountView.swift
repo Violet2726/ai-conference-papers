@@ -122,7 +122,9 @@ struct AccountView: View {
     private var conflicts: some View {
         Section("需要核对的修改") {
             ForEach(workspace.data.conflicts) { item in
-                NavigationLink(item.key) { ConflictView(item: item) }
+                NavigationLink { ConflictView(item: item) } label: {
+                    Text(verbatim: item.label).lineLimit(3)
+                }
             }
         }
     }
@@ -156,7 +158,7 @@ struct AccountView: View {
     private func connect() async throws {
         let account = try await login.verify(email: email, code: code)
         code = ""
-        let next = try Workspace(catalog: workspace.catalog, cloud: login, account: account)
+        let next = try await Workspace(catalog: workspace.catalog, cloud: login, account: account)
         try await login.activate(account)
         await workspace.cloud.invalidate()
         replace(next)
@@ -180,9 +182,26 @@ struct AccountView: View {
 
     private func logout() async throws {
         let guest = Cloud()
-        let next = try Workspace(catalog: workspace.catalog, cloud: guest, account: nil)
+        let next = try await Workspace(catalog: workspace.catalog, cloud: guest, account: nil)
         try await workspace.cloud.logout()
         replace(next)
+    }
+}
+
+private extension LibraryConflict {
+    var label: String {
+        switch local ?? remote {
+        case .paper(let entry): entry.card.title
+        case .query(let saved): saved.query.title
+        case .translation(let item): item.title
+        case nil: key
+        }
+    }
+
+    var canCombine: Bool {
+        guard case .paper(let mine) = local, case .paper(let theirs) = remote else { return false }
+        return !mine.note.isEmpty && !theirs.note.isEmpty && mine.note != theirs.note &&
+            mine.note.utf16.count + theirs.note.utf16.count + 2 <= 64000
     }
 }
 
@@ -191,6 +210,7 @@ private struct ConflictView: View {
     @Environment(\.dismiss) private var dismiss
     let item: LibraryConflict
     @State private var error: String?
+    @State private var choosing = false
 
     private func describe(_ value: LibraryValue?) -> String {
         switch value {
@@ -204,19 +224,33 @@ private struct ConflictView: View {
         List {
             Section("本机修改") { Text(verbatim: describe(item.local)) }
             Section("冲突时的云端版本") { Text(verbatim: describe(item.remote)) }
+            if case .paper(let past) = item.remote,
+               let current = workspace.data.entries[item.key], current.note != past.note {
+                Section("书库随后又有修改") {
+                    Text(verbatim: current.note)
+                    Text("可复制所需内容并到笔记中编辑，确认后保留当前书库内容。").font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
             if let error { Text(error).foregroundStyle(.red) }
             Section {
-                Button("采用本机修改") { resolve(true) }
-                Button("保留当前书库内容") { resolve(false) }
-            }
+                if item.canCombine {
+                    Button("把本机笔记接在云端笔记后") { resolve(.combineNotes) }
+                }
+                Button("采用本机修改") { resolve(.useLocal) }
+                Button("保留当前书库内容") { resolve(.keepCurrent) }
+            }.disabled(choosing)
         }
         .textSelection(.enabled)
         .navigationTitle("对照修改").navigationBarTitleDisplayMode(.inline)
     }
-    private func resolve(_ keep: Bool) {
+    private func resolve(_ action: LibraryStore.Resolution) {
+        guard !choosing else { return }
+        choosing = true
         Task {
+            defer { choosing = false }
             do {
-                try await workspace.store.resolve(item, keepLocal: keep)
+                try await workspace.store.resolve(item, choosing: action)
                 try await workspace.changed()
                 dismiss()
             } catch { self.error = error.localizedDescription }

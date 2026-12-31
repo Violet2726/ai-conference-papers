@@ -1,13 +1,14 @@
 import Foundation
 
 public enum LibraryError: LocalizedError, Equatable {
-    case storage, invalid, conflict, oversized, wrongAccount
+    case storage, invalid, conflict, oversized, recordSize, wrongAccount
     public var errorDescription: String? {
         switch self {
         case .storage: "无法读写本机书库，请检查可用空间及设备解锁状态。"
         case .invalid: "书库记录格式或同步版本不一致。已保留本机数据。"
         case .conflict: "笔记已有新版本，请对照修改后再保存。"
         case .oversized: "笔记最多 64,000 字符，每个标签最多 64 字符。"
+        case .recordSize: "单条记录超出云端同步的 1 MB 限制。"
         case .wrongAccount: "账号已切换，请重新打开。"
         }
     }
@@ -15,6 +16,10 @@ public enum LibraryError: LocalizedError, Equatable {
 
 func isPaperID(_ id: String) -> Bool {
     id.utf8.count <= 160 && id.matches(#"^[a-z][a-z0-9]{1,15}-[0-9]{4}-[A-Za-z0-9_-][A-Za-z0-9_.-]*\z"#)
+}
+
+private func hash(_ id: String) -> Bool {
+    id.utf8.count == 64 && id.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
 }
 
 public enum LibraryValue: Sendable, Equatable, Codable {
@@ -52,9 +57,6 @@ public enum LibraryValue: Sendable, Equatable, Codable {
 
     func checked() throws {
         func time(_ n: Int) -> Bool { (0...9_007_199_254_740_991).contains(n) }
-        func hash(_ id: String) -> Bool {
-            id.utf8.count == 64 && id.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
-        }
         switch self {
         case .paper(let entry):
             guard entry.note.utf16.count <= 64000, (entry.tags ?? []).allSatisfy({
@@ -86,15 +88,27 @@ public enum LibraryValue: Sendable, Equatable, Codable {
                 }
             }
         case .query(let saved):
-            guard hash(saved.snapshot), hash(saved.id), time(saved.at) else { throw LibraryError.invalid }
-            _ = try saved.query.libraryQuery()
+            guard hash(saved.snapshot), hash(saved.id), time(saved.at),
+                  try fingerprint(saved.query.identityBytes(snapshot: saved.snapshot)) == saved.id else {
+                throw LibraryError.invalid
+            }
         case .translation(let t):
             guard t.target == "zh-CN", hash(t.key), hash(t.sourceHash), time(t.created), isPaperID(t.paperId),
                   !t.title.isEmpty, t.title.utf16.count <= 64000, t.abstract.utf16.count <= 150000,
                   !t.model.isEmpty, t.model.utf16.count <= 8200, t.signals.allSatisfy({ signal in
                     signal.code.utf16.count <= 4096 && signal.fields.allSatisfy { $0.utf16.count <= 4096 }
                   }) else { throw LibraryError.invalid }
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.withoutEscapingSlashes]
+            let identity = [t.paperId, t.sourceHash, t.target, t.model]
+            guard try fingerprint(encoder.encode(identity)) == t.key else { throw LibraryError.invalid }
         }
+    }
+
+    func checkSize() throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        guard try encoder.encode(self).count <= 1024 * 1024 else { throw LibraryError.recordSize }
     }
 
     static func reconcile(_ base: Self?, _ local: Self?, _ remote: Self?) -> (value: Self?, conflict: Bool) {
@@ -151,6 +165,51 @@ public struct SyncResult: Codable, Sendable {
     public let more: Bool
     public let changes, conflicts: [Remote]
     public let accepted: [Receipt]
+
+    /// The Web service may stop before the end of a batch when the next
+    /// conflict would overflow the response. Keep that suffix in the outbox.
+    func validated(for sent: SyncBatch) throws -> [Remote] {
+        guard changes.count <= 100, cursor == (changes.last?.revision ?? sent.cursor),
+              !more || cursor > sent.cursor else { throw LibraryError.invalid }
+        var incoming = [String: Remote]()
+        var answered = Set<String>()
+        let revisions = 1...9_007_199_254_740_991
+        for ack in accepted {
+            guard let edit = sent.edits.first(where: { $0.mutation == ack.mutation }),
+                  answered.insert(ack.mutation).inserted, revisions.contains(ack.revision),
+                  ack.revision > edit.base else { throw LibraryError.invalid }
+            let row = Remote(table: edit.table, key: edit.key, mutation: edit.mutation,
+                             value: edit.value, revision: ack.revision)
+            incoming[row.id] = row
+        }
+        for remote in conflicts {
+            guard let edit = sent.edits.first(where: { $0.table == remote.table && $0.key == remote.key }),
+                  remote.mutation != edit.mutation, remote.revision > edit.base,
+                  answered.insert(edit.mutation).inserted else { throw LibraryError.invalid }
+        }
+        guard sent.edits.prefix(answered.count).allSatisfy({ answered.contains($0.mutation) }),
+              answered.count == sent.edits.count || !conflicts.isEmpty else { throw LibraryError.invalid }
+        var last = sent.cursor
+        for change in changes {
+            guard change.revision > last else { throw LibraryError.invalid }
+            last = change.revision
+        }
+        for remote in conflicts + changes {
+            guard revisions.contains(remote.revision), UUID(uuidString: remote.mutation) != nil,
+                  ["papers", "translations", "queries"].contains(remote.table),
+                  remote.table == "papers" ? isPaperID(remote.key) : hash(remote.key),
+                  remote.value == nil || (remote.value?.table == remote.table && remote.value?.key == remote.key) else {
+                throw LibraryError.invalid
+            }
+            try remote.value?.checked()
+            if let prior = incoming[remote.id] {
+                guard remote.revision != prior.revision || remote.mutation == prior.mutation else { throw LibraryError.invalid }
+                if remote.revision < prior.revision { continue }
+            }
+            incoming[remote.id] = remote
+        }
+        return Array(incoming.values)
+    }
 }
 
 public struct LibraryConflict: Codable, Identifiable, Sendable {
@@ -159,6 +218,8 @@ public struct LibraryConflict: Codable, Identifiable, Sendable {
 }
 
 public struct LibrarySnapshot: Sendable {
+    /// Changes only when an entry changes, even when a sync updates receipts.
+    public internal(set) var entryRevision = UUID()
     public var entries = [String: LibraryEntry]()
     public var queries = [SavedSearch]()
     public var translations = [Translation]()

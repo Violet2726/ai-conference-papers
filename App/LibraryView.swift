@@ -63,14 +63,29 @@ struct ReadButton: View {
     }
 }
 
-struct LibraryView: View {
-    private enum Shelf: String, CaseIterable {
-        case saved = "收藏", recent = "最近", notes = "笔记", read = "已读"
+private extension LibraryShelf {
+    var label: String {
+        switch self {
+        case .saved: "收藏"
+        case .recent: "最近"
+        case .notes: "笔记"
+        case .read: "已读"
+        }
     }
+}
+
+struct LibraryView: View {
+    private struct Request: Equatable {
+        let revision: UUID
+        let shelf: LibraryShelf
+        let tag: String?
+        let text: String
+    }
+    @State private var result: (request: Request, entries: [LibraryEntry], tags: [String])?
     @Environment(Workspace.self) private var workspace
     @Binding var account: Bool
     let repeatSearch: (Query) -> Void
-    @State private var shelf = Shelf.saved
+    @State private var shelf = LibraryShelf.saved
     @State private var text = ""
     @State private var tag: String?
     @State private var citations: CitationSelection?
@@ -81,42 +96,16 @@ struct LibraryView: View {
         let excluded: Int
     }
 
-    private var entries: [LibraryEntry] {
-        let shelf = self.shelf
-        let needle = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return workspace.data.entries.values.filter { entry in
-            if let tag, entry.tags?.contains(tag) != true { return false }
-            let inside = switch shelf {
-            case .saved: entry.saved > 0
-            case .recent: entry.opened > 0
-            case .notes: !entry.note.isEmpty
-            case .read: entry.read
-            }
-            guard inside else { return false }
-            if needle.isEmpty { return true }
-            let card = entry.card
-            let fields = [card.title, card.id, card.venue, entry.note] + card.authors + (entry.tags ?? [])
-            return fields.contains { $0.localizedStandardContains(needle) }
-        }.sorted {
-            func rank(_ entry: LibraryEntry) -> Int {
-                switch shelf {
-                case .recent: entry.opened
-                case .saved: entry.saved
-                default: entry.modified
-                }
-            }
-            return (rank($0), $0.id) > (rank($1), $1.id)
-        }
-    }
-
     var body: some View {
-        let rows = entries
-        let tags = Set(workspace.data.entries.values.flatMap { $0.tags ?? [] }).sorted()
+        let request = Request(revision: workspace.data.entryRevision, shelf: shelf, tag: tag, text: text)
+        let current = result?.request == request
+        let rows = result?.entries ?? []
+        let tags = result?.tags ?? []
         NavigationStack {
             List {
                 Section {
                     Picker("书库分类", selection: $shelf) {
-                        ForEach(Shelf.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        ForEach(LibraryShelf.allCases, id: \.self) { Text($0.label).tag($0) }
                     }.pickerStyle(.segmented).padding(.vertical, 5)
                     if let tag {
                         Button("移除筛选 · " + tag, systemImage: "xmark.circle.fill") { self.tag = nil }
@@ -145,28 +134,44 @@ struct LibraryView: View {
                         }
                     }
                 }
-                if rows.isEmpty {
+                if !current && rows.isEmpty {
+                    ProgressView().frame(maxWidth: .infinity).listRowSeparator(.hidden)
+                } else if rows.isEmpty {
                     ContentUnavailableView {
-                        Label(text.isEmpty ? "暂无" + shelf.rawValue + "论文" : "未找到论文", systemImage: "books.vertical")
+                        Label(text.isEmpty ? "暂无" + shelf.label + "论文" : "未找到论文", systemImage: "books.vertical")
                     } description: {
                         Text(tag != nil || !text.isEmpty ? "试试移除标签或更换关键词。" : "在检索结果上左滑收藏，或打开论文记录笔记。")
                     }.listRowSeparator(.hidden)
                 } else {
                     Section("\(rows.count.formatted()) 篇") {
                         ForEach(rows) { entry in
-                            PaperLink(card: entry.card, note: shelf == .notes ? entry.note : nil)
+                            PaperLink(card: entry.card, note: shelf == .notes || !text.isEmpty ? entry.note : nil)
                                 .accessibilityIdentifier("saved-" + entry.id)
+                                .allowsHitTesting(current)
                         }
                     }
                 }
             }
+            .task(id: request) {
+                guard !current else { return }
+                do {
+                    if !request.text.isEmpty { try await Task.sleep(for: .milliseconds(120)) }
+                    let started = ContinuousClock.now
+                    let selected = try await request.shelf.select(workspace.data, tag: request.tag, text: request.text)
+                    try Task.checkCancellation()
+                    guard request.revision == workspace.data.entryRevision else { return }
+                    result = (request, selected.entries, selected.tags)
+                    LocalTiming.report("Library results", since: started)
+                } catch { workspace.handle(error) }
+            }
+            .onAppear { LocalTiming.report("Library visible") }
             .navigationTitle("书库")
             .listStyle(.plain)
             .refreshable { await workspace.sync() }
             .sheet(item: $citations) { selection in
                 CitationSheet(papers: selection.papers, excluded: selection.excluded)
             }
-            .searchable(text: $text, prompt: "在书库中查标题、作者、标签和笔记")
+            .searchable(text: $text, prompt: "在\(shelf.label)中查论文、标签或笔记")
             .searchPresentationToolbarBehavior(.avoidHidingContent)
             .navigationDestination(for: Paper.self) { PaperView(card: $0, catalog: workspace.catalog) }
             .toolbar {
@@ -176,7 +181,7 @@ struct LibraryView: View {
                         Button("导出当前书目的引用", systemImage: "text.quote") {
                             let papers = rows.filter { $0.snapshot == workspace.pin }.map(\.card)
                             citations = CitationSelection(papers: papers, excluded: rows.count - papers.count)
-                        }.accessibilityIdentifier("libraryReferences")
+                        }.accessibilityIdentifier("libraryReferences").disabled(!current)
                     }
                 }
                 if !tags.isEmpty {
@@ -190,124 +195,6 @@ struct LibraryView: View {
                     }
                 }
             }
-        }
-    }
-}
-
-struct NoteEditor: View {
-    @Environment(Workspace.self) private var workspace
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.scenePhase) private var phase
-    let card: Paper
-    var reader: ReadingSession?
-    @State private var note = ""
-    @State private var tag = ""
-    @State private var version = 0
-    @State private var saved = ""
-    @State private var message: String?
-    @State private var writing = false
-    @State private var ready = false
-
-    private var entry: LibraryEntry? { workspace.data.entries[card.id] }
-    private var dirty: Bool { saved != note }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    Text(card.title).font(.subheadline).foregroundStyle(.secondary).lineLimit(3)
-                    TextEditor(text: $note).font(.body).frame(minHeight: 205).accessibilityIdentifier("note")
-                } footer: {
-                    Text(message ?? (dirty ? "正在保存…" : "已在本机保存"))
-                        .foregroundStyle(message == nil ? Color.secondary : Color.red)
-                }
-                if let entry, version != entry.version && entry.note != saved && entry.note != note {
-                    Section("书库中的新版本") {
-                        Text(verbatim: entry.note).textSelection(.enabled)
-                        Button("以新版本为基础继续编辑") {
-                            note = entry.note + (note.isEmpty ? "" : "\n\n" + note)
-                            version = entry.version
-                            saved = entry.note
-                            message = nil
-                        }
-                    }
-                }
-                if ready && !dirty && !writing && !note.isEmpty {
-                    ExcerptLinks(paper: card.id, note: note, reader: reader)
-                }
-                Section("标签") {
-                    HStack {
-                        TextField("添加标签", text: $tag).onSubmit { addTag() }
-                            .textInputAutocapitalization(.never).autocorrectionDisabled()
-                            .accessibilityIdentifier("tagField")
-                        Button("添加") { addTag() }
-                            .buttonStyle(.borderless).accessibilityIdentifier("addTag")
-                            .disabled(tag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                    ForEach(entry?.tags ?? [], id: \.self) { label in
-                        Button { toggle(label) } label: {
-                            HStack { Text(label); Spacer(); Image(systemName: "xmark.circle") }
-                        }.accessibilityLabel("移除标签 " + label).accessibilityIdentifier("tag-" + label)
-                    }
-                }
-            }
-            .navigationTitle("笔记与标签").navigationBarTitleDisplayMode(.inline)
-            .interactiveDismissDisabled(dirty || writing)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { Task { await flush(); if !dirty { dismiss() } } }.disabled(writing)
-                        .accessibilityIdentifier("finishNote")
-                }
-                if message != nil && dirty {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Menu("更多", systemImage: "ellipsis") {
-                            ShareLink(item: note)
-                            Button("放弃未保存的修改", role: .destructive) { dismiss() }
-                        }
-                    }
-                }
-            }
-        }
-        .onAppear {
-            guard !ready else { return }
-            note = entry?.note ?? ""
-            saved = note
-            version = entry?.version ?? 0
-            ready = true
-        }
-        .task(id: note) {
-            guard ready && dirty else { return }
-            do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
-            await flush()
-        }
-        .onChange(of: phase) { _, value in if value != .active { Task { await flush() } } }
-    }
-
-    private func flush() async {
-        guard dirty, !writing else { return }
-        writing = true
-        do {
-            while dirty {
-                let text = note
-                try await workspace.saveNote(text, to: card, version: version)
-                saved = text
-                version += 1
-                message = nil
-            }
-        } catch { message = error.localizedDescription }
-        writing = false
-    }
-
-    private func addTag() {
-        let label = tag.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !label.isEmpty && entry?.tags?.contains(label) != true { toggle(label) }
-        tag = ""
-    }
-
-    private func toggle(_ label: String) {
-        Task {
-            do { try await workspace.toggleTag(label, card: card) }
-            catch { message = error.localizedDescription }
         }
     }
 }

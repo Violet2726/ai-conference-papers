@@ -21,13 +21,14 @@ struct PaperView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                let publication = [card.track, card.presentation].compactMap { $0 }.joined(separator: "  ·  ")
+                let current = details ?? card
+                let publication = [current.track, current.presentation].compactMap { $0 }.joined(separator: "  ·  ")
                 if !publication.isEmpty {
                     Text(verbatim: publication).font(.subheadline.weight(.medium)).foregroundStyle(.tint)
                 }
-                Text(verbatim: card.title).font(.title2.bold()).textSelection(.enabled)
+                Text(verbatim: current.title).font(.title2.bold()).textSelection(.enabled)
                     .accessibilityAddTraits(.isHeader).accessibilityIdentifier("paperTitle")
-                Text(verbatim: card.authors.joined(separator: ", "))
+                Text(verbatim: current.authors.joined(separator: ", "))
                     .foregroundStyle(.secondary).textSelection(.enabled)
                 if let details {
                     if details.inactive {
@@ -147,13 +148,18 @@ struct PaperView: View {
         }
         .task(id: card.id) {
             if workspace.tracking { reading.pending = workspace.data.entries[card.id]?.position }
-            await workspace.visit(card, from: origin)
-            do { details = try await catalog.paper(id: card.id) }
-            catch { failure = error.localizedDescription }
+            do {
+                let current = try await catalog.paper(id: card.id)
+                try Task.checkCancellation()
+                details = current
+                await workspace.visit(current, from: origin)
+            } catch CatalogError.missing {
+                failure = "当前目录未收录这条书目。仍可查看和编辑已保存的笔记。"
+            } catch { if !Task.isCancelled { failure = error.localizedDescription } }
         }
         .sheet(item: $draft) { PrepareTranslation(draft: $0) }
-        .sheet(isPresented: $references) { CitationSheet(papers: [card]) }
-        .sheet(isPresented: $notes) { NoteEditor(card: card) }
+        .sheet(isPresented: $references) { if let details { CitationSheet(papers: [details]) } }
+        .sheet(isPresented: $notes) { NoteEditor(card: details ?? card) }
         .sheet(isPresented: $evidence) {
             if let details { EvidenceView(paper: details, snapshot: catalog.info.snapshot, matches: matches?.matches ?? []) }
         }

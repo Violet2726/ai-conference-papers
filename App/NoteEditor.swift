@@ -1,0 +1,225 @@
+import SwiftUI
+import PapersCore
+
+struct NoteEditor: View {
+    private enum Focus { case note, tag }
+    @Environment(Workspace.self) private var workspace
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @FocusState private var focus: Focus?
+    let card: Paper
+    var reader: ReadingSession?
+    @State private var note = ""
+    @State private var tag = ""
+    @State private var version = 0
+    @State private var saved = ""
+    @State private var message: String?
+    @State private var tagError: String?
+    @State private var writing = false
+    @State private var tagging = false
+    @State private var ready = false
+    @State private var suggestions = [String]()
+
+    private var entry: LibraryEntry? { workspace.data.entries[card.id] }
+    private var dirty: Bool { saved != note }
+    private var label: String { tag.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var changedElsewhere: Bool {
+        dirty && !writing && (entry?.note ?? "") != saved && (entry?.note ?? "") != note
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Text(verbatim: card.title).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                    if let names = entry?.tags, !names.isEmpty { tags(names) }
+                    TextEditor(text: $note)
+                        .font(.body).frame(minHeight: 174).focused($focus, equals: .note)
+                        .accessibilityLabel("论文笔记").accessibilityIdentifier("note")
+                } footer: {
+                    HStack {
+                        Text(message ?? (dirty || writing ? "正在保存…" : "已在本机保存"))
+                            .foregroundStyle(message == nil ? Color.secondary : .red)
+                        if note.utf16.count >= 56_000 {
+                            Spacer()
+                            Text("\(note.utf16.count.formatted()) / 64,000").monospacedDigit()
+                        }
+                    }
+                }
+                if changedElsewhere { review }
+                tagField
+                if ready && !dirty && !writing && !note.isEmpty && label.isEmpty {
+                    ExcerptLinks(paper: card.id, note: note, reader: reader)
+                }
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .navigationTitle("笔记与标签").navigationBarTitleDisplayMode(.inline)
+            .interactiveDismissDisabled(dirty || writing || tagging || !label.isEmpty)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { finish() }
+                        .disabled(writing || tagging)
+                        .accessibilityIdentifier("finishNote")
+                }
+                if !note.isEmpty || dirty {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Menu("笔记操作", systemImage: "ellipsis") {
+                            if !note.isEmpty {
+                                ShareLink(item: note) { Label("分享笔记", systemImage: "square.and.arrow.up") }
+                            }
+                            if (message != nil || changedElsewhere) && dirty {
+                                Button("放弃未保存的修改", role: .destructive) { dismiss() }
+                            }
+                        }
+                    }
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    if focus == .note {
+                        Button("添加标签", systemImage: "tag") { focus = .tag }
+                    } else if focus == .tag {
+                        Button("编辑笔记", systemImage: "square.and.pencil") { focus = .note }
+                    }
+                    Spacer()
+                    Button("收起键盘", systemImage: "keyboard.chevron.compact.down") { focus = nil }
+                }
+            }
+        }
+        .onAppear {
+            guard !ready else { return }
+            acceptCurrent()
+            ready = true
+        }
+        .onChange(of: entry) {
+            guard ready, !writing else { return }
+            if !dirty || note == (entry?.note ?? "") { acceptCurrent() }
+            else if saved == (entry?.note ?? "") { version = entry?.version ?? 0 }
+        }
+        .task { suggestions = await workspace.data.commonTags() }
+        .task(id: note) {
+            guard ready && dirty else { return }
+            do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
+            await flush()
+        }
+        .onChange(of: phase) { _, value in if value != .active { Task { await flush() } } }
+    }
+
+    private func tags(_ names: [String]) -> some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 20) {
+                ForEach(names, id: \.self) { name in
+                    Button {
+                        Task { await setTag(name, included: false) }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text(verbatim: name)
+                            Image(systemName: "xmark.circle").foregroundStyle(.secondary)
+                        }.frame(minHeight: 38)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("移除标签 " + name)
+                    .accessibilityIdentifier("tag-" + name)
+                }
+            }
+        }.scrollIndicators(.hidden).disabled(tagging)
+    }
+
+    private var tagField: some View {
+        Section {
+            HStack {
+                TextField("添加标签", text: $tag)
+                    .focused($focus, equals: .tag)
+                    .onSubmit { Task { await setTag(label, included: true) } }
+                    .onChange(of: tag) { tagError = nil }
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .accessibilityIdentifier("tagField")
+                if label.isEmpty {
+                    let available = suggestions.filter { entry?.tags?.contains($0) != true }
+                    if !available.isEmpty {
+                        Menu("常用标签", systemImage: "tag") {
+                            ForEach(available, id: \.self) { value in
+                                Button(value) { Task { await setTag(value, included: true) } }
+                            }
+                        }.buttonStyle(.borderless)
+                    }
+                }
+                Button("添加") { Task { await setTag(label, included: true) } }
+                    .buttonStyle(.borderless).accessibilityIdentifier("addTag")
+                    .disabled(label.isEmpty)
+            }.disabled(tagging)
+        } footer: {
+            if let tagError { Text(tagError).foregroundStyle(.red) }
+            else if entry?.saved ?? 0 == 0 {
+                Text("添加标签时也会收藏这篇论文。")
+            }
+        }
+    }
+
+    private var review: some View {
+        Section("书库中的新版本") {
+            let text = entry?.note ?? ""
+            Text(verbatim: text.isEmpty ? "笔记已移除" : text).textSelection(.enabled)
+            Button("采用书库中的内容", role: .destructive) { acceptCurrent() }
+            Button(text.isEmpty ? "保留本机文字" : "把本机文字接在新版本后") {
+                let local = note
+                acceptCurrent()
+                note = [text, local].filter { !$0.isEmpty }.joined(separator: "\n\n")
+                Task { await flush() }
+            }
+        }
+    }
+
+    private func acceptCurrent() {
+        note = entry?.note ?? ""
+        saved = note
+        version = entry?.version ?? 0
+        message = nil
+    }
+
+    private func finish() {
+        focus = nil
+        Task {
+            await flush()
+            guard !writing, !dirty else { return }
+            if !label.isEmpty { await setTag(label, included: true) }
+            if !tagging && label.isEmpty && !dirty { dismiss() }
+        }
+    }
+
+    private func flush() async {
+        guard dirty, !writing else { return }
+        writing = true
+        defer { writing = false }
+        do {
+            while dirty {
+                let text = note
+                version = try await workspace.saveNote(text, to: card, replacing: saved, version: version)
+                saved = text
+                message = nil
+            }
+        } catch { message = error.localizedDescription }
+    }
+
+    private func setTag(_ value: String, included: Bool) async {
+        guard !tagging && !value.isEmpty else { return }
+        tagging = true
+        defer { tagging = false }
+        do {
+            try await workspace.setTag(value, included: included, card: card)
+            if included && label == value { tag = "" }
+            tagError = nil
+        } catch { tagError = error.localizedDescription }
+    }
+}
+
+private extension LibrarySnapshot {
+    @concurrent
+    func commonTags() async -> [String] {
+        var uses = [String: Int]()
+        for entry in entries.values {
+            if Task.isCancelled { return [] }
+            for name in entry.tags ?? [] { uses[name, default: 0] += 1 }
+        }
+        let ordered = uses.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
+        return ordered.prefix(18).map(\.key)
+    }
+}

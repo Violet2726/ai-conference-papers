@@ -83,7 +83,10 @@ import Testing
     let invalid = record("invalid")
     await #expect(throws: LibraryError.invalid) { try await resumed.finishSummary(job, saving: invalid) }
     #expect(try await resumed.summariesToCollect() == [job])
-    let result = record(String(repeating: "f", count: 64))
+    let forged = record(String(repeating: "f", count: 64))
+    await #expect(throws: LibraryError.invalid) { try await resumed.finishSummary(job, saving: forged) }
+    let identity = [paper.id, catalog.info.snapshot, "zh-CN", "original"]
+    let result = record(fingerprint(try JSONEncoder().encode(identity)))
     #expect(try await resumed.finishSummary(job, saving: result))
     #expect(try await resumed.summariesToCollect().isEmpty)
     #expect(try await resumed.batch().edits.map(\.value) == [.translation(result)])

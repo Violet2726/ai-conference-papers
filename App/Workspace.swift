@@ -2,6 +2,13 @@ import Foundation
 import SwiftUI
 import PapersCore
 
+private extension LibraryStore {
+    @concurrent
+    static func open(_ directory: URL, owner: String? = nil) async throws -> LibraryStore {
+        try LibraryStore(directory: directory, owner: owner)
+    }
+}
+
 @MainActor @Observable
 final class Workspace {
     let catalog: Catalog
@@ -27,15 +34,26 @@ final class Workspace {
     private var refreshNumber = 0
     private var clearedAt = 0
 
-    init(catalog: Catalog, cloud: Cloud, account: Account?) throws {
+    init(catalog: Catalog, cloud: Cloud, account: Account?) async throws {
         self.catalog = catalog
         self.cloud = cloud
         self.account = account
-        directory = URL.applicationSupportDirectory.appending(path: "Library", directoryHint: .isDirectory)
-        pdfs = PDFLibrary(root: directory, owner: account?.id ?? "device")
-        store = try LibraryStore(directory: directory, owner: account?.id)
-        translations = TranslationCenter(cloud: cloud, store: store)
+        let started = ContinuousClock.now
+        let root = URL.applicationSupportDirectory.appending(path: "Library", directoryHint: .isDirectory)
+        let documents = PDFLibrary(root: root, owner: account?.id ?? "device")
+        async let initialFiles = documents.list()
+        directory = root
+        pdfs = documents
+        let library = try await LibraryStore.open(root, owner: account?.id)
+        store = library
+        translations = TranslationCenter(cloud: cloud, store: library)
         tracking = UserDefaults.standard.object(forKey: "history." + (account?.id ?? "device")) as? Bool ?? true
+        // Publish one coherent first screen. A late empty library must not replace
+        // saved flags or move a search result while it is being selected.
+        data = try await library.snapshot()
+        do { self.documents = try await initialFiles }
+        catch { issue = error.localizedDescription }
+        LocalTiming.report("Library open", since: started)
     }
 
     var pin: String { catalog.info.snapshot }
@@ -161,10 +179,21 @@ final class Workspace {
         }
     }
 
-    func edit(_ card: Paper, _ block: @Sendable (inout LibraryEntry) throws -> Void) async throws {
+    @discardableResult
+    func edit(_ card: Paper, _ block: @Sendable (inout LibraryEntry) throws -> Void) async throws -> LibraryEntry {
         guard active else { throw LibraryError.wrongAccount }
-        try await store.change(card: card, snapshot: pin, block)
+        var metadata = card
+        var revision = pin
+        if let prior = data.entries[card.id], prior.snapshot != pin {
+            // A row may have arrived from a newer Web catalog. Never relabel
+            // an old card or a removed paper as part of the current snapshot.
+            do { metadata = try await catalog.paper(id: card.id) }
+            catch CatalogError.missing { metadata = prior.card; revision = prior.snapshot }
+        }
+        guard active else { throw LibraryError.wrongAccount }
+        let updated = try await store.change(card: metadata, snapshot: revision, block)
         try await changed()
+        return updated
     }
 
     @discardableResult
@@ -212,16 +241,9 @@ final class Workspace {
         catch { handle(error) }
     }
 
-    func toggleTag(_ tag: String, card: Paper) async throws {
+    func setTag(_ tag: String, included: Bool, card: Paper) async throws {
         let stamp = now
-        let label = tag.trimmingCharacters(in: .whitespacesAndNewlines)
-        try await edit(card) {
-            var tags = $0.tags ?? []
-            if tags.contains(label) { tags.removeAll { $0 == label } }
-            else { tags.append(label) }
-            $0.tags = tags.isEmpty ? nil : tags
-            if !tags.isEmpty && $0.saved == 0 { $0.saved = stamp }
-        }
+        try await edit(card) { try $0.setTag(tag, included: included, at: stamp) }
     }
 
     func appendExcerpt(_ quote: String, page: Int?, to card: Paper, translated: Bool) async throws {
@@ -234,21 +256,17 @@ final class Workspace {
         }
     }
 
-    func saveNote(_ text: String, to card: Paper, version: Int) async throws {
+    func saveNote(_ text: String, to card: Paper, replacing original: String, version: Int) async throws -> Int {
         let stamp = now
-        try await edit(card) {
-            guard $0.note != text else { return }
-            guard $0.version == version else { throw LibraryError.conflict }
-            $0.note = text
-            $0.modified = stamp
-            $0.version += 1
-        }
+        return try await edit(card) {
+            try $0.updateNote(text, replacing: original, version: version, at: stamp)
+        }.version
     }
 
     func importDeviceOnly(includingPDFs: Bool, progress: (Int, Int) -> Void) async throws
         -> (records: Int, files: Int, failed: [String]) {
         guard online, active, lastSync != nil else { throw LibraryError.wrongAccount }
-        let local = try LibraryStore(directory: directory)
+        let local = try await LibraryStore.open(directory)
         let snapshot = try await local.snapshot()
         let additions = snapshot.entries.values.map(LibraryValue.paper) + snapshot.queries.map(LibraryValue.query)
             + snapshot.translations.map(LibraryValue.translation)

@@ -23,16 +23,21 @@ case "$1" in
     ;;
   simulator)
     udid="$(xcrun simctl create Papers17 com.apple.CoreSimulator.SimDeviceType.iPhone-17 com.apple.CoreSimulator.SimRuntime.iOS-26-5)"
-    trap 'xcrun simctl delete "$udid"' EXIT
+    finish_simulator() {
+      xcrun simctl spawn "$udid" log show --style compact --last 80m \
+        --predicate 'subsystem == "io.github.violet2726.papers" AND category == "timing"' || true
+      xcrun simctl delete "$udid"
+    }
+    trap finish_simulator EXIT
     xcrun simctl boot "$udid"
-    destination=(-configuration Debug -destination "platform=iOS Simulator,id=$udid")
+    destination=(-configuration Release -destination "platform=iOS Simulator,id=$udid")
     xcodebuild "${common[@]}" "${destination[@]}" "$version" -quiet build-for-testing
     xcrun simctl bootstatus "$udid" -b
     xcodebuild "${common[@]}" "${destination[@]}" "$version" \
       -resultBundlePath "$out/Tests.xcresult" -parallel-testing-enabled NO \
       -test-timeouts-enabled YES -default-test-execution-time-allowance 900 -quiet test-without-building
     xcodebuild "${common[@]}" "${destination[@]}" "CURRENT_PROJECT_VERSION=$((GITHUB_RUN_NUMBER + 1))" -quiet build
-    python3 Scripts/check-update.py "$udid" "$out/DerivedData/Build/Products/Debug-iphonesimulator/Papers.app" "$GITHUB_RUN_NUMBER"
+    python3 Scripts/check-update.py "$udid" "$out/DerivedData/Build/Products/Release-iphonesimulator/Papers.app" "$GITHUB_RUN_NUMBER"
     ;;
   *) echo 'Expected device or simulator' >&2; exit 64 ;;
 esac

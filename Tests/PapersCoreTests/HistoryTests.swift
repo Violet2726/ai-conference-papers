@@ -22,7 +22,9 @@ import Testing
     let pin = catalog.info.snapshot
     let store = try LibraryStore(directory: directory)
     for i in 1...24 {
-        try await store.remember(query: Query("AI \(i)"), id: String(format: "%064x", i), snapshot: pin, at: i, pinned: i == 1)
+        let query = Query("AI \(i)")
+        let id = fingerprint(try query.identityBytes(snapshot: pin))
+        try await store.remember(query: query, id: id, snapshot: pin, at: i, pinned: i == 1)
     }
     let results = try await store.snapshot()
     #expect(results.queries.count == 21)

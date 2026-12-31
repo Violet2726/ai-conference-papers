@@ -161,7 +161,7 @@ import Foundation
                 guard let disagreement = state.conflicts.first, state.conflicts.count == 1,
                       entry.note.hasSuffix("Web"), entry.read, entry.tags?.contains("离线") == true,
                       entry.tags?.contains("网页") == true else { throw LibraryError.invalid }
-                try await library.resolve(disagreement, keepLocal: true)
+                try await library.resolve(disagreement, choosing: .useLocal)
             case "done":
                 guard state.pending == 0, state.conflicts.isEmpty, entry.note.hasSuffix("iPhone"), entry.read,
                       entry.tags?.count == 4 else { throw LibraryError.invalid }

@@ -106,7 +106,7 @@ public enum LibraryBackup {
             try Task.checkCancellation()
             guard keys.insert(item.table + "/" + item.key).inserted else { throw LibraryError.invalid }
             try item.checked()
-            guard try JSONEncoder().encode(item).count < 1_390_000 else { throw LibraryError.invalid }
+            try item.checkSize()
             records.append(item)
         }
         for var entry in file.papers {
@@ -119,18 +119,9 @@ public enum LibraryBackup {
         }
         for var search in file.queries {
             search.query = try search.query.libraryQuery()
-            guard try fingerprint(search.query.identityBytes(snapshot: search.snapshot)) == search.id else {
-                throw LibraryError.invalid
-            }
             try add(.query(search))
         }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.withoutEscapingSlashes]
-        for value in file.translations {
-            let identity = [value.paperId, value.sourceHash, value.target, value.model]
-            guard try fingerprint(encoder.encode(identity)) == value.key else { throw LibraryError.invalid }
-            try add(.translation(value))
-        }
+        for value in file.translations { try add(.translation(value)) }
         return records
     }
 }
