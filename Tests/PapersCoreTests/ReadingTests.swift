@@ -33,6 +33,41 @@ import Testing
     #expect(ReadingLayout.regions(gray: data, width: w, height: h, characters: 4300) == [.full])
 }
 
+@Test func readStaggeredColumnsAroundSpanningTableWithoutStoppingAtFolio() {
+    let width = 432, height = 560
+    var pixels = [UInt8](repeating: 255, count: width * height)
+    func fill(_ columns: Range<Int>, _ rows: Range<Int>) {
+        for row in rows {
+            for x in columns { pixels[row * width + x] = 0 }
+        }
+    }
+    for start in [54, 325] {
+        for y in stride(from: start, to: start + 160, by: 8) {
+            fill(38..<207, y..<y+5)
+            fill(226..<395, y+4..<y+9)
+        }
+    }
+    fill(38..<395, 226..<307)
+    fill(208..<224, 514..<521)
+    let regions = ReadingLayout.regions(gray: pixels, width: width, height: height, characters: 3400)
+    #expect(regions.map(\.part) == [.left, .right, .span, .left, .right])
+    #expect(regions.contains { $0.part == .span && $0.x < 0.1 && $0.right > 0.9 })
+}
+
+@Test func alignedPicturesAboveSingleColumnTextStayTogether() {
+    let width = 432, height = 560
+    var pixels = [UInt8](repeating: 255, count: width * height)
+    for y in 45..<180 {
+        let offset = y % 65
+        if offset >= 39 && offset % 5 >= 2 { continue }
+        for x in 48..<384 where x < 204 || x > 224 { pixels[y * width + x] = 80 }
+    }
+    for y in 194..<500 where y % 8 < 5 {
+        for x in 48..<384 { pixels[y * width + x] = 40 }
+    }
+    #expect(ReadingLayout.regions(gray: pixels, width: width, height: height, characters: 2600) == [.full])
+}
+
 @Test func viewportsFollowTheSourcePageThroughBilingualAndPartialFiles() {
     let original = ReadingViewport(page: 12, point: PDFPoint(x: 0.72, y: 0.33), widthRatio: 2.42, region: 1)
     let left = original.mapped(to: 3, fromSpread: false, toSpread: true, translated: false)
@@ -64,4 +99,27 @@ import Testing
     #expect(PDFTextSearch("x2").ranges(in: "x²", limit: 1).isEmpty)
     #expect(PDFTextSearch("alpha").ranges(in: "alpha alpha alpha", limit: 2).count == 2)
     #expect(PDFTextSearch(" ").ranges(in: " ", limit: 1).isEmpty)
+}
+
+@Test func jumpHistoryRestoresColumnZoomAndDropsSupersededBranch() {
+    var trail = ReadingTrail()
+    let first = ReadingViewport(page: 2, point: PDFPoint(x: 0.75, y: 0.615), widthRatio: 2.64, region: 1)
+    let second = ReadingViewport(page: 1, point: PDFPoint(x: 0.3, y: 0.8))
+    let third = ReadingViewport(page: 6)
+    trail.leave(first)
+    trail.leave(first)
+    trail.leave(second)
+    #expect(trail.back(from: third) == second)
+    #expect(trail.back(from: second) == first)
+    #expect(!trail.canReturn)
+    #expect(trail.canAdvance)
+    #expect(trail.forward(from: first) == second)
+    trail.leave(second)
+    #expect(!trail.canAdvance)
+    #expect(trail.back(from: second) == first)
+    #expect(trail.back(from: first) == nil)
+    for n in 1...100 { trail.leave(.init(page: n)) }
+    var points = [Int]()
+    while let last = trail.back(from: third) { points.append(last.page) }
+    #expect(points == Array((69...100).reversed()))
 }

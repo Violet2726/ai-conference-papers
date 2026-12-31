@@ -158,6 +158,13 @@ final class PapersUITests: XCTestCase {
         capture("Wrapped selection")
         quote.tap()
         XCTAssertTrue(quote.waitForNonExistence(timeout: 8))
+        let back = app.buttons["readerBack"]
+        XCTAssertTrue(back.waitForExistence(timeout: 10))
+        back.tap()
+        XCTAssertTrue(page.wait(for: \.label, toEqual: "跳至页码，当前第 2 页", timeout: 12))
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier == 'readerColumn' AND value == '右栏'"))
+            .firstMatch.waitForExistence(timeout: 12))
+        focus.tap()
         page.tap()
         let third = app.buttons["page-3"]
         XCTAssertTrue(third.waitForExistence(timeout: 12))
@@ -181,6 +188,19 @@ final class PapersUITests: XCTestCase {
         XCTAssertTrue(page.waitForExistence(timeout: 10))
         XCTAssertEqual(page.label, "跳至页码，当前第 3 页")
         capture("Reopened PDF")
+        page.tap()
+        let index = app.buttons["章节"]
+        XCTAssertTrue(index.waitForExistence(timeout: 15))
+        index.tap()
+        let heading = app.buttons["section-0"]
+        XCTAssertTrue(heading.waitForExistence(timeout: 45))
+        capture("Sections")
+        heading.tap()
+        XCTAssertTrue(page.wait(for: \.label, toEqual: "跳至页码，当前第 1 页", timeout: 15))
+        XCTAssertTrue(back.waitForExistence(timeout: 12))
+        back.tap()
+        XCTAssertTrue(page.wait(for: \.label, toEqual: "跳至页码，当前第 3 页", timeout: 12))
+        app.buttons["readerClose"].tap()
     }
 
     func testVerifyLocalInstallation() throws {

@@ -65,6 +65,7 @@ struct PDFReader: View {
 
 private struct ReadingControls: View {
     @Bindable var session: ReadingSession
+    @Environment(\.openURL) private var openURL
     let change: (PDFFile) -> Void
     @State private var jump = false
     @State private var find = false
@@ -90,6 +91,12 @@ private struct ReadingControls: View {
                 session.scheduleSave()
             }
             .toolbar {
+                if session.trail.canReturn {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("回到跳转前", systemImage: "arrow.uturn.backward") { session.revisit() }
+                            .accessibilityIdentifier("readerBack")
+                    }
+                }
                 ToolbarItem(placement: .principal) {
                     Button { jump = true } label: {
                         VStack(spacing: 0) {
@@ -103,6 +110,10 @@ private struct ReadingControls: View {
                     Button("查找", systemImage: "magnifyingglass") { find = true }
                         .accessibilityIdentifier("readerFind")
                     Menu("阅读选项", systemImage: "ellipsis") {
+                        if session.trail.canAdvance {
+                            Button("前进", systemImage: "arrow.uturn.forward") { session.revisit(forward: true) }
+                                .accessibilityIdentifier("readerForward")
+                        }
                         if let card = session.card {
                             Button("笔记与标签", systemImage: "square.and.pencil") { notes = true }
                             BookmarkButton(card: card)
@@ -173,6 +184,15 @@ private struct ReadingControls: View {
             .sheet(isPresented: $jump) { PageOverview(session: session) }
             .sheet(isPresented: $find) { FindSheet(session: session) }
             .sheet(isPresented: $notes) { if let card = session.card { NoteEditor(card: card, reader: session) } }
+            .alert("打开论文中的外部链接？", isPresented: Binding(get: { session.externalLink != nil },
+                set: { if !$0 { session.externalLink = nil } }), presenting: session.externalLink) { url in
+                Button("在浏览器中打开") {
+                    openURL(url) { accepted in
+                        if !accepted { session.issue = "此地址无法打开。" }
+                    }
+                }
+                Button("取消", role: .cancel) {}
+            } message: { url in Text(verbatim: url.absoluteString) }
             .alert("无法完成此操作", isPresented: Binding(get: { session.issue != nil },
                 set: { if !$0 { session.issue = nil } })) {
                 Button("好", role: .cancel) { session.issue = nil }

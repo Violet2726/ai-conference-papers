@@ -13,6 +13,7 @@ struct PDFHit: Identifiable, Sendable {
 actor DocumentAnalysis {
     let url: URL
     private var layouts = [Int: [ReadingRegion]]()
+    var contents: DocumentContents?
 
     init(url: URL) { self.url = url }
 

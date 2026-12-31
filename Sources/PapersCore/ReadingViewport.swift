@@ -35,3 +35,37 @@ public struct ReadingViewport: Sendable, Equatable {
         return ReadingViewport(page: page, point: next, widthRatio: ratio)
     }
 }
+
+/// Session-only history for jumps, independent of normal page turns and panning.
+public struct ReadingTrail: Sendable {
+    private var previous = [ReadingViewport]()
+    private var next = [ReadingViewport]()
+    public init() {}
+    public var canReturn: Bool { !previous.isEmpty }
+    public var canAdvance: Bool { !next.isEmpty }
+
+    public mutating func leave(_ point: ReadingViewport) {
+        next.removeAll(keepingCapacity: true)
+        guard previous.last?.near(point) != true else { return }
+        if previous.count >= 32 { previous.removeFirst() }
+        previous.append(point)
+    }
+
+    public mutating func back(from current: ReadingViewport) -> ReadingViewport? {
+        while let target = previous.popLast() {
+            guard !target.near(current) else { continue }
+            next.append(current)
+            return target
+        }
+        return nil
+    }
+
+    public mutating func forward(from current: ReadingViewport) -> ReadingViewport? {
+        while let target = next.popLast() {
+            guard !target.near(current) else { continue }
+            previous.append(current)
+            return target
+        }
+        return nil
+    }
+}

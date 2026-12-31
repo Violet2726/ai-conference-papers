@@ -24,6 +24,8 @@ final class ReadingSession {
     private(set) var translated = false
     var selection: String?
     var openingExcerpt: PDFExcerpt?
+    private(set) var trail = ReadingTrail()
+    var externalLink: URL?
     var issue: String?
     var chrome = true
     private let initial: ReadingViewport
@@ -76,7 +78,7 @@ final class ReadingSession {
             position(at: page, region: base, point: initial.point, widthRatio: initial.widthRatio)
             if let quote = openingExcerpt {
                 openingExcerpt = nil
-                locate(quote)
+                locate(quote, remember: false)
             } else if let region = initial.region {
                 focusing = true
                 inspect(page, navigate: false, point: initial.point, restoringRegion: region)
@@ -91,7 +93,7 @@ final class ReadingSession {
         spread ? .full.inSpread(translated: translated) : .full
     }
 
-    private func viewport(relativeTo width: CGFloat? = nil) -> ReadingViewport? {
+    func viewport(relativeTo width: CGFloat? = nil) -> ReadingViewport? {
         guard let current = view.document?.page(at: page - 1) else { return nil }
         let frame = view.convert(current.bounds(for: .cropBox), from: current).standardized
         guard frame.width > 0, frame.height > 0, frame.intersects(view.bounds), view.bounds.width > 0 else { return nil }
@@ -108,7 +110,8 @@ final class ReadingSession {
                            toSpread: copy.origin.kind == .bilingual, translated: right)
     }
 
-    private func position(at index: Int, region: ReadingRegion, point: PDFPoint? = nil, widthRatio: Double? = nil) {
+    private func position(at index: Int, region: ReadingRegion, point: PDFPoint? = nil,
+                          widthRatio: Double? = nil, heading: Bool = false) {
         guard let target = view.document?.page(at: index - 1), view.bounds.width > 0 else { return }
         let bounds = target.bounds(for: .cropBox)
         let rotated = target.rotation % 180 != 0
@@ -126,8 +129,9 @@ final class ReadingSession {
         view.scaleFactor = min(view.maxScaleFactor, max(view.minScaleFactor, fit * ratio))
         view.layoutIfNeeded()
         let scaled = view.convert(bounds, from: target).standardized
-        let x = point.map { $0.x * scaled.width - view.bounds.width / 2 } ?? region.x * scaled.width
-        let y = point.map { $0.y * scaled.height - view.bounds.height / 2 } ?? region.y * scaled.height
+        let x = heading ? region.x * scaled.width :
+            point.map { $0.x * scaled.width - view.bounds.width / 2 } ?? region.x * scaled.width
+        let y = point.map { $0.y * scaled.height - view.bounds.height * (heading ? 0.14 : 0.5) } ?? region.y * scaled.height
         let offset = CGPoint(x: scaled.minX + min(max(0, x), max(0, scaled.width - view.bounds.width)),
                              y: scaled.minY + max(0, y))
         let destination = PDFDestination(page: target, at: view.convert(offset, to: target))
@@ -175,17 +179,50 @@ final class ReadingSession {
         if focusing, areas.indices.contains(area + step) {
             area += step
             position(at: page, region: areas[area])
-        } else { jump(page + step, last: step < 0) }
+        } else { turn(to: page + step, last: step < 0) }
     }
 
-    func jump(_ index: Int, last: Bool = false) {
+    private func turn(to index: Int, last: Bool) {
         guard index > 0 && index <= file.pages else { return }
         if focusing { inspect(index, navigate: true, last: last) }
         else { position(at: index, region: base) }
     }
 
+    func jump(_ index: Int, heading: PDFPoint? = nil) {
+        guard index > 0 && index <= file.pages else { return }
+        if let here = viewport() { trail.leave(here) }
+        view.clearSelection()
+        guard let heading else { turn(to: index, last: false); return }
+        translated = spread && heading.x >= 0.5
+        if focusing { inspect(index, navigate: true, point: heading, heading: true) }
+        else { position(at: index, region: base, point: heading, heading: true) }
+    }
+
+    func followedReference(from here: ReadingViewport) {
+        trail.leave(here)
+        chrome = true
+        scheduleSave()
+    }
+
+    func revisit(forward: Bool = false) {
+        guard let here = viewport() else { return }
+        let destination = forward ? trail.forward(from: here) : trail.back(from: here)
+        guard let destination else { return }
+        analysisTask?.cancel()
+        analyzing = false
+        view.clearSelection()
+        focusing = destination.region != nil
+        translated = spread && (destination.point?.x ?? 0) >= 0.5
+        area = 0
+        areas = [base]
+        position(at: destination.page, region: base, point: destination.point, widthRatio: destination.widthRatio)
+        if let region = destination.region {
+            inspect(destination.page, navigate: false, point: destination.point, restoringRegion: region)
+        }
+    }
+
     private func inspect(_ index: Int, navigate: Bool, last: Bool = false, point: PDFPoint? = nil,
-                         restoringRegion: Int? = nil) {
+                         restoringRegion: Int? = nil, heading: Bool = false) {
         analysisTask?.cancel()
         analyzing = true
         analysisTask = Task {
@@ -199,13 +236,14 @@ final class ReadingSession {
                 if let restoringRegion, list.indices.contains(restoringRegion) { area = restoringRegion }
                 else if let target, let found = list.firstIndex(where: { $0.contains(target) }) { area = found }
                 else if last { area = list.count - 1 }
-                if navigate { position(at: index, region: list[area], point: point) }
+                if navigate { position(at: index, region: list[area], point: point, heading: heading) }
             } catch { if !Task.isCancelled { issue = error.localizedDescription } }
         }
     }
 
-    func locate(_ quote: PDFExcerpt) {
+    func locate(_ quote: PDFExcerpt, remember: Bool = true) {
         guard quote.accepts(file) else { return }
+        if remember, let here = viewport() { trail.leave(here) }
         let target = quote.page - file.start + 1
         analysisTask?.cancel()
         focusing = false
@@ -228,7 +266,9 @@ final class ReadingSession {
     }
 
     func show(_ hit: PDFHit) {
+        if let here = viewport() { trail.leave(here) }
         analysisTask?.cancel()
+        analyzing = false
         highlight(hit.range, on: hit.page)
     }
 
@@ -300,39 +340,5 @@ final class ReadingSession {
         analysisTask?.cancel()
         saveTask?.cancel()
         save()
-    }
-}
-
-struct PDFSurface: UIViewRepresentable {
-    let session: ReadingSession
-
-    func makeUIView(context: Context) -> PDFView {
-        let view = session.view
-        let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.scrolled(_:)))
-        pan.cancelsTouchesInView = false
-        pan.delegate = context.coordinator
-        view.addGestureRecognizer(pan)
-        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped))
-        tap.cancelsTouchesInView = false
-        tap.delegate = context.coordinator
-        view.addGestureRecognizer(tap)
-        return view
-    }
-
-    func updateUIView(_ uiView: PDFView, context: Context) {
-        DispatchQueue.main.async { session.resize() }
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator(session) }
-
-    @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        private let session: ReadingSession
-        init(_ session: ReadingSession) { self.session = session }
-        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
-                               shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
-        @objc func scrolled(_ pan: UIPanGestureRecognizer) {
-            if pan.state == .ended || pan.state == .cancelled { session.scheduleSave() }
-        }
-        @objc func tapped() { if session.selection == nil { session.chrome.toggle() } }
     }
 }
