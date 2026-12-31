@@ -1,11 +1,11 @@
 """Switch between two verified builds on one origin for Playwright."""
 
 import json
-from pathlib import Path
 import sys
 import threading
+from pathlib import Path
 
-from serve import Handler, HOST, LocalServer, Site
+from serve import HOST, Handler, LocalServer, Site
 
 
 class InterruptedRelease(Site):

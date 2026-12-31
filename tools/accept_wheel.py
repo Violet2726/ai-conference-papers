@@ -24,6 +24,14 @@ from confpapers.schema import PAPER, REQUESTS, SCHEMA, command
 from paperdata.codec import encode
 from paperdata.snapshot import BUNDLED
 
+# The acceptance harness can read the reviewed publication ledger. The
+# installed reader remains isolated from the checkout and compiler.
+publication = Path(__file__).resolve().parents[1] / "paperdata"
+counts = {
+    key: entry["records"]
+    for key, entry in json.loads((publication / "sources/editions.json").read_bytes()).items()
+}
+
 
 def offline(event, _args):
     if event in {"socket.connect", "socket.getaddrinfo"}:
@@ -43,7 +51,9 @@ def check_install():
         status = db.describe()
         assert version("confpapers") == confpapers.__version__
         assert status["release"] == json.loads((data.parent / "pin.json").read_bytes())["release"]
-        assert status["records"] == 97150 and not status["synthetic"]
+        assert status["snapshot"] == json.loads((publication / "pin.json").read_bytes())["snapshot"]
+        assert status["records"] == sum(counts.values()) and not status["synthetic"]
+        assert {k: e["records"] for k, e in status["editions"].items()} == counts
         definitions = json.loads(gzip.decompress((data / "contracts/definitions.json.gz").read_bytes()))
         assert definitions["paper.schema.json"] == {"$schema": SCHEMA, **PAPER}
         assert definitions["commands.json"] == {name: command(name) for name in REQUESTS}
@@ -243,14 +253,17 @@ def benchmark(folder: Path, samples: int) -> dict:
 def smoke(folder: Path, home: Path, full_cpp_count: int) -> dict:
     os.environ.pop("CONFPAPERS_HOME", None)
     full_pin = json.loads((folder / "full.json").read_bytes())["snapshot"]
-    assert call("status")[0]["records"] == 97150
+    assert call("status")[0]["records"] == sum(counts.values())
     assert Catalog.open().snapshot == full_pin
     assert call("search", "C++")[0]["total"] == full_cpp_count
     os.environ["CONFPAPERS_HOME"] = str(home)
     missing = call("status", code=3)[0]
     assert missing["error"]["code"] == "SNAPSHOT_MISSING"
     sid = json.loads((folder / "acl.json").read_bytes())["snapshot"]
-    assert call("sync", "--from", str(folder / "acl"), "--snapshot", sid)[0]["records"] == 1075
+    assert (
+        call("sync", "--from", str(folder / "acl"), "--snapshot", sid)[0]["records"]
+        == counts["acl/2023"]
+    )
     sample = call(
         "search", '"retrieval augmented generation"', "--edition", "acl/2023", "--limit", "5"
     )[0]
@@ -258,7 +271,7 @@ def smoke(folder: Path, home: Path, full_cpp_count: int) -> dict:
     assert call("search", "nonexistenttermxy")[0]["total"] == 0
     sid = sample["snapshot"]
     full = call("sync")[0]
-    assert full["records"] == 97150 and full["snapshot"] == full_pin
+    assert full["records"] == sum(counts.values()) and full["snapshot"] == full_pin
     assert call("verify")[0] == full
     query = Query('"high dimensional spheres"', editions=["iclr/2023"])
     with Catalog.open() as db:

@@ -84,7 +84,8 @@ private actor Delivery {
     var q = Query("retrieval augmented generation")
     q.editions = ["acl/2023"]
     let page = try await offline.search(q, explaining: true)
-    #expect(page.scope == 1075 && page.total == 5)
+    let installed = try #require(db.info.editions.first { $0.key == "acl/2023" })
+    #expect(page.scope == installed.records && page.total == 5)
     #expect(page.items.first?.id == "acl-2023-short.133")
     let ref = try testCatalog()
     let expected = try await ref.search(q, explaining: true)

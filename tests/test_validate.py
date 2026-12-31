@@ -5,7 +5,7 @@ import pytest
 from conftest import SAMPLE, make_record, write_dataset
 
 from paperdata.pipeline import schema, stats
-from paperdata.pipeline.dataset import FIELDS, VENUES
+from paperdata.pipeline.dataset import EDITIONS, FIELDS, VENUES
 from paperdata.pipeline.validate import validate
 
 SCHEMA_FILE = Path(__file__).resolve().parents[1] / "paperdata/schema" / "paper.schema.json"
@@ -131,7 +131,7 @@ def test_bundled_release_matches_schemas(monkeypatch):
     with Catalog.open(PIN["snapshot"]) as db:
         jsonschema.validate(db._store.manifest, MANIFEST)
         validator = jsonschema.Draft202012Validator(PAPER)
-        assert db._store.size == 97150
+        assert db._store.size == sum(entry["records"] for entry in EDITIONS.values())
         for i in range(0, db._store.size, 53):
             validator.validate(db._store.record(i, True))
 
