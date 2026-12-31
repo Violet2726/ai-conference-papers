@@ -200,3 +200,58 @@ def test_directional_relations_require_an_unqualified_claim():
         "The rate does not increase with scale.", "比率不随规模增加而上升。"
     )
     assert not needs_claim_review("Costs rise and errors fall.", "成本递增，误差递减。")
+
+
+@pytest.mark.parametrize(
+    ("source", "correct", "opposite"),
+    [
+        (
+            "We replace the CNN encoder with a recurrent neural network (RNN).",
+            "用RNN替换CNN编码器。",
+            "用 CNN 编码器替换 RNN。",
+        ),
+        (
+            "Replacing GELU with ReLU speeds inference.",
+            "将 GELU 替换为 ReLU 可加快推理。",
+            "将 ReLU 替换为 GELU 可加快推理。",
+        ),
+        (
+            "ResNet-50 was replaced by ResNet-101 in the final stage.",
+            "最后阶段以 ResNet-101 取代 ResNet-50。",
+            "最后阶段以 ResNet-50 取代 ResNet-101。",
+        ),
+        (
+            "Background. This replaces AdamW with SGD. See Fig. 3.",
+            "这会用 SGD 优化器替换 AdamW，见图 3。",
+            "这会用 AdamW 优化器替换 SGD，见图 3。",
+        ),
+    ],
+)
+def test_named_replacement_preserves_new_and_retired_components(source, correct, opposite):
+    assert not needs_claim_review(source, correct)
+    assert needs_claim_review(source, opposite)
+
+
+@pytest.mark.parametrize(
+    ("source", "translated"),
+    [
+        ("We did not replace ViT with CNN.", "用 ViT 代替 CNN。"),
+        ("Replace ViT with CNN.", "不要用 ViT 代替 CNN。"),
+        ("Replace ViT with CNN.", "用 ViT 代替 CNN-XL。"),
+        ("Replace ViT with CNN.", "用 ViT 代替卷积网络。"),
+        ("Replace ViT with CNN.", "ViT 和 CNN 互相替换。"),
+        ("Replace ViT with CNN and replace CNN with ViT.", "用 ViT 替换 CNN。"),
+        ("Replace ViT with CNN.", "用 ViT 替换 CNN，再用 CNN 替换 ViT。"),
+        ("We replace dropout with masking.", "用 dropout 替换 masking。"),
+        ("We replace A with B.", "用 A 代替 B。"),
+        ("We use both SVM and PCA.", "用 SVM 取代 PCA。"),
+        ("We replace U-Net with U-Net.", "用 U-Net 替换 U-Net。"),
+        ("Replace GRU with Dense Layer.", "用 GRU 替换 Dense。"),
+        ("Replace the tokenizer in Neural Network (NN) with CNN.", "用 NN 取代 CNN。"),
+        ("Replace encoder V2 with GRU.", "用 V2 替换 GRU。"),
+        ("Replace CoreV2.4 with CoreV3.", "用 CoreV2 替换 CoreV3。"),
+        ("Replace CoreV2 with CoreV3.", "用 CoreV2 替换 CoreV3.1。"),
+    ],
+)
+def test_no_automatic_assumptions_about_ambiguous_replacements(source, translated):
+    assert not needs_claim_review(source, translated)

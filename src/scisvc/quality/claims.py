@@ -253,6 +253,55 @@ def reversed_predicate(source: str, target: str):
     return found
 
 
+# Only compare explicit replacements with two preserved, distinct names.
+# The arguments of "replace X with Y" and "用 Y 替换 X" occur in opposite order.
+_NAME = r"[a-zA-Z][a-zA-Z0-9_+-]{1,47}(?:\.\d[a-zA-Z0-9_+-]{0,47})?"
+_END = r"(?![a-zA-Z0-9_+-]|\.\d)"
+_WORD = r"(?!(?:for|in|using|with|by|and|or|on|via|from|to)\b)[a-z0-9-]{1,48}"
+_RELATION = re.compile(r"\breplac(?:e[sd]?|ing)\b", re.ASCII | re.I)
+_OPERAND = (
+    rf"(?:(?:an?|the|our)\s+)?(?:(?:{_WORD}\s+){{1,6}}\(({_NAME})\)|"
+    rf"({_NAME}){_END}(?!\s+(?-i:[A-Z])))"
+)
+_COMPONENT = r"(?:\s+(?:models?|layers?|modules?|networks?|encoders?|decoders?|optimizers?))?"
+_REPLACE_WITH = re.compile(
+    rf"\breplac(?:e[sd]?|ing)\s+{_OPERAND}{_COMPONENT}\s+(?:with|by)\s+{_OPERAND}",
+    re.ASCII | re.I,
+)
+_REPLACED_BY = re.compile(
+    rf"(?<![a-z0-9_+-]){_OPERAND}{_COMPONENT}\s+(?:is|are|was|were)\s+replaced\s+(?:with|by)\s+{_OPERAND}",
+    re.ASCII | re.I,
+)
+_CHANGE = r"(?:替换|替代|取代|代替)"
+_NOUN = r"(?:\s*(?:模型|模块|网络|编码器|解码器|层|优化器))?\s*"
+_USE = re.compile(rf"(?:用|以)\s*({_NAME}){_NOUN}(?:来)?{_CHANGE}(?:了|掉)?\s*({_NAME}){_END}")
+_SWITCH = re.compile(rf"(?<![a-zA-Z0-9_+-])({_NAME}){_NOUN}替换(?:成|为)\s*({_NAME}){_END}")
+
+
+def _reversed_replacement(source: str, target: str) -> bool:
+    if not _RELATION.search(source) or not re.search(_CHANGE, target):
+        return False
+    # The engine may split a sentence at a citation. Require a single
+    # predicate in each block, rather than pairing unrelated statements.
+    if len(_RELATION.findall(source)) != 1 or len(re.findall(_CHANGE, target)) != 1:
+        return False
+    en = next(part for part in _SENTENCE.split(source) if _RELATION.search(part))
+    zh = next(part for part in _SENTENCE.split(target) if re.search(_CHANGE, part))
+    if _QUALIFIED.search(en.casefold()) or _NEGATIVE_ZH.search(zh):
+        return False
+    claim = _REPLACE_WITH.search(en) or _REPLACED_BY.search(en)
+    if not claim:
+        return False
+    old, new = (name for name in claim.groups() if name)
+    if old.casefold() == new.casefold() or not all(re.search("[A-Z0-9]", s) for s in (old, new)):
+        return False
+    if use := _USE.search(zh):
+        return use.groups() == (old, new)
+    if switch := _SWITCH.search(zh):
+        return switch.groups() == (new, old)
+    return False
+
+
 def needs_claim_review(source: str, translated: str) -> bool:
     """Flag clear reversals for inspection and abstain on ambiguous sentence alignment."""
     if not source or not translated:
@@ -261,7 +310,7 @@ def needs_claim_review(source: str, translated: str) -> bool:
     # preposition may change font without changing the relationship.
     source = unicodedata.normalize("NFKC", RICH_TAG_PATTERN.sub("", source))
     target = unicodedata.normalize("NFKC", RICH_TAG_PATTERN.sub("", translated))
-    if _quantity_role_changed(source, target):
+    if _quantity_role_changed(source, target) or _reversed_replacement(source, target):
         return True
     source = source.casefold()
     en = [s for s in _SENTENCE.split(source) if s.strip()]
