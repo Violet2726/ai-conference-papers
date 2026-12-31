@@ -19,6 +19,10 @@ pub const MAX_PAYLOAD: usize = 64 << 20;
 enum Command {
     Version,
     Rules,
+    Landmarks {
+        page: usize,
+        side: Option<crate::reading::Side>,
+    },
     PaperId {
         text: String,
     },
@@ -163,6 +167,9 @@ impl Session {
                 serde_json::from_str::<&serde_json::value::RawValue>(include_str!("../rules.json"))
                     .expect("embedded lexical rules"),
             ),
+            Command::Landmarks { page, side } => {
+                response(crate::reading::locate(page, side, body)?)
+            }
             Command::PaperId { text } => response(identity::paper_id(&text)),
             Command::CiteKey { text } => response(crate::citation::key(&text)),
             Command::Format {

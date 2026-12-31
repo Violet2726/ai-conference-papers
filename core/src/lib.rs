@@ -17,6 +17,7 @@ mod positions;
 mod publication;
 mod query;
 mod rank;
+mod reading;
 mod records;
 mod score;
 mod text;

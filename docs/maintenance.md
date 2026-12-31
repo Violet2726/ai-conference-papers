@@ -38,6 +38,8 @@ python -m tools.assess work/rebuilt --snapshot "$PIN" --reports work/reports
 
 `records` 按请求顺序返回至多 200 条紧凑书目或带摘要及来源的论文记录，保留重复项。核心只缓存有限的原始 JSON 页面。宿主负责选择紧凑书目或带摘要的完整记录、管理持久化缓存和处理中断。内存不足时释放会话即可，已校验的磁盘对象与个人资料独立于会话。
 
+核心 1.1 的 `landmarks` 不需打开目录。宿主只在用户请求时将单页文字送入本地会话。命令传入 1 起算的 `page`，双语并排文件指定 `side` 为 `left` 或 `right`。负载为最多 2048 个文本片段的 JSON 数组，每项包含 `text`（最多 512 个 Unicode 标量）、`bold`、字号 `size`、同页字体标识 `font`（可省略）及相对整页裁剪框左上角的 `x`、`y`、`width`。结果提供条目类别、标题、层级、页码、整页坐标和建议视口位置。章节优先采用出版方目录。图表、算法及公式使用原版编号定位，不重排正文。宿主负责权限、提取、取消和渲染。
+
 ~~~sh
 rustup target add wasm32-unknown-unknown
 tools/build-wasm.sh
