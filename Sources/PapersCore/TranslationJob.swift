@@ -23,6 +23,9 @@ public struct TranslationJob: Decodable, Identifiable, Sendable {
         public let metrics: Metrics?
     }
     public struct Quality: Decodable, Sendable {
+        public struct Coverage: Decodable, Sendable {
+            public let required, verified, retained, source_pages, checked_pages: Int?
+        }
         public struct Mapping: Decodable, Sendable {
             public let output_page, source_page: Int
         }
@@ -39,10 +42,31 @@ public struct TranslationJob: Decodable, Identifiable, Sendable {
             public let unverified_source_char_share: Double?
             public let terminology_term_count, unverified_block_count: Int?
         }
+        public let coverage: Coverage?
         public let level: Level
         public let reasons: [Reason]
         public let semantic_review: String
         public let page_mapping: [Mapping]
+
+        /// A reason can name output pages only. Resolve those through the service's verified mapping.
+        public func pages(for reason: Reason) -> [Int] {
+            if let original = reason.source_pages, !original.isEmpty { return original }
+            return (reason.output_pages ?? []).compactMap { output in
+                guard output > 0, output <= page_mapping.count else { return nil }
+                return page_mapping[output - 1].source_page
+            }
+        }
+
+        func checkCoverage() throws {
+            guard let counts = coverage else { return }
+            let values = [counts.required, counts.verified, counts.retained, counts.source_pages, counts.checked_pages]
+            guard values.compactMap({ $0 }).allSatisfy({ $0 >= 0 }),
+                  counts.source_pages == nil || counts.source_pages == page_mapping.count,
+                  (counts.checked_pages ?? 0) <= page_mapping.count else { throw TranslationError.quality }
+            if let required = counts.required, let verified = counts.verified {
+                guard verified <= required, level != .checked || verified == required else { throw TranslationError.quality }
+            }
+        }
     }
     public struct Failure: Decodable, Sendable {
         public let code: String
@@ -87,10 +111,15 @@ public struct TranslationJob: Decodable, Identifiable, Sendable {
               usage.model_requests >= 0, usage.unreported_requests >= 0, !created_at.isEmpty, !updated_at.isEmpty,
               (outputs + available_outputs).allSatisfy({ ["text", "monolingual", "bilingual"].contains($0) })
         else { throw TranslationError.invalid }
+        guard ["known", "partial", "unknown"].contains(usage_state),
+              [usage.total_tokens, usage.prompt_tokens, usage.completion_tokens, usage.retries, usage.reused]
+                .compactMap({ $0 }).allSatisfy({ $0 >= 0 }),
+              (usage.estimated_cost_usd ?? 0) >= 0 else { throw TranslationError.invalid }
         if let upload = source.upload_id, UUID(uuidString: upload) == nil { throw TranslationError.invalid }
         if let count = source_pages, count < 1 || count > Int32.max || (end ?? count) > count { throw TranslationError.pages }
         if let q = quality {
             guard q.semantic_review == "not_performed" else { throw TranslationError.quality }
+            try q.checkCoverage()
             let map = q.page_mapping
             if !map.isEmpty {
                 guard !summary, end == nil || end == map.last?.source_page else { throw TranslationError.quality }
@@ -107,7 +136,9 @@ public struct TranslationJob: Decodable, Identifiable, Sendable {
                       original.isEmpty || output.isEmpty || output.map({ map[$0 - 1].source_page }) == original,
                       (0...1).contains(signal.unverified_source_char_share ?? 0),
                       (signal.unverified_block_count ?? 0) >= 0,
-                      (signal.terminology_term_count ?? 0) >= 0 else { throw TranslationError.quality }
+                      (signal.terminology_term_count ?? 0) >= 0,
+                      (signal.terminology_terms ?? []).allSatisfy({ $0.source_rows >= 0 && $0.rendered_rows >= 0 })
+                else { throw TranslationError.quality }
             }
         }
         return self

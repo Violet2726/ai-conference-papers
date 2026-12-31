@@ -51,6 +51,24 @@ import Foundation
                                        budget: budget, consent: true), "text")
             try write(TranslationOrder(source: .paper(paper, pin), profile: config.model, features: config.features,
                                        budget: budget, consent: true, pages: .pages(2, 4)), "pdf")
+            if FileManager.default.fileExists(atPath: directory.appending(path: "completed-pdf").path) {
+                let result: TranslationJob = try read("completed-pdf")
+                guard let quality = try result.checked().quality, let counts = quality.coverage,
+                      result.readable, !result.summary, result.paper == paper.id,
+                      let end = result.end, quality.page_mapping.count == end - result.start + 1 else {
+                    throw TranslationError.invalid
+                }
+                try write(quality.reasons.map(quality.pages(for:)), "review-pages")
+                try write([counts.required, counts.verified, counts.retained, counts.source_pages, counts.checked_pages],
+                          "review-counts")
+                for name in ["damaged-mapping", "damaged-counts"] {
+                    let damaged: TranslationJob = try read(name)
+                    do {
+                        _ = try damaged.checked()
+                        throw TranslationError.invalid
+                    } catch TranslationError.quality { }
+                }
+            }
             if FileManager.default.fileExists(atPath: directory.appending(path: "completed").path) {
                 let completed: TranslationJob = try read("completed")
                 _ = try completed.checked()

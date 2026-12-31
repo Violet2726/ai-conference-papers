@@ -109,3 +109,24 @@ import Testing
         #expect(PDFGrant.download(receive.replacingOccurrences(of: a, with: b), owner: owner) == nil)
     }
 }
+
+// Services reports structural checks independently of meaning. A page selection is
+// relative to the file that was generated, while actions in the reader use source pages.
+@Test func reviewUsesSourcePageNumbersAndNeverInflatesCoverage() throws {
+    let report = try JSONDecoder().decode(TranslationJob.Quality.self, from: Data(#"""
+        {"level":"review","semantic_review":"not_performed",
+         "coverage":{"checked_pages":1,"required":14,"retained":1,"source_pages":1,"verified":11},
+         "page_mapping":[{"output_page":1,"source_page":3}],
+         "reasons":[{"code":"possible_untranslated","output_pages":[1],"source_pages":[]},
+                    {"code":"pdf_links_not_fully_preserved","source_pages":[3]}]}
+        """#.utf8))
+    try report.checkCoverage()
+    #expect(report.reasons.map(report.pages(for:)) == [[3], [3]])
+    #expect(report.coverage?.verified == 11)
+    #expect(report.coverage?.retained == 1)
+    let invalid = try JSONDecoder().decode(TranslationJob.Quality.self, from: Data(#"""
+        {"level":"checked","semantic_review":"not_performed","page_mapping":[],"reasons":[],
+         "coverage":{"required":1,"verified":2}}
+        """#.utf8))
+    #expect(throws: TranslationError.quality) { try invalid.checkCoverage() }
+}

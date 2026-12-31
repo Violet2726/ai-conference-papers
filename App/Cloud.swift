@@ -30,11 +30,10 @@ enum CloudError: LocalizedError {
             case "MODEL_CHANGED": "模型已在其他设备上更新，请刷新后重试。"
             case "MODEL_IN_USE": "此模型还有进行中的任务。"
             case "PROVIDER_KEY_REQUIRED": "需要此模型的 API 密钥。"
-            case "INVALID_PROVIDER_KEY": "请检查 API 密钥。"
             case "EGRESS_DENIED": "请填写兼容服务的 HTTPS 基础地址。"
             case "PREFERENCES_CHANGED": "其他设备刚更新了偏好，请刷新后重试。"
             case "NOT_FOUND": "找不到此记录，可能已删除或已过期。"
-            default: "请求未完成（\(code)）。"
+            default: Self.translationFailure(code) ?? "请求未完成（\(code)）。"
             }
         }
     }

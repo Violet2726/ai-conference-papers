@@ -7,7 +7,7 @@ public enum TranslationError: LocalizedError, Equatable {
         case .invalid: "翻译服务返回了无法验证的记录。"
         case .unsupported: "此服务暂不支持所选翻译。"
         case .source: "文件来源与论文记录不符，请核对版本。"
-        case .quality: "质检记录与译稿页码不匹配。"
+        case .quality: "质检数量或页码与译稿不符。"
         case .limits: "请检查请求、词元和时长限制。"
         case .empty: "请选择至少一种 PDF 译稿。"
         case .pages: "请检查起止页和原文总页数。"

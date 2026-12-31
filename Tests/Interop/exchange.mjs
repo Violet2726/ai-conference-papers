@@ -29,15 +29,41 @@ try {
   const profile = { id, base_url: 'https://api.example.org/v1', model: 'compatible/academic', reasoning: false, legacy_max_tokens: false, json_mode: true }
   const [model] = await updateModel(owner, { action: 'save', version: 0, store: false, id, label: 'Interop', profile })
   write('config', { owner, model, features })
+  const { task } = await import(pathToFileURL(resolve(web, 'src/translation/contract.ts')).href)
   const capture = process.env.ACP_SERVICE_CAPTURE
   if (capture) {
     const { job, result } = JSON.parse(readFileSync(capture))
     assert.equal(job.status, 'succeeded')
     assert.equal(job.source.reader_paper_id, 'acl-2023-short.133')
-    write('completed', job)
+    write('completed', task(job))
     write('artifact', result)
   }
+  const pdfCapture = process.env.ACP_PDF_CAPTURE
+  if (pdfCapture) {
+    const { job } = JSON.parse(readFileSync(pdfCapture))
+    assert.equal(job.status, 'succeeded')
+    assert.equal(job.kind, 'pdf')
+    assert.equal(job.source.reader_paper_id, 'acl-2023-short.133')
+    assert.equal(job.source_sha256, 'd4e9e7ebb223af1fcdb4933e9a177e62a304647576984bcba6615bd6212b2358')
+    assert.ok(job.quality.page_mapping.length)
+    write('completed-pdf', task(job))
+    const damaged = structuredClone(job)
+    damaged.quality.page_mapping[0].output_page += 1
+    assert.throws(() => task(damaged))
+    write('damaged-mapping', damaged)
+    const inflated = structuredClone(job)
+    inflated.quality.coverage.verified = job.quality.coverage.required + 1
+    write('damaged-counts', inflated)
+  }
   swift('prepare')
+  if (pdfCapture) {
+    const { quality } = read('completed-pdf')
+    assert.deepEqual(read('review-pages'), quality.reasons.map(r => r.source_pages?.length
+      ? r.source_pages : (r.output_pages ?? []).map(n => quality.page_mapping[n - 1].source_page)))
+    assert.deepEqual(read('review-counts'), ['required', 'verified', 'retained', 'source_pages', 'checked_pages']
+      .map(k => quality.coverage[k] ?? null))
+    console.log('Verified Services PDF page mapping, review signals and coverage. Rejected damaged records.')
+  }
   const { citations, citationLink } = await import(pathToFileURL(resolve(web, 'src/data/formats.ts')).href)
   const references = read('references')
   assert.deepEqual(read('links'), references.map(citationLink))

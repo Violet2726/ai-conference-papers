@@ -37,19 +37,49 @@ extension TranslationJob {
     }
 
     var failureMessage: String {
-        switch error?.code {
-        case "PROVIDER_TIMEOUT": "模型服务未能在时限内响应。可检查服务状态或选择其他模型。"
+        CloudError.translationFailure(error?.code ?? "") ?? "未能生成完整译文。可依据错误代码检查任务与服务配置。"
+    }
+}
+
+extension CloudError {
+    static func translationFailure(_ code: String) -> String? {
+        switch code {
+        case "TASK_CANCELLED": "翻译已取消。发出的模型请求仍可能计费。"
+        case "PROVIDER_TIMEOUT", "PROVIDER_UNREACHABLE", "PROVIDER_ERROR", "MODEL_RESULT_UNKNOWN":
+            "无法确认模型请求的结果，重新提交前请核对提供方用量。"
+        case "WORKER_SHUTDOWN", "WORKER_RESTARTED", "TASK_TIMEOUT":
+            "任务中断或超时。请先核对用量，有保存的响应时可继续翻译。"
+        case "RESUME_UNAVAILABLE": "需要的原文或进度记录已不可用。请核对云端文件和任务期限。"
+        case "RESUME_MISMATCH": "原文、模型或翻译设置与原任务不符，无法复用结果。"
         case "PROTECTED_CONTENT_MISMATCH": "公式、数值、引用或其他受保护的内容发生了变化，未发布译文。"
-        case "MODEL_OUTPUT_INCOMPLETE": "译文可能不完整。请检查模型输出长度及任务预算。"
-        case "MODEL_OUTPUT_INVALID": "模型响应格式不符合要求。请检查模型兼容性。"
-        case "MODEL_LANGUAGE_MISMATCH": "未收到符合目标语言的译文。"
-        case "TRANSLATION_COVERAGE_FAILED", "OUTPUT_TRANSLATION_MISSING": "译稿内容覆盖不足。"
-        case "SOURCE_UNAVAILABLE", "SOURCE_BLOCKED", "SOURCE_DOWNLOAD_FAILED": "无法读取出版方文件。可导入有权使用的原文 PDF。"
-        case "PAGE_RANGE_OUT_OF_BOUNDS": "指定范围超出原文页数。"
-        case "BUDGET_EXCEEDED", "TOKEN_LIMIT_EXCEEDED": "达到用量上限，请检查任务用量。"
-        case "PROVIDER_AUTH_FAILED", "PROVIDER_KEY_REQUIRED": "请检查服务地址与模型密钥。"
+        case "MODEL_OUTPUT_INCOMPLETE", "MODEL_OUTPUT_TRUNCATED": "译文可能不完整。请检查模型输出长度及任务预算。"
+        case "MODEL_OUTPUT_INVALID", "MODEL_CAPABILITY_CHECK_FAILED": "模型响应不符合翻译要求，请检查模型兼容性。"
+        case "MODEL_LANGUAGE_MISMATCH": "模型未返回简体中文。"
+        case "MODEL_REFUSED": "所选模型拒绝了本次翻译请求。"
+        case "PROVIDER_REQUEST_REJECTED": "提供方拒绝了请求。请核对模型名称、参数和服务权限。"
+        case "PROVIDER_AUTHENTICATION_FAILED", "INVALID_PROVIDER_KEY": "请检查服务地址与模型密钥。"
         case "PROVIDER_RATE_LIMITED": "模型服务限流，请稍后再试。"
-        default: "未能生成完整译文。可依据错误代码检查任务与服务配置。"
+        case "MODEL_BUDGET_EXCEEDED": "剩余请求次数或词元可能不足以完成下次调用。请核对用量或缩小翻译范围。"
+        case "MODEL_COST_BUDGET_EXCEEDED": "可能超过费用上限，请核对模型单价和用量。"
+        case "PAPER_FILE_MISMATCH": "文件首页与论文题名不符。请核对 PDF，或单独翻译该文件。"
+        case "PAPER_SOURCE_UNAVAILABLE", "PAPER_SOURCE_DISABLED", "PUBLISHER_ACCESS_REQUIRED", "PUBLISHER_UNAVAILABLE",
+             "PUBLISHER_NOT_FOUND", "PUBLISHER_NOT_PDF", "PUBLISHER_TIMEOUT", "PUBLISHER_RATE_LIMITED",
+             "PUBLISHER_REDIRECT_BLOCKED", "PUBLISHER_EGRESS_DENIED", "PUBLISHER_INTERRUPTED":
+            "未能从出版方取得原文，可导入有权处理的 PDF。"
+        case "SNAPSHOT_MISMATCH": TranslationError.stale.errorDescription
+        case "INVALID_LIMITS": TranslationError.limits.errorDescription
+        case "PAGE_RANGE_OUT_OF_BOUNDS", "INVALID_PAGE_RANGE": TranslationError.pages.errorDescription
+        case "INVALID_PDF": "文件不是可用的 PDF，请检查是否加密或损坏。"
+        case "UNSUPPORTED_SCANNED_PDF": "扫描文档没有足够的可提取文字，暂时无法翻译。"
+        case "PDF_TOO_LARGE", "PDF_PAGE_LIMIT_EXCEEDED": "文件大小或页数超出当前服务限制。"
+        case "OUTPUT_COVERAGE_FAILED", "TRANSLATION_COVERAGE_FAILED", "TRANSLATION_TRACKING_INCOMPLETE",
+             "OUTPUT_TRANSLATION_MISSING": "无法确认译稿覆盖了所选内容，未发布文件。"
+        case "ARTIFACT_UNAVAILABLE": "云端文件已不可用，请检查已下载的副本。"
+        case "INVALID_RESULT": "无法核实云端文件与任务的一致性，请刷新任务记录。"
+        case "CLOUD_QUOTA": "云端计算额度不足，未能运行任务。"
+        case "CLOUD_START_FAILED": "云端翻译环境启动失败，请稍后再试。"
+        case "CLOUD_BUSY": "已有任务占用该资源，请等待处理完成。"
+        default: nil
         }
     }
 }
@@ -89,6 +119,19 @@ struct QualityReport: View {
             } else if report.level == .review {
                 Label("请对照原文核对以下内容。", systemImage: "doc.text.magnifyingglass")
             } else { Label("自动检查已完成", systemImage: "checkmark.circle") }
+            if !job.summary, let counts = report.coverage {
+                VStack(alignment: .leading, spacing: 6) {
+                    if let checked = counts.checked_pages, let total = counts.source_pages {
+                        LabeledContent("已检查页数", value: "\(checked) / \(total)")
+                    }
+                    if let required = counts.required, let verified = counts.verified, required > 0 {
+                        LabeledContent("通过自动核验的文本行", value: "\(verified) / \(required)")
+                    }
+                    if let retained = counts.retained, retained > 0 {
+                        LabeledContent("保留原文的文本行", value: String(retained))
+                    }
+                }.font(.subheadline).monospacedDigit()
+            }
             ForEach(Array(report.reasons.enumerated()), id: \.offset) { _, reason in
                 VStack(alignment: .leading, spacing: 8) {
                     Text(reviewLabel(reason.code)).font(.headline)
@@ -103,12 +146,13 @@ struct QualityReport: View {
                         Text(verbatim: "\(term.src) → \(term.tgt) · 字面匹配 \(term.rendered_rows)/\(term.source_rows)")
                             .font(.callout).textSelection(.enabled)
                     }
-                    let pages = reason.source_pages ?? (reason.output_pages ?? []).map { job.start + $0 - 1 }
+                    let pages = report.pages(for: reason)
                     if !pages.isEmpty {
                         DisclosureGroup("涉及 \(pages.count) 页") {
                             ForEach(pages, id: \.self) { page in
                                 HStack {
-                                    Button("原文第 \(page) 页") { locate(page) }
+                                    Button("对照第 \(page) 页") { locate(page) }
+                                        .accessibilityLabel("打开译稿，核对原文第 \(page) 页")
                                     Spacer()
                                     Button("重译此页") { repair(page) }
                                 }.buttonStyle(.borderless).disabled(!job.readable).padding(.vertical, 5)
