@@ -55,7 +55,17 @@ try {
     inflated.quality.coverage.verified = job.quality.coverage.required + 1
     write('damaged-counts', inflated)
   }
+  const exchange = await import(pathToFileURL(resolve(web, 'src/data/exchange.ts')).href)
+  const { queryFrom } = await import(pathToFileURL(resolve(web, 'src/data/query.ts')).href)
+  const review = exchange.review(features.snapshot, queryFrom({ q: 'retrieval', years: [2023], venues: ['acl'] }),
+    ['acl-2023-short.133'])
+  write('web-review', review)
   swift('prepare')
+  const received = exchange.parseReview(read('swift-review'))
+  assert.deepEqual(received, { ...review, created_at: received.created_at })
+  const [pin, criteria] = read('identity')
+  assert.equal(read('search-link'), 'https://ai-conference-papers-web.vercel.app' + exchange.searchPath(pin, criteria))
+  console.log('Verified Web → Swift → Web public review and snapshot-pinned query URL.')
   if (pdfCapture) {
     const { quality } = read('completed-pdf')
     assert.deepEqual(read('review-pages'), quality.reasons.map(r => r.source_pages?.length

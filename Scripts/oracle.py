@@ -63,6 +63,18 @@ if args.extended:
     checks.extend((q, 18, i % 31 == 0) for i, q in enumerate(sampled_queries(store)))
 results = []
 with Catalog(store) as db:
+    # A genuine public review in selection order, deliberately different from relevance order.
+    review_query = Query(q="retrieval", editions=["acl/2023"], with_abstract=True)
+    sample = db.search(review_query, limit=23, fields=["id"])
+    subset = [sample.items[i].id for i in (17, 2, 22, 4)]
+    with TemporaryDirectory(dir=out) as tmp:
+        source = Path(tmp) / "sdk.review.json"
+        db.export(review_query, source, "review", selected_ids=subset, reason="独立复核")
+        source.replace(out / source.name)
+    (out / "sdk-link.json").write_text(json.dumps({
+        "ids": subset, "total": sample.total,
+        "link": db.review_link(review_query, paper=subset[0], base="https://ai-conference-papers-web.vercel.app"),
+    }))
     for query, limit, counts in checks:
         try:
             axes = ["venues", "years", "tracks", "topics", "presentations"] if counts else []

@@ -34,7 +34,7 @@ struct CitationSheet: View {
                     else { formats.pickerStyle(.segmented) }
                     if papers.count > 1 {
                         NavigationLink {
-                            ChooseReferences(papers: papers, selected: $selected)
+                            ChoosePapers(papers: papers, selected: $selected)
                         } label: {
                             LabeledContent("选择论文", value: "\(selected.count) / \(papers.count)")
                         }
@@ -94,7 +94,7 @@ struct CitationSheet: View {
             let sample = ids.count == 1 ? bytes : try await format.bibliography([first], in: catalog)
             try Task.checkCancellation()
             let file = try await Task.detached(priority: .userInitiated) {
-                try StagedExport.references(bytes, format: format)
+                try StagedExport.single(bytes, suffix: format.fileExtension)
             }.value
             guard !Task.isCancelled else { file.clear(); return }
             preview = String(decoding: sample, as: UTF8.self)
@@ -105,7 +105,7 @@ struct CitationSheet: View {
     }
 }
 
-private struct ChooseReferences: View {
+struct ChoosePapers: View {
     let papers: [Paper]
     @Binding var selected: Set<String>
 

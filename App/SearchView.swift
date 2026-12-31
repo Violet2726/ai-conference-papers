@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import PapersCore
 
 struct SearchView: View {
@@ -14,8 +15,19 @@ struct SearchView: View {
     @State private var failure: String?
     @State private var filters = false
     @State private var help = false
+    @State private var importing = false
+    @State private var sharing = false
+    @State private var review: ReviewInput?
     @State private var year: Int?
     @State private var path = [Paper]()
+
+    private var searchText: Binding<String> {
+        Binding(get: { query.q }, set: { text in
+            let link = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if SearchLink.recognizes(link) { review = .link(link) }
+            else { query.q = text }
+        })
+    }
 
     private var hasFilters: Bool {
         var copy = query
@@ -50,7 +62,8 @@ struct SearchView: View {
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("论文检索")
             .navigationDestination(for: Paper.self) { PaperView(card: $0, catalog: catalog, origin: applied, matches: evidence[$0.id]) }
-            .searchable(text: $query.q, prompt: "关键词、英文标题、DOI 或论文链接")
+            .searchable(text: searchText, prompt: "关键词、标题、DOI 或链接")
+            .searchPresentationToolbarBehavior(.avoidHidingContent)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             .toolbar {
@@ -59,7 +72,14 @@ struct SearchView: View {
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     if page != nil { PinSearch(query: query) }
-                    Button("检索说明", systemImage: "questionmark.circle") { help = true }
+                    Menu("检索操作", systemImage: "ellipsis") {
+                        if applied == query, page != nil {
+                            Button("分享检索", systemImage: "square.and.arrow.up") { sharing = true }
+                                .accessibilityIdentifier("shareSearch")
+                        }
+                        Button("打开复核文件", systemImage: "doc.badge.magnifyingglass") { importing = true }
+                        Button("检索说明", systemImage: "questionmark.circle") { help = true }
+                    }.accessibilityIdentifier("searchOptions")
                     Button("筛选与排序", systemImage: hasFilters ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle") {
                         filters = true
                     }.accessibilityIdentifier("filter")
@@ -69,6 +89,18 @@ struct SearchView: View {
                 FilterSheet(query: query, info: catalog.info) { query = $0 }
             }
             .sheet(isPresented: $help) { SearchGuide(info: catalog.info) }
+            .sheet(isPresented: $sharing) {
+                if let page { ShareSearch(query: query, total: page.total, loaded: rows) }
+            }
+            .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
+                switch result {
+                case .success(let url): review = .file(url)
+                case .failure(let error): workspace.handle(error)
+                }
+            }
+            .sheet(item: $review) { input in
+                ReviewSheet(input: input) { query = $0 }
+            }
             .onChange(of: query) {
                 path = []
                 if submitted != query { submitted = nil }
@@ -295,6 +327,7 @@ private struct SearchGuide: View {
                 }
                 Section("定位论文") {
                     Text("可粘贴论文 ID、DOI、OpenReview、arXiv 或收录的出版链接。检索范围不含 PDF 正文。")
+                    Text("将网页版检索链接粘贴到搜索栏，或用「检索操作」打开复核文件。核对时按文件中的顺序展示选文。")
                     Text("在筛选中指定作者，姓名中的词必须出现在同一位作者名下。")
                 }
                 Section("本机目录") {

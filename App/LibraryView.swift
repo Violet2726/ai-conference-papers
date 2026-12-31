@@ -167,6 +167,7 @@ struct LibraryView: View {
                 CitationSheet(papers: selection.papers, excluded: selection.excluded)
             }
             .searchable(text: $text, prompt: "在书库中查标题、作者、标签和笔记")
+            .searchPresentationToolbarBehavior(.avoidHidingContent)
             .navigationDestination(for: Paper.self) { PaperView(card: $0, catalog: workspace.catalog) }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { AccountButton(presented: $account) }

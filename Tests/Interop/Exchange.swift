@@ -44,6 +44,15 @@ import Foundation
                 let content = try await format.bibliography(records.map(\.id), in: db)
                 try content.write(to: directory.appending(path: "refs." + format.fileExtension))
             }
+            let input = try Data(contentsOf: directory.appending(path: "web-review"))
+            let review = try await db.review(Review.read(input))
+            guard let selection = review.document.ids, review.matched == selection,
+                  try await db.selection(in: review).items.map(\.id) == selection else { throw Review.Problem.selection }
+            try await db.exportReview(review.document.query, ids: selection).write(to: directory.appending(path: "swift-review"))
+            let shared = try SearchLink.url(for: query, snapshot: pin)
+            let parsed = try SearchLink(shared.absoluteString)
+            guard try parsed.query == query.libraryQuery() else { throw Review.Problem.link }
+            try write(shared.absoluteString, "search-link")
             try query.identityBytes(snapshot: pin).write(to: directory.appending(path: "identity"))
             try paper.summarySourceBytes().write(to: directory.appending(path: "digest"))
             let budget = ModelBudget(requests: 3, input: 4096, output: 4096, seconds: 300)

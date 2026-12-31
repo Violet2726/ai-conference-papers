@@ -125,19 +125,24 @@ extension Catalog {
     }
 
     public func search(_ query: Query, offset: Int = 0, limit: Int = 30, explaining: Bool = false) throws -> SearchPage {
-        let q = try query.normalized()
-        guard offset >= 0, (1...200).contains(limit) else { throw CatalogError.invalid("无效分页。") }
+        let result = try ranked(query.normalized())
+        return try page(result, among: result.ordinals, offset: offset, limit: limit, explaining: explaining)
+    }
+
+    func ranked(_ normalized: Query) throws -> Ranked {
         try Task.checkCancellation()
-        let result: Ranked
-        if let last, last.query == q { result = last }
-        else {
-            result = try rank(q)
-            last = result
-        }
+        if let last, last.query == normalized { return last }
+        let result = try rank(normalized)
+        last = result
+        return result
+    }
+
+    func page(_ result: Ranked, among ordinals: [Int], offset: Int, limit: Int, explaining: Bool) throws -> SearchPage {
+        guard offset >= 0, (1...200).contains(limit) else { throw CatalogError.invalid("无效分页。") }
         let show = explaining && (result.exact || !result.expression.groups[0].isEmpty || !result.expression.author.isEmpty)
         let details = show && !result.exact && result.expression.groups.joined().contains { ($0.fields & 2) != 0 }
         var evidence = [String: SearchEvidence]()
-        let items = try result.ordinals.dropFirst(offset).prefix(limit).map { n in
+        let items = try ordinals.dropFirst(offset).prefix(limit).map { n in
             try Task.checkCancellation()
             let item = try record(n, detail: details)
             if result.exact && explaining {
@@ -146,7 +151,7 @@ extension Catalog {
             } else if show { evidence[item.id] = try index().evidence(item, result: result) }
             return item.libraryCard
         }
-        return SearchPage(items: items, evidence: evidence, total: result.ordinals.count, scope: result.scope, abstracts: result.abstracts,
+        return SearchPage(items: items, evidence: evidence, total: ordinals.count, scope: result.scope, abstracts: result.abstracts,
                           unmatched: result.unmatched, outsideScope: result.outsideScope)
     }
 

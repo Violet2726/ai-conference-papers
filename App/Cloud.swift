@@ -90,7 +90,7 @@ struct EmptyReply: Decodable, Sendable {}
 /// This ephemeral session is bound to exactly one login. It is never used for publisher or Blob URLs.
 actor Cloud {
     enum API: String { case account, translation }
-    private static let host = "ai-conference-papers-web.vercel.app"
+    private static let host = SearchLink.host
     private static let origin = URL(string: "https://" + host)!
     private static let names = ["__Host-acp-session", "__Host-acp-refresh"]
     private var account: Account?

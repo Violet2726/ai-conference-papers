@@ -132,22 +132,29 @@ private enum Restoration: Sendable {
     case documents(URL, [PDFFile])
 
     static func read(_ url: URL, folder: Bool) throws -> Self {
-        guard url.isFileURL else { throw LibraryError.invalid }
+        let bytes = try ImportedFile.read(url, member: folder ? PDFBackup.filename : nil,
+                                          limit: folder ? PDFBackup.byteLimit : LibraryBackup.byteLimit)
+        if folder { return .documents(url, try PDFBackup.read(bytes)) }
+        return .records(try LibraryBackup.read(bytes))
+    }
+}
+
+enum ImportedFile {
+    static func read(_ url: URL, member: String? = nil, limit: Int) throws -> Data {
+        guard url.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let input = folder ? url.appending(path: PDFBackup.filename) : url
+        let input = member.map { url.appending(path: $0) } ?? url
         let metadata = try input.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
-        guard metadata.isRegularFile == true, metadata.isSymbolicLink != true else { throw LibraryError.invalid }
-        let limit = folder ? PDFBackup.byteLimit : LibraryBackup.byteLimit
+        guard metadata.isRegularFile == true, metadata.isSymbolicLink != true else { throw CocoaError(.fileReadCorruptFile) }
         let handle = try FileHandle(forReadingFrom: input)
         defer { try? handle.close() }
         var bytes = Data()
         while let part = try handle.read(upToCount: 1 << 20), !part.isEmpty {
-            guard bytes.count + part.count <= limit else { throw LibraryError.invalid }
+            guard bytes.count + part.count <= limit else { throw CocoaError(.fileReadTooLarge) }
             bytes.append(part)
         }
-        if folder { return .documents(url, try PDFBackup.read(bytes)) }
-        return .records(try LibraryBackup.read(bytes))
+        return bytes
     }
 }
 
@@ -166,9 +173,9 @@ struct StagedExport: Identifiable, Sendable {
         }
     }
 
-    static func references(_ bytes: Data, format: CitationFormat) throws -> Self {
+    static func single(_ bytes: Data, suffix: String) throws -> Self {
         try create { folder in
-            let url = folder.appending(path: "Papers-" + String(Date().ISO8601Format().prefix(10)) + "." + format.fileExtension)
+            let url = folder.appending(path: "Papers-" + String(Date().ISO8601Format().prefix(10)) + "." + suffix)
             try bytes.write(to: url, options: [.atomic, .completeFileProtection])
             return [url]
         }

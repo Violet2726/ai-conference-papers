@@ -39,6 +39,18 @@ final class PapersUITests: XCTestCase {
         let row = app.descendants(matching: .any).matching(identifier: "hit-acl-2023-short.133").firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 25))
         capture("Exact match")
+        let menu = app.buttons["searchOptions"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 10))
+        menu.tap()
+        let share = app.buttons["shareSearch"]
+        XCTAssertTrue(share.waitForExistence(timeout: 10))
+        share.tap()
+        let file = app.descendants(matching: .any).matching(identifier: "exportReview").firstMatch
+        XCTAssertTrue(file.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "shareSearchURL").firstMatch.exists)
+        capture("Review export")
+        app.buttons["finishShareSearch"].tap()
+        XCTAssertTrue(file.waitForNonExistence(timeout: 10))
         row.tap()
         let evidence = app.buttons["evidence"]
         XCTAssertTrue(evidence.waitForExistence(timeout: 10))
