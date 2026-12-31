@@ -140,7 +140,10 @@ extension Catalog {
         let items = try result.ordinals.dropFirst(offset).prefix(limit).map { n in
             try Task.checkCancellation()
             let item = try record(n, detail: details)
-            if show { evidence[item.id] = try index().evidence(item, result: result) }
+            if result.exact && explaining {
+                evidence[item.id] = SearchEvidence(matches: [SearchMatch(field: "identifier", term: item.id, expanded: nil,
+                    start: nil, end: nil, text: nil, author_index: nil)], paper: item)
+            } else if show { evidence[item.id] = try index().evidence(item, result: result) }
             return item.libraryCard
         }
         return SearchPage(items: items, evidence: evidence, total: result.ordinals.count, scope: result.scope, abstracts: result.abstracts,
@@ -189,7 +192,6 @@ extension Catalog {
     }
 
     private func rank(_ q: Query, ordered: Bool = true) throws -> Ranked {
-        let index = try index(), c = index.facets.columns, v = index.facets.values
         let venues = info.editions.map { $0.venue.slug }
         let years = info.editions.map(\.year)
         func accepts<T: Equatable>(_ value: T, _ selected: [T]) -> Bool { selected.isEmpty || selected.contains(value) }
@@ -197,12 +199,12 @@ extension Catalog {
             accepts($0.key, q.editions) && accepts($0.venue.slug, q.venues) && accepts($0.year, q.years)
         }
         guard !scope.isEmpty, Set(q.venues).isSubset(of: venues), Set(q.years).isSubset(of: years),
-              Set(q.editions).isSubset(of: v.edition) else { throw CatalogError.invalid("没有对应的会议届次。") }
+              Set(q.editions).isSubset(of: info.editions.map(\.key)) else { throw CatalogError.invalid("没有对应的会议届次。") }
 
         let literal = q.titleCandidate
         var titles = [Int]()
         if let literal {
-            let key = index.lexicon.normalize(literal).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            let key = try index().lexicon.normalize(literal).split(whereSeparator: \.isWhitespace).joined(separator: " ")
             titles = try archive.route("title:" + key)
         }
         var exact: Int?
@@ -212,6 +214,15 @@ extension Catalog {
             if ids.isEmpty && !route.optional { throw CatalogError.missing }
             exact = ids.first
         }
+        // An unfiltered identifier is fully resolved by the SDK route table.
+        // Avoid inflating the positional index and lexicon just to display one card.
+        if let exact, q == Query(q.q) {
+            return Ranked(query: q, expression: Expression(), exact: true, ordinals: [exact], scope: info.records,
+                          abstracts: info.editions.reduce(0) { $0 + $1.coverage.abstract },
+                          unmatched: [], outsideScope: false)
+        }
+        try Task.checkCancellation()
+        let index = try index(), c = index.facets.columns, v = index.facets.values
         let expr = try index.lexicon.parse(q, exact: exact != nil, literal: titles.isEmpty ? nil : literal)
         func codes(_ labels: [String?], _ selected: [String]) throws -> Set<UInt16>? {
             if selected.isEmpty { return nil }

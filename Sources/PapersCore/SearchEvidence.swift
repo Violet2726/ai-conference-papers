@@ -112,10 +112,6 @@ extension PositionalIndex {
     }
 
     func evidence(_ paper: Paper, result: Ranked) throws -> SearchEvidence {
-        if result.exact {
-            return SearchEvidence(matches: [SearchMatch(field: "identifier", term: paper.id, expanded: nil,
-                start: nil, end: nil, text: nil, author_index: nil)], paper: paper)
-        }
         let expr = result.expression
         func tokens(_ field: String, _ value: String, _ author: Int? = nil) throws -> FieldTokens {
             FieldTokens(field: field, value: value, author: author, words: try lexicon.spans(value))

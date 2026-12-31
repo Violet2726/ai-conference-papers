@@ -86,3 +86,24 @@ func sdkParity(_ name: String) async throws {
     #expect(first.items + next.items == all.items)
     #expect(try await db.search(q, offset: all.total).items.isEmpty)
 }
+
+extension Catalog {
+    fileprivate var loadedIndex: Bool { loaded != nil }
+}
+
+@Test func unfilteredIDsUseTheRouteTableBeforeMaterializingTheIndex() async throws {
+    let db = try Catalog(url: bundled)
+    let id = "acl-2023-short.133"
+    for input in [id, "10.18653/v1/2023.acl-short.133", "https://aclanthology.org/2023.acl-short.133.pdf"] {
+        let page = try await db.search(Query(input), explaining: true)
+        #expect(page.items.first?.id == id)
+        #expect(page.total == 1 && page.scope == 97150 && page.abstracts == 97036)
+        #expect(page.evidence[id]?.matches.first?.field == "identifier")
+        #expect(try await db.search(Query(input), offset: 1).items.isEmpty)
+        #expect(await db.loadedIndex == false)
+    }
+    var limited = Query(id)
+    limited.years = [2026]
+    #expect(try await db.search(limited).outsideScope)
+    #expect(await db.loadedIndex)
+}
