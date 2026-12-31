@@ -5,6 +5,7 @@ import CPlatform
 public actor LibraryStore {
     public nonisolated let owner: String?
     private let db: PrivateDatabase
+    private var cached: LibrarySnapshot?
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
 
@@ -35,11 +36,13 @@ public actor LibraryStore {
     }
 
     private func write(_ row: Row) throws {
+        cached = nil
         try row.value?.checked()
         try db.put(row.slot, encoder.encode(row), pending: row.mutation != nil)
     }
 
     public func snapshot() throws -> LibrarySnapshot {
+        if let cached { return cached }
         var result = LibrarySnapshot()
         try db.scan("WHERE slot LIKE 'papers/%' OR slot LIKE 'queries/%' OR slot LIKE 'translations/%'") { data in
             let row = try decoder.decode(Row.self, from: data)
@@ -56,6 +59,7 @@ public actor LibraryStore {
             result.conflicts.append(try decoder.decode(LibraryConflict.self, from: $0))
             return true
         }
+        cached = result
         return result
     }
 
@@ -75,8 +79,13 @@ public actor LibraryStore {
         try edit(&entry)
         guard entry.id == card.id else { throw LibraryError.invalid }
         if current.value != .paper(entry) {
+            var next = cached
+            let pending = current.mutation != nil
             current.edit(.paper(entry), sync: owner != nil)
             try write(current)
+            next?.entries[card.id] = entry
+            if !pending && current.mutation != nil { next?.pending += 1 }
+            cached = next
         }
         return entry
     }
@@ -201,6 +210,7 @@ public actor LibraryStore {
                 }
                 try write(current)
             }
+            cached = nil
             try db.delete(slot)
         }
     }

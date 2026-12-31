@@ -1,0 +1,34 @@
+import Foundation
+import Testing
+@testable import PapersCore
+
+@Test func preservesSpreadAndSourceCoordinates() {
+    let center = PDFPoint(x: 0.27, y: 0.62)
+    let translated = center.mirrored(fromSpread: false)
+    #expect(abs(translated.x - 0.635) < 0.000001)
+    #expect(abs(translated.mirrored(fromSpread: true).x - center.x) < 0.000001)
+    #expect(ReadingRegion.full.inSpread(translated: true).contains(translated))
+    #expect(!ReadingRegion.full.inSpread(translated: false).contains(translated))
+    #expect(ReadingLayout.regions(gray: [], width: 432, height: 612, characters: 400) == [.full])
+}
+
+@Test func splitOnlyAtSustainedGutter() {
+    let w = 432, h = 612
+    var data = [UInt8](repeating: 255, count: w*h)
+    func fill(_ range: Range<Int>, _ rows: Range<Int>) {
+        for row in rows {
+            for x in range { data[row*w + x] = 30 }
+        }
+    }
+    fill(80..<360, 24..<40)
+    for y in stride(from: 61, to: 420, by: 8) {
+        fill(50..<208, y..<y+5)
+        fill(225..<385, y..<y+5)
+    }
+    fill(50..<385, 450..<560)
+    let regions = ReadingLayout.regions(gray: data, width: w, height: h, characters: 4300)
+    #expect(regions.map(\.part) == [.span, .left, .right, .span])
+    #expect(ReadingLayout.regions(gray: data, width: w, height: h, characters: 10) == [.full])
+    for y in stride(from: 61, to: 420, by: 8) { fill(195..<249, y..<y+4) }
+    #expect(ReadingLayout.regions(gray: data, width: w, height: h, characters: 4300) == [.full])
+}

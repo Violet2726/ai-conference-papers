@@ -71,4 +71,69 @@ final class PapersUITests: XCTestCase {
         XCTAssertTrue(note.waitForExistence(timeout: 10))
         XCTAssertEqual(note.value as? String, "Ad hoc teamwork")
     }
+
+    func testPublishedPDFAndOfflineResume() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        field.tap()
+        field.typeText("acl-2023-short.133")
+        let row = app.descendants(matching: .any).matching(identifier: "hit-acl-2023-short.133").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 20))
+        row.tap()
+        let open = app.buttons["openPDF"]
+        XCTAssertTrue(open.waitForExistence(timeout: 15))
+        open.tap()
+        let page = app.buttons["readerPage"]
+        guard page.waitForExistence(timeout: 60) else {
+            capture("Download failure")
+            XCTFail("The ACL publisher PDF did not open")
+            return
+        }
+        capture("PDF")
+        app.buttons["readerNext"].tap()
+        XCTAssertTrue(page.wait(for: \.label, toEqual: "跳至页码，当前第 2 页", timeout: 8))
+        let focus = app.buttons["readerColumn"]
+        focus.tap()
+        let column = app.buttons.matching(NSPredicate(format: "identifier == 'readerColumn' AND value == '左栏'")).firstMatch
+        XCTAssertTrue(column.waitForExistence(timeout: 15))
+        capture("Left column")
+        app.buttons["readerNext"].tap()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier == 'readerColumn' AND value == '右栏'"))
+            .firstMatch.waitForExistence(timeout: 8))
+        capture("Right column")
+        app.buttons["readerFind"].tap()
+        let find = app.searchFields.firstMatch
+        XCTAssertTrue(find.waitForExistence(timeout: 10))
+        find.tap()
+        find.typeText("retriever")
+        let hit = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pdfHit-'")).firstMatch
+        XCTAssertTrue(hit.waitForExistence(timeout: 15))
+        capture("Find")
+        hit.tap()
+        let quote = app.buttons["excerpt"]
+        XCTAssertTrue(quote.waitForExistence(timeout: 10))
+        quote.tap()
+        XCTAssertTrue(quote.waitForNonExistence(timeout: 8))
+        app.buttons["readerClose"].tap()
+        XCTAssertTrue(open.waitForExistence(timeout: 8))
+        app.terminate()
+        app.launch()
+        let library = app.tabBars.buttons["书库"]
+        XCTAssertTrue(library.waitForExistence(timeout: 20))
+        library.tap()
+        let downloads = app.descendants(matching: .any).matching(identifier: "downloads").firstMatch
+        XCTAssertTrue(downloads.waitForExistence(timeout: 10))
+        downloads.tap()
+        let copy = app.descendants(matching: .any).matching(identifier: "offline-acl-2023-short.133").firstMatch
+        XCTAssertTrue(copy.waitForExistence(timeout: 10))
+        capture("Downloads")
+        copy.tap()
+        XCTAssertTrue(page.waitForExistence(timeout: 10))
+        XCTAssertEqual(page.label, "跳至页码，当前第 1 页")
+        capture("Reopened PDF")
+    }
 }

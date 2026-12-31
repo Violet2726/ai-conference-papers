@@ -8,6 +8,8 @@ final class Workspace {
     let catalog: Catalog
     let cloud: Cloud
     let store: LibraryStore
+    let pdfs: PDFLibrary
+    var documents = [PDFFile]()
     let directory: URL
     let id = UUID()
     var account: Account?
@@ -28,6 +30,7 @@ final class Workspace {
         self.cloud = cloud
         self.account = account
         directory = URL.applicationSupportDirectory.appending(path: "Library", directoryHint: .isDirectory)
+        pdfs = PDFLibrary(root: directory, owner: account?.id ?? "device")
         store = try LibraryStore(directory: directory, owner: account?.id)
         tracking = UserDefaults.standard.object(forKey: "history." + (account?.id ?? "device")) as? Bool ?? true
     }
@@ -56,6 +59,24 @@ final class Workspace {
         let ticket = refreshNumber
         let state = try await store.snapshot()
         if ticket == refreshNumber && active { data = state }
+    }
+
+    func refreshFiles() async throws {
+        documents = try await pdfs.list()
+    }
+
+    func saveReading(_ file: PDFFile, page: Int, point: PDFPoint, stamp: Int, card: Paper?) async throws {
+        guard tracking, active else { return }
+        try await pdfs.progress(file, page: page, point: point, at: stamp)
+        try await refreshFiles()
+        guard let card else { return }
+        let copy = file.origin.task.map { PDFPosition.Copy(id: $0, kind: file.origin.kind.rawValue, point: point) }
+        let next = PDFPosition(sha256: file.source, page: file.start + page - 1, at: stamp,
+                               first: file.origin.first, last: file.origin.last, copy: copy)
+        try await edit(card) {
+            $0.opened = max($0.opened, stamp)
+            $0.pdfPosition = $0.pdfPosition?.merged(with: next) ?? next
+        }
     }
 
     func handle(_ error: Error) {
@@ -145,9 +166,9 @@ final class Workspace {
         }
     }
 
-    func appendExcerpt(_ quote: String, page: Int?, to card: Paper) async throws {
+    func appendExcerpt(_ quote: String, page: Int?, to card: Paper, label: String = "原文") async throws {
         let stamp = now
-        let text = (page.map { "〔原文第 \($0) 页〕" } ?? "〔摘要〕") + "\n" + quote
+        let text = (page.map { "〔\(label)第 \($0) 页〕" } ?? "〔摘要〕") + "\n" + quote
         try await edit(card) {
             $0.note += ($0.note.isEmpty ? "" : "\n\n") + text
             $0.version += 1

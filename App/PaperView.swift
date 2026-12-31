@@ -24,15 +24,7 @@ struct PaperView: View {
                     if details.inactive {
                         Label("此论文已撤回，请核实出版记录。", systemImage: "exclamationmark.triangle").foregroundStyle(.red)
                     }
-                    HStack {
-                        if let url = secure(details.pdf_url) {
-                            Link(destination: url) { Label("原文 PDF", systemImage: "doc.richtext") }
-                                .buttonStyle(.borderedProminent)
-                        }
-                        if let url = secure(details.url) {
-                            Link("出版页", destination: url).buttonStyle(.bordered)
-                        }
-                    }
+                    PaperDocuments(paper: details)
                     if let entry = workspace.data.entries[card.id], !entry.note.isEmpty {
                         Button { notes = true } label: {
                             Label(entry.note, systemImage: "note.text").lineLimit(3).multilineTextAlignment(.leading)

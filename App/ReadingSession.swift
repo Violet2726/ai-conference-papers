@@ -1,0 +1,270 @@
+import SwiftUI
+import PDFKit
+import PapersCore
+
+@MainActor @Observable
+final class ReadingSession {
+    let file: PDFFile
+    let url: URL
+    let analysis: DocumentAnalysis
+    @ObservationIgnored let view = PDFView(frame: .zero)
+    @ObservationIgnored private var analysisTask: Task<Void, Never>?
+    @ObservationIgnored private var saveTask: Task<Void, Never>?
+    @ObservationIgnored private var lastSaved: (page: Int, point: PDFPoint)?
+    @ObservationIgnored private var restoring = true
+    @ObservationIgnored private var oldWidth: CGFloat = 0
+    private(set) var page: Int
+    private(set) var areas: [ReadingRegion] = [.full]
+    private(set) var area = 0
+    private(set) var focusing = false
+    private(set) var analyzing = false
+    private(set) var translated = false
+    var selection: String?
+    var issue: String?
+    var chrome = true
+    let initialPoint: PDFPoint?
+    let workspace: Workspace
+    let card: Paper?
+    var spread: Bool { file.origin.kind == .bilingual }
+    var sourcePage: Int { file.start + page - 1 }
+    var label: String {
+        if analyzing { return "分析版面" }
+        if focusing {
+            switch areas[area].part {
+            case .left: return "左栏"
+            case .right: return "右栏"
+            case .span: return "跨栏"
+            case .page: return spread ? (translated ? "译文" : "原文") : "整页"
+            }
+        }
+        return spread ? (translated ? "译文" : "原文") : "分栏"
+    }
+    var canGoBack: Bool { page > 1 || (focusing && area > 0) }
+    var canGoForward: Bool { page < file.pages || (focusing && area + 1 < areas.count) }
+
+    init(file: PDFFile, url: URL, workspace: Workspace, card: Paper?, start: (Int, PDFPoint?)) throws {
+        self.file = file
+        self.url = url
+        self.workspace = workspace
+        self.card = card
+        analysis = DocumentAnalysis(url: url)
+        page = min(file.pages, max(1, start.0))
+        initialPoint = start.1
+        translated = file.origin.kind == .bilingual && (start.1?.x ?? 0) >= 0.5
+        guard let doc = PDFDocument(url: url), doc.pageCount == file.pages else { throw PDFError.unreadable }
+        view.displayMode = .singlePageContinuous
+        view.displayDirection = .vertical
+        view.displayBox = .cropBox
+        view.displaysPageBreaks = true
+        view.pageBreakMargins = UIEdgeInsets(top: 5, left: 0, bottom: 5, right: 0)
+        view.backgroundColor = .secondarySystemBackground
+        view.document = doc
+        view.autoScales = true
+        view.accessibilityIdentifier = "pdfViewport"
+    }
+
+    func resize() {
+        guard view.bounds.width > 0, view.bounds.height > 0, abs(view.bounds.width - oldWidth) > 1 else { return }
+        oldWidth = view.bounds.width
+        if restoring {
+            restoring = false
+            position(at: page, region: base, point: initialPoint)
+        } else {
+            position(at: page, region: focusing ? areas[area] : base, point: currentPoint())
+        }
+    }
+
+    private var base: ReadingRegion {
+        spread ? .full.inSpread(translated: translated) : .full
+    }
+
+    private func currentPoint() -> PDFPoint? {
+        guard let current = view.document?.page(at: page - 1) else { return nil }
+        let frame = view.convert(current.bounds(for: .cropBox), from: current).standardized
+        guard frame.width > 0, frame.height > 0, frame.intersects(view.bounds) else { return nil }
+        return PDFPoint(x: (view.bounds.midX - frame.minX) / frame.width,
+                        y: (view.bounds.midY - frame.minY) / frame.height)
+    }
+
+    private func position(at index: Int, region: ReadingRegion, point: PDFPoint? = nil) {
+        guard let target = view.document?.page(at: index - 1), view.bounds.width > 0 else { return }
+        let bounds = target.bounds(for: .cropBox)
+        let rotated = target.rotation % 180 != 0
+        let w = rotated ? bounds.height : bounds.width
+        let h = rotated ? bounds.width : bounds.height
+        guard w > 0 && h > 0 else { return }
+        page = index
+        let fit = view.bounds.width / w
+        view.autoScales = false
+        view.minScaleFactor = max(0.01, fit * (spread ? 0.98 : 0.92))
+        view.maxScaleFactor = max(8, fit * 12)
+        view.scaleFactor = min(view.maxScaleFactor, fit / (region.right - region.x))
+        view.layoutIfNeeded()
+        let scaled = view.convert(bounds, from: target).standardized
+        let x = point.map { $0.x * scaled.width - view.bounds.width / 2 } ?? region.x * scaled.width
+        let y = point.map { $0.y * scaled.height - view.bounds.height / 2 } ?? region.y * scaled.height
+        let offset = CGPoint(x: scaled.minX + min(max(0, x), max(0, scaled.width - view.bounds.width)),
+                             y: scaled.minY + max(0, y))
+        let destination = PDFDestination(page: target, at: view.convert(offset, to: target))
+        view.go(to: destination)
+        scheduleSave()
+    }
+
+    func changePage() {
+        guard !restoring, let current = view.currentPage, let pdf = view.document else { return }
+        let index = pdf.index(for: current)
+        guard index >= 0 && index < pdf.pageCount, index + 1 != page else { return }
+        page = index + 1
+        if focusing { inspect(page, navigate: false) }
+        scheduleSave()
+    }
+
+    func updateSelection() {
+        guard view.document?.allowsCopying == true else { selection = nil; return }
+        let raw = view.currentSelection?.string?.trimmingCharacters(in: .whitespacesAndNewlines)
+        selection = raw?.isEmpty == false ? raw : nil
+    }
+
+    func toggleColumns() {
+        focusing.toggle()
+        if focusing {
+            inspect(page, navigate: true)
+        } else {
+            analysisTask?.cancel()
+            analyzing = false
+            let point = currentPoint().map { PDFPoint(x: (base.x + base.right) / 2, y: $0.y) }
+            position(at: page, region: base, point: point)
+        }
+    }
+
+    func flip() {
+        guard spread else { return }
+        let old = currentPoint()
+        translated.toggle()
+        let x = (old?.x ?? 0.25).truncatingRemainder(dividingBy: 0.5) + (translated ? 0.5 : 0)
+        let next = PDFPoint(x: x, y: old?.y ?? 0)
+        if focusing { inspect(page, navigate: true, point: next) }
+        else { position(at: page, region: base, point: next) }
+    }
+
+    func move(_ step: Int) {
+        if focusing, areas.indices.contains(area + step) {
+            area += step
+            position(at: page, region: areas[area])
+        } else { jump(page + step, last: step < 0) }
+    }
+
+    func jump(_ index: Int, last: Bool = false) {
+        guard index > 0 && index <= file.pages else { return }
+        if focusing { inspect(index, navigate: true, last: last) }
+        else { position(at: index, region: base) }
+    }
+
+    private func inspect(_ index: Int, navigate: Bool, last: Bool = false, point: PDFPoint? = nil) {
+        analysisTask?.cancel()
+        analyzing = true
+        analysisTask = Task {
+            defer { if !Task.isCancelled { analyzing = false } }
+            do {
+                let list = try await analysis.regions(index, spread: spread, translated: translated)
+                try Task.checkCancellation()
+                area = 0
+                areas = list
+                let target = point ?? (navigate ? nil : currentPoint())
+                if let target, let found = list.firstIndex(where: { $0.contains(target) }) { area = found }
+                else if last { area = list.count - 1 }
+                if navigate { position(at: index, region: list[area], point: point) }
+            } catch { if !Task.isCancelled { issue = error.localizedDescription } }
+        }
+    }
+
+    func show(_ hit: PDFHit) {
+        guard let current = view.document?.page(at: hit.page - 1), let mark = current.selection(for: hit.range) else { return }
+        focusing = false
+        analysisTask?.cancel()
+        analyzing = false
+        page = hit.page
+        let bounds = view.convert(current.bounds(for: .cropBox), from: current).standardized
+        let match = view.convert(mark.bounds(for: current), from: current).standardized
+        if bounds.width > 0 && bounds.height > 0 {
+            let focus = PDFPoint(x: (match.midX - bounds.minX) / bounds.width, y: (match.midY - bounds.minY) / bounds.height)
+            translated = spread && focus.x >= 0.5
+            position(at: page, region: base, point: focus)
+        }
+        view.setCurrentSelection(mark, animate: true)
+        view.go(to: mark)
+    }
+
+    func excerpt() async {
+        guard let card, let selection else { return }
+        do {
+            var source = sourcePage
+            if let first = view.currentSelection?.pages.first, let index = view.document?.index(for: first), index < file.pages {
+                source = file.start + index
+            }
+            let label = spread ? (translated ? "译文" : "原文") : file.origin.kind.label
+            try await workspace.appendExcerpt(selection, page: source, to: card, label: label)
+            view.clearSelection()
+        } catch { issue = error.localizedDescription }
+    }
+
+    func scheduleSave() {
+        saveTask?.cancel()
+        saveTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(750)) } catch { return }
+            self?.save()
+        }
+    }
+
+    func save() {
+        guard workspace.tracking, !restoring, let point = currentPoint() else { return }
+        if let last = lastSaved, last.page == page, abs(last.point.x - point.x) < 0.003,
+           abs(last.point.y - point.y) < 0.003 { return }
+        lastSaved = (page, point)
+        let page = page, stamp = workspace.now
+        Task {
+            do { try await workspace.saveReading(file, page: page, point: point, stamp: stamp, card: card) }
+            catch { workspace.handle(error) }
+        }
+    }
+
+    func close() {
+        analysisTask?.cancel()
+        saveTask?.cancel()
+        save()
+    }
+}
+
+struct PDFSurface: UIViewRepresentable {
+    let session: ReadingSession
+
+    func makeUIView(context: Context) -> PDFView {
+        let view = session.view
+        let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.scrolled(_:)))
+        pan.cancelsTouchesInView = false
+        pan.delegate = context.coordinator
+        view.addGestureRecognizer(pan)
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped))
+        tap.cancelsTouchesInView = false
+        tap.delegate = context.coordinator
+        view.addGestureRecognizer(tap)
+        return view
+    }
+
+    func updateUIView(_ uiView: PDFView, context: Context) {
+        DispatchQueue.main.async { session.resize() }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(session) }
+
+    @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        private let session: ReadingSession
+        init(_ session: ReadingSession) { self.session = session }
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
+        @objc func scrolled(_ pan: UIPanGestureRecognizer) {
+            if pan.state == .ended || pan.state == .cancelled { session.scheduleSave() }
+        }
+        @objc func tapped() { if session.selection == nil { session.chrome.toggle() } }
+    }
+}

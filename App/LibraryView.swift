@@ -113,6 +113,11 @@ struct LibraryView: View {
                         Button("需处理同步问题", systemImage: "exclamationmark.circle") { account = true }
                     }
                 }.listRowSeparator(.hidden)
+                if tag == nil && text.isEmpty && shelf == .saved {
+                    NavigationLink { DownloadsView() } label: {
+                        Label("离线 PDF", systemImage: "arrow.down.doc").badge(workspace.documents.count)
+                    }.accessibilityIdentifier("downloads")
+                }
                 if shelf == .recent && text.isEmpty && tag == nil && !workspace.data.queries.isEmpty {
                     Section("检索记录") {
                         ForEach(workspace.data.queries.sorted { ($0.pinned ? 1 : 0, $0.at) > ($1.pinned ? 1 : 0, $1.at) }.prefix(6)) { saved in
@@ -245,12 +250,14 @@ struct NoteEditor: View {
     private func flush() async {
         guard dirty, !writing else { return }
         writing = true
-        let text = note
         do {
-            try await workspace.saveNote(text, to: card, version: version)
-            saved = text
-            version = entry?.version ?? version + 1
-            message = nil
+            while dirty {
+                let text = note
+                try await workspace.saveNote(text, to: card, version: version)
+                saved = text
+                version += 1
+                message = nil
+            }
         } catch { message = error.localizedDescription }
         writing = false
     }

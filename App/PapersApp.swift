@@ -19,7 +19,7 @@ struct PapersApp: App {
                     .id(session.id)
                     .task(id: phase) {
                         guard phase == .active else { return }
-                        do { try await session.reload() } catch { session.handle(error) }
+                        do { try await session.reload(); try await session.refreshFiles() } catch { session.handle(error) }
                         while !Task.isCancelled && session.account != nil {
                             await session.sync()
                             do { try await Task.sleep(for: .seconds(45)) } catch { return }
