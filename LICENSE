@@ -23,6 +23,6 @@ SOFTWARE.
 ---
 
 This license covers the code and documentation of this repository. The paper
-metadata under data/ (titles, author names, abstracts, links) is collected from
+metadata from the SDK (titles, author names, abstracts, links) is collected from
 public conference sources and remains subject to the rights of its original
-authors and publishers; see docs/sources.md.
+authors and publishers. See https://github.com/Violet2726/ai-conference-papers/blob/sdk/docs/sources.md.
