@@ -157,7 +157,7 @@ private enum Restoration: Sendable {
     }
 }
 
-private struct StagedExport: Identifiable, Sendable {
+struct StagedExport: Identifiable, Sendable {
     let id = UUID()
     let urls: [URL]
     let staging: URL
@@ -169,6 +169,14 @@ private struct StagedExport: Identifiable, Sendable {
             let index = folder.appending(path: PDFBackup.filename)
             try PDFBackup.export(records).write(to: index, options: [.atomic, .completeFileProtection])
             return [index] + urls
+        }
+    }
+
+    static func references(_ bytes: Data, format: CitationFormat) throws -> Self {
+        try create { folder in
+            let url = folder.appending(path: "Papers-" + String(Date().ISO8601Format().prefix(10)) + "." + format.fileExtension)
+            try bytes.write(to: url, options: [.atomic, .completeFileProtection])
+            return [url]
         }
     }
 

@@ -8,6 +8,7 @@ struct PaperView: View {
     var matches: SearchEvidence? = nil
     @Environment(Workspace.self) private var workspace
     @State private var notes = false
+    @State private var references = false
     @State private var added = false
     @State private var details: Paper?
     @State private var failure: String?
@@ -39,7 +40,7 @@ struct PaperView: View {
                             reading.restore(.abstract, frame: frame, snapshot: workspace.pin, position: &scroll)
                         }
                     if let credit = details.evidence?.abstract {
-                        Button("摘要来源 · " + credit.provider) { evidence = true }.font(.subheadline)
+                        Button("摘要来源 · " + credit.sourceName) { evidence = true }.font(.subheadline)
                     }
                     if let entry = workspace.data.entries[card.id], !entry.note.isEmpty {
                         Divider()
@@ -108,7 +109,9 @@ struct PaperView: View {
                 Menu("更多操作", systemImage: "ellipsis") {
                     ReadButton(card: card)
                     if let details {
-                        ShareLink(item: details.citation) { Label("分享引用", systemImage: "square.and.arrow.up") }
+                        Button("导出引用", systemImage: "text.quote") { references = true }
+                            .accessibilityIdentifier("references")
+                        ShareLink(item: details.citation) { Label("分享书目信息", systemImage: "square.and.arrow.up") }
                         if let doi = details.doi {
                             Button("复制 DOI", systemImage: "doc.on.doc") { UIPasteboard.general.string = doi }
                         }
@@ -149,6 +152,7 @@ struct PaperView: View {
             catch { failure = error.localizedDescription }
         }
         .sheet(item: $draft) { PrepareTranslation(draft: $0) }
+        .sheet(isPresented: $references) { CitationSheet(papers: [card]) }
         .sheet(isPresented: $notes) { NoteEditor(card: card) }
         .sheet(isPresented: $evidence) {
             if let details { EvidenceView(paper: details, snapshot: catalog.info.snapshot, matches: matches?.matches ?? []) }
@@ -173,19 +177,32 @@ private struct EvidenceView: View {
             List {
                 Section("书目") {
                     Text(paper.id).font(.callout.monospaced())
+                    LabeledContent("状态", value: paper.publicationStatus)
                     if let doi = paper.doi { Text(doi) }
+                    if let date = paper.evidence?.doi_unresolved_on {
+                        Label("\(date) 采集时 DOI 未能解析，请核对书目来源。", systemImage: "info.circle")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
                     if let url = secure(paper.evidence?.locator) { Link("核对书目", destination: url) }
                     if let url = secure(paper.evidence?.publication) { Link("出版记录", destination: url) }
                     if let observed = paper.evidence?.observed_on { LabeledContent("采集日期", value: observed) }
+                    if let date = paper.evidence?.effective_on { LabeledContent("变更日期", value: date) }
                     if let notice = secure(paper.evidence?.notice) { Link("出版方声明", destination: notice) }
                 }
                 MatchedFields(matches: matches, paper: paper)
                 if let credit = paper.evidence?.abstract {
                     Section("摘要") {
-                        LabeledContent("来源", value: credit.provider)
+                        LabeledContent("来源", value: credit.sourceName)
                         LabeledContent("采集日期", value: credit.observed_on)
                         if let url = secure(credit.locator) { Link("核对原始摘要", destination: url) }
                         if credit.provider == "arxiv" { Text("摘要来自预印本，可能与正式出版稿不同。") }
+                    }
+                }
+                if let missing = paper.evidence?.missing, !missing.isEmpty {
+                    Section("未收录的信息") {
+                        ForEach(missing.keys.sorted(), id: \.self) { key in
+                            LabeledContent(fieldLabel(key), value: missingLabel(missing[key]))
+                        }
                     }
                 }
                 if let url = secure(paper.evidence?.preprint) { Link("相关预印本", destination: url) }
@@ -195,5 +212,54 @@ private struct EvidenceView: View {
             .navigationTitle("来源证据").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("完成") { dismiss() } }
         }
+    }
+}
+
+private extension Paper {
+    var publicationStatus: String {
+        switch status {
+        case "accepted": "已录用"
+        case "published": "已出版"
+        case "withdrawn": "已撤回"
+        case "retracted": "已撤稿"
+        default: status
+        }
+    }
+}
+
+private extension Paper.Evidence.Credit {
+    var sourceName: String {
+        switch provider {
+        case "proceedings": "会议论文集"
+        case "archive": "会议存档"
+        case "publisher_pdf": "出版方 PDF"
+        case "program": "会议日程"
+        case "arxiv": "arXiv 预印本"
+        case "openreview": "OpenReview"
+        case "openalex": "OpenAlex"
+        case "semanticscholar": "Semantic Scholar"
+        default: provider
+        }
+    }
+}
+
+private func fieldLabel(_ key: String) -> String {
+    switch key {
+    case "abstract": "摘要"
+    case "doi": "DOI"
+    case "topic": "主题"
+    case "presentation": "展示形式"
+    case "pdf_url": "PDF 链接"
+    case "openreview_id": "OpenReview ID"
+    default: key
+    }
+}
+
+private func missingLabel(_ code: String?) -> String {
+    switch code {
+    case "not_provided": "来源未提供"
+    case "ambiguous": "归属不明确"
+    case "unverified": "未能核实"
+    default: code ?? ""
     }
 }

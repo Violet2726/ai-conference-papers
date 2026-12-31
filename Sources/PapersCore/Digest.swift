@@ -15,6 +15,10 @@ public func fingerprint(_ bytes: Data) -> String {
         _ = SHA256(raw.bindMemory(to: UInt8.self).baseAddress, raw.count, &digest)
     }
     #endif
+    return hexadecimal(digest)
+}
+
+func hexadecimal(_ bytes: some Sequence<UInt8>) -> String {
     let alphabet = Array("0123456789abcdef".utf8)
-    return String(decoding: digest.flatMap { [alphabet[Int($0 >> 4)], alphabet[Int($0 & 15)]] }, as: UTF8.self)
+    return String(decoding: bytes.flatMap { [alphabet[Int($0 >> 4)], alphabet[Int($0 & 15)]] }, as: UTF8.self)
 }

@@ -45,10 +45,6 @@ public struct Paper: Identifiable, Codable, Hashable, Sendable {
     }
 
     public var inactive: Bool { status == "withdrawn" || status == "retracted" }
-    public var citation: String {
-        "\(authors.joined(separator: ", ")). \(title). \(venue) \(year)." +
-            (doi.map { " https://doi.org/" + $0 } ?? url.map { " " + $0 } ?? "")
-    }
 }
 
 public enum CatalogError: LocalizedError, Equatable {

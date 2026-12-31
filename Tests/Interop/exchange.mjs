@@ -38,6 +38,13 @@ try {
     write('artifact', result)
   }
   swift('prepare')
+  const { citations, citationLink } = await import(pathToFileURL(resolve(web, 'src/data/formats.ts')).href)
+  const references = read('references')
+  assert.deepEqual(read('links'), references.map(citationLink))
+  assert.equal(readFileSync(join(work, 'refs.bib'), 'utf8'), citations(references, 'bibtex'))
+  assert.equal(readFileSync(join(work, 'refs.ris'), 'utf8'), citations(references, 'ris'))
+  assert.deepEqual(read('refs.json'), JSON.parse(citations(references, 'csl-json')))
+  console.log('Matched Web links, BibTeX, RIS and CSL JSON for %d published records.', references.length)
   const text = orderFor(read('text'), profile)
   const pdf = orderFor(read('pdf'), profile)
   assert.deepEqual(pdf.pages, { first: 2, last: 4 })

@@ -28,6 +28,22 @@ import Foundation
         let pin = db.info.snapshot
         let step = CommandLine.arguments[2]
         if step == "prepare" {
+            var records = [Paper]()
+            var offset = 0
+            for edition in db.info.editions {
+                records.append(try await db.record(offset + edition.records / 2, detail: true))
+                offset += edition.records
+            }
+            for id in ["neurips-2026-kLdvyyeVCk", "iclr-2024-pszewhybU9", "iclr-2023-1_jtWjhSSkr",
+                       "kdd-2023-3580305.3599331", paper.id] {
+                records.append(try await db.paper(id: id))
+            }
+            try write(records, "references")
+            try write(records.map(\.citationLink), "links")
+            for format in CitationFormat.allCases {
+                let content = try await format.bibliography(records.map(\.id), in: db)
+                try content.write(to: directory.appending(path: "refs." + format.fileExtension))
+            }
             try query.identityBytes(snapshot: pin).write(to: directory.appending(path: "identity"))
             try paper.summarySourceBytes().write(to: directory.appending(path: "digest"))
             let budget = ModelBudget(requests: 3, input: 4096, output: 4096, seconds: 300)

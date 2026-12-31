@@ -73,6 +73,13 @@ struct LibraryView: View {
     @State private var shelf = Shelf.saved
     @State private var text = ""
     @State private var tag: String?
+    @State private var citations: CitationSelection?
+
+    private struct CitationSelection: Identifiable {
+        let id = UUID()
+        let papers: [Paper]
+        let excluded: Int
+    }
 
     private var entries: [LibraryEntry] {
         let shelf = self.shelf
@@ -156,10 +163,21 @@ struct LibraryView: View {
             .navigationTitle("书库")
             .listStyle(.plain)
             .refreshable { await workspace.sync() }
+            .sheet(item: $citations) { selection in
+                CitationSheet(papers: selection.papers, excluded: selection.excluded)
+            }
             .searchable(text: $text, prompt: "在书库中查标题、作者、标签和笔记")
             .navigationDestination(for: Paper.self) { PaperView(card: $0, catalog: workspace.catalog) }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { AccountButton(presented: $account) }
+                if !rows.isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("导出当前书目的引用", systemImage: "text.quote") {
+                            let papers = rows.filter { $0.snapshot == workspace.pin }.map(\.card)
+                            citations = CitationSelection(papers: papers, excluded: rows.count - papers.count)
+                        }.accessibilityIdentifier("libraryReferences")
+                    }
+                }
                 if !tags.isEmpty {
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu("标签", systemImage: tag == nil ? "tag" : "tag.fill") {
