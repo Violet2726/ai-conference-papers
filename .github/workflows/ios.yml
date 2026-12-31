@@ -81,6 +81,8 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSVersionTable.PSVersion
+          $status = .\Scripts\Prepare-Windows.ps1
+          if (-not $status.Windows -or $status.VerifiedInstaller) { throw 'Unexpected Windows preflight status' }
           $repo = $env:GITHUB_REPOSITORY
           $run = $env:GITHUB_RUN_ID
           $list = gh api "repos/$repo/actions/runs/$run/artifacts" | ConvertFrom-Json
@@ -89,6 +91,12 @@ jobs:
           # PowerShell 5.1 text redirection would corrupt the binary stream.
           cmd.exe /d /c "gh api repos/$repo/actions/artifacts/$($file[0].id)/zip > delivery.zip"
           if ($LASTEXITCODE -ne 0) { throw 'Artifact download failed' }
+          $rejected = $false
+          try {
+            .\Scripts\Prepare-Windows.ps1 -Archive .\delivery.zip -Destination "$env:RUNNER_TEMP\stage"
+          } catch { $rejected = $_.Exception.Message -eq 'Expected the official AltInstaller ZIP.' -or
+                                $_.Exception.Message -eq 'Unexpected archive size.' }
+          if (-not $rejected) { throw 'Windows setup must reject an unrelated archive' }
           $first = .\Scripts\Get-Papers.ps1 -Archive .\delivery.zip -Destination "$env:RUNNER_TEMP\papers"
           $second = .\Scripts\Get-Papers.ps1 -Archive .\delivery.zip -Destination "$env:RUNNER_TEMP\papers"
           if ($first.Commit -cne $env:GITHUB_SHA -or $first.Signed -or $first.PreviousDownload -ne 0 -or
