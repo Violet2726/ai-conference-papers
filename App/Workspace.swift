@@ -239,15 +239,35 @@ final class Workspace {
         }
     }
 
-    func importDeviceOnly() async {
-        guard online else { return }
-        do {
-            let local = try LibraryStore(directory: directory)
-            let snapshot = try await local.snapshot()
-            let additions = snapshot.entries.values.map(LibraryValue.paper) + snapshot.queries.map(LibraryValue.query)
-                + snapshot.translations.map(LibraryValue.translation)
-            _ = try await store.importMissing(additions)
-            try await changed()
-        } catch { handle(error) }
+    func importDeviceOnly(includingPDFs: Bool, progress: (Int, Int) -> Void) async throws
+        -> (records: Int, files: Int, failed: [String]) {
+        guard online, active, lastSync != nil else { throw LibraryError.wrongAccount }
+        let local = try LibraryStore(directory: directory)
+        let snapshot = try await local.snapshot()
+        let additions = snapshot.entries.values.map(LibraryValue.paper) + snapshot.queries.map(LibraryValue.query)
+            + snapshot.translations.map(LibraryValue.translation)
+        let records = try await store.importMissing(additions)
+        try await changed()
+        guard includingPDFs else { return (records, 0, []) }
+        let source = PDFLibrary(root: directory, owner: "device")
+        let items = try await source.list()
+        let report = try await restorePDFs(items, from: source.directory, progress: progress)
+        return (records, report.imported, report.failed)
+    }
+
+    func restorePDFs(_ records: [PDFFile], from folder: URL, progress: (Int, Int) -> Void) async throws
+        -> (imported: Int, failed: [String]) {
+        var imported = 0
+        var failed = [String]()
+        for (i, file) in records.enumerated() {
+            try Task.checkCancellation()
+            guard active else { throw LibraryError.wrongAccount }
+            progress(i + 1, records.count)
+            do {
+                if try await pdfs.restore(file, from: folder) { imported += 1 }
+            } catch { failed.append(file.origin.title) }
+        }
+        try await refreshFiles()
+        return (imported, failed)
     }
 }

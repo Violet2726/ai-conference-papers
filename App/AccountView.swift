@@ -13,6 +13,8 @@ struct AccountView: View {
     @State private var message: String?
     @State private var confirmLogout = false
     @State private var confirmImport = false
+    @State private var importReport: String?
+    @State private var importProgress: String?
     @State private var clearHistory = false
     @State private var login = Cloud()
 
@@ -39,6 +41,7 @@ struct AccountView: View {
                         }
                         Button("导入本机未登录时的资料") { confirmImport = true }
                             .disabled(!workspace.online || workspace.lastSync == nil)
+                        if let importReport { Text(importReport).font(.callout).foregroundStyle(.secondary) }
                     } header: {
                         Text("AI Conference Papers")
                     } footer: {
@@ -68,7 +71,12 @@ struct AccountView: View {
             }
             .navigationTitle("账号与设置").navigationBarTitleDisplayMode(.inline)
             .disabled(pending)
-            .overlay { if pending { ProgressView().padding().background(.regularMaterial, in: Circle()) } }
+            .overlay {
+                if pending {
+                    ProgressView(importProgress ?? "处理中").padding()
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+                }
+            }
             .interactiveDismissDisabled(pending)
             .toolbar { Button("完成") { dismiss() }.disabled(pending) }
             .confirmationDialog("清除阅读与检索历史？", isPresented: $clearHistory, titleVisibility: .visible) {
@@ -80,8 +88,11 @@ struct AccountView: View {
                 Text("本机有 \(workspace.data.pending) 项待同步。退出后不会再自动上传。")
             }
             .confirmationDialog("仅复制账号中不存在的记录？", isPresented: $confirmImport, titleVisibility: .visible) {
-                Button("导入并同步") { run { await workspace.importDeviceOnly() } }
-            } message: { Text("本机匿名书库会保留原件。") }
+                Button("仅导入书库记录") { importLocal(files: false) }
+                Button("导入书库并复制离线 PDF") { importLocal(files: true) }
+            } message: {
+                Text("收藏、标签、笔记、摘要译文与历史将同步到 \(workspace.account?.email ?? "当前账号")。PDF 文件只复制到当前账号的本机目录。原件会保留。")
+            }
         }
     }
 
@@ -127,6 +138,21 @@ struct AccountView: View {
             defer { pending = false }
             do { try await work() }
             catch { message = error.localizedDescription }
+        }
+    }
+
+    private func importLocal(files: Bool) {
+        run {
+            importReport = nil
+            defer { importProgress = nil }
+            let report = try await workspace.importDeviceOnly(includingPDFs: files) { n, total in
+                importProgress = "核对 PDF  \(n) / \(total)"
+            }
+            importReport = "已新增 \(report.records) 条书库记录。" + (files ? "已复制 \(report.files) 项离线 PDF。" : "")
+            if !report.failed.isEmpty {
+                message = "\(report.failed.count) 项 PDF 未能复制。请检查本机文件和剩余空间，再次导入会跳过已完成的文件。\n" +
+                    report.failed.prefix(3).joined(separator: "\n")
+            }
         }
     }
 

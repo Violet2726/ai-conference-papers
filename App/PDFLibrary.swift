@@ -48,7 +48,7 @@ private final class FileTransfer: NSObject, URLSessionDownloadDelegate {
 actor PDFLibrary {
     private static let maxBytes = PDFBackup.maxFileBytes
     private let owner: String
-    private let directory: URL
+    nonisolated let directory: URL
     private let index: URL
     private let files = FileManager.default
     private var entries: [PDFFile]?

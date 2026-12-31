@@ -89,15 +89,9 @@ struct BackupView: View {
             try await workspace.changed()
             message = "已导入 \(count) 项，跳过 \(records.count - count) 项。"
         case .documents(let folder, let records):
-            var imported = 0
-            var failed = [String]()
-            for (i, file) in records.enumerated() {
-                progress = "核对 PDF  \(i + 1) / \(records.count)"
-                do {
-                    if try await workspace.pdfs.restore(file, from: folder) { imported += 1 }
-                } catch { failed.append(file.origin.title) }
+            let (imported, failed) = try await workspace.restorePDFs(records, from: folder) { n, count in
+                progress = "核对 PDF  \(n) / \(count)"
             }
-            try await workspace.refreshFiles()
             message = "新增 \(imported) 项，已有 \(records.count - imported - failed.count) 项。"
             if !failed.isEmpty {
                 problem = "有 \(failed.count) 项未能读取或核对。请检查文件、授权和可用空间后重新选择文件夹。\n" +
