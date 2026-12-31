@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 import math
+import re
 from pathlib import Path
 from statistics import fmean
 from tempfile import TemporaryDirectory
@@ -228,6 +229,54 @@ def relevance(db: Catalog, cases: list[dict]) -> dict:
     return results
 
 
+def printed_names(db: Catalog) -> dict:
+    """Mine raw titles independently of the query parser and token index."""
+    names: dict[str, set[str]] = {}
+    for page in db._store.directory("cards"):
+        for record in db._store.read(page, cache=False):
+            words = record["title"].split(":", 1)[0].split()
+            if not words:
+                continue
+            first = words[0].strip(".,?!")
+            if not re.search(r"[\^_]\{?\d", first):
+                continue
+            compact = re.sub(r"[{}^_$]", "", first)
+            if re.fullmatch(r"[a-zA-Z0-9-]{3,64}", compact) and re.search("[a-zA-Z]", compact):
+                names.setdefault(compact, set()).add(record["id"])
+    literal = 0
+    unresolved = []
+    replayed = {}
+    for name, expected in sorted(names.items()):
+        request = Query(name)
+        result = db.search(request, fields=["id"], limit=1)
+        resolved = db.interpret(request)
+        if result.total:
+            if resolved != request:
+                raise AssertionError(f"overrode a literal hit for {name}")
+            literal += 1
+        elif resolved == request:
+            unresolved.append(name)
+        else:
+            page = db.search(resolved, fields=["title", "match"], limit=32)
+            spelling = resolved.q.removeprefix('title:"').removesuffix('"')
+            if page.total != len(page.items) or not expected.intersection(p.id for p in page.items):
+                raise AssertionError(f"lost source on replay for {name}")
+            for p in page.items:
+                if spelling not in p.title or not any(
+                    m["field"] == "title" and m["text"] == p.title[m["start"] : m["end"]]
+                    for m in p.match
+                ):
+                    raise AssertionError(f"unverified title or offsets for {name}")
+            replayed[name] = {"query": resolved.q, "ids": [p.id for p in page.items]}
+    return dict(
+        snapshot=db.snapshot,
+        inputs=len(names),
+        literal=literal,
+        unresolved=unresolved,
+        replayed=replayed,
+    )
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
@@ -237,7 +286,11 @@ if __name__ == "__main__":
     args = parser.parse_args()
     args.reports.mkdir(exist_ok=True, parents=True)
     with Catalog.open(args.snapshot, args.root) as catalog:
-        for name, func in (("agent-tasks", tasks), ("direct-scan", independent)):
+        for name, func in (
+            ("agent-tasks", tasks),
+            ("direct-scan", independent),
+            ("printed-names", printed_names),
+        ):
             report = func(catalog)
             (args.reports / f"{name}.json").write_text(
                 json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"

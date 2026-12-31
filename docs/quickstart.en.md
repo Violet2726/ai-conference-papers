@@ -31,6 +31,10 @@ This example finds `aaai-2023-25070`. A matching title phrase may occur within a
 
 CLI users can pass `--title` to search, export and link. Use an argument array with `"--title=" + title` to handle leading dashes without shell interpolation. The adapter accepts up to 504 Unicode code points, uses double quotes as word boundaries, preserves technical terms such as `A*` and `ScanNet++`, and collapses whitespace. Choose either a title or a query expression. For longer titles use a distinctive excerpt or the DOI.
 
+For text entered in a search field, call `db.interpret(Query("K²VAE"))` once. Use the returned `Query` for search, pagination and sharing. Pass `pasted=True` for copied titles. Replay links and reviews with their original queries.
+
+To check a local PDF, call `db.suggest_papers(metadata_title=title, first_page=runs)`. Both inputs are optional. Each run supplies `text`, `bold`, point size `size`, optional `font` and `x`, `y`, `width` in page fractions measured from the top left. The SDK reads no PDF files and requires no PDF library. Inspect `matched_by` (`printed_title` or `metadata_title`), authors and publication year before associating a file. A title does not identify a particular edition.
+
 ## Search from a research question
 
 ~~~sh

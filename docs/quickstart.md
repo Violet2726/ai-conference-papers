@@ -79,6 +79,10 @@ with Catalog.open() as db:
 
 原始题名最多 504 个 Unicode 码点。双引号作为分词边界，连续空白会合并。`A*`、`ScanNet++` 等保留技术符号。SDK 生成的标准查询可用 `q.json()` 传递给 JSON 调用方。原题名与自定义的 `q` 不能同时提供。题名太长时，可选择有辨识度的连续片段，或直接解析 DOI。
 
+接收用户在检索框输入的名称时，可用 `db.interpret(Query("K²VAE"))` 取得目录中实际出现的题名表达式，再将返回的 `Query` 用于检索、分页和分享。粘贴整条题名可传 `pasted=True`。对已有链接或复核文件直接执行原查询。
+
+核对本地 PDF 时，可用 `db.suggest_papers(metadata_title=title, first_page=runs)`。两项输入均可省略。首页每个排版片段提供 `text`、`bold`、字号 `size`（点）、可选的 `font`，以及从页面左上角起算的相对坐标 `x`、`y` 和相对宽度 `width`。SDK 不打开文件，无需安装 PDF 库。用 `matched_by` 区分首页印刷题名和元数据题名，再核对作者和年份。题名相符仍需确认版本。
+
 ### 只读有摘要的论文
 
 ~~~sh

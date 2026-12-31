@@ -2,6 +2,7 @@
 //! a reading order or replace the PDF's mathematical content with OCR.
 mod displays;
 mod sections;
+pub mod titles;
 
 use crate::error::{Result, fail};
 use sections::level;
@@ -290,12 +291,9 @@ impl<'a> Page<'a> {
     }
 }
 
-pub fn locate(page: usize, height: f64, side: Option<Side>, body: &[u8]) -> Result<Vec<Mark>> {
+fn parse(body: &[u8], side: Option<Side>) -> Result<Vec<Line>> {
     let invalid = || fail("INVALID_ARGUMENT");
-    if !(1..=1_000_000).contains(&page)
-        || !(1.0..=100_000.0).contains(&height)
-        || body.len() > 4 << 20
-    {
+    if body.len() > 4 << 20 {
         return Err(invalid());
     }
     let mut lines: Vec<Line> = serde_json::from_slice(body).map_err(|_| invalid())?;
@@ -307,6 +305,14 @@ pub fn locate(page: usize, height: f64, side: Option<Side>, body: &[u8]) -> Resu
         return Err(invalid());
     }
     lines.retain_mut(|l| l.accepts(side));
+    Ok(lines)
+}
+
+pub fn locate(page: usize, height: f64, side: Option<Side>, body: &[u8]) -> Result<Vec<Mark>> {
+    if !(1..=1_000_000).contains(&page) || !(1.0..=100_000.0).contains(&height) {
+        return Err(fail("INVALID_ARGUMENT"));
+    }
+    let lines = parse(body, side)?;
     let layout = Page::new(&lines);
     let mut marks = Vec::new();
     let mut i = 0;

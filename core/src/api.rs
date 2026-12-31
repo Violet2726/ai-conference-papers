@@ -5,6 +5,7 @@ use crate::identity;
 use crate::positions::Lists;
 use crate::query::{Expression, Lexicon, Query, title_query};
 use crate::rank::{self, Ranked};
+use crate::reading::titles::{Suggestion, candidates};
 use crate::score::Scores;
 use crate::text::{self, RULES};
 use serde::{Deserialize, Serialize};
@@ -23,6 +24,11 @@ enum Command {
         page: usize,
         page_height: f64,
         side: Option<crate::reading::Side>,
+    },
+    Suggest {
+        text: Option<String>,
+        #[serde(default)]
+        editions: Vec<String>,
     },
     EquationCrop {
         width: usize,
@@ -225,16 +231,132 @@ impl Session {
 }
 
 impl Engine {
+    fn rank(&mut self, query: Query, input: &str) -> Result<Ranked> {
+        rank::execute(
+            &mut self.catalog,
+            &mut self.lists,
+            &mut self.scores,
+            query,
+            input,
+        )
+    }
+
+    fn titles(&mut self, ids: &[usize]) -> Result<Vec<String>> {
+        #[derive(Deserialize)]
+        struct RecordTitle {
+            title: String,
+        }
+        self.pages
+            .select(&mut self.catalog, "details", ids)?
+            .into_iter()
+            .map(|row| {
+                serde_json::from_str::<RecordTitle>(row.get())
+                    .map(|t| t.title)
+                    .map_err(|_| crate::error::damaged("details"))
+            })
+            .collect()
+    }
+
+    fn suggest(
+        &mut self,
+        text: Option<String>,
+        editions: Vec<String>,
+        body: &[u8],
+    ) -> Result<Vec<Suggestion>> {
+        let scope = Query {
+            editions,
+            include_inactive: true,
+            ..Default::default()
+        }
+        .checked()?;
+        let mut matches: Vec<Suggestion> = Vec::new();
+        for title in candidates(body, text)? {
+            let Ok(q) = title_query(&title.text) else {
+                continue;
+            };
+            let ranked = match self.rank(Query { q, ..scope.clone() }, "") {
+                Err(Failure::Error {
+                    code: "INVALID_QUERY",
+                    ..
+                }) => continue,
+                result => result?,
+            };
+            let ids: Vec<_> = if ranked.order.is_empty()
+                && let Some(q) = title.probe()
+            {
+                self.rank(Query { q, ..scope.clone() }, "")?
+                    .order
+                    .into_iter()
+                    .take(6)
+                    .map(|n| n as usize)
+                    .collect()
+            } else {
+                ranked
+                    .order
+                    .into_iter()
+                    .take(PAGE)
+                    .map(|n| n as usize)
+                    .collect()
+            };
+            for (id, actual) in ids.iter().copied().zip(self.titles(&ids)?) {
+                if title.matches(&actual) && !matches.iter().any(|s| s.ordinal == id) {
+                    matches.push(Suggestion {
+                        ordinal: id,
+                        printed: title.printed,
+                    });
+                }
+            }
+        }
+        Ok(matches)
+    }
+
+    fn printed_name(&mut self, input: &Query) -> Result<Option<Ranked>> {
+        let Some(name) = crate::scripted::Scripted::parse(input) else {
+            return Ok(None);
+        };
+        let probe = self.rank(name.probe.clone(), "")?;
+        if probe.order.is_empty() || probe.order.len() > PAGE {
+            return Ok(None);
+        }
+        // Complete records also exist in a partial offline installation.
+        let ids: Vec<_> = probe.order.iter().map(|&n| n as usize).collect();
+        let rows = self.titles(&ids)?;
+        let mut form = None;
+        let mut verified = std::collections::BTreeSet::new();
+        for (ordinal, row) in probe.order.into_iter().zip(rows) {
+            let Some(text) = name.spelling(&row) else {
+                continue;
+            };
+            verified.insert(ordinal);
+            if form.as_deref().is_some_and(|f| f != text) {
+                return Ok(None);
+            }
+            form = Some(text.to_owned());
+        }
+        let Some(form) = form else {
+            return Ok(None);
+        };
+        let mut resolved = input.clone();
+        resolved.q = title_query(&form)?;
+        let result = self.rank(resolved, "")?;
+        // A shared link must retrieve exactly the attested set, including
+        // when the punctuation of another title yields identical tokens.
+        Ok((result.order.len() == verified.len()
+            && result.order.iter().all(|id| verified.contains(id)))
+        .then_some(result))
+    }
+
     fn prepare(&mut self, q: Value, input: &str) -> Result<()> {
         let query = query(q)?;
         if !input.is_empty() || self.last.as_ref().is_none_or(|r| r.query != query) {
-            let ranked = rank::execute(
-                &mut self.catalog,
-                &mut self.lists,
-                &mut self.scores,
-                query,
-                input,
-            )?;
+            let mut ranked = self.rank(query, input)?;
+            if matches!(input, "text" | "paste")
+                && ranked.order.is_empty()
+                && !ranked.exact
+                && let Some(resolved) = self.printed_name(&ranked.query)?
+            {
+                ranked = resolved;
+            }
             self.last = Some(ranked);
             self.catalog.trim();
         }
@@ -247,6 +369,7 @@ impl Engine {
                 self.catalog.feed(&path, body)?;
                 response(true)
             }
+            Command::Suggest { text, editions } => response(self.suggest(text, editions, body)?),
             Command::Directory { role } => {
                 if !matches!(
                     role.as_str(),

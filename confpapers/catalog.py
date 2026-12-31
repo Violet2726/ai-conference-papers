@@ -203,6 +203,56 @@ class Catalog:
             meta, rows(), budget=max_bytes, limit=50, start=start, key=key, binding=binding, batch=True
         )
 
+    def suggest_papers(
+        self,
+        *,
+        first_page: Sequence[dict] = (),
+        metadata_title: str | None = None,
+        editions: Sequence[str] = (),
+    ) -> list[Record]:
+        """Suggest local matches using positioned first-page text or PDF metadata.
+
+        Each run has text, bold, point size (size), optional font and x, y, width
+        as top-left page fractions. A matching title does not establish provenance.
+        """
+        if not isinstance(first_page, (list, tuple)) or len(first_page) > 2048:
+            raise CatalogError(field="first_page")
+        if metadata_title is not None and (
+            not isinstance(metadata_title, str)
+            or len(metadata_title) > 512
+            or re.search(r"[\ud800-\udfff]", metadata_title)
+        ):
+            raise CatalogError(field="metadata_title")
+        if not isinstance(editions, (list, tuple)):
+            raise CatalogError(field="editions")
+        scope = Query(editions=list(editions))
+        try:
+            payload = encode(first_page)
+        except (TypeError, ValueError, OverflowError, RecursionError):
+            raise CatalogError(field="first_page") from None
+        matches = self._reader.call(
+            "suggest", payload, text=metadata_title, editions=scope.json()["editions"]
+        )
+        results = []
+        for match in matches:
+            item = self._project(match["ordinal"], (*DEFAULT, "authors", "status"))
+            item["matched_by"] = "printed_title" if match["printed"] else "metadata_title"
+            results.append(item)
+        return results
+
+    def interpret(self, query: Query, *, pasted: bool = False) -> Query:
+        """Resolve interactive input to an ordinary, replayable query in this catalog.
+
+        Use once for user input. Saved queries, links and review documents
+        already describe the intended search and go straight to search().
+        """
+        if type(pasted) is not bool:
+            raise CatalogError(field="pasted")
+        result = self._reader.call(
+            "rank", query=Query.parse(query).json(), input="paste" if pasted else "text", limit=0
+        )
+        return Query.parse(result["query"])
+
     def search(
         self,
         query: Query,

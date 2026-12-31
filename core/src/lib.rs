@@ -21,6 +21,7 @@ mod rank;
 mod reading;
 mod records;
 mod score;
+mod scripted;
 mod text;
 
 mod api;
