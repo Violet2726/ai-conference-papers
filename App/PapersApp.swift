@@ -5,6 +5,7 @@ import PapersCore
 struct PapersApp: App {
     @Environment(\.scenePhase) private var phase
     @State private var session: Workspace?
+    @State private var incoming: IncomingPDF?
     @State private var failure: String?
     @State private var attempt = 0
     @State private var privacy = ScreenPrivacy()
@@ -17,6 +18,8 @@ struct PapersApp: App {
                         session.stop()
                         self.session = next
                     })
+                    .modifier(PDFImportPresenter(incoming: $incoming))
+                    .environment(session)
                     .id(session.id)
                     .task(id: phase) {
                         guard phase == .active else { return }
@@ -51,6 +54,11 @@ struct PapersApp: App {
                         } catch { failure = error.localizedDescription }
                     }
                 }
+            }
+            .onOpenURL { url in
+                guard url.isFileURL, url.pathExtension.lowercased() == "pdf",
+                      url.host == nil || url.host == "" || url.host == "localhost" else { return }
+                incoming = IncomingPDF(url: url)
             }
             .onReceive(NotificationCenter.default.publisher(for: UIScene.willDeactivateNotification)) { note in
                 privacy.conceal(note.object as? UIScene)
@@ -89,7 +97,6 @@ struct PapersTabs: View {
         .alert("未完成操作", isPresented: Binding(get: { workspace.issue != nil }, set: { if !$0 { workspace.issue = nil } })) {
             Button("好", role: .cancel) { workspace.issue = nil }
         } message: { Text(workspace.issue ?? "") }
-        .environment(workspace)
     }
 }
 

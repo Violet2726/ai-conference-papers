@@ -33,7 +33,7 @@ public struct PDFFile: Codable, Identifiable, Hashable, Sendable {
         }
     }
 
-    public let origin: Origin
+    public private(set) var origin: Origin
     public let digest: String
     public let pages, bytes: Int
     public let added: Date
@@ -59,6 +59,15 @@ public struct PDFFile: Codable, Identifiable, Hashable, Sendable {
     public var point: PDFPoint? {
         guard let x, let y else { return nil }
         return PDFPoint(x: x, y: y)
+    }
+
+    /// Associate an unassigned local original without modifying its bytes or
+    /// carrying a translation task across unrelated records.
+    public func associated(with paper: Paper) throws -> Self {
+        guard origin.kind == .original, origin.paper == nil, isPaperID(paper.id) else { throw LibraryError.invalid }
+        var updated = self
+        updated.origin = Origin(title: paper.title, paper: paper.id, hash: origin.hash)
+        return updated
     }
 
     public func startPosition(in entry: LibraryEntry?) -> ReadingViewport {

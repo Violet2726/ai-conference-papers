@@ -27,7 +27,7 @@ extension DocumentAnalysis {
             for index in 0..<document.pageCount {
                 try Task.checkCancellation()
                 let matches = autoreleasepool {
-                    Self.inferred(document.page(at: index), number: index + 1)
+                    ReadingSection.infer(page: index + 1, lines: Self.printedLines(document.page(at: index)))
                 }
                 headings.append(contentsOf: matches.prefix(1024 - headings.count))
                 scanned += 1
@@ -87,7 +87,21 @@ extension DocumentAnalysis {
         }
     }
 
-    private static func inferred(_ page: PDFPage?, number: Int) -> [ReadingSection] {
+    func titleEvidence() throws -> (String?, [ReadingSection.Line]) {
+        guard url.isFileURL else { throw PDFError.unreadable }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        try Task.checkCancellation()
+        let info = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
+        guard info.isRegularFile == true, info.isSymbolicLink != true,
+              (1...PDFBackup.maxFileBytes).contains(info.fileSize ?? 0) else { throw PDFError.size }
+        guard let document = PDFDocument(url: url) else { throw PDFError.unreadable }
+        guard !document.isLocked else { throw PDFError.locked }
+        let title = document.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String
+        return (title, document.allowsCopying ? Self.printedLines(document.page(at: 0)) : [])
+    }
+
+    private static func printedLines(_ page: PDFPage?) -> [ReadingSection.Line] {
         guard let page, page.rotation % 360 == 0, (1...100_000).contains(page.numberOfCharacters),
               let attributed = page.attributedString, attributed.length <= 100_000 else { return [] }
         let box = page.bounds(for: .cropBox)
@@ -113,6 +127,6 @@ extension DocumentAnalysis {
                                x: (rect.minX - box.minX) / box.width, y: (box.maxY - rect.maxY) / box.height,
                                width: rect.width / box.width))
         }
-        return ReadingSection.infer(page: number, lines: lines)
+        return lines
     }
 }

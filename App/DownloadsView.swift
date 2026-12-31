@@ -21,7 +21,7 @@ struct DownloadsView: View {
     @State private var removing: PDFFile?
     @State private var draft: TranslationDraft?
     @State private var importing = false
-    @State private var working = false
+    @State private var incoming: IncomingPDF?
 
     var body: some View {
         let rows = workspace.documents.filter { text.isEmpty || $0.origin.title.localizedStandardContains(text) }
@@ -45,6 +45,11 @@ struct DownloadsView: View {
                         Button("移除", systemImage: "trash", role: .destructive) { removing = file }
                     }
                     .contextMenu {
+                        if file.origin.paper == nil && file.origin.kind == .original {
+                            Button("关联论文", systemImage: "link") {
+                                incoming = IncomingPDF(url: workspace.pdfs.url(file), existing: file)
+                            }
+                        }
                         if workspace.online && file.origin.kind == .original {
                             Button("翻译 PDF", systemImage: "character.book.closed") { draft = TranslationDraft(local: file) }
                         }
@@ -57,22 +62,15 @@ struct DownloadsView: View {
         .navigationTitle("离线 PDF")
         .searchable(text: $text, prompt: "按标题查找")
         .toolbar {
-            Button("导入 PDF", systemImage: "plus") { importing = true }.disabled(working)
+            Button("导入 PDF", systemImage: "plus") { importing = true }
         }
-        .overlay { if working { ProgressView() } }
+        .modifier(PDFImportPresenter(incoming: $incoming))
         .task { do { try await workspace.refreshFiles() } catch { workspace.handle(error) } }
         .sheet(item: $draft) { PrepareTranslation(draft: $0) }
         .fullScreenCover(item: $open) { PDFReader(file: $0) }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf]) { result in
-            working = true
-            Task {
-                defer { working = false }
-                do {
-                    let file = try await workspace.pdfs.importFile(result.get(), paper: nil)
-                    try await workspace.refreshFiles()
-                    open = file
-                } catch { workspace.handle(error) }
-            }
+            do { incoming = IncomingPDF(url: try result.get()) }
+            catch { workspace.handle(error) }
         }
         .confirmationDialog("移除本机的 PDF？", isPresented: Binding(get: { removing != nil },
             set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { file in
@@ -93,6 +91,7 @@ struct PaperDocuments: View {
     @Environment(Workspace.self) private var workspace
     @State private var open: PDFFile?
     @State private var transfer: Task<Void, Never>?
+    @State private var incoming: IncomingPDF?
     @State private var importing = false
     @State private var failure: String?
 
@@ -154,8 +153,10 @@ struct PaperDocuments: View {
         }
         .fullScreenCover(item: $open) { PDFReader(file: $0) }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf]) { result in
-            fetch { try await workspace.pdfs.importFile(result.get(), paper: paper) }
+            do { incoming = IncomingPDF(url: try result.get(), initial: paper) }
+            catch { failure = error.localizedDescription }
         }
+        .modifier(PDFImportPresenter(incoming: $incoming))
         .onDisappear { transfer?.cancel() }
     }
 

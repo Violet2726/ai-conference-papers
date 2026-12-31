@@ -21,10 +21,14 @@ expected = {
     "UIDeviceFamily": [1],
     "MinimumOSVersion": "26.0",
     "DTPlatformName": "iphoneos",
+    "LSSupportsOpeningDocumentsInPlace": True,
 }
 for name, value in expected.items():
     if info.get(name) != value:
         raise ValueError((name, value, info.get(name)))
+if not any(t.get("CFBundleTypeRole") == "Viewer" and "com.adobe.pdf" in t.get("LSItemContentTypes", [])
+           for t in info.get("CFBundleDocumentTypes", [])):
+    raise ValueError("missing PDF document handler")
 if (app / "embedded.mobileprovision").exists() or (app / "_CodeSignature").exists():
     raise ValueError("unexpected provisioning material")
 db = sqlite3.connect((app / "Catalog.sqlite").as_uri() + "?mode=ro", uri=True)

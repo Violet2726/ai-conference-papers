@@ -172,6 +172,19 @@ actor PDFLibrary {
         }
     }
 
+    func associate(_ file: PDFFile, with paper: Paper) throws -> PDFFile {
+        var rows = try list()
+        guard let current = rows.first(where: { $0.id == file.id }) else { throw PDFError.unavailable }
+        try verify(current)
+        var target = try current.associated(with: paper)
+        if let known = rows.first(where: { $0.id == target.id }), known.visited >= target.visited {
+            target = known
+        }
+        rows.removeAll { $0.id == current.id || $0.id == target.id }
+        try commit([target] + rows)
+        return target
+    }
+
     func importFile(_ path: URL, paper: Paper?) throws -> PDFFile {
         guard path.isFileURL else { throw PDFError.unreadable }
         let scoped = path.startAccessingSecurityScopedResource()
