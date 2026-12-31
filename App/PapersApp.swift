@@ -3,31 +3,93 @@ import PapersCore
 
 @main
 struct PapersApp: App {
-    @State private var catalog: Catalog?
+    @Environment(\.scenePhase) private var phase
+    @State private var session: Workspace?
     @State private var failure: String?
+    @State private var attempt = 0
 
     var body: some Scene {
         WindowGroup {
             Group {
-                if let catalog {
-                    SearchView(catalog: catalog)
+                if let session {
+                    PapersTabs(workspace: session, replace: { next in
+                        session.stop()
+                        self.session = next
+                    })
+                    .id(session.id)
+                    .task(id: phase) {
+                        guard phase == .active else { return }
+                        do { try await session.reload() } catch { session.handle(error) }
+                        while !Task.isCancelled && session.account != nil {
+                            await session.sync()
+                            do { try await Task.sleep(for: .seconds(45)) } catch { return }
+                        }
+                    }
+                    .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+                        Task { await session.catalog.releaseCaches() }
+                    }
                 } else if let failure {
-                    ContentUnavailableView("目录无法打开", systemImage: "books.vertical", description: Text(failure))
+                    ContentUnavailableView {
+                        Label("无法打开书库", systemImage: "books.vertical")
+                    } description: { Text(failure) } actions: {
+                        Button("重试") { self.failure = nil; attempt += 1 }
+                    }
                 } else {
-                    ProgressView("正在打开离线目录").task {
+                    ProgressView("正在打开离线目录").task(id: attempt) {
                         do {
                             guard let url = Bundle.main.url(forResource: "Catalog", withExtension: "sqlite") else {
                                 throw CatalogError.integrity
                             }
-                            catalog = try await Task.detached(priority: .userInitiated) { try Catalog(url: url) }.value
+                            let catalog = try await Task.detached(priority: .userInitiated) { try Catalog(url: url) }.value
+                            let cloud = Cloud()
+                            let account = try await cloud.restore()
+                            session = try Workspace(catalog: catalog, cloud: cloud, account: account)
                         } catch { failure = error.localizedDescription }
                     }
                 }
             }
-            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
-                Task { await catalog?.releaseCaches() }
+        }
+    }
+}
+
+enum SectionTab: Hashable { case library, search, translation }
+
+struct PapersTabs: View {
+    @Bindable var workspace: Workspace
+    let replace: (Workspace) -> Void
+    @State private var selected = SectionTab.search
+    @State private var query = Query()
+    @State private var account = false
+
+    var body: some View {
+        TabView(selection: $selected) {
+            Tab("书库", systemImage: "books.vertical", value: .library) {
+                LibraryView(account: $account) { saved in
+                    query = saved
+                    selected = .search
+                }
+            }
+            Tab(value: .search, role: .search) {
+                SearchView(catalog: workspace.catalog, query: $query, account: $account)
             }
         }
+        .sheet(isPresented: $account) { AccountView(replace: replace) }
+        .alert("未完成操作", isPresented: Binding(get: { workspace.issue != nil }, set: { if !$0 { workspace.issue = nil } })) {
+            Button("好", role: .cancel) { workspace.issue = nil }
+        } message: { Text(workspace.issue ?? "") }
+        .environment(workspace)
+    }
+}
+
+struct AccountButton: View {
+    @Environment(Workspace.self) private var workspace
+    @Binding var presented: Bool
+
+    var body: some View {
+        Button("账号与设置", systemImage: workspace.expired || !workspace.data.conflicts.isEmpty
+               ? "person.crop.circle.badge.exclamationmark" : "person.crop.circle") {
+            presented = true
+        }.accessibilityIdentifier("account")
     }
 }
 

@@ -30,4 +30,45 @@ final class PapersUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["acl-2023-short.133"].waitForExistence(timeout: 10))
         capture("Provenance")
     }
+
+    func testSaveAndRelaunchOffline() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        field.tap()
+        field.typeText("aaai-2023-25070")
+        let row = app.descendants(matching: .any).matching(identifier: "hit-aaai-2023-25070").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 25))
+        row.tap()
+        let bookmark = app.buttons["bookmark"]
+        XCTAssertTrue(bookmark.waitForExistence(timeout: 10))
+        bookmark.tap()
+        XCTAssertTrue(app.buttons["unbookmark"].waitForExistence(timeout: 10))
+        app.buttons["notes"].tap()
+        let note = app.textViews["note"]
+        XCTAssertTrue(note.waitForExistence(timeout: 10))
+        note.tap()
+        note.typeText("Ad hoc teamwork")
+        capture("Note")
+        let done = app.buttons["finishNote"]
+        XCTAssertTrue(done.waitForExistence(timeout: 10))
+        done.tap()
+        XCTAssertTrue(note.waitForNonExistence(timeout: 8))
+        app.terminate()
+        app.launch()
+        let library = app.tabBars.buttons["书库"]
+        XCTAssertTrue(library.waitForExistence(timeout: 20))
+        library.tap()
+        let cell = app.descendants(matching: .any).matching(identifier: "saved-aaai-2023-25070").firstMatch
+        XCTAssertTrue(cell.waitForExistence(timeout: 10))
+        capture("Saved")
+        cell.tap()
+        XCTAssertTrue(app.buttons["unbookmark"].waitForExistence(timeout: 8))
+        app.buttons["notes"].tap()
+        XCTAssertTrue(note.waitForExistence(timeout: 10))
+        XCTAssertEqual(note.value as? String, "Ad hoc teamwork")
+    }
 }

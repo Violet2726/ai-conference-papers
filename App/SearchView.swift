@@ -3,7 +3,9 @@ import PapersCore
 
 struct SearchView: View {
     let catalog: Catalog
-    @State private var query = Query()
+    @Binding var query: Query
+    @Binding var account: Bool
+    @Environment(Workspace.self) private var workspace
     @State private var applied: Query?
     @State private var page: SearchPage?
     @State private var rows = [Paper]()
@@ -50,9 +52,10 @@ struct SearchView: View {
             .autocorrectionDisabled()
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("检索说明", systemImage: "questionmark.circle") { help = true }
+                    AccountButton(presented: $account)
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button("检索说明", systemImage: "questionmark.circle") { help = true }
                     Button("筛选与排序", systemImage: hasFilters ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle") {
                         filters = true
                     }.accessibilityIdentifier("filter")
@@ -137,7 +140,7 @@ struct SearchView: View {
         } else {
             Section {
                 ForEach(rows) { paper in
-                    NavigationLink(value: paper) { PaperRow(paper: paper) }.accessibilityIdentifier("hit-" + paper.id)
+                    PaperLink(card: paper).accessibilityIdentifier("hit-" + paper.id)
                 }
                 if rows.count < page.total {
                     ProgressView().frame(maxWidth: .infinity).id(rows.count).task {

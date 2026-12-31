@@ -1,0 +1,184 @@
+import Foundation
+import SwiftUI
+import PapersCore
+import CryptoKit
+
+@MainActor @Observable
+final class Workspace {
+    let catalog: Catalog
+    let cloud: Cloud
+    let store: LibraryStore
+    let directory: URL
+    let id = UUID()
+    var account: Account?
+    var data = LibrarySnapshot()
+    var issue: String?
+    var syncMessage: String?
+    var lastSync: Date?
+    var syncing = false
+    var expired = false
+    var tracking: Bool
+    private var debounce: Task<Void, Never>?
+    private var dirty = false
+    private var active = true
+    private var refreshNumber = 0
+
+    init(catalog: Catalog, cloud: Cloud, account: Account?) throws {
+        self.catalog = catalog
+        self.cloud = cloud
+        self.account = account
+        directory = URL.applicationSupportDirectory.appending(path: "Library", directoryHint: .isDirectory)
+        store = try LibraryStore(directory: directory, owner: account?.id)
+        tracking = UserDefaults.standard.object(forKey: "history." + (account?.id ?? "device")) as? Bool ?? true
+    }
+
+    var pin: String { catalog.info.snapshot }
+    var owner: String { account?.id ?? "device" }
+    var online: Bool { account != nil && !expired }
+    var now: Int { Int(Date().timeIntervalSince1970 * 1000) }
+    var syncLabel: String {
+        if account == nil { return "仅保存在此 iPhone" }
+        if expired { return "请重新登录" }
+        if syncing { return "正在同步" }
+        if let syncMessage { return syncMessage }
+        if data.pending > 0 { return "\(data.pending) 项待同步" }
+        if let lastSync { return "已同步 " + lastSync.formatted(date: .omitted, time: .shortened) }
+        return "等待同步"
+    }
+
+    func setHistory(_ value: Bool) {
+        tracking = value
+        UserDefaults.standard.set(value, forKey: "history." + owner)
+    }
+
+    func reload() async throws {
+        refreshNumber += 1
+        let ticket = refreshNumber
+        let state = try await store.snapshot()
+        if ticket == refreshNumber && active { data = state }
+    }
+
+    func handle(_ error: Error) {
+        if error is CancellationError || !active { return }
+        if let error = error as? CloudError, error.needsLogin { expired = true }
+        issue = error.localizedDescription
+    }
+
+    func changed() async throws {
+        try await reload()
+        guard online, active else { return }
+        dirty = true
+        debounce?.cancel()
+        debounce = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(800)) } catch { return }
+            await self?.sync()
+        }
+    }
+
+    func stop() {
+        active = false
+        debounce?.cancel()
+    }
+
+    func sync() async {
+        guard active, online, !syncing, let account else { return }
+        syncing = true
+        defer { syncing = false }
+        do {
+            let current: Account = try await cloud.request(.account, "session")
+            guard active, current.id == account.id else { throw LibraryError.wrongAccount }
+            try await cloud.update(current)
+            self.account = current
+            while active {
+                dirty = false
+                let sent = try await store.batch()
+                let result: SyncResult = try await cloud.post(.account, "library", sent)
+                guard active else { return }
+                try await store.apply(result, sent: sent, owner: account.id)
+                guard result.more || !sent.edits.isEmpty || dirty else { break }
+                try Task.checkCancellation()
+            }
+            try await reload()
+            syncMessage = nil
+            lastSync = Date()
+        } catch {
+            if error is CancellationError || !active { return }
+            if let error = error as? CloudError, error.needsLogin { expired = true }
+            syncMessage = error is URLError ? "离线 · 已保留本机修改" : error.localizedDescription
+            try? await reload()
+        }
+    }
+
+    func edit(_ card: Paper, _ block: @Sendable (inout LibraryEntry) throws -> Void) async throws {
+        guard active else { throw LibraryError.wrongAccount }
+        try await store.change(card: card, snapshot: pin, block)
+        try await changed()
+    }
+
+    func visit(_ card: Paper) async {
+        guard tracking else { return }
+        let stamp = now
+        do { try await edit(card) { $0.opened = max($0.opened, stamp) } }
+        catch { handle(error) }
+    }
+
+    func bookmark(_ card: Paper) async {
+        let stamp = now
+        do { try await edit(card) { $0.saved = $0.saved > 0 ? 0 : stamp } }
+        catch { handle(error) }
+    }
+
+    func markRead(_ card: Paper) async {
+        do { try await edit(card) { $0.read.toggle() } }
+        catch { handle(error) }
+    }
+
+    func toggleTag(_ tag: String, card: Paper) async throws {
+        let stamp = now
+        let label = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+        try await edit(card) {
+            var tags = $0.tags ?? []
+            if tags.contains(label) { tags.removeAll { $0 == label } }
+            else { tags.append(label) }
+            $0.tags = tags.isEmpty ? nil : tags
+            if !tags.isEmpty && $0.saved == 0 { $0.saved = stamp }
+        }
+    }
+
+    func appendExcerpt(_ quote: String, page: Int?, to card: Paper) async throws {
+        let stamp = now
+        let text = (page.map { "〔原文第 \($0) 页〕" } ?? "〔摘要〕") + "\n" + quote
+        try await edit(card) {
+            $0.note += ($0.note.isEmpty ? "" : "\n\n") + text
+            $0.version += 1
+            $0.modified = stamp
+        }
+    }
+
+    func saveNote(_ text: String, to card: Paper, version: Int) async throws {
+        let stamp = now
+        try await edit(card) {
+            guard $0.note != text else { return }
+            guard $0.version == version else { throw LibraryError.conflict }
+            $0.note = text
+            $0.modified = stamp
+            $0.version += 1
+        }
+    }
+
+    func importDeviceOnly() async {
+        guard online else { return }
+        do {
+            let local = try LibraryStore(directory: directory)
+            let snapshot = try await local.snapshot()
+            let additions = snapshot.entries.values.map(LibraryValue.paper) + snapshot.queries.map(LibraryValue.query)
+                + snapshot.translations.map(LibraryValue.translation)
+            _ = try await store.importMissing(additions)
+            try await changed()
+        } catch { handle(error) }
+    }
+}
+
+func fingerprint(_ bytes: Data) -> String {
+    SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+}

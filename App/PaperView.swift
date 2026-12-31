@@ -4,6 +4,8 @@ import PapersCore
 struct PaperView: View {
     let card: Paper
     let catalog: Catalog
+    @Environment(Workspace.self) private var workspace
+    @State private var notes = false
     @State private var details: Paper?
     @State private var failure: String?
     @State private var evidence = false
@@ -31,6 +33,11 @@ struct PaperView: View {
                             Link("出版页", destination: url).buttonStyle(.bordered)
                         }
                     }
+                    if let entry = workspace.data.entries[card.id], !entry.note.isEmpty {
+                        Button { notes = true } label: {
+                            Label(entry.note, systemImage: "note.text").lineLimit(3).multilineTextAlignment(.leading)
+                        }.font(.callout)
+                    }
                     Divider()
                     if let abstract = details.abstract {
                         Text("摘要").font(.headline).accessibilityAddTraits(.isHeader)
@@ -56,15 +63,32 @@ struct PaperView: View {
         .navigationTitle("\(card.venue) \(String(card.year))")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if let details {
-                ShareLink(item: details.citation) { Label("分享引用", systemImage: "square.and.arrow.up") }
-                Button("来源证据", systemImage: "info.circle") { evidence = true }.accessibilityIdentifier("evidence")
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                BookmarkButton(card: card)
+                if details != nil {
+                    Button("来源证据", systemImage: "info.circle") { evidence = true }.accessibilityIdentifier("evidence")
+                }
+                Menu("更多操作", systemImage: "ellipsis") {
+                    ReadButton(card: card)
+                    if let details {
+                        ShareLink(item: details.citation) { Label("分享引用", systemImage: "square.and.arrow.up") }
+                        if let doi = details.doi {
+                            Button("复制 DOI", systemImage: "doc.on.doc") { UIPasteboard.general.string = doi }
+                        }
+                    }
+                }
+            }
+            ToolbarItem(placement: .bottomBar) {
+                Button("笔记与标签", systemImage: "square.and.pencil") { notes = true }
+                    .accessibilityIdentifier("notes")
             }
         }
         .task(id: card.id) {
+            await workspace.visit(card)
             do { details = try await catalog.paper(id: card.id) }
             catch { failure = error.localizedDescription }
         }
+        .sheet(isPresented: $notes) { NoteEditor(card: card) }
         .sheet(isPresented: $evidence) {
             if let details { EvidenceView(paper: details, snapshot: catalog.info.snapshot) }
         }
