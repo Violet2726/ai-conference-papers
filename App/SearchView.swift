@@ -106,6 +106,7 @@ struct SearchView: View {
         let info = catalog.info
         let years = Set(info.editions.map(\.year)).sorted(by: >)
         let selected = year ?? years.first ?? 0
+        ContinueReading()
         Section {
             VStack(alignment: .leading, spacing: 12) {
                 Text("离线目录  ·  \(info.records.formatted()) 篇论文")

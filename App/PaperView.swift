@@ -50,6 +50,8 @@ struct PaperView: View {
         }
         .navigationTitle("\(card.venue) \(String(card.year))")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
+        .toolbar(.visible, for: .bottomBar)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 BookmarkButton(card: card)

@@ -5,13 +5,13 @@ import PapersCore
 struct PDFHit: Identifiable, Sendable {
     let page: Int
     let range: NSRange
-    let context: String
+    let term, context: String
     var id: String { "\(page)-\(range.location)" }
 }
 
 /// The view, search and layout never share PDFKit objects. Keep only one rendered page at a time.
 actor DocumentAnalysis {
-    private let url: URL
+    let url: URL
     private var layouts = [Int: [ReadingRegion]]()
 
     init(url: URL) { self.url = url }
@@ -64,9 +64,10 @@ actor DocumentAnalysis {
                     guard match.location != NSNotFound, match.length > 0 else { break }
                     let low = max(0, match.location - 45)
                     let stop = min(text.length, NSMaxRange(match) + 70)
-                    let snippet = text.substring(with: NSRange(location: low, length: stop - low))
+                    let around = text.rangeOfComposedCharacterSequences(for: NSRange(location: low, length: stop - low))
+                    let snippet = text.substring(with: around)
                         .replacingOccurrences(of: "\n", with: " ")
-                    hits.append(PDFHit(page: index + 1, range: match, context: snippet))
+                    hits.append(PDFHit(page: index + 1, range: match, term: text.substring(with: match), context: snippet))
                     start = NSMaxRange(match)
                 }
             }

@@ -47,7 +47,11 @@ final class PapersUITests: XCTestCase {
         XCTAssertTrue(bookmark.waitForExistence(timeout: 10))
         bookmark.tap()
         XCTAssertTrue(app.buttons["unbookmark"].waitForExistence(timeout: 10))
-        app.buttons["notes"].tap()
+        let notes = app.buttons["notes"]
+        XCTAssertTrue(notes.waitForExistence(timeout: 8))
+        XCTAssertTrue(notes.isHittable)
+        capture("Bookmark and actions")
+        notes.tap()
         let note = app.textViews["note"]
         XCTAssertTrue(note.waitForExistence(timeout: 10))
         note.tap()
@@ -118,6 +122,12 @@ final class PapersUITests: XCTestCase {
         XCTAssertTrue(quote.waitForExistence(timeout: 10))
         quote.tap()
         XCTAssertTrue(quote.waitForNonExistence(timeout: 8))
+        page.tap()
+        let third = app.buttons["page-3"]
+        XCTAssertTrue(third.waitForExistence(timeout: 12))
+        capture("Pages")
+        third.tap()
+        XCTAssertTrue(page.wait(for: \.label, toEqual: "跳至页码，当前第 3 页", timeout: 12))
         app.buttons["readerClose"].tap()
         XCTAssertTrue(open.waitForExistence(timeout: 8))
         app.terminate()
@@ -133,7 +143,7 @@ final class PapersUITests: XCTestCase {
         capture("Downloads")
         copy.tap()
         XCTAssertTrue(page.waitForExistence(timeout: 10))
-        XCTAssertEqual(page.label, "跳至页码，当前第 1 页")
+        XCTAssertEqual(page.label, "跳至页码，当前第 3 页")
         capture("Reopened PDF")
     }
 }

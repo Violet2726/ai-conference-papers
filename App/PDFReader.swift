@@ -129,8 +129,10 @@ private struct ReadingControls: View {
                         }.accessibilityIdentifier("excerpt")
                     } else {
                         Button { session.toggleColumns() } label: {
-                            Label(session.label, systemImage: session.focusing ? "rectangle.split.2x1.fill" : "rectangle.split.2x1")
-                                .labelStyle(.titleAndIcon)
+                            HStack(spacing: 5) {
+                                Image(systemName: session.focusing ? "rectangle.split.2x1.fill" : "rectangle.split.2x1")
+                                Text(session.label).font(.subheadline.weight(.medium))
+                            }
                         }
                         .disabled(session.analyzing)
                         .accessibilityValue(session.label)
@@ -165,7 +167,7 @@ private struct ReadingControls: View {
                 }
             }
             .sensoryFeedback(.success, trigger: added) { _, active in active }
-            .sheet(isPresented: $jump) { JumpSheet(session: session) }
+            .sheet(isPresented: $jump) { PageOverview(session: session) }
             .sheet(isPresented: $find) { FindSheet(session: session) }
             .sheet(isPresented: $notes) { if let card = session.card { NoteEditor(card: card) } }
             .alert("无法完成此操作", isPresented: Binding(get: { session.issue != nil },
@@ -175,41 +177,14 @@ private struct ReadingControls: View {
     }
 }
 
-private struct JumpSheet: View {
-    let session: ReadingSession
-    @Environment(\.dismiss) private var dismiss
-    @State private var number = ""
-    private var page: Int? {
-        guard let page = Int(number), (1...session.file.pages).contains(page) else { return nil }
-        return page
-    }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    HStack {
-                        TextField("页码", text: $number)
-                            .keyboardType(.numberPad).accessibilityIdentifier("jumpInput")
-                        Text("/ \(session.file.pages)").foregroundStyle(.secondary)
-                    }
-                    if session.file.pages > 1 {
-                        Slider(value: Binding(get: { Double(page ?? session.page) },
-                                              set: { number = String(Int($0)) }),
-                               in: 1...Double(session.file.pages), step: 1)
-                    }
-                } footer: { Text(session.file.origin.title) }
-            }
-            .navigationTitle("前往页面")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("前往") { if let page { session.jump(page); dismiss() } }
-                        .disabled(page == nil).accessibilityIdentifier("jumpGo")
-                }
-            }
-        }.presentationDetents([.medium, .large]).onAppear { number = String(session.page) }
+private extension PDFHit {
+    var emphasis: AttributedString {
+        var text = AttributedString(context)
+        if let location = text.range(of: term, options: [.caseInsensitive, .diacriticInsensitive]) {
+            text[location].inlinePresentationIntent = .stronglyEmphasized
+            text[location].foregroundColor = .accentColor
+        }
+        return text
     }
 }
 
@@ -232,10 +207,12 @@ private struct FindSheet: View {
                                 session.show(hit)
                             } label: {
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text("第 \(hit.page) 页").font(.subheadline.bold())
-                                    Text(verbatim: hit.context).foregroundStyle(.primary).font(.callout).lineLimit(4)
-                                }
-                            }.accessibilityIdentifier("pdfHit-\(hit.id)")
+                                    Text("第 \(hit.page) 页").font(.caption.weight(.semibold)).foregroundStyle(.tint)
+                                    Text(hit.emphasis).foregroundStyle(.primary).font(.callout).lineLimit(4)
+                                }.contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("pdfHit-\(hit.id)")
                         }
                     }
                 }
