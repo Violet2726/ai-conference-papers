@@ -139,11 +139,37 @@ final class Workspace {
         try await changed()
     }
 
-    func visit(_ card: Paper) async {
+    @discardableResult
+    func remember(_ query: Query, pinned: Bool? = nil) async throws -> String? {
+        guard pinned != nil || tracking, query != Query() else { return nil }
+        let id = fingerprint(try query.identityBytes(snapshot: pin))
+        if pinned == nil && data.queries.contains(where: { $0.id == id }) { return id }
+        try await store.remember(query: query, id: id, snapshot: pin, at: now, pinned: pinned)
+        try await changed()
+        return id
+    }
+
+    func clearHistory() async throws {
+        try await store.clearHistory()
+        try await pdfs.clearPositions()
+        try await refreshFiles()
+        try await changed()
+    }
+
+    func visit(_ card: Paper, from query: Query? = nil) async {
         guard tracking else { return }
         let stamp = now
-        do { try await edit(card) { $0.opened = max($0.opened, stamp) } }
-        catch { handle(error) }
+        do {
+            let searchID = try await remember(query ?? Query())
+            let known = Set(data.queries.filter { $0.snapshot == pin }.map(\.id))
+            guard tracking else { return }
+            try await edit(card) {
+                if $0.opened > stamp { return }
+                $0.opened = stamp
+                if let searchID { $0.searchId = searchID }
+                else if let previous = $0.searchId, !known.contains(previous) { $0.searchId = nil }
+            }
+        } catch { handle(error) }
     }
 
     func bookmark(_ card: Paper) async {

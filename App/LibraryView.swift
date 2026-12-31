@@ -71,6 +71,7 @@ struct LibraryView: View {
     @State private var tag: String?
 
     private var entries: [LibraryEntry] {
+        let shelf = self.shelf
         let needle = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return workspace.data.entries.values.filter { entry in
             if let tag, entry.tags?.contains(tag) != true { return false }
@@ -117,12 +118,17 @@ struct LibraryView: View {
                     NavigationLink { DownloadsView() } label: {
                         Label("离线 PDF", systemImage: "arrow.down.doc").badge(workspace.documents.count)
                     }.accessibilityIdentifier("downloads")
+                    if !workspace.data.queries.isEmpty {
+                        NavigationLink { SavedSearches(choose: repeatSearch) } label: {
+                            Label("已存检索", systemImage: "text.magnifyingglass").badge(workspace.data.queries.count)
+                        }.accessibilityIdentifier("savedSearches")
+                    }
                 }
                 if shelf == .recent && text.isEmpty && tag == nil && !workspace.data.queries.isEmpty {
                     Section("检索记录") {
                         ForEach(workspace.data.queries.sorted { ($0.pinned ? 1 : 0, $0.at) > ($1.pinned ? 1 : 0, $1.at) }.prefix(6)) { saved in
                             Button { repeatSearch(saved.query) } label: {
-                                Label(saved.query.q.isEmpty ? "查看原筛选" : saved.query.q, systemImage: saved.pinned ? "pin" : "clock")
+                                Label(saved.query.title, systemImage: saved.pinned ? "pin" : "clock")
                                     .lineLimit(2)
                             }
                         }

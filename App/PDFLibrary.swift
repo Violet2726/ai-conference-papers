@@ -166,6 +166,17 @@ actor PDFLibrary {
         try commit(rows)
     }
 
+    func clearPositions() throws {
+        var rows = try list()
+        for i in rows.indices {
+            rows[i].visited = 0
+            rows[i].page = 1
+            rows[i].x = nil
+            rows[i].y = nil
+        }
+        try commit(rows)
+    }
+
     func remove(_ file: PDFFile) throws {
         let rows = try list().filter { $0.id != file.id }
         try commit(rows)

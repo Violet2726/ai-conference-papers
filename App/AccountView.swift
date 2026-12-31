@@ -13,6 +13,7 @@ struct AccountView: View {
     @State private var message: String?
     @State private var confirmLogout = false
     @State private var confirmImport = false
+    @State private var clearHistory = false
     @State private var login = Cloud()
 
     var body: some View {
@@ -43,6 +44,7 @@ struct AccountView: View {
                 if let message { Text(message).foregroundStyle(.red).textSelection(.enabled) }
                 Section {
                     Toggle("记录阅读历史与进度", isOn: Binding(get: { workspace.tracking }, set: workspace.setHistory))
+                    Button("清除阅读与检索历史", role: .destructive) { clearHistory = true }
                     LabeledContent("离线目录", value: workspace.catalog.info.release)
                     LabeledContent("应用版本", value: appVersion)
                     Text(Bundle.main.bundleIdentifier ?? "").font(.caption.monospaced()).textSelection(.enabled)
@@ -58,6 +60,9 @@ struct AccountView: View {
             .overlay { if pending { ProgressView().padding().background(.regularMaterial, in: Circle()) } }
             .interactiveDismissDisabled(pending)
             .toolbar { Button("完成") { dismiss() }.disabled(pending) }
+            .confirmationDialog("清除阅读与检索历史？", isPresented: $clearHistory, titleVisibility: .visible) {
+                Button("清除历史", role: .destructive) { run { try await workspace.clearHistory() } }
+            } message: { Text("这会清除历史和阅读位置，并同步至同一账号。收藏、笔记、已读标记、置顶检索和文件会保留。") }
             .confirmationDialog("退出登录？", isPresented: $confirmLogout, titleVisibility: .visible) {
                 Button("退出此设备", role: .destructive) { run { try await logout() } }
             } message: {

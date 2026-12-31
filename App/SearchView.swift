@@ -13,6 +13,7 @@ struct SearchView: View {
     @State private var filters = false
     @State private var help = false
     @State private var year: Int?
+    @State private var path = [Paper]()
 
     private var hasFilters: Bool {
         var copy = query
@@ -21,7 +22,7 @@ struct SearchView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 if query == Query() {
                     directory
@@ -46,7 +47,7 @@ struct SearchView: View {
             .listStyle(.plain)
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("论文检索")
-            .navigationDestination(for: Paper.self) { PaperView(card: $0, catalog: catalog) }
+            .navigationDestination(for: Paper.self) { PaperView(card: $0, catalog: catalog, origin: applied) }
             .searchable(text: $query.q, prompt: "关键词、英文标题、DOI 或论文链接")
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
@@ -55,6 +56,7 @@ struct SearchView: View {
                     AccountButton(presented: $account)
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    if page != nil { PinSearch(query: query) }
                     Button("检索说明", systemImage: "questionmark.circle") { help = true }
                     Button("筛选与排序", systemImage: hasFilters ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle") {
                         filters = true
@@ -65,6 +67,14 @@ struct SearchView: View {
                 FilterSheet(query: query, info: catalog.info) { query = $0 }
             }
             .sheet(isPresented: $help) { SearchGuide(info: catalog.info) }
+            .onChange(of: query) { path = [] }
+            .onSubmit(of: .search) {
+                guard applied == query && page != nil else { return }
+                Task {
+                    do { try await workspace.remember(query) }
+                    catch { workspace.handle(error) }
+                }
+            }
             .task(id: query) {
                 let request = query
                 applied = nil
@@ -87,15 +97,7 @@ struct SearchView: View {
         }
     }
 
-    private var scopeLabel: String {
-        var parts = query.editions + query.venues.map { $0.uppercased() } + query.years.map { String($0) }
-        if !query.author.isEmpty { parts.append(query.author) }
-        if query.explore { parts.append("探索") }
-        if query.expand { parts.append("扩展") }
-        if query.with_abstract { parts.append("有摘要") }
-        if query.sort != .relevance { parts.append(query.sort.label) }
-        return parts.isEmpty ? "已筛选" : parts.joined(separator: " · ")
-    }
+    private var scopeLabel: String { query.filters }
 
     @ViewBuilder private var directory: some View {
         let info = catalog.info
@@ -110,6 +112,19 @@ struct SearchView: View {
                 }.pickerStyle(.segmented)
             }.padding(.vertical, 6)
         }.listRowSeparator(.hidden)
+        let pinned = workspace.data.queries.filter(\.pinned).sorted { $0.at > $1.at }
+        if !pinned.isEmpty {
+            Section("已置顶") {
+                ForEach(pinned.prefix(3)) { row in
+                    Button { query = row.query } label: {
+                        Label(row.query.title, systemImage: "pin").lineLimit(2)
+                    }
+                }
+                if pinned.count > 3 {
+                    NavigationLink("全部已存检索") { SavedSearches { query = $0 } }
+                }
+            }
+        }
         Section {
             ForEach(info.editions.filter { $0.year == selected }) { edition in
                 Button {
@@ -157,6 +172,9 @@ struct SearchView: View {
             } header: {
                 VStack(alignment: .leading) {
                     Text("\(page.total.formatted()) 篇 · \(query.sort.label)")
+                    if page.abstracts < page.scope && !query.q.isEmpty && !query.with_abstract {
+                        Text("范围内有 \((page.scope - page.abstracts).formatted()) 篇未收录摘要")
+                    }
                     if !page.unmatched.isEmpty { Text("未匹配 " + page.unmatched.joined(separator: "、")) }
                 }
             }
@@ -180,10 +198,16 @@ private struct FilterSheet: View {
                         ForEach(Query.Sort.allCases, id: \.self) { Text($0.label).tag($0) }
                     }
                     Toggle("仅含摘要", isOn: $query.with_abstract)
+                    Toggle("包括已撤回论文", isOn: $query.include_inactive)
                     Toggle("扩展学术缩写", isOn: $query.expand)
                     Toggle("探索研究问题", isOn: $query.explore)
                 } footer: {
                     Text(query.explore ? "探索允许部分匹配，按关键词覆盖度和相关性排序，查询语法不生效。" : "默认要求每个条件都匹配。多个会议取并集，再与年份取交集。")
+                }
+                Section("学术分类") {
+                    facet("分轨", .tracks, $query.tracks)
+                    facet("主题", .topics, $query.topics)
+                    facet("报告形式", .presentations, $query.presentations)
                 }
                 if !query.editions.isEmpty {
                     Section("当前届次") {
@@ -209,6 +233,14 @@ private struct FilterSheet: View {
                     Button("应用") { submit(query); dismiss() }.accessibilityIdentifier("apply")
                 }
             }
+        }
+    }
+
+    private func facet(_ title: String, _ axis: Facet, _ values: Binding<[String]>) -> some View {
+        NavigationLink {
+            FacetPicker(title: title, facet: axis, query: query, choices: values)
+        } label: {
+            LabeledContent(title, value: values.wrappedValue.isEmpty ? "全部" : "已选 \(values.wrappedValue.count) 项")
         }
     }
 

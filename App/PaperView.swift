@@ -4,6 +4,7 @@ import PapersCore
 struct PaperView: View {
     let card: Paper
     let catalog: Catalog
+    var origin: Query? = nil
     @Environment(Workspace.self) private var workspace
     @State private var notes = false
     @State private var details: Paper?
@@ -90,7 +91,7 @@ struct PaperView: View {
             }
         }
         .task(id: card.id) {
-            await workspace.visit(card)
+            await workspace.visit(card, from: origin)
             do { details = try await catalog.paper(id: card.id) }
             catch { failure = error.localizedDescription }
         }

@@ -2,8 +2,8 @@ import Foundation
 import Security
 import PapersCore
 
-struct Account: Codable, Sendable {
-    struct Preferences: Codable, Sendable { var retain: Bool? }
+struct Account: Codable, Sendable, Equatable {
+    struct Preferences: Codable, Sendable, Equatable { var retain: Bool? }
     let id, email, name: String
     let preferences: Preferences?
     let preference_revision: Int?
@@ -148,7 +148,7 @@ actor Cloud {
 
     func update(_ user: Account) throws {
         guard !closed && account?.id == user.id else { throw LibraryError.wrongAccount }
-        try persist(user)
+        if user != account { try persist(user) }
         account = user
     }
 

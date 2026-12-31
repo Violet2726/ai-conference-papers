@@ -71,7 +71,7 @@ public actor LibraryStore {
             entry = old
             if entry.snapshot != snapshot {
                 entry.snapshot = snapshot
-                entry.card = card
+                entry.card = card.libraryCard
                 entry.position = nil
                 entry.searchId = nil
             }
@@ -88,6 +88,38 @@ public actor LibraryStore {
             cached = next
         }
         return entry
+    }
+
+    public func remember(query: Query, id: String, snapshot pin: String, at: Int, pinned: Bool? = nil) throws {
+        let state = try snapshot()
+        let prior = state.queries.first { $0.id == id }
+        let next = SavedSearch(id: id, snapshot: pin, query: try query.libraryQuery(),
+                               at: at, pinned: pinned ?? prior?.pinned ?? false)
+        try db.transaction {
+            try save(.query(next))
+            let recent = (state.queries.filter { $0.id != id } + [next])
+                .filter { !$0.pinned }.sorted { ($0.at, $0.id) > ($1.at, $1.id) }
+            for old in recent.dropFirst(20) { try remove(.query(old)) }
+        }
+    }
+
+    public func clearHistory() throws {
+        let state = try snapshot()
+        try db.transaction {
+            for q in state.queries where !q.pinned { try remove(.query(q)) }
+            for entry in state.entries.values where entry.opened > 0 || entry.position != nil || entry.searchId != nil {
+                if entry.tags?.isEmpty != false && entry.saved == 0 && entry.note.isEmpty && entry.version == 0 && !entry.read {
+                    try remove(.paper(entry))
+                } else {
+                    var kept = entry
+                    kept.opened = 0
+                    kept.position = nil
+                    kept.pdfPosition = nil
+                    kept.searchId = nil
+                    try save(.paper(kept))
+                }
+            }
+        }
     }
 
     public func saveTranslation(_ value: Translation) throws {

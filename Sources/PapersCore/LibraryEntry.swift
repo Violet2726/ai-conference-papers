@@ -83,7 +83,7 @@ public struct LibraryEntry: Codable, Equatable, Sendable, Identifiable {
     public var pdfPosition: PDFPosition?
 
     public init(card: Paper, snapshot: String) {
-        self.card = card
+        self.card = card.libraryCard
         self.snapshot = snapshot
     }
 
