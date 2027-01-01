@@ -26,7 +26,7 @@ from scisvc.json_input import model_json
 from scisvc.paragraph_validation import validate_paragraph
 from scisvc.protection import ACRONYM
 from scisvc.quality.adherence import _glossary_adherence
-from scisvc.quality.changes import change_roles
+from scisvc.quality.changes import change_roles, improved_cost
 from scisvc.quality.claims import conditional_roles, growth_factor
 from scisvc.quality.measurements import timing_roles
 from scisvc.quality.results import results_by_setting
@@ -325,6 +325,8 @@ class DocumentGlossary:
                 context["relation"] = {role: token[2:-2] for role, token in roles.items()}
         if timing := timing_roles(source, markers):
             context["time_by_method"] = timing
+        if metric := improved_cost(source):
+            context["quality_change"] = {metric: "原文表示指标改善，不能据此推断数值提高。"}
         if markers and (results := results_by_setting(source, markers)):
             context["results_by_setting"] = results
         if markers:

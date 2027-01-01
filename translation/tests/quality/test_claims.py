@@ -64,6 +64,41 @@ def test_ambiguous_comparisons_abstain(source, translated):
     assert not needs_claim_review(source, translated)
 
 
+@pytest.mark.parametrize(
+    ("source", "metric"),
+    [
+        ("Our scheduler improved the end-to-end latency.", "端到端时延"),
+        ("Pruning improves decoding latency.", "解码延迟"),
+        ("We improve word error rate on the test set.", "词错误率"),
+        ("Fine-tuning improves perplexity.", "困惑度"),
+        ("We observe an improvement in failure rate.", "失败率"),
+    ],
+)
+def test_quality_gains_are_not_automatically_higher_metric_values(source, metric):
+    assert needs_claim_review(source, f"该方法提高了{metric}。")
+    assert not needs_claim_review(source, f"该方法改善了{metric}。")
+    assert not needs_claim_review(source, f"该方法降低了{metric}。")
+
+
+@pytest.mark.parametrize(
+    ("source", "translation"),
+    [
+        ("We deliberately increased latency.", "我们主动提高了延迟。"),
+        ("This improves latency prediction.", "这提高了延迟预测的准确性。"),
+        ("We improve accuracy at the cost of latency.", "准确率提高了，但也增加了延迟。"),
+        ("We improve the latency-quality trade-off.", "我们改善了延迟和质量的权衡。"),
+        ("Improved error rate estimates.", "提高了错误率估计的精度。"),
+        ("The error rate improved.", "这提高了准确率。"),
+        ("We improve inference latency.", "我们提升了推理速度。"),
+        ("We improve perplexity.", "我们提高了准确率，但降低了困惑度。"),
+        ("We did not improve latency.", "我们没有提高延迟。"),
+        ("We improve latency and measure error rate.", "该方法增加了错误率。"),
+    ],
+)
+def test_do_not_infer_a_reversal_from_an_unrelated_or_modified_metric(source, translation):
+    assert not needs_claim_review(source, translation)
+
+
 def test_claim_review_uses_absolute_page_numbers():
     metrics = dict(
         page_mapping=[dict(source_page=1, output_page=1)],

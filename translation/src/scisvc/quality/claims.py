@@ -10,6 +10,7 @@ from scisvc.quality.changes import (
     QUALIFIED,
     SENTENCE,
     misplaced_margin,
+    raised_cost,
 )
 from scisvc.quality.measurements import (
     NUMBER,
@@ -125,6 +126,8 @@ def _suspicious(source: str, target: str) -> bool:
         return False
     if _UNCERTAIN.search(source) and _CERTAIN_ZH.search(target):
         return True
+    if raised_cost(source, target):
+        return True
     if (reversed_trend := _slope(source, target)) is not None:
         return reversed_trend
     return _opposed(source, target, INCREASE, DECREASE, _UP_ZH, _DOWN_ZH)
@@ -176,6 +179,9 @@ def _quantity_role_changed(source: str, target: str) -> bool:
     return False
 
 
+NEUTRAL_IMPROVEMENT = re.compile("改善")
+
+
 def reversed_predicate(source: str, target: str):
     """Find one opposed movement, with aligned sentences and a unique target span.
 
@@ -191,6 +197,17 @@ def reversed_predicate(source: str, target: str):
     found = None
     for original, translated in zip(en, zh, strict=True):
         lower = original.casefold()
+        if verb := raised_cost(lower, translated):
+            if (
+                found
+                or _UNCERTAIN.search(lower)
+                or target.count(translated) != 1
+                or len(_UP_ZH.findall(translated)) != 1
+                or _DOWN_ZH.search(translated)
+            ):
+                return None
+            found = (original, translated, verb, NEUTRAL_IMPROVEMENT)
+            continue
         if not _opposed(lower, translated, INCREASE, DECREASE, _UP_ZH, _DOWN_ZH):
             continue
         verbs = [m for pattern in (INCREASE, DECREASE) for m in pattern.finditer(lower)]

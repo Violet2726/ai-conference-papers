@@ -5,6 +5,7 @@ from collections import Counter
 
 from scisvc.quality.results import measured_value
 from scisvc.text_shape import ENGINE_PLACEHOLDER_PATTERN, MARKER_PATTERN, RICH_TAG_PATTERN
+from scisvc.vocabulary import FUNCTION_WORDS
 
 SENTENCE = re.compile(r"[。!?！？]+|(?<!\d)\.|\.(?!\d)|[\n\r]{2,}")
 NEGATIVE_ZH = re.compile(r"不|未|无|难以|没有|缺乏|并非|无法|不足|否认|排除|避免")
@@ -49,6 +50,56 @@ _GAIN_BY = "improvement_over_baseline"
 _RISE_BY = "increase_by"
 _FALL_BY = "decrease_by"
 _LEVEL = "value_after_change"
+
+# These costs have an established smaller-is-better reading. "Improve"
+# alone never establishes a numerical sign. Require the metric itself as
+# the object in both languages, not a predictor, bound or trade-off.
+_COSTS = {
+    "latency": r"延迟|时延|延时",
+    "perplexity": r"困惑度",
+    "error rate": r"错误率|误差率|出错率|误码率",
+    "failure rate": r"失败率|故障率",
+}
+_COST = re.compile(rf"\b(?:{'|'.join(_COSTS)})\b")
+_COST_BREAKS = FUNCTION_WORDS | {"while", "but", "whereas", "despite"}
+_OBJECT = re.compile(
+    r"\b(?:improv(?:e[ds]?|ing)|improvements? in) +(?:(?:the|our|its|their|an?) +)?"
+    r"((?:[a-z-]+ +){0,3}?)(" + _COST.pattern + r")"
+    r"(?=$|[.,:;!?(\[]| +(?:by|from|to|over|compared|for|of|on|in|when|with|at|up|without)\b)"
+)
+_COST_RISE = re.compile(
+    r"(提高|提升|增加|增大)了?([\u3400-\u9fff]{0,10}?)("
+    + "|".join(_COSTS.values())
+    + r")(?=$|[，。！？；,.!?;（(])"
+)
+
+
+def improved_cost(text: str) -> str | None:
+    """Return the unique metric whose quality, not magnitude, improved."""
+    if "improv" not in (text := text.casefold()):
+        return None
+    match = _OBJECT.search(text)
+    if not match or len(_COST.findall(text)) != 1 or QUALIFIED.search(text):
+        return None
+    if _COST_BREAKS.intersection(match[1].split()):
+        return None
+    return match[2]
+
+
+def raised_cost(source: str, target: str) -> str | None:
+    """A possible reversal for review, never authority to flip the sign."""
+    source = source.casefold()
+    if not (cost := improved_cost(source)):
+        return None
+    if INCREASE.search(source) or DECREASE.search(source) or NEGATIVE_ZH.search(target):
+        return None
+    matches = _COST_RISE.findall(target)
+    if len(matches) != 1:
+        return None
+    verb, modifier, metric = matches[0]
+    if re.search(r"[对在和与但或使将]", modifier) or not re.fullmatch(_COSTS[cost], metric):
+        return None
+    return verb
 
 
 def _role(lead: str, to: bool, markers: dict[str, str] | None = None) -> str | None:

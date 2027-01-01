@@ -519,6 +519,30 @@ def test_review_one_reversed_verb_without_changing_its_sentence_or_neighbours(
     assert calls == [{"request_kind": "paragraph_repair", "json_mode": True}]
 
 
+@pytest.mark.parametrize("verb", ["改善", "降低", "减少了两倍", "", "提高"])
+def test_improvement_review_can_only_restore_the_neutral_verb(monkeypatch, verb):
+    from scisvc.quality.claims import needs_claim_review
+    from scisvc.translation.paragraphs import validate_candidate
+
+    calls = []
+
+    def complete(messages, **opts):
+        calls.append(opts["request_kind"])
+        assert json.loads(messages[-1]["content"])["verb"] == "提升"
+        return json.dumps({"replacement": verb})
+
+    session = _translator_with_completion(monkeypatch, complete)
+    src = "We collected 5 samples. The kernel improves response latency."
+    masked, markers = session._protect_engine_input(src)
+    claim = "我们采集了 [[V1]] 个样本。该内核提升了响应时延。"
+    assert "latency" in session.terminology.context(masked, markers)["quality_change"]
+    result = validate_candidate(session, src, masked, claim, markers)
+    expected = "改善" if verb == "改善" else "提升"
+    assert result == f"我们采集了 5 个样本。该内核{expected}了响应时延。"
+    assert needs_claim_review(src, result) == (verb != "改善")
+    assert calls == ["paragraph_repair"]
+
+
 def test_only_one_unambiguous_unqualified_movement_is_eligible_for_review():
     from scisvc.quality.claims import reversed_predicate
 
