@@ -47,6 +47,8 @@ confpapers search 'ScanNet++' --venue ICCV
 confpapers search --author 'Bernhard Scholkopf' --fields title,authors,match
 ~~~
 
+终端阅读可加 `--format text`，例如 `confpapers search --author 'Bill Byrne' --fields title,authors,match --facets years --format text`。命中位置 `author[2][5:10]` 指原署名中第 3 位作者的第 6 到第 10 个 Unicode 码点。索引从 0 开始，右端不计入。批量 `get` 的方括号序号也从 0 开始，跨页保持输入顺序。脚本和 Agent 请使用默认 JSON。`--max-bytes` 按紧凑 JSON 计算。
+
 ## 确认数据范围
 
 内置目录覆盖 2023–2026 年的 11 个会议、42 个届次。**97,150 条书目中有 97,036 条带摘要**。其余 114 条仍可按题名、署名和标识查找。`--with-abstract` 只看有摘要的候选。检索范围不包含 PDF 正文。

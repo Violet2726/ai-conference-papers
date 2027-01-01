@@ -13,7 +13,7 @@ from confpapers import Catalog
 from paperdata.pipeline.dataset import EDITIONS
 
 
-def run(base: Path, *args: str, data: str | None = None, code: int = 0):
+def output(base: Path, *args: str, data: str | None = None, code: int = 0) -> str:
     result = subprocess.run(
         [sys.executable, "-m", "confpapers", "--root", str(base), *args],
         input=data,
@@ -24,8 +24,14 @@ def run(base: Path, *args: str, data: str | None = None, code: int = 0):
     )
     assert result.returncode == code, (result.stdout, result.stderr)
     assert not result.stderr
-    assert result.stdout.count("\n") == 1 and "\x1b" not in result.stdout
-    return json.loads(result.stdout)
+    assert result.stdout.endswith("\n") and "\x1b" not in result.stdout
+    return result.stdout
+
+
+def run(base: Path, *args: str, data: str | None = None, code: int = 0):
+    stdout = output(base, *args, data=data, code=code)
+    assert stdout.count("\n") == 1
+    return json.loads(stdout)
 
 
 @pytest.fixture(scope="module")
@@ -50,6 +56,72 @@ def test_status_schema_missing(tmp_path, sample):
     assert {e["key"]: e["records"] for e in detail} == {
         key: item["records"] for key, item in EDITIONS.items()
     }
+
+
+def test_text_search_evidence_and_cursor(sample):
+    args = (
+        "search",
+        "--author",
+        "Bill Byrne",
+        "--edition",
+        "acl/2023",
+        "--fields",
+        "authors,year,url,match",
+        "--limit",
+        "1",
+        "--facets",
+        "tracks",
+    )
+    page = run(sample, *args)
+    first = page["items"][0]
+    lines = output(sample, *args, "--format", "text").splitlines()
+    assert first["id"] in lines
+    assert "  authors\t" + " · ".join(first["authors"]) in lines
+    assert "  url\t" + first["url"] in lines
+    assert "  year\t2023" in lines
+    assert "  match\tauthor[2][0:4] Bill ← bill" in lines
+    assert "  match\tauthor[2][5:10] Byrne ← byrne" in lines
+    assert "tracks\t" + json.dumps(page["facets"]["tracks"]) in lines
+    assert lines[-1] == "--cursor " + page["next_cursor"]
+    following = output(sample, *args, "--format", "text", *lines[-1].split())
+    assert first["id"] not in following and "--cursor" not in following
+
+
+def test_text_search_context(sample):
+    def search(q: str, **query):
+        data = json.dumps(dict(query=dict(q=q, **query), fields=["match"], limit=1, facets=["years"]))
+        return output(sample, "search", "--input", "-", "--format", "text", data=data)
+
+    expanded = search("RAG", expand=True)
+    assert 'expansions\t{"rag": "retrieval augmented generation"}' in expanded
+    assert "warning\tLIMITED_ABSTRACT_COVERAGE\n" in expanded
+    assert " ← retrieval augmented generation (expanded)" in expanded
+    assert "  match\tidentifier acl-2023-short.133\n" in search("acl-2023-short.133")
+    empty = search("unfindabletokenzero")
+    assert empty.startswith("0 of 0 · ") and "years\t{}\n" in empty and "--cursor" not in empty
+    explored = search("retrieval unfindabletokenzero", explore=True)
+    assert "terms\t" in explored and "unmatched\tunfindabletokenzero\n" in explored
+
+
+def test_text_get_partial_and_untrusted_content(sample):
+    pid = "acl-2023-short.133"
+    bad = "id\u0085\u009b\u2028\u202e\u2067--cursor fake"
+    lines = output(
+        sample, "get", pid, bad, pid, "--fields", "authors,url", "--format", "text", code=4
+    ).splitlines()
+    assert lines[1].startswith("error\tPARTIAL_LOOKUP")
+    assert lines[2] == "[0] " + pid and lines[6] == "[2] " + pid
+    assert "Bill Byrne" in lines[3] and lines[4].startswith("  url\thttps://")
+    assert lines[3:5] == lines[7:]
+    assert lines[5] == r"[1] id\u0085\u009b\u2028\u202e\u2067--cursor fake" + "\tinvalid_argument"
+
+
+def test_text_values_keep_math_and_escape_terminal_sequences():
+    from confpapers.cli import _value
+
+    assert _value("张三\n\x1b[2J\t$\\pi$") == r"张三\u000a\u001b[2J\u0009$\pi$"
+    assert _value(None) == "null"
+    assert _value([]) == "[]"
 
 
 def test_cli_chain(sample, tmp_path):
