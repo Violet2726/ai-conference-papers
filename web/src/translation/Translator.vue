@@ -37,6 +37,7 @@ import {
   jobFor,
   paperOf,
   restoreCloud,
+  refreshCloud,
   inspect,
   connect,
   openCloud,
@@ -129,6 +130,10 @@ const configuring = computed(
 function editModel(id: string) {
   editing.value = id
   top()
+}
+function keepEditor() {
+  // A profile may arrive while someone is typing into the first-model form.
+  editing.value ??= ''
 }
 function finishEditing() {
   editing.value = undefined
@@ -276,6 +281,7 @@ async function join() {
   if (!controller.signal.aborted) top()
 }
 if (cloud.value && !connection.value) void join()
+else if (connection.value?.cloud) void refreshCloud()
 function switchMode(useCloud: boolean) {
   if (cloud.value === useCloud || locked.value) return
   cloud.value = useCloud
@@ -836,7 +842,13 @@ function changeAddress() {
           }}
           <button class="link" @click="action(retryReceipts)">{{ t('重试同步', 'Retry sync') }}</button>
         </p>
-        <Models v-if="configuring" @vue:mounted="top" :initial="editing ?? ''" @done="finishEditing" />
+        <Models
+          v-if="configuring"
+          @vue:mounted="top"
+          :initial="editing ?? ''"
+          @draft="keepEditor"
+          @done="finishEditing"
+        />
         <Prepare
           @vue:mounted="top"
           v-else-if="mode === 'new'"

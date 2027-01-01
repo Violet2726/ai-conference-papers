@@ -6,7 +6,7 @@ import { apiBase, type CloudModel } from '../../../contracts/model.ts'
 import { credential, hasKey, profiles, saveProfile, changeProfile, prefer } from './profiles.ts'
 import { serviceIssue, syncProviders, testProfile } from './client.ts'
 
-const emit = defineEmits<{ done: [] }>()
+const emit = defineEmits<{ done: []; draft: [] }>()
 const props = defineProps<{ initial: string }>()
 const presets = [
   ['OpenAI', 'https://api.openai.com/v1'],
@@ -72,7 +72,9 @@ function load(id: string) {
   legacy.value = p?.legacy_max_tokens ?? false
   plainJson.value = p?.json_mode === false
   remember.value = p?.has_key ?? true
-  makeDefault.value = p?.is_default ?? profiles.value.length === 0
+  // The server assigns the first default under the account lock. A profile
+  // created in another tab while this form is open must keep its priority.
+  makeDefault.value = p?.is_default ?? false
   key.value = ''
   choices.value = []
   clear()
@@ -199,7 +201,7 @@ async function forget(keyOnly = false) {
 </script>
 
 <template>
-  <form class="form-flow cloud-models" @submit.prevent="save">
+  <form class="form-flow cloud-models" @input="emit('draft')" @submit.prevent="save">
     <fieldset :disabled="!!busy" class="form-flow">
       <div v-if="profiles.length" class="row profile-switch">
         <select

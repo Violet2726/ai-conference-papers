@@ -157,6 +157,9 @@ test('independent devices sync notes, recover offline edits and share a masked m
     await button(phone, '关闭').last().click()
     await button(phone, '更多').click()
     await button(phone, '翻译与任务').click()
+    // Opening the sheet should refresh the saved model immediately, even
+    // while the phone has been active and the 45 s timer has not fired.
+    await expect(button(phone, '在线链接')).toBeVisible()
     await button(phone, '在线链接').click()
     await phone.locator('input[type=url]').fill('https://arxiv.org/pdf/1706.03762')
     await expect(phone.getByText(/账号密钥/)).toBeVisible()
@@ -167,6 +170,58 @@ test('independent devices sync notes, recover offline edits and share a masked m
     await sql`delete from accounts where id=${owner}`
     await sql.end()
   }
+})
+
+test('another device adding the first model preserves a local draft and the remote default', async ({
+  page,
+}) => {
+  const identity = { id: randomUUID(), name: '', email: 'reader@example.org' }
+  const remote = {
+    id: 'm' + randomUUID().replaceAll('-', ''),
+    version: 1,
+    label: 'Desktop',
+    base_url: 'https://model.example.org/v1',
+    model: 'remote-model',
+    reasoning: false,
+    has_key: true,
+    is_default: true,
+  }
+  let published = false
+  await page.addInitScript((id) => localStorage.setItem('papers.account-id', id), identity.id)
+  await page.route('**/api/**', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname === '/api/account') {
+      if (url.searchParams.get('path') === 'library')
+        return route.fulfill({
+          json: { accepted: [], conflicts: [], changes: [], more: false, cursor: 0 },
+        })
+      return route.fulfill({ json: identity })
+    }
+    return route.fulfill({
+      json: {
+        features,
+        client_id: identity.id,
+        models: published ? [remote] : [],
+        uploads: [],
+        active: [],
+        recent: [],
+      },
+    })
+  })
+  await page.goto('/')
+  await button(page, '翻译与任务').click()
+  const base = page.locator('input[placeholder="https://api.example.com/v1"]')
+  await base.fill('https://local.example.org/v1')
+  const field = page.getByLabel('模型 ID', { exact: true })
+  await field.fill('local-draft')
+  published = true
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(page.getByLabel('常用配置')).toContainText('remote-model')
+  await expect(base).toHaveValue('https://local.example.org/v1')
+  await expect(field).toHaveValue('local-draft')
+  await expect(page.getByLabel('设为账号默认模型')).not.toBeChecked()
+  await button(page, '返回翻译').click()
+  await expect(button(page, '在线链接')).toBeVisible()
 })
 
 test('sign-in from the reader restores the selected paper before mounting the order', async ({
