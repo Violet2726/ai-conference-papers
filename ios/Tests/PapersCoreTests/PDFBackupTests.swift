@@ -97,7 +97,7 @@ private let aclDigest = "d4e9e7ebb223af1fcdb4933e9a177e62a304647576984bcba6615bd
      "coverage":{"required":27,"verified":26,"checked_pages":2,"source_pages":2},
      "page_mapping":[{"output_page":1,"source_page":6},{"output_page":2,"source_page":7}],
      "reasons":[{"code":"pdf_math_symbols","output_pages":[2]},
-                {"code":"terminology_inconsistent","terminology_term_count":1,
+                {"code":"terminology_inconsistent","terminology_term_count":1,"output_pages":[1],"source_pages":[6],
                  "terminology_terms":[{"src":"private term","tgt":"私密术语","source_rows":11,"rendered_rows":5}]}]}
     """#.utf8))
     let task = UUID().uuidString.lowercased()
@@ -116,7 +116,7 @@ private let aclDigest = "d4e9e7ebb223af1fcdb4933e9a177e62a304647576984bcba6615bd
     let reloaded = try #require(PDFBackup.read(data).first)
     let offline = try #require(reloaded.origin.review)
     #expect(offline == report.offline)
-    #expect(offline.reasons.map(offline.pages(for:)) == [[7], []])
+    #expect(offline.reasons.map(offline.pages(for:)) == [[7], [6]])
     #expect(offline.reasons.last?.terminology_terms == nil)
     #expect(offline.reasons.last?.terminology_term_count == 1)
     #expect(offline.coverage?.verified == 26)

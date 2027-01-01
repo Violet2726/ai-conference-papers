@@ -134,6 +134,24 @@ import Testing
     #expect(throws: TranslationError.quality) { try invalid.checkCoverage() }
 }
 
+@Test func reviewCanListASubsetOfTermsWithoutInflatingMatches() throws {
+    let text = #"""
+        {"level":"review","semantic_review":"not_performed","page_mapping":[{"source_page":7,"output_page":1}],
+         "reasons":[{"code":"terminology_inconsistent","output_pages":[1],"terminology_term_count":3,
+           "terminology_terms":[{"src":"kernel","tgt":"核函数","source_rows":4,"rendered_rows":1}]}]}
+        """#
+    func verify(_ data: String) throws {
+        let report = try JSONDecoder().decode(TranslationJob.Quality.self, from: Data(data.utf8))
+        try report.check(summary: false, start: 7, end: 7)
+    }
+    try verify(text)
+    for (from, to) in [(#""level":"review""#, #""level":"checked""#),
+                       (#""terminology_term_count":3"#, #""terminology_term_count":0"#),
+                       (#""source_rows":4"#, #""source_rows":0"#), (#""rendered_rows":1"#, #""rendered_rows":5"#)] {
+        #expect(throws: TranslationError.quality) { try verify(text.replacingOccurrences(of: from, with: to)) }
+    }
+}
+
 @Test func expiredReportsOpenOnlyTheMatchingLocalEdition() throws {
     let task = UUID().uuidString.lowercased()
     let paper = "acl-2023-short.133"

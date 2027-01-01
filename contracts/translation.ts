@@ -246,14 +246,15 @@ export function upload(x: unknown) {
 const outputs = (x: unknown) =>
   Array.isArray(x) && x.every((v) => ['text', 'bilingual', 'monolingual'].includes(v))
 const nonnegativeInteger = (x: unknown): x is number => number(x) && Number.isSafeInteger(x)
-const page = (x: unknown): x is number => nonnegativeInteger(x) && x > 0
+const positiveInteger = (x: unknown): x is number => nonnegativeInteger(x) && x > 0
 const pageNumbers = (x: unknown): x is number[] | undefined =>
-  x === undefined || (Array.isArray(x) && x.every((n, i) => page(n) && (i === 0 || n > x[i - 1])))
+  x === undefined ||
+  (Array.isArray(x) && x.every((n, i) => positiveInteger(n) && (i === 0 || n > x[i - 1])))
 export function reviewSignals(x: unknown): x is NonNullable<Task['quality']> {
   if (
     !isObject(x) ||
     x.semantic_review !== 'not_performed' ||
-    !['checked', 'review', 'retained_only'].includes(String(x.level))
+    (x.level !== 'checked' && x.level !== 'review' && x.level !== 'retained_only')
   )
     return false
   const mapping = x.page_mapping
@@ -262,7 +263,7 @@ export function reviewSignals(x: unknown): x is NonNullable<Task['quality']> {
     !mapping.every(
       (v, i) =>
         isObject(v) &&
-        page(v.source_page) &&
+        positiveInteger(v.source_page) &&
         v.output_page === i + 1 &&
         v.source_page === mapping[0].source_page + i,
     )
@@ -303,7 +304,7 @@ export function reviewSignals(x: unknown): x is NonNullable<Task['quality']> {
       (p, i) => p <= mapping.length && (!source?.length || mapping[p - 1].source_page === source[i]),
     )
   }
-  if (!Array.isArray(x.reasons)) return false
+  if (!Array.isArray(x.reasons) || (x.level === 'checked' && x.reasons.length)) return false
   return x.reasons.every(
     (r) =>
       isObject(r) &&
@@ -316,13 +317,15 @@ export function reviewSignals(x: unknown): x is NonNullable<Task['quality']> {
         (number(r.unverified_source_char_share) && r.unverified_source_char_share <= 1)) &&
       (r.terminology_terms === undefined ||
         (Array.isArray(r.terminology_terms) &&
+          (r.terminology_term_count == null || r.terminology_terms.length <= r.terminology_term_count) &&
           r.terminology_terms.every(
             (term) =>
               isObject(term) &&
               string(term.src) &&
               string(term.tgt) &&
               nonnegativeInteger(term.rendered_rows) &&
-              nonnegativeInteger(term.source_rows),
+              positiveInteger(term.source_rows) &&
+              term.rendered_rows <= term.source_rows,
           ))),
   )
 }
@@ -335,7 +338,7 @@ export function task(x: unknown) {
       (x.kind === 'summary' || x.kind === 'pdf') &&
       isObject(x.source) &&
       isPin(x.source_sha256) &&
-      (x.source_pages == null || page(x.source_pages)) &&
+      (x.source_pages == null || positiveInteger(x.source_pages)) &&
       limits(x.limits) &&
       outputs(x.outputs) &&
       outputs(x.available_outputs) &&
@@ -362,7 +365,10 @@ export function task(x: unknown) {
   check(
     x.pages == null ||
       x.pages === 'all' ||
-      (isObject(x.pages) && page(x.pages.first) && page(x.pages.last) && x.pages.first <= x.pages.last),
+      (isObject(x.pages) &&
+        positiveInteger(x.pages.first) &&
+        positiveInteger(x.pages.last) &&
+        x.pages.first <= x.pages.last),
   )
   check(
     x.published_at === undefined ||
@@ -400,14 +406,14 @@ export function task(x: unknown) {
   const progress = x.progress
   if (progress.part_first != null)
     check(
-      page(progress.part_first) &&
-        page(progress.part_last) &&
+      positiveInteger(progress.part_first) &&
+        positiveInteger(progress.part_last) &&
         progress.part_first <= progress.part_last &&
-        page(progress.page_count),
+        positiveInteger(progress.page_count),
     )
   if (progress.blocks_total != null)
     check(
-      page(progress.blocks_total) &&
+      positiveInteger(progress.blocks_total) &&
         nonnegativeInteger(progress.blocks_done) &&
         progress.blocks_done <= progress.blocks_total,
     )
@@ -431,8 +437,10 @@ export function task(x: unknown) {
         string(x.error.message) &&
         (x.error.stage == null || string(x.error.stage)) &&
         (x.error.http_status == null ||
-          (page(x.error.http_status) && x.error.http_status >= 100 && x.error.http_status < 600)) &&
-        (x.error.attempts == null || (page(x.error.attempts) && x.error.attempts <= 3))),
+          (positiveInteger(x.error.http_status) &&
+            x.error.http_status >= 100 &&
+            x.error.http_status < 600)) &&
+        (x.error.attempts == null || (positiveInteger(x.error.attempts) && x.error.attempts <= 3))),
   )
   return x as Task
 }

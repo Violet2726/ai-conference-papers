@@ -284,6 +284,33 @@ test('PDF coverage is bounded by the selected edition and distinguishes retained
   assert.ok(!reviewSignals({ ...report, coverage: [] }))
 })
 
+test('glossary evidence can be shortened without inflating literal matches or claiming a clean report', () => {
+  const term = { src: 'kernel', tgt: '核函数', source_rows: 4, rendered_rows: 1 }
+  const suggestion = {
+    code: 'terminology_inconsistent',
+    terminology_term_count: 3,
+    terminology_terms: [term],
+    output_pages: [1],
+  }
+  const report = {
+    level: 'review',
+    semantic_review: 'not_performed',
+    reasons: [suggestion],
+    page_mapping: [{ source_page: 7, output_page: 1 }],
+  }
+  assert.ok(reviewSignals(report))
+  assert.deepEqual(locatedReasons(report)[0]?.source_pages, [7])
+  assert.ok(!reviewSignals({ ...report, level: 'checked' }))
+  assert.ok(!reviewSignals({ ...report, reasons: [{ ...suggestion, terminology_term_count: 0 }] }))
+  for (const edit of [{ source_rows: 0 }, { rendered_rows: 5 }])
+    assert.ok(
+      !reviewSignals({
+        ...report,
+        reasons: [{ ...suggestion, terminology_terms: [{ ...term, ...edit }] }],
+      }),
+    )
+})
+
 test('service report distinguishes one-based source/output pages and preserves unfamiliar signals', () => {
   const report = {
     semantic_review: 'not_performed',

@@ -73,7 +73,8 @@ public struct TranslationJob: Decodable, Identifiable, Sendable {
         }
 
         func check(summary: Bool, start: Int, end: Int?) throws {
-            guard semantic_review == "not_performed" else { throw TranslationError.quality }
+            guard semantic_review == "not_performed", level != .checked || reasons.isEmpty
+            else { throw TranslationError.quality }
             try checkCoverage()
             let map = page_mapping
             if !map.isEmpty {
@@ -84,6 +85,7 @@ public struct TranslationJob: Decodable, Identifiable, Sendable {
             }
             for signal in reasons {
                 let original = signal.source_pages ?? [], output = signal.output_pages ?? []
+                let terms = signal.terminology_terms ?? []
                 guard !signal.code.isEmpty,
                       original == Array(Set(original)).sorted(), output == Array(Set(output)).sorted(),
                       original.allSatisfy({ $0 >= start && $0 < start + map.count }),
@@ -91,8 +93,9 @@ public struct TranslationJob: Decodable, Identifiable, Sendable {
                       original.isEmpty || output.isEmpty || output.map({ map[$0 - 1].source_page }) == original,
                       (0...1).contains(signal.unverified_source_char_share ?? 0),
                       (signal.unverified_block_count ?? 0) >= 0,
-                      (signal.terminology_term_count ?? 0) >= 0,
-                      (signal.terminology_terms ?? []).allSatisfy({ $0.source_rows >= 0 && $0.rendered_rows >= 0 })
+                      (signal.terminology_term_count ?? terms.count) >= terms.count,
+                      terms.allSatisfy({ !$0.src.isEmpty && !$0.tgt.isEmpty && $0.source_rows > 0 &&
+                          $0.rendered_rows >= 0 && $0.rendered_rows <= $0.source_rows })
                 else { throw TranslationError.quality }
             }
         }

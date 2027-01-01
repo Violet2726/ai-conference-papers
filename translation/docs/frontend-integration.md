@@ -131,9 +131,11 @@ Task status moves from `queued` to `running` and then to `succeeded` or `failed`
 
 `quality.level` is `checked`, `review` or `retained_only`. No result is semantically certified. Show `semantic_review="not_performed"` accordingly. Map one-based source and output pages through `page_mapping`. A `claim_direction` finding identifies potentially changed numbers, units, negation, direction, bounds, paired measurements, significance or uncertainty in a field or on a page. Other findings cover alignment, untranslated material, links, terminology, text search and rule collisions. Show every reason and keep unfamiliar reasons visible. Quality is absent if no result is available.
 
-`terminology_incomplete` means part of the optional glossary was unavailable or invalid. Suggest comparing important terms with the source. Both findings can apply to one paper.
+`terminology_incomplete` means part of the optional glossary was unavailable or invalid. Suggest comparing important terms with the source. A paper can also have a separate finding about the use of the available terms.
 
 `terminology_inconsistent` compares validated rows with a suggested spelling. A name or a word with several meanings can legitimately differ. Show the literal counts and link to the supplied pages. They identify occurrences with an exact source and translation pair in the PDF tracking records. One pair can recur on multiple pages, and a merged row can have no confirmed location. Never infer missing pages from the counts.
+
+A checked report has no findings. Each listed term has at least one source row, and its literal matches cannot exceed that count. The list can be shorter than the reported number of terms. An offline edition can retain just the counts and page locations.
 
 Errors use `application/problem+json` and a matching X-Request-ID. Handle 401 by reconnecting, 403 by checking the registered model or origin, 409 by checking the key or snapshot, 410 by reviewing retention, 413 by reducing input, 422 by correcting fields, 429 by waiting, and 503 by hiding unavailable features. A failure after admission appears inside the task. Check usage before offering another operation.
 

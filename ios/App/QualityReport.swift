@@ -103,7 +103,7 @@ func reviewLabel(_ code: String) -> String {
     case "pdf_listing_fidelity": "检查代码与示例是否完整"
     case "pdf_math_delimiters": "公式或下标的分隔符有变化"
     case "pdf_rule_collision": "检查文字与表线的位置"
-    case "terminology_inconsistent": "术语译法可能不一致"
+    case "terminology_inconsistent": "对照术语建议检查上下文"
     case "terminology_incomplete": "术语表未完整生成，请对照原文核对关键术语"
     default: code
     }
@@ -179,9 +179,14 @@ struct QualityReport: View {
                     if let share = reason.unverified_source_char_share {
                         Text("最多占单页原文的 " + share.formatted(.percent.precision(.fractionLength(0...2))))
                     }
-                    ForEach(Array((reason.terminology_terms ?? []).enumerated()), id: \.offset) { _, term in
+                    let terms = reason.terminology_terms ?? []
+                    if let count = reason.terminology_term_count, count > terms.count {
+                        Text(terms.isEmpty ? "待核对术语 \(count) 项" : "共 \(count) 项，列出其中 \(terms.count) 项")
+                    }
+                    ForEach(Array(terms.enumerated()), id: \.offset) { _, term in
                         Text(verbatim: "\(term.src) → \(term.tgt) · 字面匹配 \(term.rendered_rows)/\(term.source_rows)")
                             .font(.callout).textSelection(.enabled)
+                            .accessibilityLabel("\(term.src)，建议译为\(term.tgt)，共 \(term.source_rows) 处，字面匹配 \(term.rendered_rows) 处")
                     }
                     let pages = report.pages(for: reason)
                     if pages.count == 1, let page = pages.first {
