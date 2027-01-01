@@ -656,3 +656,58 @@ def test_only_an_added_exact_gloss_can_be_reduced(monkeypatch, source, target, e
         {"src": "ABC", "tgt": "标记"},
     ]
     assert t.terminology.collapse_glosses(source, target) == (expected or target)
+
+
+def test_added_glosses_use_the_same_printed_forms_as_the_translation(monkeypatch):
+    from scisvc.translation.paragraphs import validate_candidate
+
+    t = _translator_with_completion(monkeypatch, lambda *a, **kw: pytest.fail("model call"))
+    t.terminology._terms = [
+        {"src": "control module", "tgt": "控制模块"},
+        {"src": "signal generator", "tgt": "信号发生器"},
+        {"src": "array", "tgt": "阵列"},
+    ]
+    source = "The control modules use signal generator arrays."
+    draft = "控制模块（control modules）使用信号发生器阵列（signal generator arrays）。"
+    with pytest.raises(ServiceError, match="mostly unchanged"):
+        validate_paragraph(source, draft, required=True)
+    assert validate_candidate(t, source, source, draft, {}) == "控制模块使用信号发生器阵列。"
+
+
+@pytest.mark.parametrize(
+    ("source", "draft"),
+    [
+        ("Test signal generators.", "测试信号发生器（signal generator）。"),
+        ("Test signal generator arrays.", "测试信号发生器（signal generator arrays）。"),
+        ("Test signal generator arrays.", "测试阵列信号发生器（signal generator arrays）。"),
+        ("Test signal generator arrays.", "测试信号发生器阵列（signal generator arrays failed）。"),
+        ("Test signal generators and arrays.", "测试信号发生器阵列（signal generator arrays）。"),
+        ("Test (signal generator arrays).", "测试信号发生器阵列（signal generator arrays）。"),
+        ("Test the label “signal generators”.", "测试标签信号发生器（signal generators）。"),
+        ("Test the label 'signal generators'.", "测试标签信号发生器（signal generators）。"),
+        ("Test the label `signal generators`.", "测试标签信号发生器（signal generators）。"),
+        ("Test signal generator arrays.", "测试信号发生器阵列（signal generators）。"),
+        ("Test phase shifts.", "测试相位转移（phase shifts）。"),
+    ],
+)
+def test_glosses_require_the_full_literal_and_an_unambiguous_phrase(monkeypatch, source, draft):
+    t = _translator_with_completion(monkeypatch, lambda *a, **kw: pytest.fail("model call"))
+    t.terminology._terms = [
+        {"src": "signal generator", "tgt": "信号发生器"},
+        {"src": "array", "tgt": "阵列"},
+        {"src": "phase", "tgt": "相位"},
+        {"src": "shift", "tgt": "转移"},
+    ]
+    assert t.terminology.collapse_glosses(source, draft) == draft
+
+
+def test_compound_translation_owns_its_gloss_even_when_the_parts_are_attested(monkeypatch):
+    t = _translator_with_completion(monkeypatch, lambda *a, **kw: pytest.fail("model call"))
+    t.terminology._terms = [
+        {"src": "signal generator", "tgt": "信号发生器"},
+        {"src": "array", "tgt": "阵列"},
+        {"src": "signal generator array", "tgt": "信号源阵列"},
+    ]
+    source = "Arrange signal generator arrays, using one signal generator per array."
+    draft = "排列信号发生器阵列（signal generator arrays），每个阵列使用一个信号发生器。"
+    assert t.terminology.collapse_glosses(source, draft) == draft

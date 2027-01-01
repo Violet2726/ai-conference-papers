@@ -116,26 +116,16 @@ def validate_candidate(
     def checked(text: str) -> str:
         text = fit_formula_styles(source, text)
         text = _complete_terminal_math_quantifier(source, text.strip())
-
-        def check(value: str):
-            validate_paragraph(
-                source,
-                value,
-                layout_label=layout_label,
-                required=classification.should_translate,
-                minimum_han_source=minimum_han_source,
-            )
-
-        try:
-            check(text)
-        except ServiceError as error:
-            if not (error.details or {}).get("untranslated_english_fragments"):
-                raise
-            reduced = session.terminology.collapse_glosses(source, text)
-            if reduced == text:
-                raise
-            check(reduced)
-            return reduced
+        # Only exposed prose can justify removing a gloss. A quoted
+        # literal or an attribution behind a marker is never evidence.
+        text = session.terminology.collapse_glosses(protected_source, text)
+        validate_paragraph(
+            source,
+            text,
+            layout_label=layout_label,
+            required=classification.should_translate,
+            minimum_han_source=minimum_han_source,
+        )
         return text
 
     if translated:

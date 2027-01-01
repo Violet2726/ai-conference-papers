@@ -77,26 +77,39 @@ class DocumentGlossary:
         """
         if not self._terms or not _GLOSS.search(draft):
             return draft
-        terms = {entry["src"]: entry["tgt"] for entry in self._terms}
+        terms = row_terms(source, self._terms)
         balanced = {a + b for a, b in ("()", "（）") if draft.count(a) == draft.count(b)}
-        supported = {}
+
+        def rendering(term: str) -> str:
+            # A whole entry always owns its reading. Otherwise only join two
+            # adjacent entries, at least one an attested multi-word term. The
+            # complete Chinese sequence must already occur in the same order.
+            if term in terms:
+                return terms[term]
+            if term.count(" ") < 2:
+                return ""
+            readings = {
+                terms[left] + terms[right]
+                for i, char in enumerate(term)
+                if char == " " and (left := term[:i]) in terms and (right := term[i + 1 :]) in terms
+            }
+            return readings.pop() if len(readings) == 1 else ""
 
         def collapse(match: re.Match[str]) -> str:
             opening, term, closing = match.groups()
-            rendering = terms.get(term, "")
+            expected = rendering(term)
             if (
                 opening + closing not in balanced
-                or not re.fullmatch(r"[\u3400-\u9fff]{2,32}", rendering)
-                or not draft.endswith(rendering, 0, match.start())
+                or not re.fullmatch(r"[\u3400-\u9fff]{2,32}", expected)
+                or not draft.endswith(expected, 0, match.start())
             ):
                 return match[0]
-            if term not in supported:
-                word = re.escape(term)
-                supported[term] = bool(
-                    re.search(rf"(?<![\w-]){word}(?![\w-])", source)
-                    and not re.search(rf"""[("“‘'（\[]\s*{word}""", source)
-                )
-            return "" if supported[term] else match[0]
+            word = re.escape(term)
+            if not re.search(rf"(?<![\w-]){word}(?![\w-])", source) or re.search(
+                rf"""[("“‘'（\[`]\s*{word}""", source
+            ):
+                return match[0]
+            return ""
 
         return _GLOSS.sub(collapse, draft)
 
