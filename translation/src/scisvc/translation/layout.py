@@ -42,6 +42,7 @@ from scisvc.translation.geometry import (
     horizontal_rules,
     layout_class,
     merge_text_fragments,
+    opening_abstract,
     overlap_area,
     snap_edges,
 )
@@ -67,14 +68,14 @@ from scisvc.translation.structure import (
 )
 
 
-def keep_byline(result, blocks):
+def keep_byline(result, blocks, height: float):
     """A name-shaped line needs independent layout evidence to distinguish it from a heading."""
     titles = [b for b in result.boxes if result.names[int(b.cls)] == "title"]
     if not titles:
         return
     begin = min(float(b.xyxy[3]) for b in titles)
     end = min(
-        (b[1] for b in blocks if b[1] > begin and b[4].strip().casefold() == "abstract"),
+        (b[1] for b in blocks if b[1] > begin and opening_abstract(b, height)),
         default=begin,
     )
     for box in result.boxes:
@@ -673,8 +674,8 @@ class TextBoxLayoutModel:
                     number.xyxy = marker
                     number.cls = layout_class(result, "number")
                     result.boxes.append(number)
-            if page_number == 0:
-                keep_byline(result, source_blocks)
+            if page_number == 0 and source_page is not None:
+                keep_byline(result, source_blocks, getattr(source_page.cropbox, "height", 0))
             fills = compact_fills(drawings)
             split_structured_rows(result, source_page, source_blocks, source_words, rules, fills)
             if lines:

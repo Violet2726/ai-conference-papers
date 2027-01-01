@@ -26,9 +26,11 @@ RESIDUAL_ENGLISH_WORDS = frozenset(
 )
 
 
-COMMON_HEADINGS = frozenset(
+ABSTRACT_HEADINGS = frozenset({"abstract", "summary"})
+
+
+COMMON_HEADINGS = ABSTRACT_HEADINGS | frozenset(
     {
-        "abstract",
         "introduction",
         "background",
         "related work",
@@ -47,10 +49,9 @@ COMMON_HEADINGS = frozenset(
 )
 
 
-HEADING_WORDS = frozenset(
+HEADING_WORDS = ABSTRACT_HEADINGS | frozenset(
     {
         "ablation",
-        "abstract",
         "acknowledgements",
         "algorithm",
         "analysis",

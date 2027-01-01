@@ -40,7 +40,7 @@ from scisvc.inspection.pages import SourcePages, hidden_blocks
 from scisvc.inspection.rendered import example_strikes
 from scisvc.protection import introduced_name, section_model_name
 from scisvc.translation.callouts import marked_examples
-from scisvc.translation.geometry import horizontal_rules
+from scisvc.translation.geometry import horizontal_rules, opening_abstract
 from scisvc.translation.graphics import labels, printed_caption, unpainted
 from scisvc.translation.grids import captioned_grids
 from scisvc.translation.line_edges import raised_note_starts
@@ -71,7 +71,7 @@ def _printed_addresses(page, blocks):
 def _stacked_authors(blocks, height):
     """Recover repeated name/affiliation pairs across detector and PDF block seams."""
     for end, block in enumerate(blocks):
-        if block[1] >= height / 2 or block[4].strip().casefold() != "abstract":
+        if not opening_abstract(block, height):
             continue
         count = 0
         start = end

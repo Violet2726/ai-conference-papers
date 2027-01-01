@@ -150,6 +150,9 @@ def is_author_line(text: str, *, allow_single: bool = False) -> bool:
                 and plain[i + 1].isalpha()
             )
         )
+        # A superscript can also be the second affiliation in “¹,²”.
+        # Split it like a printed digit without changing the source ink.
+        plain = unicodedata.normalize("NFKC", plain)
     # BabelDOC placeholders ({v1} for a superscript affiliation marker,
     # {f1} for a formula) are not name words; a {vN} placeholder counts
     # as the affiliation marker it stands for.
@@ -190,7 +193,7 @@ def is_author_line(text: str, *, allow_single: bool = False) -> bool:
     ):
         return True
     affiliation_markers = placeholder_markers + sum(
-        char.isdigit() or char in "¹²³⁴⁵⁶⁷⁸⁹∗*†‡§¶" for char in plain
+        char.isdigit() or char in "∗*†‡§¶" for char in plain
     )
     if (
         len(name_groups) == 1

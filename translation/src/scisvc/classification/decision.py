@@ -46,7 +46,12 @@ from scisvc.text_shape import (
     RICH_TAG_PATTERN,
     is_uppercase_heading,
 )
-from scisvc.vocabulary import COMMON_HEADINGS, HEADING_WORDS, RESIDUAL_ENGLISH_WORDS
+from scisvc.vocabulary import (
+    ABSTRACT_HEADINGS,
+    COMMON_HEADINGS,
+    HEADING_WORDS,
+    RESIDUAL_ENGLISH_WORDS,
+)
 
 _CITED_METHOD_TABLE_LABEL = re.compile(
     r"\+\s*(?:"
@@ -217,7 +222,7 @@ def classify_row(text: str, layout_label: str = "") -> RowClassification:
         evidence == "name_sequence"
         or CAPTION_PREFIX.match(plain)
         or layout_label in TITLE_LABELS
-        or layout_label in {"abstract", "summary"}
+        or layout_label in ABSTRACT_HEADINGS
         or upper
         or _is_section_heading(plain)
         or re.sub(r"^[\s\d.()]+|[\s\d.()]+$", "", plain).casefold() in COMMON_HEADINGS

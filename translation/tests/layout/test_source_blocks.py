@@ -238,11 +238,26 @@ def test_byline_needs_a_title_and_abstract_and_excludes_explanations():
             "University of Edinburgh\nWe ran the study on three different machines.",
         ),
     ]
-    keep_byline(result, blocks)
+    keep_byline(result, blocks, height=800)
     assert names.cls == 1
-    keep_byline(result, [*blocks, (60, 141, 150, 152, "Abstract")])
+    keep_byline(result, [*blocks, (60, 141, 150, 152, "Abstract")], height=800)
     assert result.names[names.cls] == GRID_LAYOUT
     assert intro.cls == 1
+
+
+def test_opening_summary_keeps_authors_with_superscripts_but_not_body_lists():
+    title = SimpleNamespace(cls=0, xyxy=[140, 72, 490, 98])
+    names = SimpleNamespace(cls=1, xyxy=[140, 105, 480, 148])
+    result = SimpleNamespace(names={0: "title", 1: "plain text"}, boxes=[title, names])
+    byline = (144, 108, 475, 145, "Marta Reis¹, Lin Yu¹, Chris Park², and Hugo\nWeiß³,⁴")
+    for heading in ("Summary of Results", "Abstract Syntax"):
+        keep_byline(result, [byline, (143, 168, 250, 185, heading)], height=800)
+        assert names.cls == 1
+    keep_byline(result, [byline, (143, 470, 250, 485, "Summary")], height=800)
+    assert names.cls == 1
+    keep_byline(result, [byline, (143, 168, 250, 185, "SUMMARY\n")], height=800)
+    assert result.names[names.cls] == GRID_LAYOUT
+    assert title.cls == 0
 
 
 def test_separate_diacritics_do_not_make_the_author_block_reflow():
@@ -258,7 +273,7 @@ def test_separate_diacritics_do_not_make_the_author_block_reflow():
         (30, 62, 298, 84, "Tian Wu1\nJosé Paz2\n"),
         (125, 120, 207, 134, "Abstract"),
     ]
-    keep_byline(result, blocks)
+    keep_byline(result, blocks, height=800)
     assert result.names[result.boxes[1].cls] == GRID_LAYOUT
 
 
@@ -274,10 +289,13 @@ def test_address_field_preserves_the_printed_order_without_exempting_prose():
     keep_byline(
         layout,
         [*common, (74, 82, 289, 97, "Materials: Obtain the latest version from help@example.org.")],
+        height=800,
     )
     assert names.cls == 1
     keep_byline(
-        layout, [*common, (74, 82, 289, 97, "Contact: {mara,liu}@example.org, info@example.net")]
+        layout,
+        [*common, (74, 82, 289, 97, "Contact: {mara,liu}@example.org, info@example.net")],
+        height=800,
     )
     assert layout.names[names.cls] == GRID_LAYOUT
 
@@ -302,6 +320,7 @@ def test_only_a_title_inside_a_confirmed_byline_is_preserved():
             ),
             (23, 100, 95, 116, "Abstract"),
         ],
+        height=800,
     )
     assert result.names[nested.cls] == result.names[names.cls] == GRID_LAYOUT
     assert title.cls == summary.cls == 0

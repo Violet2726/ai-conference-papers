@@ -11,8 +11,14 @@ import pymupdf
 from scisvc.text_shape import CAPTION_PREFIX
 from scisvc.translation.continuations import _is_continuation_slice
 from scisvc.translation.line_edges import expand_prose, margin_counters, same_line_detection
+from scisvc.vocabulary import ABSTRACT_HEADINGS
 
 _WIDEN_POINTS = 24.0
+
+
+def opening_abstract(block, height: float) -> bool:
+    """Only a freestanding heading near the top can delimit a byline."""
+    return block[1] < height / 2 and block[4].strip().casefold() in ABSTRACT_HEADINGS
 
 
 def layout_class(result, label: str) -> int:
