@@ -128,6 +128,7 @@ def test_heading_needs_two_matching_rules_and_clear_space(tmp_path, obstacle):
     [
         "line",
         "band",
+        "split word elsewhere",
         "missing",
         "clear",
         "graphic",
@@ -154,16 +155,28 @@ def test_preserve_the_printed_gap_for_one_line_below_a_rule(tmp_path, case):
             if path == source:
                 y = 63.1 if case == "crowded source" else 65
                 page.insert_text((34, y), "Regional differences in extreme weather", fontsize=10)
+                if case == "split word elsewhere":
+                    page.insert_text(
+                        (34, 140), "The Sensor7 reading is repeated for comparison.", fontsize=10
+                    )
                 if case == "ambiguous":
                     page.insert_text((34, 67), "Conflicting row", fontsize=10)
             else:
                 page.insert_font(fontname="Body", fontbuffer=font.buffer)
                 page.insert_text((34, 64), "x")
-                data = "".join(f"{font.has_glyph(ord(c)):04x}" for c in phrase)
                 y = 194 if case == "clear" else 196
+                lines = [(y, phrase)]
+                if case == "split word elsewhere":
+                    lines.extend(
+                        [(120, "在不同的温度下测量 S"), (104, "ensor7 的读数，并进行比较。")]
+                    )
+                draws = []
+                for pos, line in lines:
+                    data = "".join(f"{font.has_glyph(ord(c)):04x}" for c in line)
+                    draws.append(f"1 0 0 1 34 {pos} Tm <{data}> Tj")
                 doc.update_stream(
                     page.get_contents()[-1],
-                    f"BT /Body 10 Tf 1 0 0 1 34 {y} Tm <{data}> Tj ET".encode(),
+                    f"BT /Body 10 Tf {' '.join(draws)} ET".encode(),
                 )
                 if case == "graphic":
                     page.draw_rect((60, 66, 90, 70), fill=(1, 0, 0))
@@ -182,14 +195,18 @@ def test_preserve_the_printed_gap_for_one_line_below_a_rule(tmp_path, case):
             doc.save(path)
 
     before = out.read_bytes()
-    change = case in {"line", "band"}
+    change = case in {"line", "band", "split word elsewhere"}
     assert repair_reflow(source, out) == int(change)
     if not change:
         assert out.read_bytes() == before
         return
     with pdf.open(out) as doc:
         page = doc[0]
-        assert page.get_text().strip() == phrase
+        if case == "split word elsewhere":
+            assert len(page.search_for("Sensor7")) == 1
+            assert page.get_text().splitlines()[0] == phrase
+        else:
+            assert page.get_text().strip() == phrase
         assert len(page.search_for(phrase)) == 1
         assert min(c["bbox"][1] for c, _ in measured_lines(page)[0]) == pytest.approx(
             57.68, abs=0.05

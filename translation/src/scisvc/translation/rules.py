@@ -923,7 +923,6 @@ def _adjust(document, original, context):
         shifts = joined_citations(source, page, paths)
         shifts.extend(spacing)
         shifts.extend(_wrapped_labels(source, page, paths))
-        shifts.extend(prose_spacing(source, page))
         if not moves:
             shifts.extend(_center_headings(source, page, paths))
             shifts.extend(_paired_baselines(source, page, paths))
@@ -931,6 +930,9 @@ def _adjust(document, original, context):
             shifts.extend(title)
         if not moves and not shifts and not detached:
             shifts.extend(_crowded_lines(source, page, paths))
+        # A split word in body text must not suppress a table repair on
+        # the same page. Exclude both endpoints of side-by-side repairs.
+        shifts.extend(prose_spacing(source, page, shifts))
         painted = [p for p in paths if p["type"] in {"s", "f"}]
         cells = list(overrunning_cells(page, 0, painted)) if not (moves or detached) else []
         if not moves and not detached and not accents and not shifts and not cells:

@@ -244,6 +244,45 @@ def test_grouped_font_codes_join_only_an_attested_acronym_in_clear_space(tmp_pat
         assert b == rows[1][2][3:]
 
 
+@pytest.mark.parametrize(
+    ("left", "right", "source", "join"),
+    [
+        ("W", "avelet", "Wavelet", True),
+        ("s", "ampling", "sampling", True),
+        ("R", "18", "R18", True),
+        ("4", "096", "4096", True),
+        ("s", "ampling", "Sampling", False),
+        ("R", "18", "R 18", False),
+        ("R", "18", "R 18 and R18", False),
+        ("4", "096", "40960", False),
+    ],
+)
+def test_keep_printed_words_and_counts_searchable_across_prose_lines(
+    tmp_path, left, right, source, join
+):
+    from scisvc.translation.rules import repair_reflow
+
+    src, out = tmp_path / "source.pdf", tmp_path / "translated.pdf"
+    _sheet(src, [(52, 60, f"The experiments use {source} for evaluation in this section.")])
+    rows = [
+        (52, 60, "在相同的数据集上，系统使用 " + left),
+        (52, 76, right + " 和另一种方法进行实验。"),
+    ]
+    _sheet(out, rows)
+    original = out.read_bytes()
+    assert repair_reflow(src, out) == int(join)
+    if not join:
+        assert original == out.read_bytes()
+        return
+    assert repair_reflow(src, out) == 0
+    with pdf.open(out) as doc:
+        page = doc[0]
+        assert len(page.search_for(source)) == 1
+        a, b = page.get_text().splitlines()
+        assert a.rstrip() == rows[0][2] + right
+        assert b == rows[1][2][len(right) + 1 :]
+
+
 def test_consecutive_broken_quantities_keep_the_operators_and_text_layer(tmp_path):
     from scisvc.translation.rules import repair_reflow
 

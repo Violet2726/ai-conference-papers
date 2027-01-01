@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from itertools import groupby, pairwise
 
@@ -249,44 +250,53 @@ def _continuation(reference, block, first, span, carried):
     right = "".join(c["c"] for c in span["chars"])
     tail = re.match(r"([%％‰℃°）])[：；，。！？、]?\s*(?=[\u3400-\u9fff])", right)
     prev = first["spans"][-1]
-    if not tail:
-        if not block or carried or not _same_type(prev, span):
-            return None
-        left = "".join(c["c"] for c in prev["chars"])
-        head = re.search(r"(?:^|[\s（、，。；])([A-Za-z]{1,11})$", left)
-        tail = re.match(r"([A-Za-z]{1,11})[）：；，。！？、】]*\s*(?=[\u3400-\u9fff])", right)
-        if not head or not tail or not re.search(r"[\u3400-\u9fff]", left):
-            return None
-        term = head[1] + tail[1]
-        if sum(c.isupper() for c in term) >= 2 and any(
-            re.search(rf"(?<![a-zA-Z]){term}(?![a-zA-Z])", b[4]) for b in reference
-        ):
-            return tail.end(), block["bbox"][2], prev
-        return None
-
-    # The last number or variable can be in a separate formula font.
-    # Require one baseline and the same printed quantity in this column.
     x, _ = span["origin"]
     em, baseline = span["size"], prev["origin"][1]
     line = [c for s in first["spans"] for c in s["chars"]]
     left = "".join(c["c"] for c in line)
-    if (
-        not _same_type(first["spans"][0], span)
-        or not re.search(r"[\u3400-\u9fff]", left)
-        or any(abs(c["origin"][1] - baseline) > 0.01 for c in line)
-        or any(abs(s["size"] - em) > 0.01 for s in first["spans"])
-    ):
+    if not re.search(r"[\u3400-\u9fff]", left):
         return None
-    if tail[1] == "）":
-        head = re.search(r"（\s*([a-zA-Z])$", left)
-        if not head:
+    if tail:
+        # The last number or variable can be in a separate formula font.
+        # Require one baseline and use the entire line for spacing.
+        if (
+            not _same_type(first["spans"][0], span)
+            or any(abs(c["origin"][1] - baseline) > 0.01 for c in line)
+            or any(abs(s["size"] - em) > 0.01 for s in first["spans"])
+        ):
             return None
-        term = rf"\(\s*{head[1]}\s*\)"
+        if tail[1] == "）":
+            head = re.search(r"（\s*([a-zA-Z])$", left)
+            if not head:
+                return None
+            term = rf"\(\s*{head[1]}\s*\)"
+        else:
+            head = re.search(r"(?<![.\d])\d+(?:\.\d+)?(?:[-–]\d+(?:\.\d+)?)?$", left)
+            if not head:
+                return None
+            term = rf"(?<![.\d]){re.escape(head[0])}\s*{re.escape(tail[1])}"
+        prev = {**prev, "chars": line}
+        block = None
     else:
-        head = re.search(r"(?<![.\d])\d+(?:\.\d+)?(?:[-–]\d+(?:\.\d+)?)?$", left)
-        if not head:
+        if carried or not _same_type(prev, span):
             return None
-        term = rf"(?<![.\d]){re.escape(head[0])}\s*{re.escape(tail[1])}"
+        head = re.search(r"(?<![\w-])([A-Za-z0-9][\w-]{0,15})$", left, re.ASCII)
+        tail = re.match(
+            r"([A-Za-z0-9][\w-]{0,15})(?![\w-])[）：；，。！？、】]*(?:\s+|(?=[\u3400-\u9fff]))",
+            right,
+            re.ASCII,
+        )
+        if not head or not tail:
+            return None
+        a, b = re.escape(head[1]), re.escape(tail[1])
+        term = rf"(?a)(?<![\w-]){a}{b}(?![\w-])"
+        separated = re.compile(rf"(?a)(?<![\w-]){a}\s+{b}(?![\w-])")
+        if any(separated.search(row[4]) for row in reference):
+            return None
+
+    # One paragraph can cross PDF text blocks. Require the original
+    # spelling in this column. A shared translated block independently
+    # proves its width even where the original ends in a short line.
     edges = [
         r
         for u, v, r, b, text, *_ in reference
@@ -294,14 +304,15 @@ def _continuation(reference, block, first, span, carried):
     ]
     if len(edges) != 1:
         return None
+    edge = max(edges[0], block["bbox"][2]) if block else edges[0]
     # Allow a partial hanging bearing, with a separate clearance check.
     hang = 0.4 * em if tail[0].rstrip()[-1] in "）：；，。！？、" else 0
-    return tail.end(), edges[0] + hang, {**prev, "chars": line}
+    return tail.end(), edge + hang, prev
 
 
 def _join_word(reference, page, block, first, second, links, carried):
     """Move a source-attested continuation back to its preceding baseline."""
-    if len(second["spans"]) != 1 or first["dir"] != (1.0, 0.0) or second["dir"] != first["dir"]:
+    if first["dir"] != (1.0, 0.0) or second["dir"] != first["dir"]:
         return
     span = second["spans"][0]
     x, y = span["origin"]
@@ -314,6 +325,16 @@ def _join_word(reference, page, block, first, second, links, carried):
         or abs(first["bbox"][0] - x) > 0.1 * em
     ):
         return
+    # The final letter of an italic name and its following punctuation
+    # can be different runs. Never cross an internal gap or a size change.
+    spans = second["spans"]
+    if len(spans) > 1:
+        if any(
+            abs(s["size"] - em) > 0.01 or abs(s["origin"][0] - p["bbox"][2]) > 0.1
+            for p, s in pairwise(spans)
+        ):
+            return
+        span = {**span, "chars": [c for s in spans for c in s["chars"]]}
     join = _continuation(reference, block, first, span, carried)
     if not join:
         return
@@ -348,6 +369,9 @@ def _join_word(reference, page, block, first, second, links, carried):
         )
         if not page.rect.contains(blank) or any(r.intersects(blank) for r in links):
             return
+        # MuPDF rounds the left clip edge down. The fractional edge pixel
+        # can belong to the last printed letter, outside the proposed gap.
+        blank.x0 = math.ceil(blank.x0 * 4) / 4
         mask = page.get_pixmap(
             matrix=pymupdf.Matrix(4, 4), clip=blank, colorspace=pymupdf.csGRAY, annots=False
         )
@@ -358,7 +382,7 @@ def _join_word(reference, page, block, first, second, links, carried):
     yield pymupdf.Rect(rest - 0.01, y - 0.05, second["bbox"][2], y + 0.05), x - rest, 0
 
 
-def prose_spacing(source, page):
+def prose_spacing(source, page, occupied=()):
     """Keep short words and hanging marks clear of the next column.
 
     Use side bearings only when the white space is visible. The PDF
@@ -366,12 +390,16 @@ def prose_spacing(source, page):
     """
     pair = re.compile(r"[）】》」』][，。！？：；、]")
     text = page.get_text()
-    split = re.search(r"[A-Za-z]\n[A-Za-z）]|\d\n[%％‰℃°]", text)
+    if not re.search(r"[\u3400-\u9fff]", text):
+        return
+    split = re.search(r"[A-Za-z0-9]\n[A-Za-z0-9）%％‰℃°]", text)
     if not split and not pair.search(text):
         return
     w = source.rect.width
     blocks = page.get_text("rawdict", flags=pymupdf.TEXTFLAGS_TEXT)["blocks"]
     links = [link["from"] for link in page.get_links()]
+    for rect, dx, dy in occupied:
+        links.extend((rect, rect + (dx, dy, dx, dy)))
     used = set()
     if split:
         reference = source.get_text("blocks", flags=pymupdf.TEXTFLAGS_TEXT)
