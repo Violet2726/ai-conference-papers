@@ -1,4 +1,4 @@
-import type { PDFDocumentProxy } from 'pdfjs-dist'
+import type { PDFDocumentProxy, PDFPageProxy, TextLayer } from 'pdfjs-dist'
 import { Core } from '../../../paperdata/reader/core.ts'
 
 type Page = { text: string; breaks: Uint32Array }
@@ -27,6 +27,60 @@ function matches(core: Core, page: number, source: Page, text: string, limit: nu
   }))
 }
 
+async function textOf(sheet: PDFPageProxy, signal: AbortSignal) {
+  signal.throwIfAborted()
+  const content = await sheet.getTextContent({ disableNormalization: true })
+  signal.throwIfAborted()
+  const breaks: number[] = []
+  let text = ''
+  for (const item of content.items) {
+    if (!('str' in item)) continue
+    text += item.str
+    if (item.hasEOL) {
+      breaks.push(text.length)
+      text += '\n'
+    }
+  }
+  const data = { text, breaks: new Uint32Array(breaks) }
+
+  return data
+}
+
+export async function quoteHits(doc: PDFDocumentProxy, page: number, text: string, signal: AbortSignal) {
+  const core = await Core.open()
+  const source = await textOf(await doc.getPage(page), signal)
+  const hits = matches(core, page, source, text, 65)
+  return hits.length > 64 ? [] : hits
+}
+
+// Each hit has independent ranges for the original runs. Reflow may split
+// adjacent PDF strings across different DOM parents or change their order.
+export function rangesOf(layer: TextLayer, page: number, hits: Hit[]) {
+  const strings = layer.textContentItemsStr,
+    nodes = layer.textDivs
+  let i = 0,
+    base = 0
+  const found: { hit: Hit; ranges: Range[] }[] = []
+  for (const hit of hits) {
+    if (hit.page !== page) continue
+    while (i < strings.length && base + strings[i]!.length <= hit.from) base += strings[i++]!.length
+    const ranges: Range[] = []
+    for (let k = i, offset = base; k < strings.length && offset < hit.to; k++) {
+      const end = offset + strings[k]!.length
+      const node = nodes[k]?.firstChild
+      if (end > offset && node?.nodeType === 3 && node.isConnected && node.nodeValue === strings[k]) {
+        const range = new Range()
+        range.setStart(node, Math.max(0, hit.from - offset))
+        range.setEnd(node, Math.min(end, hit.to) - offset)
+        ranges.push(range)
+      }
+      offset = end
+    }
+    if (ranges.length) found.push({ hit, ranges })
+  }
+  return found
+}
+
 // Lifetime is exactly one open find bar. Cache only text and line offsets,
 // never bitmaps, page objects or the user's queries.
 export function pdfSearch(doc: PDFDocumentProxy, displayed: () => number) {
@@ -38,21 +92,8 @@ export function pdfSearch(doc: PDFDocumentProxy, displayed: () => number) {
     if (stored) return stored
     const sheet = await doc.getPage(page)
     try {
-      signal.throwIfAborted()
-      const content = await sheet.getTextContent({ disableNormalization: true })
-      signal.throwIfAborted()
-      const breaks: number[] = []
-      let text = ''
-      for (const item of content.items) {
-        if (!('str' in item)) continue
-        text += item.str
-        if (item.hasEOL) {
-          breaks.push(text.length)
-          text += '\n'
-        }
-      }
-      const data = { text, breaks: new Uint32Array(breaks) }
-      const bytes = 2 * text.length + data.breaks.byteLength
+      const data = await textOf(sheet, signal)
+      const bytes = 2 * data.text.length + data.breaks.byteLength
       if (bytes && bytes <= remaining) {
         cache.set(page, data)
         remaining -= bytes

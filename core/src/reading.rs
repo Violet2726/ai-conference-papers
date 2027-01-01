@@ -1,6 +1,7 @@
 //! On-demand navigation over one page of positioned text. Never synthesize
 //! a reading order or replace the PDF's mathematical content with OCR.
 mod displays;
+pub mod excerpts;
 pub mod find;
 mod sections;
 pub mod titles;

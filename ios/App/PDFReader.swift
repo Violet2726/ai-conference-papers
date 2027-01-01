@@ -93,6 +93,7 @@ private struct ReadingControls: View {
     @State private var notes = false
     @State private var review = false
     @State private var added = false
+    @State private var adding = false
     private var copies: [PDFFile] {
         session.workspace.documents.filter {
             $0.sharesSource(with: session.file) && $0.id != session.file.id &&
@@ -130,8 +131,16 @@ private struct ReadingControls: View {
 
     private var excerptButton: some View {
         Button("摘录", systemImage: "text.quote") {
-            Task { await session.excerpt(); added = session.issue == nil }
-        }.accessibilityIdentifier("excerpt")
+            guard !adding else { return }
+            adding = true
+            Task {
+                added = await session.excerpt()
+                adding = false
+            }
+        }
+        .disabled(adding)
+        .accessibilityIdentifier("excerpt")
+        .accessibilityValue(Text(verbatim: String((session.selection ?? "").prefix(80))))
     }
 
     @ViewBuilder private func matchTools(_ index: Int) -> some View {
@@ -250,6 +259,7 @@ private struct ReadingControls: View {
                         }
                         if let card = session.card {
                             Button("笔记与标签", systemImage: "square.and.pencil") { notes = true }
+                                .accessibilityIdentifier("readerNotes")
                             BookmarkButton(card: card)
                             ReadButton(card: card)
                         }

@@ -16,6 +16,8 @@ import {
 } from '../../contracts/position.ts'
 import { reconcile } from '../src/library/exchange.ts'
 import { Core } from '../../paperdata/reader/core.ts'
+import { prepareLocal } from '../src/data/local.ts'
+import { excerpts, passage, uniqueHit } from '../src/translation/pdf-excerpts.ts'
 import { pdfSearch } from '../src/translation/pdf-find.ts'
 import { externalLink, resolveDestination } from '../src/translation/navigation.ts'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
@@ -23,6 +25,49 @@ import type { Task } from '../../contracts/translation.ts'
 
 const id = 'icml-2024-35052'
 const digest = '5'.repeat(64)
+
+test('a synced PDF quotation is local to the matching file, side and task across readers', async () => {
+  await prepareLocal()
+  const pair = {
+    kind: 'bilingual',
+    sha256: 'a'.repeat(64),
+    task: 'edition-a',
+    first: 12,
+    last: 16,
+  } as const
+  const point = { x: 0.25, y: 0.5 }
+  const original = passage(
+    pair,
+    12,
+    { side: 'source', point, text: 'typi-\ncally' },
+    'Preprint arXiv 2401.12345v2',
+    true,
+  )
+  assert.equal(
+    original,
+    '【Preprint arXiv 2401.12345v2 · #S4080ff5377aa0be01b467ef3/2 · Source p. 12】\n“typi-\ncally”',
+  )
+  const translated = '【机器译文 · #T40804c3e3ff23cba550de624 · 原文第 12 页】\n“表格检索 𝛼”'
+  const note = [original, translated].join('\n\n')
+  const results = excerpts(pair, note)
+  assert.deepEqual(
+    results.map((x) => x.text),
+    ['typi-\ncally', '表格检索 𝛼'],
+  )
+  assert.deepEqual(
+    excerpts({ ...pair, kind: 'monolingual' }, note).map((x) => x.side),
+    ['translation'],
+  )
+  assert.deepEqual(
+    excerpts({ ...pair, task: 'edition-b' }, note).map((x) => x.side),
+    ['source'],
+  )
+  assert.deepEqual(excerpts({ ...pair, sha256: 'a'.repeat(63) + 'b' }, note), [])
+  assert.deepEqual(excerpts({ ...pair, first: 13 }, note), [])
+  assert.equal(uniqueHit(results[0]!.point, [{ x: 0.8, y: 0.3 }, point]), 1)
+  assert.equal(uniqueHit(results[0]!.point, [point, point]), -1)
+  assert.deepEqual(excerpts(pair, translated.replace('表格', '数据')), [])
+})
 
 test('PDF find maps synthetic EOLs to printed runs, reuses pages and stops on close', async () => {
   const requests: number[] = []

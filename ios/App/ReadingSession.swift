@@ -317,18 +317,28 @@ final class ReadingSession {
         focusing = false
         translated = spread && quote.translated
         endFind()
-        position(at: target, region: base)
-        analyzing = true
+        let focus = quote.point.map {
+            PDFPoint(x: spread ? ($0.x + (quote.translated ? 1 : 0)) / 2 : $0.x, y: $0.y)
+        }
+        position(at: target, region: base, point: focus)
+        analyzing = quote.side != .both
+        guard analyzing else { return }
         analysisTask = Task {
             defer { if !Task.isCancelled { analyzing = false } }
             do {
-                let range = try await analysis.uniqueMatch(for: quote, index: target, spread: spread)
+                let ranges = try await analysis.excerptMatches(quote.text, index: target)
                 guard !Task.isCancelled, page == target else { return }
-                guard let range else {
+                guard let sheet = view.document?.page(at: target - 1) else { throw PDFError.mapping }
+                let hits = ranges.compactMap { range -> (NSRange, PDFPoint)? in
+                    guard let mark = sheet.selection(for: range),
+                          let spot = centre(of: mark, on: sheet, right: quote.translated) else { return nil }
+                    return (range, spot)
+                }
+                guard let index = try quote.uniqueMatch(hits.map(\.1)) else {
                     issue = "已打开" + quote.label + "。没有找到唯一匹配，请核对文件版本、页码和选文。"
                     return
                 }
-                try await highlight(range, on: target)
+                try await highlight(hits[index].0, on: target)
             } catch { if !Task.isCancelled { issue = error.localizedDescription } }
         }
     }
@@ -400,11 +410,23 @@ final class ReadingSession {
         updateSelection()
     }
 
-    func excerpt() async {
-        guard let card, let selection else { return }
+    // Convert through PDFView so crop offsets, rotation, zoom and the current
+    // scroll origin cancel out. Coordinates belong to one printed side.
+    private func centre(of mark: PDFSelection, on sheet: PDFPage, right: Bool) -> PDFPoint? {
+        let page = view.convert(sheet.bounds(for: .cropBox), from: sheet).standardized
+        let rect = view.convert(mark.bounds(for: sheet), from: sheet).standardized
+        guard page.width > 0, page.height > 0, !rect.isEmpty, page.intersects(rect) else { return nil }
+        if spread && (right ? rect.minX < page.midX : rect.maxX > page.midX) { return nil }
+        let x = (rect.midX - page.minX) / page.width
+        return PDFPoint(x: spread ? x * 2 - (right ? 1 : 0) : x, y: (rect.midY - page.minY) / page.height)
+    }
+
+    func excerpt() async -> Bool {
+        guard let card, let selection else { return false }
         do {
             guard let mark = view.currentSelection, let first = mark.pages.first,
-                  let index = view.document?.index(for: first), (0..<file.pages).contains(index) else { return }
+                  mark.string?.trimmingCharacters(in: .whitespacesAndNewlines) == selection,
+                  let index = view.document?.index(for: first), (0..<file.pages).contains(index) else { return false }
             var right = file.origin.kind == .monolingual
             if spread {
                 var sides = Set<Bool>()
@@ -416,13 +438,20 @@ final class ReadingSession {
                 }
                 guard sides.count == 1, let side = sides.first else {
                     issue = "选文同时跨越原文和译文，请分别摘录。"
-                    return
+                    return false
                 }
                 right = side
             }
-            try await workspace.appendExcerpt(selection, page: file.sourcePage(for: index + 1), to: card, translated: right)
+            let point = centre(of: mark, on: first, right: right)
+            let text = try PDFExcerpt.passage(selection, in: file, page: file.sourcePage(for: index + 1),
+                                              translated: right, point: point)
+            try await workspace.appendExcerpt(text, to: card)
             endFind()
-        } catch { issue = error.localizedDescription }
+            return true
+        } catch {
+            issue = error.localizedDescription
+            return false
+        }
     }
 
     func scheduleSave() {

@@ -2,7 +2,7 @@
 import { ref, shallowReactive, watch, onBeforeUnmount, onMounted } from 'vue'
 import { ChevronDown, ChevronUp, Search, X } from '@lucide/vue'
 import type { PDFDocumentProxy, TextLayer } from 'pdfjs-dist'
-import { pdfSearch, type Hit } from './pdf-find.ts'
+import { pdfSearch, rangesOf, type Hit } from './pdf-find.ts'
 import PdfMatches from './PdfMatches.vue'
 import { t } from '../ui/preferences.ts'
 
@@ -37,30 +37,12 @@ function paint() {
   clear()
   const layer = props.layer
   if (!layer || !hits.length) return
-  const strings = layer.textContentItemsStr
-  const nodes = layer.textDivs
   const active = hits[current.value - 1]
   const selected: Range[] = [],
     others: Range[] = []
-  let i = 0,
-    base = 0
-  for (const hit of hits) {
-    if (hit.page !== props.page) continue
-    while (i < strings.length && base + strings[i]!.length <= hit.from) base += strings[i++]!.length
-    // Column layout can move adjacent text runs to different DOM parents
-    // or reorder them visually. Never highlight unrelated text in between.
-    for (let k = i, offset = base; k < strings.length && offset < hit.to; k++) {
-      const end = offset + strings[k]!.length
-      const node = nodes[k]?.firstChild
-      if (end > offset && node?.nodeType === 3 && node.isConnected && node.nodeValue === strings[k]) {
-        const range = new Range()
-        range.setStart(node, Math.max(0, hit.from - offset))
-        range.setEnd(node, Math.min(end, hit.to) - offset)
-        if (hit === active) selected.push(range)
-        else others.push(range)
-      }
-      offset = end
-    }
+  for (const { hit, ranges } of rangesOf(layer, props.page, hits)) {
+    const list = hit === active ? selected : others
+    for (const range of ranges) list.push(range)
   }
   if (CSS.highlights) {
     for (const [key, ranges] of [
@@ -289,7 +271,8 @@ onBeforeUnmount(clear)
   background-color: #ffc40066;
   color: transparent;
 }
-.pdf-selection ::highlight(paper-active) {
+.pdf-selection ::highlight(paper-active),
+.pdf-selection ::highlight(paper-quote) {
   background-color: #ff74008c;
   color: transparent;
 }

@@ -261,13 +261,11 @@ final class Workspace {
         try await edit(card) { try $0.setTag(tag, included: included, at: stamp) }
     }
 
-    func appendExcerpt(_ quote: String, page: Int?, to card: Paper, translated: Bool) async throws {
+    func appendExcerpt(_ text: String, to card: Paper) async throws {
         let stamp = now
-        let text = PDFExcerpt.passage(quote, page: page, translated: translated)
         try await edit(card) {
-            $0.note += ($0.note.isEmpty ? "" : "\n\n") + text
-            $0.version += 1
-            $0.modified = stamp
+            let updated = $0.note.isEmpty ? text : $0.note + "\n\n" + text
+            try $0.updateNote(updated, replacing: $0.note, version: $0.version, at: stamp)
         }
     }
 

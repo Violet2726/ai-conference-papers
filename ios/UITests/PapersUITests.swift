@@ -433,6 +433,8 @@ final class PapersUITests: XCTestCase {
         priorHit.tap()
         XCTAssertTrue(nextHit.wait(for: \.isEnabled, toEqual: true, timeout: 12))
         XCTAssertTrue(quote.waitForExistence(timeout: 10))
+        let printed = try XCTUnwrap(quote.value as? String)
+        XCTAssertEqual(printed.components(separatedBy: CharacterSet.letters.inverted).joined(), "typically")
         quote.tap()
         XCTAssertTrue(quote.waitForNonExistence(timeout: 8))
         let back = app.buttons["readerBack"]
@@ -476,6 +478,27 @@ final class PapersUITests: XCTestCase {
         XCTAssertEqual(page.label, "跳至页码，当前第 3 页")
         expectVisiblePage(3, in: app)
         capture("Reopened PDF")
+        // Both columns on page one contain this word, with different
+        // line breaks. Return to the saved occurrence after relaunch.
+        let options = app.buttons["readerOptions"]
+        XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 12))
+        options.tap()
+        let notes = app.buttons["笔记与标签"]
+        XCTAssertTrue(notes.waitForExistence(timeout: 12))
+        notes.tap()
+        let passage = app.buttons["returnExcerpt-1"]
+        XCTAssertTrue(passage.waitForExistence(timeout: 12))
+        capture("Anchored excerpt")
+        passage.tap()
+        XCTAssertTrue(page.wait(for: \.label, toEqual: "跳至页码，当前第 1 页", timeout: 15))
+        expectVisiblePage(1, in: app)
+        XCTAssertTrue(quote.waitForExistence(timeout: 12))
+        XCTAssertEqual(quote.value as? String, printed)
+        capture("Restored excerpt")
+        XCTAssertTrue(back.waitForExistence(timeout: 12))
+        back.tap()
+        XCTAssertTrue(page.wait(for: \.label, toEqual: "跳至页码，当前第 3 页", timeout: 12))
+        expectVisiblePage(3, in: app)
         page.tap()
         let index = app.buttons["章节"]
         XCTAssertTrue(index.waitForExistence(timeout: 15))

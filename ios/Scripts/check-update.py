@@ -102,6 +102,8 @@ def library(root):
     normalized = "".join(acl["note"].lower().translate(str.maketrans("", "", "-\u00ad\u2010\u2011")).split())
     if "typically" not in normalized or acl["pdfPosition"]["page"] != 3:
         raise ValueError("missing PDF excerpt or source page")
+    if not previous and not re.match(r"^【#S[0-9a-f]{24}(?:/\d+)? · 原文第 1 页】\n“", acl["note"]):
+        raise ValueError("missing position-bound source excerpt")
     pdf = root / "PDF/device"
     files = json.loads((pdf / "index.json").read_bytes())
     original = next(f for f in files if f["origin"].get("paper") == "acl-2023-short.133")

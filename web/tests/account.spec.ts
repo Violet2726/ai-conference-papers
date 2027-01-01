@@ -1064,9 +1064,23 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
   await button(page, '摘录到笔记').click()
   const notes = page.getByRole('dialog', { name: '论文笔记' })
   await expect(notes.getByRole('textbox')).toHaveValue(
-    /机器译文.*2401\.12345v2.*原文第 3 页】\s*“Figure 1”/,
+    /机器译文.*2401\.12345v2.*#T[0-9a-f]{24} · 原文第 3 页】\s*“Figure 1”/,
   )
   await notes.getByRole('button', { name: '关闭', exact: true }).click()
+  await button(page, '返回跳转前的位置').click()
+  await expect(page.getByLabel('PDF 页码')).toHaveValue('1')
+  await button(page, '论文笔记').click()
+  await notes.locator('summary').filter({ hasText: '回到摘录原页' }).click()
+  await notes.getByRole('button', { name: /原文第 3 页.*Figure 1/ }).click()
+  await expect(page.getByLabel('PDF 页码')).toHaveValue('2')
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        Array.from(CSS.highlights.get('paper-quote') ?? [], (r) => r.toString()).join(''),
+      ),
+    )
+    .toBe('Figure 1')
+  await expect(button(page, '返回跳转前的位置')).toBeEnabled()
   const paints = await reader.evaluateHandle((el) => {
     const state = { empty: false }
     const observer = new MutationObserver(() => {

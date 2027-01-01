@@ -2,8 +2,8 @@
 
 ## Unreleased
 
+- Reopen saved PDF passages on iPhone and the Web. Core 2.10.0 checks the source, printed page and translation task before either reader tries to highlight a quotation. Repeated phrases use their printed position.
 - Review concurrent edits on both clients with core 2.9.0. Appending a draft keeps newer tags and reading progress. A stale window cannot overwrite a newer note or restore a record twice.
-
 - Verify selected papers in one core 2.8.0 operation across Python, Web and iOS. Public review links and files accept mixed-case venue names while preserving the exact case of publication identifiers. Large SDK selections no longer require one lookup per paper.
 - Browse PDF matches in context before jumping on the Web. Both readers use core 2.7.0 to keep complete characters and join wrapped words in previews. Search results in partial translations show source page numbers.
 - Find a passage across both broken words and hyphenated compounds in the iPhone and Web PDF readers. Core 2.6.0 returns the printed selection, including original ligatures and line breaks.

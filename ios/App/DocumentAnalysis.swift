@@ -66,20 +66,12 @@ actor DocumentAnalysis {
         return result
     }
 
-    func uniqueMatch(for quote: PDFExcerpt, index: Int, spread: Bool) throws -> NSRange? {
+    func excerptMatches(_ quote: String, index: Int) throws -> [NSRange] {
         try Task.checkCancellation()
         guard let document = PDFDocument(url: url), let page = document.page(at: index - 1),
-              let text = page.string else { return nil }
-        let matches = try PDFTextSearch(quote.text).matches(in: text, limit: spread ? 12 : 2).map(\.range)
-        if !spread { return matches.count == 1 ? matches.first : nil }
-        guard matches.count < 12 else { return nil }
-        let bounds = page.bounds(for: .cropBox)
-        let candidates = matches.filter { range in
-            guard let selection = page.selection(for: range) else { return false }
-            let rect = selection.bounds(for: page)
-            return quote.translated ? rect.minX >= bounds.midX : rect.maxX <= bounds.midX
-        }
-        return candidates.count == 1 ? candidates.first : nil
+              let text = page.string else { return [] }
+        let matches = try PDFTextSearch(quote).matches(in: text, limit: 65)
+        return matches.count > 64 ? [] : matches.map(\.range)
     }
 
     static let hitLimit = 300

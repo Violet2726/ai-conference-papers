@@ -24,6 +24,8 @@ import PdfFind from './PdfFind.vue'
 import PdfIndex from './PdfIndex.vue'
 import type { Landmark } from './landmarks.ts'
 import PdfNotes from './PdfNotes.vue'
+import { printedLocation, uniqueHit, type Quote } from './pdf-excerpts.ts'
+import { quoteHits, rangesOf } from './pdf-find.ts'
 import {
   connection,
   getPDF,
@@ -73,7 +75,7 @@ const selectedTime = computed(() => copyTime(task, editions.value))
 const url = ref(URL.createObjectURL(view.value.file))
 const alternate = computed<DocumentView['kind']>(() => (spread.value ? 'monolingual' : 'bilingual'))
 const switching = shallowRef<AbortController>()
-const switchIssue = ref('')
+const readerIssue = ref('')
 const dialog = ref<HTMLDialogElement>(),
   viewport = ref<HTMLElement>(),
   surface = ref<HTMLElement>()
@@ -183,6 +185,7 @@ function scrollToPoint(point: Anchor) {
 }
 function toggleSearch() {
   if (!pages.value) return
+  CSS.highlights?.delete('paper-quote')
   finding.value = !finding.value
   findOrigin = finding.value ? comparisonSpot() : undefined
   if (!finding.value) void nextTick(() => findButton.value?.focus({ preventScroll: true }))
@@ -243,6 +246,54 @@ function checkPage(target: number) {
   if (finding.value) toggleSearch()
   back.value.push(comparisonSpot())
   jump(target)
+}
+
+function locate(ranges: Range[]) {
+  if (layout && surface.value) return printedLocation(ranges, surface.value, layout, spread.value)
+}
+function openQuote(quote: Quote) {
+  const target = quote.page - firstPage + 1
+  if (!current || busy.value || switching.value || target < 1 || target > pages.value) return
+  if (finding.value) toggleSearch()
+  back.value.push(comparisonSpot())
+  const x = quote.point?.x ?? 0.5
+  const position = spread.value ? (x + (quote.side === 'translation' ? 1 : 0)) / 2 : x
+  void draw({ page: target, x: position, y: quote.point?.y ?? 0, zoom: zoom.value }, undefined, quote)
+}
+async function markQuote(
+  quote: Quote,
+  doc: PDFDocumentProxy,
+  layer: TextLayer | undefined,
+  signal: AbortSignal,
+) {
+  if (quote.side === 'both') return
+  const hits = layer ? await quoteHits(doc, page.value, quote.text, signal) : []
+  if (signal.aborted || finding.value) return
+  const matches = (layer ? rangesOf(layer, page.value, hits) : []).flatMap(({ ranges }) => {
+    const location = locate(ranges)
+    return location?.side === quote.side && location.point ? [{ ranges, point: location.point }] : []
+  })
+  const chosen =
+    matches[
+      uniqueHit(
+        quote.point,
+        matches.map((m) => m.point),
+      )
+    ]
+  if (!chosen) {
+    readerIssue.value = t(
+      '已打开原页。未找到唯一匹配，请核对选文。',
+      'Page opened. No unique match for this passage.',
+    )
+    return
+  }
+  if (CSS.highlights) {
+    const mark = new Highlight()
+    for (const range of chosen.ranges) mark.add(range)
+    CSS.highlights.set('paper-quote', mark)
+  }
+  const bounds = chosen.ranges[0]?.getClientRects()[0]
+  if (bounds && viewport.value && atPlacement(viewport.value)) reveal(bounds)
 }
 function openIndex() {
   if (!current || busy.value || switching.value) return
@@ -333,13 +384,14 @@ function activate(copy: Replacement) {
   current = { load: copy.load, doc: copy.doc }
   indexDocument.value = undefined
 }
-async function draw(spot: Spot, copy?: Replacement) {
+async function draw(spot: Spot, copy?: Replacement, quote?: Quote) {
   const root = surface.value,
     v = viewport.value,
     doc = copy?.doc ?? current?.doc
   if (closed || !doc || !root || !v) return
   navigation++
-  switchIssue.value = ''
+  CSS.highlights?.delete('paper-quote')
+  readerIssue.value = ''
   painting?.abort()
   const drawing = (painting = new AbortController())
   const signal = drawing.signal
@@ -428,10 +480,19 @@ async function draw(spot: Spot, copy?: Replacement) {
       .catch(() => {})
     void frame
       .select()
-      .then((shown) => {
-        if (!signal.aborted) visibleText.value = shown
+      .catch(() => {
+        frame.text.replaceChildren()
+        return undefined
       })
-      .catch(() => frame.text.replaceChildren())
+      .then((shown) => {
+        if (signal.aborted) return
+        visibleText.value = shown
+        if (quote) return markQuote(quote, doc, shown, signal)
+      })
+      .catch(() => {
+        if (!signal.aborted)
+          readerIssue.value = t('已打开原页，暂时无法高亮摘录。', 'Page opened. Highlight unavailable.')
+      })
     return true
   } catch {
     if (!signal.aborted) {
@@ -729,7 +790,7 @@ async function swap() {
   const next = alternate.value
   if (switching.value || busy.value || !session?.cloud || !task.available_outputs.includes(next)) return
   const controller = (switching.value = new AbortController())
-  switchIssue.value = ''
+  readerIssue.value = ''
   let pending: PDFDocumentLoadingTask | undefined
   try {
     const { file } = await getPDF(task.id, next, controller.signal)
@@ -756,7 +817,7 @@ async function swap() {
   } catch (e) {
     forget()
     if (!closed && !controller.signal.aborted)
-      switchIssue.value =
+      readerIssue.value =
         e instanceof Error && e.message === 'PDF_RENDER_FAILED'
           ? t(
               '另一版暂时无法显示，仍在阅读当前版本。',
@@ -831,7 +892,7 @@ function scrolled() {
   if (!v || v.clientWidth !== renderedWidth || !previous || busy.value || error.value || closed) return
   if (atPlacement(v)) return
   placed = undefined
-  switchIssue.value = ''
+  readerIssue.value = ''
   lastAnchor =
     v.scrollTop > 1 ? currentView() : { page: page.value, zoom: zoom.value, x: center(), y: 0 }
   if (!view.value.card || (v.scrollHeight <= v.clientHeight && v.scrollWidth <= v.clientWidth)) return
@@ -850,6 +911,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   remember()
+  CSS.highlights?.delete('paper-quote')
   window.removeEventListener('pagehide', remember)
   document.removeEventListener('visibilitychange', onVisibility)
   closed = true
@@ -1033,7 +1095,7 @@ onBeforeUnmount(() => {
           }}
         </p>
       </div>
-      <small v-if="switchIssue" role="alert" class="pdf-wait">{{ switchIssue }}</small>
+      <small v-if="readerIssue" role="alert" class="pdf-wait">{{ readerIssue }}</small>
       <small class="pdf-wait" role="status" v-if="busy">{{ t('正在显示页面…', 'Rendering…') }}</small>
       <footer>
         <button
@@ -1071,6 +1133,10 @@ onBeforeUnmount(() => {
           :card="view.card"
           :surface="surface"
           :page="sourcePage"
+          :first-page="firstPage"
+          :pages="pages"
+          :locate="locate"
+          @open="openQuote"
         />
         <button
           class="icon grow"

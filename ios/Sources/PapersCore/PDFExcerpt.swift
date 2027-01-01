@@ -1,51 +1,89 @@
 import Foundation
 
-/// Page anchors survive plain-text note sync. Never assume an excerpt still
-/// belongs to the same PDF if the user has edited it or changed editions.
+/// Only local, verified files associated with the current paper may be supplied.
+/// Notes stay readable and editable even when an edition is no longer available.
 public struct PDFExcerpt: Identifiable, Equatable, Sendable {
-    public let id: Int
-    public let page: Int
-    public let translated: Bool
+    public enum Side: String, Codable, Sendable { case source, translation, both }
+
+    private struct File: Encodable {
+        let sha256: String
+        let task: String?
+        let kind: PDFKind
+        let first, last: Int
+
+        init(_ file: PDFFile) {
+            sha256 = file.source
+            task = file.origin.task
+            kind = file.origin.kind
+            first = file.start
+            last = file.end
+        }
+    }
+
+    public let id, page: Int
+    public let side: Side
     public let text: String
+    public let point: PDFPoint?
+    public let files: [PDFFile]
 
-    public var label: String { (translated ? "译文" : "原文") + "第 \(page) 页" }
-
-    public func accepts(_ file: PDFFile) -> Bool {
-        localPage(in: file) != nil
+    public var translated: Bool { side == .translation }
+    public var label: String {
+        switch side {
+        case .source: "原文第 \(page) 页"
+        case .translation: "机器译文 · 原文第 \(page) 页"
+        case .both: "双语对照 · 原文第 \(page) 页"
+        }
     }
 
     public func localPage(in file: PDFFile) -> Int? {
-        switch file.origin.kind {
-        case .original where translated, .monolingual where !translated: return nil
-        default: return file.localPage(for: page)
+        files.contains { $0.id == file.id } ? file.localPage(for: page) : nil
+    }
+
+    public static func passage(_ text: String, in file: PDFFile, page: Int, translated: Bool,
+                               point: PDFPoint?) throws -> String {
+        struct Passage: Encodable {
+            let text: String
+            let file: File
+            let page: Int
+            let side: Side
+            let point: PDFPoint?
+        }
+        guard text.utf16.count <= 64_000 else { throw LibraryError.oversized }
+        let request = Passage(text: text, file: File(file), page: page,
+                              side: translated ? .translation : .source, point: point)
+        return try CatalogEngine().call(.init(op: "pdf_passage"), body: JSONEncoder().encode(request))
+    }
+
+    public static func read(_ note: String, in files: [PDFFile]) throws -> [Self] {
+        struct Library: Encodable {
+            let note: String
+            let files: [File]
+        }
+        struct Link: Decodable {
+            let id, page: Int
+            let side: Side
+            let text: String
+            let point: PDFPoint?
+            let files: [Int]
+        }
+        guard !files.isEmpty, !note.isEmpty else { return [] }
+        let body = try JSONEncoder().encode(Library(note: note, files: files.map(File.init)))
+        let links: [Link] = try CatalogEngine().call(.init(op: "pdf_excerpts"), body: body)
+        return try links.map { link in
+            guard link.files.allSatisfy(files.indices.contains) else { throw LibraryError.invalid }
+            return Self(id: link.id, page: link.page, side: link.side, text: link.text,
+                        point: link.point, files: link.files.map { files[$0] })
         }
     }
 
-    /// Keep the printed source number, including for translations of a page range.
-    public static func passage(_ text: String, page: Int?, translated: Bool) -> String {
-        let label = translated ? "译文" : "原文"
-        let section = page.map { "第 \($0) 页" } ?? "摘要"
-        return "〔" + label + section + "〕\n" + text
-    }
-
-    public static func read(_ note: String) -> [PDFExcerpt] {
-        let lines = note.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
-        var excerpts = [PDFExcerpt]()
-        var index = 0
-        while index < lines.count {
-            let marker = lines[index]
-            index += 1
-            let original = marker.hasPrefix("〔原文第 ")
-            guard (original || marker.hasPrefix("〔译文第 ")), marker.hasSuffix(" 页〕"),
-                  let page = Int(marker.dropFirst(5).dropLast(3)), page > 0, page <= Int32.max else { continue }
-            let first = index
-            while index < lines.count && !lines[index].isEmpty {
-                if lines[index].hasPrefix("〔") && lines[index].hasSuffix("〕") { break }
-                index += 1
-            }
-            let text = lines[first..<index].joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-            if !text.isEmpty { excerpts.append(Self(id: first, page: page, translated: !original, text: text)) }
+    /// The display host supplies candidate centres on the selected page and side.
+    public func uniqueMatch(_ matches: [PDFPoint]) throws -> Int? {
+        struct Candidates: Encodable {
+            let matches: [PDFPoint]
+            let point: PDFPoint?
         }
-        return excerpts
+        let data = try JSONEncoder().encode(Candidates(matches: matches, point: point))
+        let index: Int = try CatalogEngine().call(.init(op: "pdf_excerpt_hit"), body: data)
+        return matches.indices.contains(index) ? index : nil
     }
 }

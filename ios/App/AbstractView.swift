@@ -7,7 +7,8 @@ private func excerptAction(for paper: Paper, in workspace: Workspace, translated
     { text in
         Task {
             do {
-                try await workspace.appendExcerpt(text, page: nil, to: paper, translated: translated)
+                let header = translated ? "〔译文摘要〕" : "〔原文摘要〕"
+                try await workspace.appendExcerpt(header + "\n" + text, to: paper)
                 added.wrappedValue = true
             } catch { workspace.handle(error) }
         }
