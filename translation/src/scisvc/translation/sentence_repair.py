@@ -124,26 +124,17 @@ def translate_piece(
     formulas: dict[str, str] | None = None,
     draft: str = "",
 ) -> str | None:
-    # One bounded second attempt for a failed piece, carrying the
-    # deterministic check's verdict back to the model. A dense
-    # paragraph once failed a whole paper because one sentence
-    # piece repeated the same protected-content mismatch twice
-    # (batch row, then engine fallback row) with no feedback ever
-    # reaching the model; discarding every already-translated
-    # piece for that is waste, and re-asking the whole paragraph
-    # is the deterministic failure decomposition exists to avoid.
     prose = model_prose(
         piece, piece_markers, layout_label=layout_label, fragment=bool(opening or closing)
     )
     context = session.terminology.context(prose.text, prose.markers, formulas)
-    # A failed paragraph can reach the same decomposition again via
-    # the layout engine's fallback. Reuse only validated pieces with
-    # identical instructions, layout, glyphs, neighbours and vocabulary.
-    # The assembled paragraph still passes the complete validation below.
+    # Batch and layout callbacks can reach the same decomposition.
+    # A new context or a new draft still gets a fresh check.
     key = repair_key(
         piece, piece_markers, neighbours, opening, closing, layout_label, formulas, context
     )
-    if saved := session.translations.piece(key):
+    tried, saved = session.translations.piece(key)
+    if saved is not None:
         return saved
 
     def checked(candidate: str) -> str:
@@ -169,6 +160,8 @@ def translate_piece(
             return checked(draft)
         except ServiceError as error:
             session.check_repairable(error)
+    if tried:
+        return None
     feedback = ""
     for attempt in range(2):
         response = session._completion(
@@ -236,6 +229,9 @@ def translate_piece(
                 }
             )
             if attempt == 1:
+                # Both completed translations failed content validation.
+                # Transport errors and malformed replies never reach here.
+                session.translations.remember_piece(key, None)
                 return None
             feedback = _piece_failure_feedback(piece_error)
             extras = Counter(MARKER_PATTERN.findall(result)) - Counter(prose.markers.keys())

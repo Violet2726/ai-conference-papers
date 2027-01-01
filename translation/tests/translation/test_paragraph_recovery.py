@@ -157,8 +157,11 @@ def test_partial_repair_keeps_only_confirmed_sentences_with_identical_context(mo
         requests.append(part)
         if part.startswith("We collect"):
             return json.dumps({"translation": "我们收集样本。"})
-        if len(requests) <= 3:
+        if len(requests) == 2:
             return json.dumps({"translation": part})
+        if len(requests) == 3:
+            # An unreadable structure gives no second content verdict.
+            return json.dumps({"other": "没有返回要求的字段。"})
         return json.dumps({"translation": "我们评估模型。"})
 
     session = _translator_with_completion(monkeypatch, complete)
@@ -242,6 +245,58 @@ def test_draft_matching_needs_content_anchors_and_whole_sentence_boundaries():
         0: "[[V1]]这种方法有效[[V2]]。"
     }
     assert not intact_sentences(frames, " ".join(pieces).replace(". ", ", "), markers, draft)
+
+
+def test_two_rejections_bound_identical_callbacks_but_allow_new_evidence(monkeypatch):
+    from scisvc.translation.sentence_repair import translate_piece
+
+    calls = []
+
+    def complete(messages, **opts):
+        calls.append(messages)
+        return json.dumps({"translation": "我们检查了 20 份样本。"})
+
+    session = _translator_with_completion(monkeypatch, complete)
+
+    def repair(before="We shuffled the data.", draft=""):
+        return translate_piece(
+            session,
+            "We checked 12 samples.",
+            {},
+            neighbours={"before": before},
+            opening="",
+            closing="",
+            layout_label="plain text",
+            piece_index=1,
+            piece_count=2,
+            draft=draft,
+        )
+
+    assert repair() is None
+    assert len(calls) == 2 and calls[0] != calls[1]
+    assert repair() is None
+    assert repair(draft="我们检查了 99 份样本。") is None
+    assert repair(draft="我们检查了 12 份样本。") == "我们检查了 12 份样本。"
+    assert repair() is None
+    assert len(calls) == 2 and not session.translations.pairs()
+    assert repair("We use the test set.") is None
+    assert len(calls) == 4
+
+
+def test_late_rejection_cannot_erase_success_or_expand_the_repair_window(monkeypatch):
+    from scisvc.translation import reuse
+
+    monkeypatch.setattr(reuse, "_REPAIR_WINDOW", 2)
+    memory = reuse.DocumentTranslations(lambda text, formulas: text)
+    memory.remember_piece(b"a", "已核对")
+    memory.remember_piece(b"b", None)
+    memory.remember_piece(b"a", None)
+    assert memory.piece(b"a") == (True, "已核对")
+    assert memory.piece(b"b") == (True, None)
+    memory.remember_piece(b"b", "重叠请求的有效结果")
+    memory.remember_piece(b"c", None)
+    assert memory.piece(b"a") == (False, None)
+    assert memory.piece(b"b") == (True, "重叠请求的有效结果")
 
 
 def test_repaired_sentence_cache_distinguishes_glyphs_vocabulary_and_layout(monkeypatch):

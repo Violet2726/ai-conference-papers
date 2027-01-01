@@ -59,16 +59,18 @@ class DocumentTranslations:
         self._rows: dict[RowKey, tuple[str, str]] = {}
         self._titles: dict[str, str] = {}
         self._groups: dict[GroupKey, tuple[str, ...]] = {}
-        # Valid fragments of an incomplete row are not glossary evidence.
-        # Keep only a short window for this document's fallback callbacks.
-        self._pieces: dict[bytes, str] = {}
+        # A short window for callbacks within this paper. None records an
+        # exhausted repair. Neither outcome contributes glossary evidence.
+        self._pieces: dict[bytes, str | None] = {}
 
-    def piece(self, key: bytes) -> str | None:
+    def piece(self, key: bytes) -> tuple[bool, str | None]:
         with self._lock:
-            return self._pieces.get(key)
+            return key in self._pieces, self._pieces.get(key)
 
-    def remember_piece(self, key: bytes, translated: str) -> None:
+    def remember_piece(self, key: bytes, translated: str | None) -> None:
         with self._lock:
+            if translated is None and key in self._pieces:
+                return  # A late rejection cannot erase a validated concurrent result.
             if key not in self._pieces and len(self._pieces) >= _REPAIR_WINDOW:
                 self._pieces.pop(next(iter(self._pieces)))
             self._pieces[key] = translated
