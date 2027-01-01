@@ -127,6 +127,12 @@ async function editNote() {
   if (readerId.value !== id) return
   const note = document.querySelector<HTMLTextAreaElement>('#paper-notes')
   if (!note) return
+  // Search in the editor's exact source, including a formula's delimiters.
+  if (note.readOnly) {
+    document.querySelector<HTMLButtonElement>('button[aria-controls="paper-notes"]')?.click()
+    await nextTick()
+    if (readerId.value !== id || !note.isConnected || note.readOnly) return
+  }
   note.focus({ preventScroll: true })
   const match = localFilter.value?.plain.exec(note.value)
   if (match) {

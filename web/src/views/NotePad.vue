@@ -2,6 +2,7 @@
 import { computed, ref, nextTick, onBeforeUnmount, onMounted } from 'vue'
 import { Download, Check } from '@lucide/vue'
 import type { Card, Paper } from '../../../contracts/catalog.ts'
+import { mathSpans } from '../data/math.ts'
 import { acceptExisting, draftOf, editDraft, flush } from '../library/notes.ts'
 import { notebook, notePreview } from '../library/notebook.ts'
 import { storageMode } from '../library/database.ts'
@@ -9,6 +10,7 @@ import { owner } from '../account/session.ts'
 import { offline, syncFailed, syncing, pendingCount, conflicts, lastSync } from '../library/sync.ts'
 import { items, durable, tagPaper } from '../library/library.ts'
 import { t, download, notify } from '../ui/preferences.ts'
+import PaperText from '../ui/PaperText.vue'
 const props = defineProps<{
   card: Card
   source: Paper | undefined
@@ -19,10 +21,17 @@ const id = props.card.id
 const draft = computed(() => draftOf(id))
 const saved = computed(() => items.get(id))
 const editor = ref<HTMLTextAreaElement>()
+const formatted = ref<HTMLElement>()
 const editing = ref(false)
-const preview = computed(() => notePreview(draft.value.text))
+// Reuse the save debounce. Do not scan long notes or send them through
+// WebAssembly on every keypress. Opening a preview always uses the draft.
+const content = computed(() => (editing.value ? draft.value.original : draft.value.text))
+const preview = computed(() => notePreview(content.value))
+const notation = computed(() => !mathSpans(preview.value).next().done)
 const canPreview = computed(
-  () => preview.value !== draft.value.text && !['conflict', 'error'].includes(draft.value.state),
+  () =>
+    !['conflict', 'error'].includes(draft.value.state) &&
+    (preview.value !== content.value || notation.value),
 )
 const reading = computed(() => !editing.value && canPreview.value)
 const ask = ref(false)
@@ -96,10 +105,11 @@ function bring(text?: string, read = false) {
   void nextTick(() => {
     if (!field.isConnected) return
     if (!reading.value) field.focus({ preventScroll: true })
-    field.scrollIntoView({ block: reading.value ? 'nearest' : 'center' })
+    const surface = formatted.value ?? field
+    surface.scrollIntoView({ block: reading.value ? 'nearest' : 'center' })
     if (text) {
       if (!reading.value) field.setSelectionRange(field.value.length, field.value.length)
-      field.scrollTop = field.scrollHeight
+      surface.scrollTop = surface.scrollHeight
     }
   })
   return true
@@ -160,12 +170,17 @@ function deleteNote() {
   <section class="notes-area" :class="{ 'inline-note': inline }">
     <div class="section-heading" :class="{ 'note-controls': canPreview }">
       <h2 v-if="!inline">
-        <label for="paper-notes">{{ t('我的笔记', 'My notes') }}</label>
+        <label for="paper-notes" @click="reading && bring()">{{ t('我的笔记', 'My notes') }}</label>
       </h2>
       <small aria-live="polite">
         {{ inline && durable && draft.state === 'clean' && !draft.text ? '' : state }}
       </small>
-      <button v-if="canPreview" class="text" @click="bring(undefined, !reading)">
+      <button
+        v-if="canPreview"
+        class="text"
+        :aria-controls="inline ? undefined : 'paper-notes'"
+        @click="bring(undefined, !reading)"
+      >
         {{ reading ? t('编辑笔记', 'Edit note') : t('预览', 'Preview') }}
       </button>
     </div>
@@ -190,7 +205,19 @@ function deleteNote() {
         <button type="submit" class="text" v-if="tag.trim()">{{ t('添加', 'Add') }}</button>
       </form>
     </div>
+    <div
+      v-if="reading && notation"
+      ref="formatted"
+      class="note-reading"
+      tabindex="0"
+      role="region"
+      :aria-label="t('笔记 · ', 'Notes · ') + card.title"
+      dir="auto"
+    >
+      <PaperText :text="preview" math="formulas" />
+    </div>
     <textarea
+      v-show="!reading || !notation"
       ref="editor"
       :id="inline ? undefined : 'paper-notes'"
       :aria-label="inline ? t('笔记 · ', 'Notes · ') + card.title : undefined"

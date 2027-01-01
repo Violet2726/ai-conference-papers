@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Read formulas in saved notes on iPhone and the Web. Copy a typeset expression with its original delimiters or edit the exact source, including any PDF excerpt links.
 - Reopen papers from verified results and reading lists without fetching their identifier blocks again. Core 2.11.1 shares this shortcut across the SDK, Web and iPhone within an open snapshot.
 - Read and share PDF excerpts without long navigation codes. The iPhone and Web clients use core 2.11.0 to keep page numbers, edition details and quoted material visible. Editing and backups retain the original links.
 - Keep later edits on iPhone and Web when a sync reply is lost, including edits that undo a note. If another device also changed the note, core 2.10.1 keeps both versions for review. Web editors also check the saved text when version numbers match.

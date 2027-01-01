@@ -551,10 +551,20 @@ test('notebook links, local note search and the public export are separate', asy
   await titles.first().click()
   const note = page.locator('#paper-notes')
   const saved = page.locator('.notes-area small')
-  const privateText = 'Review '.repeat(75) + 'group meeting 候选'
+  const privateText =
+    'Review '.repeat(75) +
+    'group meeting 候选\n📐 $\\sum_{i=1}^{n} x_i$ <b>标签</b> **A** \\url{https://example.org}'
   await note.fill(privateText)
   await note.blur()
   await expect(saved).toHaveText('已保存在本机')
+  await btn(page.locator('.notes-area'), '预览').click()
+  const reading = page.locator('.note-reading')
+  await expect(reading.locator('.katex-mathml math')).toHaveCount(1)
+  await expect(reading.locator('b, a, .tex-prose')).toHaveCount(0)
+  await reading.focus()
+  expect(await copyRange(reading.locator('.rich'))).toBe(privateText)
+  await page.keyboard.press('ControlOrMeta+c')
+  await expectClipboard(page, privateText)
   const one = await downloadText(page, btn(page, '下载笔记'))
   expect(one).toContain('group meeting')
   expect(one).toContain(id)
@@ -581,6 +591,10 @@ test('notebook links, local note search and the public export are separate', asy
   await page.locator('.row-note').click()
   await expect(note).toBeFocused()
   await expect(note).toHaveValue(privateText)
+  await expect(note).toBeEditable()
+  expect(
+    await note.evaluate((el: HTMLTextAreaElement) => el.value.slice(el.selectionStart, el.selectionEnd)),
+  ).toBe('group meeting')
   await btn(page.locator('.stepper'), '返回列表').click()
   await expect(local).toHaveValue('group meeting')
   await btn(page, '清空').click()
