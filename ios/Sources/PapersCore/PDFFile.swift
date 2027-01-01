@@ -141,20 +141,42 @@ public extension LibrarySnapshot {
         return saved.at
     }
 
+    private typealias Visit = (file: PDFFile, at: Int)
+
+    private func visit(_ file: PDFFile) -> Visit { (file, lastVisit(file)) }
+
+    private func newer(_ a: Visit, _ b: Visit) -> Bool {
+        if a.at != b.at { return a.at > b.at }
+        if a.at > 0 {
+            func scope(_ f: PDFFile) -> String {
+                PDFPosition.key(f.source, first: f.origin.first, last: f.origin.last)
+            }
+            let left = scope(a.file), right = scope(b.file)
+            if left != right { return left > right }
+        }
+        return a.file.added > b.file.added
+    }
+
     func mostRecentlyRead(in files: [PDFFile]) -> PDFFile? {
-        func scope(_ file: PDFFile) -> String {
-            PDFPosition.key(file.source, first: file.origin.first, last: file.origin.last)
+        let latest = files.lazy.map(visit).min(by: newer)
+        return (latest?.at ?? 0) > 0 ? latest?.file : nil
+    }
+
+    /// Each group starts with its most recently read edition. An unlinked
+    /// document cannot join two papers even if both refer to the same PDF.
+    func recentDownloads(in files: [PDFFile]) -> [[PDFFile]] {
+        var indices = [String: Int]()
+        var result = [[PDFFile]]()
+        for (file, _) in files.map(visit).sorted(by: newer) {
+            let key = (file.origin.paper ?? "") + "/" + file.source
+            if let index = indices[key] {
+                result[index].append(file)
+            } else {
+                indices[key] = result.count
+                result.append([file])
+            }
         }
-        var recent: PDFFile?
-        var latest = 0
-        for file in files {
-            let stamp = lastVisit(file)
-            guard stamp > 0, stamp >= latest else { continue }
-            if let recent, stamp == latest, scope(file) <= scope(recent) { continue }
-            latest = stamp
-            recent = file
-        }
-        return recent
+        return result
     }
 }
 

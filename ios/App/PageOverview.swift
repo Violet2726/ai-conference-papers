@@ -56,7 +56,7 @@ struct ContinueReading: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(verbatim: current.origin.title).lineLimit(2).font(.headline)
                                 .multilineTextAlignment(.leading).foregroundStyle(.primary)
-                            Text("\(current.origin.kind.label) · 第 \(page) / \(current.pages) 页")
+                            Text("\(current.origin.kind.label) · \(current.pageLabel(page))")
                                 .font(.subheadline).foregroundStyle(.secondary)
                             ProgressView(value: Double(page), total: Double(current.pages))
                                 .accessibilityHidden(true)

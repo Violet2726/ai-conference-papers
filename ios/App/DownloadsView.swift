@@ -2,36 +2,58 @@ import SwiftUI
 import UniformTypeIdentifiers
 import PapersCore
 
+extension PDFFile {
+    func editionTitle(among versions: [PDFFile], from sourcePage: Int? = nil) -> String {
+        var label = origin.kind.label
+        if let sourcePage, sourcePage < start || sourcePage > end {
+            label += " · 跳至原文第 \(sourcePage < start ? start : end) 页"
+        } else if origin.first != nil {
+            label += start == end ? " · 原文第 \(start) 页" : " · 原文第 \(start)–\(end) 页"
+        }
+        if versions.contains(where: { $0.id != id && $0.origin.kind == origin.kind }) {
+            label += " · " + added.formatted(date: .numeric, time: .shortened)
+        }
+        return label
+    }
+
+    func pageLabel(_ local: Int) -> String {
+        let progress = "第 \(local) / \(pages) 页"
+        return origin.first == nil ? progress : progress + " · 原文第 \(sourcePage(for: local)) 页"
+    }
+}
+
 private struct PDFRow: View {
     @Environment(Workspace.self) private var workspace
     @Environment(\.dynamicTypeSize) private var typeSize
     let file: PDFFile
+    let versions: [PDFFile]
 
     var body: some View {
         let entry = file.origin.paper.flatMap { workspace.data.entries[$0] }
         let page = file.startPosition(in: entry).page
-        HStack(alignment: .center, spacing: 14) {
+        let grouped = versions.count > 1
+        let edition = file.editionTitle(among: versions)
+        let progress = file.pageLabel(page) + " · " +
+            ByteCountFormatter.string(fromByteCount: Int64(file.bytes), countStyle: .file)
+        HStack(spacing: 14) {
             if !typeSize.isAccessibilitySize {
-                PagePreview(document: DocumentAnalysis(url: workspace.pdfs.url(file)), page: page, size: 88)
-                    .frame(width: file.origin.kind == .bilingual ? 84 : 62)
+                PagePreview(document: DocumentAnalysis(url: workspace.pdfs.url(file)),
+                            page: page, size: grouped ? 54 : 88)
+                    .frame(width: grouped ? 62 : (file.origin.kind == .bilingual ? 84 : 62))
             }
             VStack(alignment: .leading, spacing: 5) {
-                HStack {
-                    Text(file.origin.kind.label).foregroundStyle(.tint)
-                    if let first = file.origin.first {
-                        Text("原文 \(first)–\(file.end) 页").foregroundStyle(.secondary)
-                    }
-                }.font(.subheadline.weight(.medium))
-                Text(verbatim: file.origin.title)
-                    .font(.headline).lineLimit(typeSize.isAccessibilitySize ? nil : 3)
-                Text("第 \(page) / \(file.pages) 页 · " +
-                     ByteCountFormatter.string(fromByteCount: Int64(file.bytes), countStyle: .file))
-                    .font(.subheadline).foregroundStyle(.secondary)
+                Text(edition).foregroundStyle(.tint).font(.subheadline.weight(.medium))
+                if !grouped || file.origin.title != versions.first?.origin.title {
+                    Text(verbatim: file.origin.title)
+                        .font(.headline).lineLimit(typeSize.isAccessibilitySize ? nil : 3)
+                }
+                Text(progress).font(.subheadline).foregroundStyle(.secondary)
             }.multilineTextAlignment(.leading)
             Spacer(minLength: 0)
         }
         .foregroundStyle(.primary)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: file.origin.title + "，" + edition + "，" + progress))
         .padding(.vertical, 6)
         .contentShape(Rectangle())
     }
@@ -65,20 +87,52 @@ struct DownloadsView: View {
         } catch { workspace.handle(error) }
     }
 
-    private var rows: [PDFFile] {
+    private var rows: [[PDFFile]] {
         let needle = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return workspace.documents.filter { file in
+        let files = workspace.documents.filter { file in
             guard kind == nil || file.origin.kind == kind else { return false }
             return needle.isEmpty || file.origin.title.localizedStandardContains(needle)
                 || file.origin.paper?.localizedStandardContains(needle) == true
-        }.sorted {
-            switch order {
-            case .recent: return (workspace.data.lastVisit($0), $0.added) > (workspace.data.lastVisit($1), $1.added)
-            case .added: return $0.added > $1.added
-            case .title: return $0.origin.title.localizedStandardCompare($1.origin.title) == .orderedAscending
-            case .size: return $0.bytes > $1.bytes
-            }
         }
+        switch order {
+        case .recent: return workspace.data.recentDownloads(in: files)
+        case .title:
+            return workspace.data.recentDownloads(in: files).sorted {
+                $0[0].origin.title.localizedStandardCompare($1[0].origin.title) == .orderedAscending
+            }
+        case .added: return files.sorted { $0.added > $1.added }.map { [$0] }
+        case .size: return files.sorted { $0.bytes > $1.bytes }.map { [$0] }
+        }
+    }
+
+    private func row(_ file: PDFFile, versions: [PDFFile]) -> some View {
+        let identifier = "offline-" + (file.origin.paper ?? file.digest) +
+            (file.origin.kind == .original ? "" : "-" + file.origin.kind.rawValue)
+        return Button { open = file } label: { PDFRow(file: file, versions: versions) }
+            .accessibilityIdentifier(identifier)
+            .swipeActions {
+                Button("移除", systemImage: "trash", role: .destructive) { removing = file }
+            }
+            .contextMenu {
+                if let id = file.origin.paper {
+                    Button("论文资料", systemImage: "doc.text.magnifyingglass") {
+                        Task {
+                            do { detail = try await workspace.catalog.paper(id: id) }
+                            catch { workspace.handle(error) }
+                        }
+                    }
+                }
+                if file.origin.kind == .original {
+                    Button(file.origin.paper == nil ? "关联论文" : "核对关联论文", systemImage: "link") {
+                        Task { await checkAssociation(file) }
+                    }.accessibilityIdentifier("checkPDFLink")
+                }
+                if workspace.online && file.origin.kind == .original {
+                    Button("翻译 PDF", systemImage: "character.book.closed") { draft = TranslationDraft(local: file) }
+                }
+                PDFShare(file: file, url: workspace.pdfs.url(file))
+                Button("移除本机副本", systemImage: "trash", role: .destructive) { removing = file }
+            }
     }
 
     var body: some View {
@@ -100,32 +154,21 @@ struct DownloadsView: View {
                     }
                 } else { ContentUnavailableView.search(text: text) }
             }
-            ForEach(rows) { file in
-                Button { open = file } label: { PDFRow(file: file) }
-                    .accessibilityIdentifier("offline-" + (file.origin.paper ?? file.digest))
-                    .swipeActions {
-                        Button("移除", systemImage: "trash", role: .destructive) { removing = file }
+            ForEach(rows, id: \.first?.id) { versions in
+                if versions.count > 1 {
+                    Section {
+                        // Let a long title scroll offscreen even at the
+                        // largest Dynamic Type sizes.
+                        Text(verbatim: versions[0].origin.title)
+                            .font(.headline).padding(.top, 6)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityAddTraits(.isHeader)
+                            .listRowSeparator(.hidden, edges: .bottom)
+                        ForEach(versions) { file in row(file, versions: versions) }
                     }
-                    .contextMenu {
-                        if let id = file.origin.paper {
-                            Button("论文资料", systemImage: "doc.text.magnifyingglass") {
-                                Task {
-                                    do { detail = try await workspace.catalog.paper(id: id) }
-                                    catch { workspace.handle(error) }
-                                }
-                            }
-                        }
-                        if file.origin.kind == .original {
-                            Button(file.origin.paper == nil ? "关联论文" : "核对关联论文", systemImage: "link") {
-                                Task { await checkAssociation(file) }
-                            }.accessibilityIdentifier("checkPDFLink")
-                        }
-                        if workspace.online && file.origin.kind == .original {
-                            Button("翻译 PDF", systemImage: "character.book.closed") { draft = TranslationDraft(local: file) }
-                        }
-                        PDFShare(file: file, url: workspace.pdfs.url(file))
-                        Button("移除本机副本", systemImage: "trash", role: .destructive) { removing = file }
-                    }
+                } else if let file = versions.first {
+                    row(file, versions: versions)
+                }
             }
         }
         .listStyle(.plain)
@@ -165,7 +208,11 @@ struct DownloadsView: View {
                     } catch { workspace.handle(error) }
                 }
             }
-        } message: { _ in Text("移除后可能无法重新下载。已记录的笔记和云端原件会保留。") }
+        } message: { file in
+            Text(file.origin.title + "\n" + file.editionTitle(among: [file]) + " · " +
+                 file.added.formatted(date: .numeric, time: .shortened) +
+                 "\n\n移除后可能无法重新下载。已记录的笔记和云端原件会保留。")
+        }
     }
 }
 
@@ -211,9 +258,8 @@ struct PaperDocuments: View {
                     if !documents.isEmpty {
                         Section("已下载") {
                             ForEach(documents) { item in
-                                Button(item.origin.kind.label + " · 第 \(item.page) 页 · " + item.added.formatted(date: .numeric, time: .omitted)) {
-                                    open = item
-                                }
+                                let page = item.startPosition(in: workspace.data.entries[paper.id]).page
+                                Button(item.editionTitle(among: documents) + " · 第 \(page) 页") { open = item }
                             }
                         }
                     }
@@ -227,7 +273,7 @@ struct PaperDocuments: View {
             if let failure { Text(failure).foregroundStyle(.red).font(.callout) }
             if let first = preferred {
                 let position = first.startPosition(in: workspace.data.entries[paper.id])
-                Label("\(first.origin.kind.label) · 第 \(position.page) / \(first.pages) 页 · 可离线阅读",
+                Label("\(first.origin.kind.label) · \(first.pageLabel(position.page)) · 可离线阅读",
                       systemImage: "checkmark.circle").foregroundStyle(.secondary).font(.footnote)
                     .accessibilityIdentifier("preferredPDF")
             }

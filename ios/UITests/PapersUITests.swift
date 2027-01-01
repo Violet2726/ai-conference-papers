@@ -409,6 +409,15 @@ final class PapersUITests: XCTestCase {
                                 withVelocity: .slow, thenHoldForDuration: 0.15)
     }
 
+    private func openDownloads(in app: XCUIApplication) {
+        let library = app.tabBars.buttons["书库"]
+        XCTAssertTrue(library.waitForExistence(timeout: 20))
+        library.tap()
+        let downloads = app.descendants(matching: .any).matching(identifier: "downloads").firstMatch
+        XCTAssertTrue(downloads.waitForExistence(timeout: 10))
+        downloads.tap()
+    }
+
     func testPublishedPDFAndOfflineResume() throws {
         let app = launch()
         let field = app.searchFields.firstMatch
@@ -487,12 +496,7 @@ final class PapersUITests: XCTestCase {
         XCTAssertTrue(open.waitForExistence(timeout: 8))
         app.terminate()
         app.launch()
-        let library = app.tabBars.buttons["书库"]
-        XCTAssertTrue(library.waitForExistence(timeout: 20))
-        library.tap()
-        let downloads = app.descendants(matching: .any).matching(identifier: "downloads").firstMatch
-        XCTAssertTrue(downloads.waitForExistence(timeout: 10))
-        downloads.tap()
+        openDownloads(in: app)
         let copy = app.descendants(matching: .any).matching(identifier: "offline-acl-2023-short.133").firstMatch
         XCTAssertTrue(copy.waitForExistence(timeout: 10))
         capture("Downloads")
@@ -664,7 +668,30 @@ final class PapersUITests: XCTestCase {
         app.buttons["readerClose"].tap()
         let saved = app.descendants(matching: .any).matching(identifier: "preferredPDF").firstMatch
         XCTAssertTrue(saved.waitForExistence(timeout: 12))
-        XCTAssertTrue(saved.wait(for: \.label, toEqual: "译文 · 第 2 / \(pages) 页 · 可离线阅读", timeout: 15))
+        let mapped = range == nil ? "" : " · 原文第 \(start + 1) 页"
+        XCTAssertTrue(saved.wait(for: \.label, toEqual: "译文 · 第 2 / \(pages) 页" + mapped + " · 可离线阅读", timeout: 15))
+        let files = app.buttons["文件选项"]
+        XCTAssertTrue(files.waitForExistence(timeout: 10))
+        files.tap()
+        let resume = app.buttons["译文" + scope + " · 第 2 页"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 10))
+        capture(name + " downloaded editions")
+        resume.tap()
+        expect("译文", page: 2, source: start + 1)
+        app.buttons["readerClose"].tap()
+        XCTAssertTrue(saved.waitForExistence(timeout: 12))
+        app.terminate()
+        app.launch()
+        openDownloads(in: app)
+        let offline = app.buttons["offline-" + paper + "-monolingual"]
+        XCTAssertTrue(offline.waitForExistence(timeout: 12))
+        XCTAssertTrue(offline.label.contains("译文" + scope), offline.label)
+        XCTAssertTrue(offline.label.contains("第 2 / \(pages) 页" + mapped), offline.label)
+        capture(name + " downloads")
+        offline.tap()
+        expect("译文", page: 2, source: start + 1)
+        app.buttons["readerClose"].tap()
+        XCTAssertTrue(offline.waitForExistence(timeout: 12))
         app.terminate()
         app.launch()
         read()

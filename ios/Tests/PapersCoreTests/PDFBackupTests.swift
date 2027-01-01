@@ -108,6 +108,16 @@ private let aclDigest = "d4e9e7ebb223af1fcdb4933e9a177e62a304647576984bcba6615bd
     data.entries[paper.id]?.pdfPosition = section.merged(with: sameTime)
     #expect(data.mostRecentlyRead(in: files) == translated)
     #expect(data.mostRecentlyRead(in: files.reversed()) == translated)
+    let alternate = copy(.monolingual, task: UUID().uuidString, hash: String(repeating: "f", count: 64))
+    let unlinked = PDFFile(origin: .init(title: paper.title), digest: aclDigest,
+                           pages: 10, bytes: 269586, added: .now)
+    let groups = data.recentDownloads(in: files + [alternate, unlinked])
+    #expect(groups.count == 3)
+    #expect(groups.first?.first == translated)
+    #expect(Set(groups.first ?? []) == Set(files))
+    #expect(groups.contains([unlinked]))
+    #expect(groups.contains([alternate]))
+    #expect(data.mostRecentlyRead(in: [alternate, unlinked]) == nil)
 }
 
 @Test func downloadedReviewGoesWithTheVersionWithoutCopyingTermText() throws {

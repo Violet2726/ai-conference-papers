@@ -101,25 +101,12 @@ private struct ReadingControls: View {
         }
     }
 
-    private func editionTitle(_ copy: PDFFile, versions: [PDFFile]) -> String {
-        var text = copy.origin.kind.label
-        if session.sourcePage < copy.start || session.sourcePage > copy.end {
-            text += " · 跳至原文第 \(session.sourcePage < copy.start ? copy.start : copy.end) 页"
-        } else if copy.origin.first != nil {
-            text += " · 原文第 \(copy.start)–\(copy.end) 页"
-        }
-        if versions.contains(where: { $0.id != copy.id && $0.origin.kind == copy.origin.kind }) {
-            text += " · " + copy.added.formatted(date: .numeric, time: .shortened)
-        }
-        return text
-    }
-
     @ViewBuilder private var editions: some View {
         let versions = copies
         if !versions.isEmpty {
             Menu("阅读版本", systemImage: "doc.on.doc") {
                 ForEach(versions) { copy in
-                    Button(editionTitle(copy, versions: versions)) { change(copy) }
+                    Button(copy.editionTitle(among: versions, from: session.sourcePage)) { change(copy) }
                         .accessibilityIdentifier("readerEdition-" + copy.origin.kind.rawValue)
                 }
             }
