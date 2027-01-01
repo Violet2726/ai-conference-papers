@@ -256,6 +256,32 @@ private func remote(_ entry: LibraryEntry, _ revision: Int) -> SyncResult.Remote
     #expect(state.conflicts.isEmpty && state.pending == 1)
 }
 
+@Test func inconsistentChangeCannotAcknowledgeOrReplaceAPendingNote() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let (catalog, paper, db) = try await stores(directory)
+    let value = try await db.change(card: paper, snapshot: catalog.info.snapshot) {
+        $0.note = "保存原文"; $0.version = 1
+    }
+    let batch = try await db.batch()
+    let mutation = try #require(batch.edits.first?.mutation)
+    var changed = value
+    changed.note = "错误内容"
+    let row = SyncResult.Remote(table: "papers", key: value.id, mutation: mutation, value: .paper(changed), revision: 1)
+    await #expect(throws: LibraryError.invalid) {
+        try await db.apply(receipt(batch, revision: 1, changes: [row]), sent: batch, owner: owner)
+    }
+    let reopened = try LibraryStore(directory: directory, owner: owner)
+    let pending = try await reopened.batch()
+    #expect(pending.cursor == 0)
+    #expect(pending.edits.first?.mutation == mutation)
+    #expect(try await reopened.snapshot().entries[value.id]?.note == value.note)
+    var verified = row
+    verified.value = .paper(value)
+    try await reopened.apply(receipt(batch, revision: 1, changes: [verified]), sent: batch, owner: owner)
+    #expect(try await reopened.batch().edits.isEmpty)
+}
+
 @Test func missingPayloadIsNeverATombstone() throws {
     let id = UUID().uuidString.lowercased()
     let data = Data(#"{"table":"papers","key":"acl-2023-short.133","mutation":"\#(id)","revision":1}"#.utf8)

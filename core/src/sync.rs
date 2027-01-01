@@ -75,6 +75,21 @@ pub struct Row<'a> {
 }
 
 impl Row<'_> {
+    fn same_event(&self, other: &Self) -> Result<bool> {
+        if (self.table, self.key, self.mutation) != (other.table, other.key, other.mutation) {
+            return Ok(false);
+        }
+        if self.value.get() == other.value.get() {
+            return Ok(true);
+        }
+        // The database can reorder object keys. Compare the logical payload
+        // only for overlapping revisions and return the original wire bytes.
+        let decode = |value: &RawValue| {
+            serde_json::from_str::<serde_json::Value>(value.get()).map_err(|_| invalid())
+        };
+        Ok(decode(self.value)? == decode(other.value)?)
+    }
+
     fn valid(&self) -> bool {
         let key = self.key;
         let valid_id = match self.table {
@@ -169,16 +184,22 @@ pub fn page(input: &[u8]) -> Result<Vec<Row<'_>>> {
         return Err(invalid());
     }
     let mut revisions = BTreeMap::new();
+    let mut mutations = BTreeMap::new();
     let mut newest = BTreeMap::new();
     for row in rows.into_iter().chain(reply.conflicts).chain(reply.changes) {
         let id = (row.table, row.key);
-        let event = (id, row.mutation, row.value.get() == "null");
         if !row.valid()
-            || revisions
-                .insert(row.revision, event)
-                .is_some_and(|old| old != event)
+            || mutations
+                .insert(row.mutation, row.revision)
+                .is_some_and(|previous| previous != row.revision)
         {
             return Err(invalid());
+        }
+        if let Some(previous) = revisions.insert(row.revision, row) {
+            if !row.same_event(&previous)? {
+                return Err(invalid());
+            }
+            continue;
         }
         let prior = newest.entry(id).or_insert(row);
         if row.revision >= prior.revision {

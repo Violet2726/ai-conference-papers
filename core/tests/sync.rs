@@ -69,3 +69,48 @@ fn an_unrepresentable_version_reports_no_record_content() {
     }));
     assert_eq!(result, json!({"code":"INVALID_SYNC","details":{}}));
 }
+
+#[test]
+fn the_same_event_cannot_change_its_note_or_move_to_a_new_revision() {
+    let edit = json!({
+        "table":"papers","key":"acl-2023-short.133","base":0,
+        "mutation":"53d24530-df0f-4b31-893b-10129c474c21",
+        "value":{"note":"保留原笔记","tags":["read"],"position":{"ratio":0.625}}
+    });
+    let page = |revision, value: Value, conflict: bool| {
+        let mut row = json!({
+            "table":edit["table"], "key":edit["key"], "revision":1,
+            "mutation":edit["mutation"], "value":edit["value"]
+        });
+        let mut reply = json!({
+            "cursor": revision, "more":false,
+            "accepted":[{"mutation":edit["mutation"],"revision":1}], "conflicts":[]
+        });
+        if conflict {
+            row["mutation"] = json!("ab9a9f88-05da-408e-bec9-28b046d9fdc2");
+            reply["accepted"] = json!([]);
+            reply["conflicts"] = json!([row]);
+        }
+        row["revision"] = json!(revision);
+        row["value"] = value;
+        reply["changes"] = json!([row]);
+        let data = serde_json::to_vec(&json!({
+            "sent":{"cursor":0,"edits":[edit]},"reply":reply
+        }))
+        .unwrap();
+        let output = Session::default().run(br#"{"op":"sync_page"}"#, &data);
+        serde_json::from_slice::<Value>(&output).unwrap()
+    };
+    let reordered = json!({"position":{"ratio":0.625},"tags":["read"],"note":"保留原笔记"});
+    for conflict in [true, false] {
+        assert_eq!(
+            page(1, reordered.clone(), conflict)["result"][0]["value"],
+            edit["value"]
+        );
+        let mut modified = reordered.clone();
+        modified["note"] = json!("changed");
+        let invalid = json!({"code":"INVALID_SYNC","details":{}});
+        assert_eq!(page(1, modified, conflict), invalid);
+        assert_eq!(page(2, reordered.clone(), conflict), invalid);
+    }
+}

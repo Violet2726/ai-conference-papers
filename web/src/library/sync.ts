@@ -41,6 +41,14 @@ async function input(db: IDBDatabase) {
     }
   }
   await done(tx)
+  // Match the server's canonical wire record before a change can appear
+  // again in the same response. Old drafts may still carry empty tag lists.
+  for (const edit of edits) {
+    if (edit.value === null) continue
+    const record = await validateRecord(edit.table, edit.value)
+    if (record.key !== edit.key) throw new Error('INVALID_SYNC')
+    edit.value = record.value as RecordValue
+  }
   pendingCount.value = count.result
   conflicts.value = disputes.result
   return { edits, cursor: Number(cursor.result ?? 0) }

@@ -117,3 +117,50 @@ test('the response can stop at a conflict but cannot silently skip an edit or a 
   ])
     await assert.rejects(prepare(batch, bad as SyncResult))
 })
+
+test('a repeated event can reorder fields but cannot change a note or its revision', async () => {
+  const key = 'acl-2023-short.133'
+  const row = {
+    card: {
+      id: key,
+      title: 'Research note',
+      authors: ['Alice'],
+      topic: null,
+      track: null,
+      presentation: null,
+      status: 'published',
+      venue: 'ACL',
+      year: 2023,
+    },
+    snapshot: hash('release'),
+    note: '保存原文',
+    tags: ['reading'],
+    modified: 70,
+    version: 1,
+    saved: 70,
+    opened: 0,
+    read: false,
+  }
+  const edit = { table: 'papers' as const, key, base: 0, mutation: randomUUID(), value: row }
+  const sent = { cursor: 0, edits: [edit] }
+  const ack = { mutation: edit.mutation, revision: 3 }
+  const change = {
+    table: edit.table,
+    key,
+    ...ack,
+    value: Object.fromEntries(Object.entries(row).reverse()),
+  }
+  const reply = { cursor: 3, accepted: [ack], more: false, changes: [change], conflicts: [] }
+  assert.equal((await prepare(sent, reply))?.rows[0]?.value?.note, row.note)
+  const altered = { ...change, value: { ...row, note: 'unrelated' } }
+  await assert.rejects(prepare(sent, { ...reply, changes: [altered] }), /INVALID_SYNC/)
+  await assert.rejects(
+    prepare(sent, { ...reply, cursor: 4, changes: [{ ...change, revision: 4 }] }),
+    /INVALID_SYNC/,
+  )
+  const newer = { ...altered, mutation: randomUUID(), revision: 4 }
+  assert.equal(
+    (await prepare(sent, { ...reply, cursor: 4, changes: [newer] }))?.rows[0]?.value?.note,
+    'unrelated',
+  )
+})
