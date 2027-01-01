@@ -442,6 +442,31 @@ def test_folded_body_style_returns_to_both_columns_without_moving_math():
     assert strip("".join(parts)) == strip(text)
 
 
+def test_joined_rows_do_not_delegate_fixed_outer_formatting_to_the_model(monkeypatch):
+    from scisvc.translation.fragments import translate_continuation
+
+    rows = [
+        {"id": 3, "input": "<style id='1'>The baseline uses the output of</style>"},
+        {"id": 8, "input": "<style id='9'>the original model to predict future values.</style>"},
+    ]
+    calls = []
+
+    def complete(messages, **kwargs):
+        calls.append(kwargs["request_kind"])
+        text = messages[-1]["content"].split("Now translate the following text:")[-1].strip()
+        assert text.startswith("The baseline uses") and text.endswith("future values.")
+        edge = re.findall(r"\[\[V\d+\]\]", text)
+        assert edge == ["[[V2]]", "[[V3]]"]
+        return "基线使用" + "".join(edge) + "原始模型的输出来预测未来值。"
+
+    actual = translate_continuation(_translator_with_completion(monkeypatch, complete), rows)
+    assert calls == ["paragraph_continuation"]
+    assert actual == {
+        3: "<style id='1'>基线使用</style> ",
+        8: "<style id='9'>原始模型的输出来预测未来值。</style>",
+    }
+
+
 def test_dropped_font_seam_preserves_the_joint_draft_and_all_names(monkeypatch):
     from scisvc.translation.fragments import translate_continuation
 

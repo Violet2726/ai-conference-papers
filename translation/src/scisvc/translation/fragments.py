@@ -30,6 +30,7 @@ from scisvc.translation.continuations import (
     joined_source,
     layout_slices,
 )
+from scisvc.translation.markers import model_prose
 from scisvc.translation.pieces import _split_sentences
 from scisvc.translation.prompts import _MARKER_CONTRACT
 from scisvc.translation.roles import formula_values, marker_guidance, readings, shared_readings
@@ -283,14 +284,15 @@ def translate_continuation(
     joined_protected, combined_markers = session._protect_engine_input(
         joined_raw, formulas=formulas
     )
-    messages = session.prompt(joined_protected, combined_markers, formulas=formulas)
+    prose = model_prose(joined_protected, combined_markers)
+    messages = session.prompt(prose.text, prose.markers, formulas=formulas)
     messages[0]["content"] += (
         " The source is one continuous paragraph; translate it as a "
         "single unit and place every constituent where Chinese word "
         "order puts it, even when that moves it across the point "
         "where the printed layout broke the paragraph."
     )
-    order = _slot_order(combined_markers, owners)
+    order = _slot_order(prose.markers, owners)
     if order:
         messages[0]["content"] += (
             " Formula groups belong to separate PDF regions. Keep each group before "
@@ -301,14 +303,12 @@ def translate_continuation(
         messages, request_kind="paragraph_continuation"
     )
     if order:
-        candidate = _fit_sentence(
-            session, joined_protected, candidate, combined_markers, formulas, owners
-        )
+        candidate = _fit_sentence(session, prose.text, candidate, prose.markers, formulas, owners)
     translated = validate_candidate(
         session,
         joined_raw,
         joined_protected,
-        close_layout_seam(prepared, candidate, combined_markers),
+        close_layout_seam(prepared, prose.wrap(candidate), combined_markers),
         combined_markers,
         formulas=formulas,
         layout_label="plain text",
