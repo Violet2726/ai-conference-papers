@@ -96,7 +96,7 @@ final class Workspace {
         try await refreshFiles()
         guard let card, tracking, stamp > clearedAt else { return }
         let copy = file.origin.task.map { PDFPosition.Copy(id: $0, kind: file.origin.kind.rawValue, point: viewport.point) }
-        let next = PDFPosition(sha256: file.source, page: file.start + viewport.page - 1, at: stamp,
+        let next = PDFPosition(sha256: file.source, page: file.sourcePage(for: viewport.page), at: stamp,
                                first: file.origin.first, last: file.origin.last, copy: copy)
         try await edit(card) {
             $0.opened = max($0.opened, stamp)

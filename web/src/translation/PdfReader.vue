@@ -997,6 +997,7 @@ onBeforeUnmount(() => {
           v-if="finding && current"
           ref="searchBox"
           :doc="current.doc"
+          :first-page="firstPage"
           :page="page"
           :layer="visibleText"
           @close="toggleSearch"

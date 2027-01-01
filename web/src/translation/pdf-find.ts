@@ -2,14 +2,18 @@ import type { PDFDocumentProxy } from 'pdfjs-dist'
 import { Core } from '../../../paperdata/reader/core.ts'
 
 type Page = { text: string; breaks: Uint32Array }
-type Span = { start_utf16: number; end_utf16: number }
-export type Hit = { page: number; from: number; to: number }
+type Snippet = { before: string; hit: string; after: string }
+type Span = { start_utf16: number; end_utf16: number; snippet: Snippet }
+export type Hit = { page: number; from: number; to: number; snippet: Snippet }
 const encode = new TextEncoder()
 
 // TextLayer exposes concatenated original runs. A synthetic line ending
 // informs the matcher, but occupies no UTF-16 position in those runs.
 function matches(core: Core, page: number, source: Page, text: string, limit: number) {
-  const spans = core.scalar<Span[]>({ op: 'find_text', text, limit }, encode.encode(source.text))
+  const spans = core.scalar<Span[]>(
+    { op: 'find_text', text, limit, previews: true },
+    encode.encode(source.text),
+  )
   let i = 0
   function position(offset: number) {
     while (i < source.breaks.length && source.breaks[i]! < offset) i++
@@ -19,6 +23,7 @@ function matches(core: Core, page: number, source: Page, text: string, limit: nu
     page,
     from: position(span.start_utf16),
     to: position(span.end_utf16),
+    snippet: span.snippet,
   }))
 }
 

@@ -11,11 +11,13 @@ public struct PDFExcerpt: Identifiable, Equatable, Sendable {
     public var label: String { (translated ? "译文" : "原文") + "第 \(page) 页" }
 
     public func accepts(_ file: PDFFile) -> Bool {
-        guard (file.start...file.end).contains(page) else { return false }
+        localPage(in: file) != nil
+    }
+
+    public func localPage(in file: PDFFile) -> Int? {
         switch file.origin.kind {
-        case .original: return !translated
-        case .monolingual: return translated
-        case .bilingual: return true
+        case .original where translated, .monolingual where !translated: return nil
+        default: return file.localPage(for: page)
         }
     }
 

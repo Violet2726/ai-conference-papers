@@ -292,8 +292,9 @@ private struct ReadingControls: View {
                     NavigationStack {
                         List {
                             QualityReport(report: report, edition: session.file.origin.kind, locate: { source in
+                                guard let page = session.file.localPage(for: source) else { return }
                                 review = false
-                                session.jump(source - session.file.start + 1)
+                                session.jump(page)
                             }, repair: nil)
                         }
                         .navigationTitle("译稿核对")

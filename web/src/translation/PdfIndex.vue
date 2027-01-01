@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vu
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import Modal from '../ui/Modal.vue'
 import { t } from '../ui/preferences.ts'
+import { pdfPageLabel } from './status.ts'
 import type { Chapter } from './navigation.ts'
 import { observeEquations, publishedSections, scanPages, type Landmark, type Side } from './landmarks.ts'
 
@@ -157,11 +158,7 @@ onBeforeUnmount(() => life.abort())
                 <span
                   v-if="'page' in row"
                   :aria-current="row.page === page ? 'page' : undefined"
-                  :aria-label="
-                    (firstPage > 1 ? t('原文第 ', 'Source page ') : t('第 ', 'Page ')) +
-                    (row.page + firstPage - 1) +
-                    t(' 页', '')
-                  "
+                  :aria-label="pdfPageLabel(row.page, firstPage)"
                 >
                   {{ firstPage > 1 ? t('原文 ', 'Src. ') : '' }}{{ row.page + firstPage - 1 }}
                 </span>

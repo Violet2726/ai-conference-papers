@@ -160,6 +160,10 @@ export function pageLabel(first: number, last: number) {
     ? t('第 ' + first + ' 页', 'Page ' + first)
     : t('第 ' + first + '–' + last + ' 页', 'Pages ' + first + '–' + last)
 }
+export function pdfPageLabel(page: number, firstPage: number) {
+  const source = firstPage + page - 1
+  return firstPage > 1 ? t('原文第 ' + source + ' 页', 'Source page ' + source) : pageLabel(page, page)
+}
 function pageList(pages?: number[]) {
   if (!pages?.length) return ''
   const ranges: string[] = []

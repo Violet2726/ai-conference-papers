@@ -848,6 +848,26 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
   await field.fill('figure')
   const counter = reader.locator('.pdf-find [role=status]')
   await expect(counter).toHaveText('1 / 2')
+  const picker = reader.getByRole('button', { name: '匹配列表' })
+  const choices = reader.getByRole('region', { name: '匹配结果' })
+  const passages = choices.getByRole('listitem').getByRole('button')
+  await field.press('ArrowDown')
+  await expect(passages.first()).toBeFocused()
+  await expect(passages.first()).toHaveAttribute('aria-current', 'true')
+  await expect(passages.first()).toContainText('原文第 2 页')
+  await expect(passages.last()).toContainText('原文第 3 页')
+  await page.keyboard.press('ArrowDown')
+  await expect(passages.last()).toBeFocused()
+  // Moving through the list must not move the PDF until a result is selected.
+  await expect(page.getByLabel('PDF 页码')).toHaveValue('1')
+  await page.keyboard.press('Enter')
+  await expect(picker).toBeFocused()
+  await expect(choices).toHaveCount(0)
+  await expect(page.getByLabel('PDF 页码')).toHaveValue('2')
+  await picker.click()
+  await expect(passages.last()).toBeFocused()
+  await passages.first().click()
+  await expect(page.getByLabel('PDF 页码')).toHaveValue('1')
   await field.press('Enter')
   await expect(counter).toHaveText('2 / 2')
   await expect(reader.locator('canvas[aria-label]')).toHaveAttribute('aria-label', '译文 PDF · 2')
@@ -858,6 +878,14 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
   await field.fill('other')
   await field.fill('interpretability with PMI-based')
   await expect(counter).toHaveText('1 / 1')
+  await picker.click()
+  await expect(choices.locator('mark')).toHaveText('interpretability with PMI-based')
+  expect(await choices.locator('bdi').textContent()).toContain(
+    'Robust interpretability with PMI-based metrics',
+  )
+  await page.keyboard.press('Escape')
+  await expect(choices).toHaveCount(0)
+  await expect(field).toBeVisible()
   // Highlight only the printed runs, including both original hyphens.
   await expect
     .poll(() =>
@@ -866,6 +894,17 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
       ),
     )
     .toBe('inter-pretability with PMI-based')
+  const largeType = await page.addStyleTag({ content: 'html { font-size: 150% !important }' })
+  await field.fill('obust')
+  await expect(counter).toHaveText('1 / 1')
+  await picker.click()
+  await expect(choices.locator('mark')).toHaveText('obust')
+  expect(await choices.locator('bdi').textContent()).toContain('Robust')
+  expect(
+    await field.evaluate((el) => el.clientWidth / parseFloat(getComputedStyle(el).fontSize)),
+  ).toBeGreaterThanOrEqual(4)
+  await page.keyboard.press('Escape')
+  await largeType.evaluate((style) => style.remove())
   await field.fill('missing anchor')
   await expect(counter).toHaveText('无匹配')
   expect(await page.evaluate(() => CSS.highlights.has('paper-active'))).toBe(false)

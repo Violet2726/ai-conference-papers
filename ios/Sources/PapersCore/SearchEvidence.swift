@@ -37,7 +37,7 @@ public struct SearchEvidence: Equatable, Sendable {
         return rows
     }
 
-    public struct Snippet: Equatable, Sendable {
+    public struct Snippet: Decodable, Equatable, Sendable {
         public let before, hit, after: String
     }
     public let matches: [SearchMatch]

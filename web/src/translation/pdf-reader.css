@@ -24,6 +24,7 @@
   padding: 6px max(7px, env(safe-area-inset-right)) 6px max(7px, env(safe-area-inset-left));
 }
 .pdf-top {
+  position: relative;
   min-width: 0;
 }
 .pdf-reader header {

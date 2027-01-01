@@ -25,5 +25,6 @@ import Testing
     #expect(!anchors[1].accepts(file(.original, 1...12)))
     #expect(!anchors[1].accepts(file(.bilingual, 1...11)))
     #expect(anchors[1].accepts(file(.bilingual, 9...14)))
+    #expect(anchors[1].localPage(in: file(.bilingual, 9...14)) == 4)
     #expect(anchors[1].accepts(file(.monolingual, 12...12)))
 }

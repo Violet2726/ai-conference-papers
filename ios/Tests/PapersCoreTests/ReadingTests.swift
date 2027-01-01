@@ -117,7 +117,14 @@ import Testing
     let hit = try #require(PDFTextSearch("typically").matches(in: wrapped, limit: 1).first)
     #expect(hit.snippet.before == "Open-domain systems ")
     #expect(hit.snippet.hit == "typically")
+    #expect(hit.snippet.after == " search 检索.")
     #expect(try PDFTextSearch("检索").matches(in: wrapped, limit: 1).first?.snippet.hit == "检索")
+
+    let line = "The re-\ntriever uses 👩🏾‍🔬 and another retriever"
+    let full = try #require(PDFTextSearch("👩").matches(in: line, limit: 1).first)
+    #expect(full.snippet.before == "The retriever uses ")
+    #expect(full.snippet.hit == "👩🏾‍🔬")
+    #expect((line as NSString).substring(with: full.range) == "👩🏾‍🔬")
 }
 
 @Test func jumpHistoryRestoresColumnZoomAndDropsSupersededBranch() {
@@ -155,6 +162,13 @@ import Testing
     let original = file(.original, article, digest: source)
     let translation = file(.monolingual, article, digest: String(repeating: "b", count: 64))
     let spread = file(.bilingual, article, digest: String(repeating: "c", count: 64))
+    for page in 1...4 {
+        #expect(translation.sourcePage(for: page) == page + 3)
+        #expect(spread.localPage(for: page + 3) == page)
+        #expect(original.localPage(for: page) == page)
+    }
+    #expect(spread.localPage(for: 3) == nil)
+    #expect(spread.localPage(for: 8) == nil)
     let input = ReadingViewport(page: 5, point: PDFPoint(x: 0.32, y: 0.67), widthRatio: 1.7, region: 1)
     let partial = try #require(translation.position(from: original, viewport: input, translated: false))
     #expect(partial.page == 2 && partial.point == input.point && partial.region == nil)

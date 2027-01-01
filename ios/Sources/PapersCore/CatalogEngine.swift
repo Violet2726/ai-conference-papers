@@ -24,6 +24,7 @@ final class CatalogEngine {
         var ordinals: [Int]?
         var offset: Int?
         var limit: Int?
+        var previews: Bool?
         var format: String?
         var start: Bool?
         var end: Bool?

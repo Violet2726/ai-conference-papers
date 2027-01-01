@@ -49,6 +49,11 @@ test('PDF find maps synthetic EOLs to printed runs, reuses pages and stops on cl
   const first = (await found.next()).value!.hits[0]!
   assert.equal(first.page, 2)
   assert.equal(lines.join('').slice(first.from, first.to), 'pre-processing and low-rank')
+  assert.deepEqual(first.snippet, {
+    before: '🧠 data ',
+    hit: 'preprocessing and low-rank',
+    after: ' maps, x².',
+  })
   current.abort()
   await assert.rejects(found.next(), { name: 'AbortError' })
   assert.deepEqual(requests, [2])

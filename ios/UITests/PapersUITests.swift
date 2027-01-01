@@ -514,6 +514,25 @@ final class PapersUITests: XCTestCase {
         flip.tap()
         XCTAssertTrue(flip.wait(for: \.label, toEqual: "看译文", timeout: 12))
         capture(name + " bilingual original")
+        if range != nil {
+            app.buttons["readerFind"].tap()
+            let find = app.searchFields.firstMatch
+            XCTAssertTrue(find.waitForExistence(timeout: 10))
+            type("prompt", in: find, app: app)
+            let hit = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pdfHit-1-'")).firstMatch
+            XCTAssertTrue(hit.waitForExistence(timeout: 15))
+            XCTAssertTrue(hit.label.contains("原文第 \(start) 页"), hit.label)
+            XCTAssertTrue(hit.label.lowercased().contains("prompt"), hit.label)
+            capture("Partial search results")
+            hit.tap()
+            expect("双语对照", page: 1, source: start)
+            XCTAssertTrue(app.buttons["excerpt"].waitForExistence(timeout: 10))
+            capture("Partial search selection")
+            let back = app.buttons["readerBack"]
+            XCTAssertTrue(back.waitForExistence(timeout: 12))
+            back.tap()
+            expect("双语对照", page: 2, source: start + 1)
+        }
         choose("原文")
         expect("原文", page: start + 1, source: start + 1)
         capture(name + " source location")

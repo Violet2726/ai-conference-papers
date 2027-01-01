@@ -37,7 +37,12 @@ final class ReadingSession {
     let workspace: Workspace
     let card: Paper?
     var spread: Bool { file.origin.kind == .bilingual }
-    var sourcePage: Int { file.start + page - 1 }
+    var sourcePage: Int { file.sourcePage(for: page) }
+
+    func pageLabel(_ local: Int) -> String {
+        file.start == 1 ? "第 \(local) 页" : "原文第 \(file.sourcePage(for: local)) 页"
+    }
+
     var label: String {
         if analyzing { return "分析版面" }
         if focusing {
@@ -306,9 +311,8 @@ final class ReadingSession {
     }
 
     func locate(_ quote: PDFExcerpt, remember: Bool = true) {
-        guard quote.accepts(file) else { return }
+        guard let target = quote.localPage(in: file) else { return }
         if remember, let here = viewport() { trail.leave(here) }
-        let target = quote.page - file.start + 1
         analysisTask?.cancel()
         focusing = false
         translated = spread && quote.translated
@@ -416,7 +420,7 @@ final class ReadingSession {
                 }
                 right = side
             }
-            try await workspace.appendExcerpt(selection, page: file.start + index, to: card, translated: right)
+            try await workspace.appendExcerpt(selection, page: file.sourcePage(for: index + 1), to: card, translated: right)
             endFind()
         } catch { issue = error.localizedDescription }
     }

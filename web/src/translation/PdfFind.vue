@@ -1,13 +1,20 @@
 <script setup lang="ts">
-import { ref, watch, onBeforeUnmount, onMounted } from 'vue'
+import { ref, shallowReactive, watch, onBeforeUnmount, onMounted } from 'vue'
 import { ChevronDown, ChevronUp, Search, X } from '@lucide/vue'
 import type { PDFDocumentProxy, TextLayer } from 'pdfjs-dist'
 import { pdfSearch, type Hit } from './pdf-find.ts'
+import PdfMatches from './PdfMatches.vue'
 import { t } from '../ui/preferences.ts'
 
-const props = defineProps<{ doc: PDFDocumentProxy; page: number; layer: TextLayer | undefined }>()
+const props = defineProps<{
+  doc: PDFDocumentProxy
+  page: number
+  firstPage: number
+  layer: TextLayer | undefined
+}>()
 const emit = defineEmits<{ goto: [page: number]; reveal: [rect: DOMRect]; close: [] }>()
 const field = ref<HTMLInputElement>()
+const picker = ref<InstanceType<typeof PdfMatches>>()
 const query = ref('')
 const current = ref(0),
   total = ref(0),
@@ -15,7 +22,7 @@ const current = ref(0),
   truncated = ref(false),
   unavailable = ref(false)
 const scan = pdfSearch(props.doc, () => props.page)
-const hits: Hit[] = []
+const hits = shallowReactive<Hit[]>([])
 let dest = false
 const focus = () => {
   field.value?.focus({ preventScroll: true })
@@ -133,55 +140,73 @@ onBeforeUnmount(clear)
     @submit.prevent="step()"
     @keydown.esc.prevent.stop="emit('close')"
   >
-    <label>
+    <div class="pdf-query">
       <Search aria-hidden="true" />
-      <input
-        ref="field"
-        v-model="query"
-        type="search"
-        :aria-label="t('在 PDF 中查找', 'Find in PDF')"
-        :placeholder="t('在 PDF 中查找', 'Find in PDF')"
-        autocomplete="off"
-        autocapitalize="off"
-        spellcheck="false"
-        enterkeyhint="search"
-        @keydown.enter="
-          (e) => {
-            if (!e.isComposing) {
-              e.preventDefault()
-              step(e.shiftKey)
+      <div class="pdf-term">
+        <input
+          ref="field"
+          v-model="query"
+          type="search"
+          :aria-label="t('在 PDF 中查找', 'Find in PDF')"
+          :placeholder="t('在 PDF 中查找', 'Find in PDF')"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+          enterkeyhint="search"
+          @keydown.down="
+            (e) => {
+              if (total && !e.isComposing) {
+                e.preventDefault()
+                picker?.open()
+              }
             }
-          }
-        "
+          "
+          @keydown.enter="
+            (e) => {
+              if (!e.isComposing) {
+                e.preventDefault()
+                step(e.shiftKey)
+              }
+            }
+          "
+        />
+        <span
+          role="status"
+          aria-live="polite"
+          :title="
+            truncated
+              ? t(
+                  '仅列出前一万处匹配，请缩小查找范围',
+                  'Showing the first 10,000 matches. Try a longer phrase.',
+                )
+              : undefined
+          "
+        >
+          {{
+            !query.trim()
+              ? ''
+              : total
+                ? current +
+                  ' / ' +
+                  total +
+                  (unavailable ? t('（部分）', ' (partial)') : truncated ? '+' : pending ? '…' : '')
+                : unavailable
+                  ? t('查找不可用', 'Unavailable')
+                  : pending
+                    ? '…'
+                    : t('无匹配', 'No results')
+          }}
+        </span>
+      </div>
+      <PdfMatches
+        v-if="total"
+        ref="picker"
+        :hits="hits"
+        :current="current - 1"
+        :first-page="firstPage"
+        @choose="select"
       />
-      <span
-        role="status"
-        aria-live="polite"
-        :title="
-          truncated
-            ? t(
-                '仅列出前一万处匹配，请缩小查找范围',
-                'Showing the first 10,000 matches. Try a longer phrase.',
-              )
-            : undefined
-        "
-      >
-        {{
-          !query.trim()
-            ? ''
-            : total
-              ? current +
-                ' / ' +
-                total +
-                (unavailable ? t('（部分）', ' (partial)') : truncated ? '+' : pending ? '…' : '')
-              : unavailable
-                ? t('查找不可用', 'Unavailable')
-                : pending
-                  ? '…'
-                  : t('无匹配', 'No results')
-        }}
-      </span>
-    </label>
+    </div>
     <button
       type="button"
       class="icon"
@@ -214,7 +239,7 @@ onBeforeUnmount(clear)
   gap: 0.25rem;
   padding: 0.42rem 0.7rem;
 }
-.pdf-find label {
+.pdf-query {
   display: flex;
   align-items: center;
   flex: 1;
@@ -223,19 +248,27 @@ onBeforeUnmount(clear)
   border-radius: 9px;
   border: 1px solid var(--stroke);
   background: var(--bg);
-  padding: 0 0.62rem;
+  padding: 0 0.2rem 0 0.62rem;
 }
-.pdf-find label:focus-within {
+.pdf-query:focus-within {
   border-color: var(--focus);
   box-shadow: 0 0 0 2px var(--tint);
 }
-.pdf-find label svg {
+.pdf-query > svg {
   color: var(--dim);
   width: 1rem;
   flex: none;
 }
-.pdf-find input {
+.pdf-term {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
   flex: 1;
+  column-gap: 6px;
+}
+.pdf-find input {
+  flex: 1 0 min(6rem, 100%);
   min-width: 0;
   width: 100%;
   height: 2.5rem;
@@ -245,11 +278,12 @@ onBeforeUnmount(clear)
   background: none;
   padding: 0;
 }
-.pdf-find span {
-  white-space: nowrap;
+.pdf-term span {
   font-size: var(--small);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
+  text-wrap: balance;
+  padding-block: 0 0.16rem;
 }
 .pdf-selection ::highlight(paper-find) {
   background-color: #ffc40066;
@@ -264,10 +298,11 @@ onBeforeUnmount(clear)
     padding-inline: 6px;
     gap: 0;
   }
-  .pdf-find label {
-    padding-inline: 7px;
+  .pdf-query {
+    padding-inline: 7px 2px;
+    gap: 2px;
   }
-  .pdf-find label svg {
+  .pdf-query > svg {
     display: none;
   }
 }

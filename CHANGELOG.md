@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Browse PDF matches in context before jumping on the Web. Both readers use core 2.7.0 to keep complete characters and join wrapped words in previews. Search results in partial translations show source page numbers.
 - Find a passage across both broken words and hyphenated compounds in the iPhone and Web PDF readers. Core 2.6.0 returns the printed selection, including original ligatures and line breaks.
 - Share source ranges for inline typography and equations in core 2.5.0. Styled phrases wrap in both readers. Copying a whole expression preserves its TeX, and a partial phrase yields the selected text. Long equations fit the printed column.
 - Resolve OpenReview discussion links to the paper in shared core 2.4.0. The saved query drops comment and referrer parameters. Repeated or unknown parameters remain invalid.

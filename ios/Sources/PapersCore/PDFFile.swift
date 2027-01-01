@@ -57,7 +57,16 @@ public struct PDFFile: Codable, Identifiable, Hashable, Sendable {
     public var source: String { origin.hash ?? digest }
     public var id: String { [origin.paper ?? "", origin.task ?? "", origin.kind.rawValue, digest].joined(separator: "/") }
     public var start: Int { origin.first ?? 1 }
-    public var end: Int { start + pages - 1 }
+    public var end: Int { sourcePage(for: pages) }
+
+    /// File navigation is one-based within the PDF. Excerpts, review
+    /// evidence and synchronized positions use the original page number.
+    public func sourcePage(for local: Int) -> Int { start + local - 1 }
+
+    public func localPage(for source: Int) -> Int? {
+        guard source >= start, source <= end else { return nil }
+        return source - start + 1
+    }
 
     /// A verified second download can add the report to an older local
     /// copy. It must not relabel a restored file or reset reading progress.
@@ -94,10 +103,8 @@ public struct PDFFile: Codable, Identifiable, Hashable, Sendable {
     }
 
     public func position(from other: PDFFile, viewport: ReadingViewport, translated: Bool) -> ReadingViewport? {
-        guard sharesSource(with: other), viewport.page > 0, viewport.page <= other.pages else { return nil }
-        let sourcePage = other.start + viewport.page - 1
-        let local = sourcePage - start + 1
-        guard local > 0, local <= pages else { return nil }
+        guard sharesSource(with: other), viewport.page > 0, viewport.page <= other.pages,
+              let local = localPage(for: other.sourcePage(for: viewport.page)) else { return nil }
         return viewport.mapped(to: local, fromSpread: other.origin.kind == .bilingual,
                                toSpread: origin.kind == .bilingual, translated: translated)
     }
@@ -111,8 +118,7 @@ public struct PDFFile: Codable, Identifiable, Hashable, Sendable {
     }
 
     public func position(for saved: PDFPosition) -> ReadingViewport? {
-        guard saved.sha256 == source && (start...end).contains(saved.page) else { return nil }
-        let number = saved.page - start + 1
+        guard saved.sha256 == source, let number = localPage(for: saved.page) else { return nil }
         guard let copy = saved.copy, copy.id == origin.task, let focus = copy.point else {
             return ReadingViewport(page: number)
         }
@@ -128,7 +134,7 @@ public extension LibrarySnapshot {
         guard let id = file.origin.paper, let saved = entries[id]?.pdfPosition,
               saved.at > file.visited, saved.sha256 == file.source,
               saved.first == file.origin.first, saved.last == file.origin.last,
-              (file.start...file.end).contains(saved.page) else { return file.visited }
+              file.localPage(for: saved.page) != nil else { return file.visited }
         if let copy = saved.copy {
             guard copy.id == file.origin.task, copy.kind == file.origin.kind.rawValue else { return file.visited }
         } else if file.origin.kind != .original { return file.visited }

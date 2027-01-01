@@ -79,7 +79,7 @@ struct FindSheet: View {
                                 } label: {
                                     VStack(alignment: .leading, spacing: 4) {
                                         HStack {
-                                            Text("第 \(hit.page) 页")
+                                            Text(session.pageLabel(hit.page))
                                             if search.current == index { Image(systemName: "checkmark") }
                                         }.font(.caption.weight(.semibold)).foregroundStyle(.tint)
                                         Text(hit.emphasis).foregroundStyle(Color.primary).font(.callout).lineLimit(4)

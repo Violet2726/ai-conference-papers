@@ -271,11 +271,11 @@ private struct LandmarkIndex: View {
                         .padding(.leading, CGFloat(min(mark.level, 3) * 14))
                 }
                 Spacer(minLength: 4)
-                let source = session.file.start + mark.page - 1
+                let source = session.file.sourcePage(for: mark.page)
                 Text(session.file.start == 1 ? String(mark.page) : "原文 \(source)")
                     .font(.callout.monospacedDigit())
                     .foregroundStyle(mark.page == session.page ? Color.accentColor : Color.secondary)
-                    .accessibilityLabel(session.file.start == 1 ? "第 \(mark.page) 页" : "原文第 \(source) 页")
+                    .accessibilityLabel(session.pageLabel(mark.page))
             }
             if let window = mark.window {
                 EquationExcerpt(document: session.analysis, page: mark.page, window: window)
