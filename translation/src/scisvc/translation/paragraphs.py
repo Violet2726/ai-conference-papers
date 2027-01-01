@@ -277,7 +277,7 @@ def validate_candidate(
                     session,
                     prompt,
                     # Do not prime a new translation with the wrong assignments.
-                    "" if timing or results else candidate,
+                    "" if timing or results or margin else candidate,
                     slots,
                     validation_details={
                         "incomplete_clause": bool(unfinished),

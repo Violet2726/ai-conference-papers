@@ -133,6 +133,20 @@ def cases():
             f"我们使用至少 {y} 轮",
         )
         yield pair(
+            "lost_ceiling",
+            "review",
+            f"latency decreased by up to {x}%",
+            f"延迟最多降低了 {x}%",
+            f"延迟降低了 {x}%",
+        )
+        yield pair(
+            "exchanged_limits",
+            "review",
+            f"recall increased by over {x}% and error decreased by about {y}%",
+            f"误差降低了约 {y}%，召回率提高了超过 {x}%",
+            f"误差降低了超过 {y}%，召回率提高了约 {x}%",
+        )
+        yield pair(
             "direction_up",
             "review",
             f"the rate increased by {x}%",

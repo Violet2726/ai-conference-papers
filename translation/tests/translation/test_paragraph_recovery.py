@@ -770,6 +770,7 @@ def test_margin_repair_has_one_attempt_and_needs_an_explicit_gain(monkeypatch, r
         calls.append(opts)
         data = json.loads(messages[-1]["content"])
         assert data["improvement_over_baseline"] == ["V2"]
+        assert data["candidate"] == ""
         return json.dumps({"translation": revision})
 
     session = _translator_with_completion(monkeypatch, complete)
@@ -782,6 +783,28 @@ def test_margin_repair_has_one_attempt_and_needs_an_explicit_gain(monkeypatch, r
     assert result == (
         "该编码器在图像上比 BASE 提高了 7%。" if accepted else "该编码器在图像上的 BASE 优于 7%。"
     )
+
+
+@pytest.mark.parametrize(("limit", "accepted"), [("至多", True), ("至少", False), ("", False)])
+def test_limit_revision_needs_both_a_correct_role_and_a_preserved_bound(
+    monkeypatch, limit, accepted
+):
+    from scisvc.translation.paragraphs import validate_candidate
+
+    calls = []
+
+    def complete(messages, **opts):
+        calls.append(opts["request_kind"])
+        data = json.loads(messages[-1]["content"])
+        assert data["candidate"] == "" and data["decrease_by"] == ["V1"]
+        return json.dumps({"translation": f"该算法{limit}可将延迟降低 [[V1]]。"})
+
+    session = _translator_with_completion(monkeypatch, complete)
+    source = "The algorithm reduces latency by up to 19%."
+    protected, markers = session._protect_engine_input(source)
+    result = validate_candidate(session, source, protected, "该算法将延迟降至 [[V1]]。", markers)
+    assert len(calls) == 1
+    assert result == ("该算法至多可将延迟降低 19%。" if accepted else "该算法将延迟降至 19%。")
 
 
 def test_sentence_recovery_reviews_the_actual_reconstructed_rates(monkeypatch):

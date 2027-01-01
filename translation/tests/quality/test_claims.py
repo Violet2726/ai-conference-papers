@@ -159,8 +159,8 @@ def test_authored_mutation_controls_and_faults():
 
     report = evaluate()
     assert report["misses"] == []
-    assert report["controls"] == {"no_cue": 200}
-    assert report["mutations"] == {"reject->reject": 100, "review->review": 100}
+    assert report["controls"] == {"no_cue": 220}
+    assert report["mutations"] == {"reject->reject": 100, "review->review": 120}
 
 
 def test_sentence_boundary_after_a_numeric_result():

@@ -335,7 +335,8 @@ def repair_translation(
         + (
             " A percentage changed its meaning. Distinguish a change by an amount "
             "(提高了 or 降低了) from reaching a level (提高到 or 降至) and from the "
-            "comparison baseline. Preserve the order of parallel values with 分别, "
+            "comparison baseline. Keep every limit (超过, 至少, 最多) and approximation "
+            "with its own amount. Preserve the order of parallel values with 分别, "
             "their metrics, reference methods, qualifiers and all other claims."
             if details.get("changed_margin")
             else ""

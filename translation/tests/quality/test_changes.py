@@ -44,6 +44,46 @@ def test_percent_list_is_not_a_list_of_absolute_scores(source, right, wrong):
     assert not margins_confirmed(source, wrong)
 
 
+@pytest.mark.parametrize(
+    ("source", "right", "wrong"),
+    [
+        ("Cost fell by up to 12%.", "成本最高可降低 12%。", "成本降低了 12%。"),
+        ("Latency dropped by at most 5%.", "时延降幅不超过 5%。", "时延降幅超过 5%。"),
+        (
+            "We cut cost by 5%. Error fell by at least 5%.",
+            "误差降低 5% 以上。成本减少了 5%。",
+            "误差降低不到 5%。成本减少了 5%。",
+        ),
+        ("Accuracy rose by over 5–8%.", "准确率提高了超过 5-8%。", "准确率至少提高 5–8%。"),
+        ("Throughput increased to about 85%.", "吞吐量提高到 85% 左右。", "吞吐量提高到 85%。"),
+        ("Cost fell by less than 8%.", "成本降幅小于 8%。", "成本降幅最多为 8%。"),
+        ("We improve quality by ~7%.", "质量大约提升 7%。", "质量提升了 7%。"),
+        ("We reduce latency by up to ~26%.", "我们最多可将延迟降低约 26%。", "延迟降低约 26%。"),
+        (
+            "Quality improved by at least 5% and errors decreased by up to 10%.",
+            "错误最多减少了 10%，质量提高了至少 5%。",
+            "错误至少减少了 10%，质量最多提高了 5%。",
+        ),
+    ],
+)
+def test_bounds_remain_attached_to_their_measurements(source, right, wrong):
+    assert margins_confirmed(source, right)
+    assert not misplaced_margin(source, right)
+    assert not margins_confirmed(source, wrong)
+    assert misplaced_margin(source, wrong)
+    assert needs_claim_review(source, wrong)
+
+
+def test_limit_scope_never_borrows_another_clause_or_an_unconfirmed_number():
+    source = "Performance improved by approximately 9%."
+    assert not margins_confirmed(source, "性能改善，结果约为 9%。")
+    assert not misplaced_margin(source, "性能改善，结果约为 9%。")
+    assert misplaced_margin(source, "约有五千条数据，性能提高了 9%。")
+    assert not margins_confirmed(source, "性能约提高了 19%。")
+    assert margins_confirmed("We improved by {v1}%.", "性能提高了约 {v1}%。")
+    assert not misplaced_margin("Errors did not decrease by over 8%.", "错误并未减少 8%。")
+
+
 def test_changes_share_glyphs_and_markers_but_never_the_underlying_values():
     source = (
         "Accuracy improved by [[V1]]% and [[V2]] while cost fell by [[V3]]. "
