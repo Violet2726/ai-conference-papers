@@ -212,29 +212,6 @@ def _restore_misdecoded_defined_as(source: str, translated: str, document_text: 
     return translated
 
 
-def _retained_source_text(text: str) -> str:
-    """Source row retained by policy, returned byte-identical.
-
-    BabelDOC keeps a paragraph's original glyph composition only
-    when the returned text equals its input exactly. Any edit --
-    even rejoining a line-break hyphen ("Intersec- tional" ->
-    "Intersectional") -- forces the paragraph through reflow
-    typesetting, whose Latin word spacing drops spaces in narrow
-    justified columns: retained CLIP reference entries printed
-    "andStar", "Conferenceon", "preprintarXiv", "MITpress" at a
-    shrunken font size, while byte-identical entries kept the
-    original spacing, hyphenation, and size. Rows retained by
-    policy (bibliography, figure text, document labels, and
-    classification-preserved reference/code/non-prose rows)
-    therefore return the input untouched. Optional rows retained
-    only on evidence (affiliation footnotes, contact and venue
-    lines), whose paragraph may reflow alongside translated
-    neighbours, keep the rejoined surface instead: an exact return
-    there printed the extraction split "Promo- tion" mid-line.
-    """
-    return text
-
-
 def _prose_punctuation(source: str, translated: str) -> str:
     """Resolve doubled stops and mixed pairs across layout tags in Chinese prose."""
     if "。" in translated and "。。" not in source and ".." not in source:

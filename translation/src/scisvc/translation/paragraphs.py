@@ -8,9 +8,6 @@ from scisvc.classification.decision import classify_row
 from scisvc.classification.rows import (
     terminal_formula_prose_source,
 )
-from scisvc.classification.surface import (
-    rejoin_line_break_hyphens,
-)
 from scisvc.errors import ServiceError
 from scisvc.paragraph_validation import validate_paragraph
 from scisvc.protection import restore
@@ -58,51 +55,39 @@ def validate_candidate(
     layout_label: str = "",
     formulas: dict[str, str] | None = None,
 ) -> str:
-    # One serialization inside this function: the restored form
-    # protection and the model saw. Validating against the raw
-    # row extracts different identifiers than the protected
-    # input carries ("theImageNet-1k" glued by extraction vs
-    # the restored "the ImageNet-1k" whose identifier alone was
-    # markerised), so every candidate fails deterministically
-    # and repair repeats the same mismatch (CLIP gen-0423 BiT
-    # paragraph fell back to English). Retained byte-identical
-    # rows never enter here; the optional-row return below
-    # already rejoined line-break hyphens rather than echoing
-    # the raw row.
+    # Validate the same identifiers that protection and the model saw.
+    # Keep the original layout string separately for an unchanged row.
+    original = source
     source = session._restore_input_spaces(source, formulas)
     minimum_han_source = terminal_formula_prose_source(source)
     classification = classify_row(source, layout_label)
     if classification.allows_unchanged:
-        # Optional bibliographic rows never justify a marker-repair
-        # request: an empty, echoed, or marker-damaged result simply
-        # retains the source row.
-        if candidate.strip() in {"", protected_source.strip(), source.strip()}:
-            return rejoin_line_break_hyphens(source)
-        try:
-            translated = restore(
-                normalize_marker_context(candidate, protected_source, markers), markers
-            ).strip()
-        except ServiceError:
-            return rejoin_line_break_hyphens(source)
-        try:
-            validate_paragraph(
-                source,
-                translated,
-                layout_label=layout_label,
-                required=classification.should_translate,
-                minimum_han_source=minimum_han_source,
-            )
-        except ServiceError as error:
-            if error.code not in {
-                "MODEL_LANGUAGE_MISMATCH",
-                "MODEL_OUTPUT_INCOMPLETE",
-                "PROTECTED_CONTENT_MISMATCH",
-            }:
-                raise
-            return rejoin_line_break_hyphens(source)
-        return _restore_source_surface(
-            source, space_rich_boundaries(translated), session.document_text
-        )
+        if candidate.strip() not in {"", protected_source.strip(), source.strip()}:
+            try:
+                translated = restore(
+                    normalize_marker_context(candidate, protected_source, markers), markers
+                ).strip()
+                validate_paragraph(
+                    source,
+                    translated,
+                    layout_label=layout_label,
+                    required=False,
+                    minimum_han_source=minimum_han_source,
+                )
+            except ServiceError as error:
+                session.check_repairable(
+                    error,
+                    {
+                        "MODEL_LANGUAGE_MISMATCH",
+                        "MODEL_OUTPUT_INCOMPLETE",
+                        "PROTECTED_CONTENT_MISMATCH",
+                    },
+                )
+            else:
+                return _restore_source_surface(
+                    source, space_rich_boundaries(translated), session.document_text
+                )
+        return session.retained_optional(original, formulas)
     validation_details: dict[str, object] | None = None
     try:
         translated, candidate = restore_model_text(

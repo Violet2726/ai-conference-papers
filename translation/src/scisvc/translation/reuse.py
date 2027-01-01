@@ -8,7 +8,6 @@ from collections.abc import Callable
 from dataclasses import replace
 
 from scisvc.classification.rows import layout_label, terminal_formula_prose_source
-from scisvc.classification.surface import rejoin_line_break_hyphens
 from scisvc.errors import ServiceError
 from scisvc.paragraph_validation import validate_paragraph
 from scisvc.text_shape import NUMERIC_CITATION
@@ -55,7 +54,7 @@ def _continuation_key(rows: list[dict]) -> GroupKey:
 class DocumentTranslations:
     """A repeated row can carry a new label. Validate the cached value under that label."""
 
-    def __init__(self, restore_spaces: Callable[[str], str]):
+    def __init__(self, restore_spaces: Callable[[str, dict[str, str] | None], str]):
         self._restore_spaces = restore_spaces
         self._lock = threading.Lock()
         self._rows: dict[RowKey, tuple[str, str]] = {}
@@ -141,7 +140,7 @@ class DocumentTranslations:
             # restored serialization; re-judging it against the raw
             # row would reject exactly the glued-identifier rows
             # restoration repaired.
-            restored = self._restore_spaces(source)
+            restored = self._restore_spaces(source, formulas)
             validate_paragraph(
                 restored,
                 translated,
@@ -160,16 +159,11 @@ class DocumentTranslations:
             existing = self._rows.get(key)
             if existing is None and len(self._rows) >= _LIMIT:
                 return
-            if (
-                existing is not None
-                and existing[1] != rejoin_line_break_hyphens(source)
-                and translated == rejoin_line_break_hyphens(source)
-            ):
-                # A retained-source result under an optional label
-                # must not evict a real translation of the same text;
-                # alternating labels would otherwise re-pay for the
-                # translation on every cycle.
-                return
             if existing == (label, translated):
                 return
+            if existing is not None and existing[1] != translated:
+                # Neither an exact echo nor a row reflowed to join split
+                # words may evict a real translation for another label.
+                if translated == source or translated == self._restore_spaces(source, formulas):
+                    return
             self._rows[key] = (label, translated)

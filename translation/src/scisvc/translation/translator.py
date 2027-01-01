@@ -57,7 +57,6 @@ from scisvc.translation.roles import bind_measurements, label_expressions, marke
 from scisvc.translation.routing import RowContext
 from scisvc.translation.source import (
     _restore_source_surface,
-    _retained_source_text,
     render_inline_values,
 )
 from scisvc.translation.terminology import DocumentGlossary
@@ -287,27 +286,27 @@ class BoundedOpenAITranslator(OpenAITranslator):
         fixed_label = self.terminology.label(text, label, reference=reference)
         if fixed_label is not None:
             return fixed_label
-        if preserve_document_label(text, label, self.document_labels):
-            return _retained_source_text(text)
-        if reference:
-            return _retained_source_text(text)
-        if self._is_figure_row(text, label, context.pages):
-            return _retained_source_text(text)
+        if (
+            reference
+            or preserve_document_label(text, label, self.document_labels)
+            or self._is_figure_row(text, label, context.pages)
+        ):
+            return text
         title_translation = self.translations.title(text)
         if title_translation is not None:
             return title_translation
         if retained_by_selection(self, label):
-            return _retained_source_text(text)
+            return text
         classification = classify_row(text, label)
         if classification.preserve:
-            return _retained_source_text(text)
+            return text
         translated = self.translations.lookup(text, label, context.formulas)
         if translated is None:
             # A failed sibling can trigger a whole-batch fallback.
             # Keep a validated short translation before deciding that
             # returning its original wording is permissible.
             if classification.allows_unchanged:
-                return rejoin_line_break_hyphens(text)
+                return self.retained_optional(text, context.formulas)
             if parts := context.annotation or inline_annotation_parts(text):
                 translated = self._translate_inline_annotation(parts, label)
             else:
@@ -340,13 +339,18 @@ class BoundedOpenAITranslator(OpenAITranslator):
             render_inline_values(text, translated, context.formulas) if translated != text else text
         )
 
+    def retained_optional(self, text: str, formulas: dict[str, str] | None) -> str:
+        # BabelDOC keeps the printed glyphs only for an exact match. Adding
+        # a model-facing space can collapse two datelines or resize a byline.
+        # Only repair split words. If that forces reflow, restore spaces too.
+        joined = rejoin_line_break_hyphens(text, self.document_vocabulary)
+        if joined == text:
+            return text
+        return self.document_vocabulary.restore_glued_spaces(joined, formulas)
+
     def _restore_input_spaces(self, value: str, formulas: dict[str, str] | None = None) -> str:
-        # Undo line-break hyphenation and restore line-join spaces
-        # before anything else reads the row: protection and the
-        # model see whole words, never a bare fragment like "ev" or
-        # a glued cluster like "Inaddition tostudyingthe". Retained
-        # rows never pass through here, so their byte-identical
-        # return is untouched.
+        # Protection and validation need complete words even when the
+        # retained row must use the original layout string.
         value = rejoin_line_break_hyphens(value, self.document_vocabulary)
         return self.document_vocabulary.restore_glued_spaces(value, formulas)
 

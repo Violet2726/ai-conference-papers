@@ -49,17 +49,15 @@ def test_bibliographic_rows_reach_the_model_and_may_stay_unchanged(monkeypatch):
     translator = _translator_with_completion(monkeypatch, completion)
     result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
     assert list(observed["rows"]) == [0, 1, 2, 3]
-    # The retained contact row returns with its placeholders spaced
-    # from the prose they were welded to: the placeholder stood at
-    # a line boundary in the source, and the restored space is
-    # what the typeset row prints between the footnote marker,
-    # the name, and the address.
+    # Separate placeholders for the model. On an empty reply the renderer
+    # needs the unedited string to keep the original superscript and email.
+    assert "]] Department" in observed["rows"][3]
+    assert re.search(r"Pituk( \[\[V\d+\]\]){3}\.", observed["rows"][3])
     assert [row["output"] for row in result] == [
         author,
         "会议论文集。版权所有 2025，作者保留所有权利。",
         "我们评估模型质量。",
-        "{v1} Department ofStatistics, Universityof Oxford, Oxford, UK. "
-        "Correspondence to: Gábor Pituk {v2} pitukgabor@gmail.com {v3}.",
+        contact,
     ]
 
 

@@ -1,8 +1,29 @@
 import json
 
+from scisvc.classification.surface import DocumentVocabulary
+from scisvc.translation.paragraphs import validate_candidate
 from scisvc.translation.routing import RowContext
 from scisvc.translation.translator import BoundedOpenAITranslator
 from tests.translation.support import _batch_prompt, _translator_with_completion
+
+
+def test_declined_optional_translation_preserves_the_original_glyph_composition():
+    translator = BoundedOpenAITranslator("test", "en", "zh-CN", None)
+    translator.document_vocabulary = DocumentVocabulary.from_document_text(
+        "Revised: 14 March 2022\nAccepted: 05 May 2022"
+    )
+    for original in (
+        "<style id='1'>Revised: </style>14March 2022<style id='3'>Accepted: </style>05 May 2022",
+        "{v1}Repository",
+    ):
+        normalized = translator._restore_input_spaces(original)
+        assert normalized != original
+        protected, markers = translator._protect_engine_input(original)
+        for draft in ("", protected, normalized, "遗漏标记 [[V999]]"):
+            result = validate_candidate(
+                translator, original, protected, draft, markers, layout_label="plain text"
+            )
+            assert result == original == translator.do_translate(original)
 
 
 def test_retained_rows_output_rejoined_surface():
@@ -20,6 +41,27 @@ def test_retained_rows_output_rejoined_surface():
     output = translator.do_translate(footnote)
     assert "Promotion of Science" in output
     assert "Promo- tion" not in output
+
+
+def test_reflow_for_a_rejoined_word_also_repairs_model_input_boundaries():
+    translator = BoundedOpenAITranslator("test", "en", "zh-CN", None)
+    original = "{v1}Japan Society for the Promo- tion of Science, Tokyo, Japan."
+    expected = "{v1} Japan Society for the Promotion of Science, Tokyo, Japan."
+    translator._batch_rows = {original: RowContext("abandon")}
+    protected, markers = translator._protect_engine_input(original)
+    assert translator.do_translate(original) == expected
+    assert (
+        validate_candidate(translator, original, protected, "", markers, layout_label="abandon")
+        == expected
+    )
+    # A late optional fallback must not replace a translation already
+    # accepted under a different label, even when the fallback was reflowed.
+    cache = translator.translations
+    translated = "{v1} 日本学术振兴会，日本东京。"
+    cache.remember(original, "plain text", translated)
+    for retained in (original, expected):
+        cache.remember(original, "abandon", retained)
+        assert cache.lookup(original, "plain text") == translated
 
 
 def test_policy_retained_rows_return_byte_identical_source(monkeypatch):
