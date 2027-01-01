@@ -48,6 +48,7 @@ RULES = [
         ("tests/translation-receipts.json", "translation/tests/fixtures/reference_papers.json"),
         "translation pdf interop",
     ),
+    (("tools/math/catalog.",), "math interop"),
     (("tools/math/",), "math"),
     (("tools/", "tests/"), "python"),
     (("cloud/README",), ""),

@@ -10,6 +10,10 @@ import Foundation
     }
     static func main() async throws {
         let directory = URL(fileURLWithPath: CommandLine.arguments[1])
+        if CommandLine.arguments[2] == "math" {
+            do { return try testMath() }
+            catch { exit(EXIT_FAILURE) }
+        }
         if CommandLine.arguments[2] == "website" {
             do { return try await testPublication(directory, site: CommandLine.arguments[3]) }
             catch {

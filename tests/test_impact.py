@@ -157,6 +157,7 @@ def test_manual_runs_do_not_depend_on_a_previous_commit_message():
     assert dispatch("reader", "123 456").jobs(["core/src/lib.rs"]) == {"iphone"}
     assert dispatch("model").jobs(["ios/App/Reader.swift"]) == {"pdf", "wasm"}
     assert dispatch("math").jobs([]) == plan(["tools/math/main.swift"]) == {"math", "wasm"}
+    assert plan(["tools/math/catalog.ts"]) == {"math", "interop", "accounts", "wasm"}
     for path in ("ios/App/FormulaLayout.swift", "ios/Scripts/math_package.py"):
         assert plan([path]) == {"iphone", "math", "wasm"}
     assert plan(["core/src/math.rs"]) == plan(["core/src/api.rs"]) | {"math"}

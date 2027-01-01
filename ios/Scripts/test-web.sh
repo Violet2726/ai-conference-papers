@@ -47,4 +47,7 @@ with LocalServer((HOST, 0), Handler) as server:
         server.shutdown()
         thread.join()
 PY
-if (( $# == 0 )); then node Tests/Interop/exchange.mjs "$work"; fi
+if (( $# == 0 )); then
+  env -i PATH="$PATH" node Tests/Interop/math.mjs | env -i PATH="$PATH" "$work/Exchange" "$work" math
+  node Tests/Interop/exchange.mjs "$work"
+fi

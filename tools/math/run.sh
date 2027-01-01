@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 out="$1"
 mkdir "$out"
-node_modules/.bin/prettier --check tools/math/study.ts
+node_modules/.bin/prettier --check 'tools/math/*.ts'
 node_modules/.bin/tsc --ignoreConfig --module ESNext --target ES2023 --moduleResolution Bundler \
   --allowImportingTsExtensions --noEmit --skipLibCheck --strict --noUncheckedIndexedAccess \
   --types node,vite/client tools/math/study.ts

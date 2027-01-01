@@ -1,48 +1,23 @@
 // Measure the same, independently verified corpus on the Web and both Apple
 // engines. Published prose never enters the report or the sample images.
 import { spawnSync } from 'node:child_process'
-import { readFileSync, mkdirSync, writeFileSync, openSync, closeSync, unlinkSync } from 'node:fs'
+import { mkdirSync, writeFileSync, openSync, closeSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
-import { gunzipSync } from 'node:zlib'
 import katex from 'katex'
-import { collect } from '../../paperdata/publish.ts'
-import { mathSpans, prepareMath } from '../../web/src/data/math.ts'
+import { scanMathFields } from './catalog.ts'
 
 const output = process.argv[2]!
 mkdirSync(output, { recursive: true })
-const corpus = await collect()
-await prepareMath()
 const formulas = new Map<string, { latex: string; display: boolean; count: number }>()
-let papers = 0,
-  records = 0,
-  total = 0,
-  accepted = 0,
-  maxPerField = 0
-for (const entries of corpus.packs.values()) {
-  for (const entry of entries) {
-    if (entry.role !== 'details') continue
-    const file = corpus.files.get(entry.path)!
-    const data = gunzipSync(readFileSync(file.source), { maxOutputLength: entry.max_decoded_bytes })
-    for (const paper of JSON.parse(data.toString('utf8'))) {
-      records++
-      const before = total
-      for (const field of [paper.title, paper.abstract ?? '']) {
-        let count = 0
-        for (const { latex, display } of mathSpans(field)) {
-          const key = JSON.stringify([latex, display])
-          const row = formulas.get(key) ?? { latex, display, count: 0 }
-          row.count++
-          formulas.set(key, row)
-          count++
-          total++
-        }
-        maxPerField = Math.max(maxPerField, count)
-      }
-      if (total > before) papers++
-    }
+const catalog = await scanMathFields((_, spans) => {
+  for (const { latex, display } of spans) {
+    const key = JSON.stringify([latex, display])
+    const row = formulas.get(key) ?? { latex, display, count: 0 }
+    row.count++
+    formulas.set(key, row)
   }
-}
-if (records !== corpus.manifest.records || !total) throw Error('Incomplete catalog')
+})
+let accepted = 0
 const values = [...formulas.values()]
 for (const { latex, display, count } of values) {
   try {
@@ -176,12 +151,8 @@ try {
   unlinkSync(stream)
 }
 const report = {
-  ...corpus.id,
-  records,
-  papers,
-  total,
+  ...catalog,
   unique: values.length,
-  maxPerField,
   katexParsed: accepted,
   examples,
   engines,
