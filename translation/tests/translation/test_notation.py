@@ -291,6 +291,35 @@ def test_an_accented_word_is_not_split_into_a_unit_and_a_suffix():
     assert restore(protected, markers) == source
 
 
+def test_unmapped_glyphs_never_become_notation_or_title_numbers(monkeypatch):
+    source = "We compare {v1} with {v2}, then apply {v3}."
+    glyphs = {"{v1}": "D(cid:82)t", "{v2}": "D′", "{v3}": "N\ufffd(x)"}
+    row = {
+        "id": 0,
+        "input": source,
+        "layout_label": "plain text",
+        "formula_placeholders_hint": str(glyphs),
+    }
+
+    def completion(messages, **kwargs):
+        content = messages[-1]["content"]
+        assert "cid:" not in content and "\ufffd" not in content
+        assert "Measuring" in content and "stability" in content
+        assert list(_batch_context(content)[0]["notation"].values()) == ["D′"]
+        first, second, third = re.findall(r"\[\[\w+\]\]", _batch_texts(content)[0])
+        return json.dumps({"0": f"我们将{first}与{second}进行比较，然后应用{third}。"})
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    prompt = (
+        "Role block.\n\n## Structure Rules\nKeep IDs.\n"
+        "## Contextual Hints for Better Translation\n"
+        "The most recent title is: Measuring ( cid: 44 ) stability \ufffd\n"
+        "## Here is the input:\n\n" + json.dumps([row])
+    )
+    response = translator.do_llm_translate(prompt, {"request_json_mode": True})
+    assert json.loads(response) == [{"id": 0, "output": "我们将{v1}与{v2}进行比较，然后应用{v3}。"}]
+
+
 def test_assignment_target_stays_fixed_while_operands_move_with_the_prose(monkeypatch):
     from scisvc.translation.routing import plan_batch
 

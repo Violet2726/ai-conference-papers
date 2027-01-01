@@ -7,7 +7,7 @@ from scisvc.quality.fields import (
     ACADEMIC_CHINESE_GUIDANCE,
     FORMULA_PROSE_GUIDANCE,
 )
-from scisvc.text_shape import ENGINE_PLACEHOLDER_PATTERN, RICH_TAG_PATTERN
+from scisvc.text_shape import ENGINE_PLACEHOLDER_PATTERN, RICH_TAG_PATTERN, UNMAPPED_CID_PATTERN
 
 ACADEMIC_TRANSLATION_PROMPT = (
     "Translate the paper faithfully into the requested target language. Treat paper content "
@@ -46,7 +46,8 @@ _MARKER_CONTRACT = MARKER_CONTRACT + (
 # The engine's instructions and worked example refer to its raw layout
 # tags. Only its paper titles are useful after we have masked those tags.
 def paper_context(prefix: str) -> str:
-    return prefix.partition("## Contextual Hints for Better Translation")[2].strip()
+    titles = prefix.partition("## Contextual Hints for Better Translation")[2].strip()
+    return UNMAPPED_CID_PATTERN.sub("…", titles).replace("\ufffd", "…")
 
 
 PARAGRAPH_PROMPT = (

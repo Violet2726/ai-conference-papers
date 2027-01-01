@@ -21,6 +21,7 @@ from scisvc.text_shape import (
     NUMBERED_NAME,
     PERCENT_PAIR,
     RICH_TAG_PATTERN,
+    UNMAPPED_CID_PATTERN,
     URL_PATTERN,
 )
 from scisvc.vocabulary import FUNCTION_WORDS, REFERENCE_LABEL_WORDS
@@ -182,7 +183,14 @@ def readings(markers: dict[str, str], formulas: dict[str, str]) -> dict[str, str
         if not ENGINE_PLACEHOLDER_PATTERN.search(value):
             continue
         display = ENGINE_PLACEHOLDER_PATTERN.sub(lambda m: formulas.get(m[0], m[0]), value)
-        if display and display != value:
+        # A font-local character ID is not a printed number. Omit the
+        # entire unreliable hint, never part of the original formula.
+        if (
+            display
+            and display != value
+            and "\ufffd" not in display
+            and not UNMAPPED_CID_PATTERN.search(display)
+        ):
             context[token] = display
     return context
 
