@@ -72,5 +72,7 @@ async def generate(
             previous = details or {}
             notify(stage, value, previous)
 
-    async with ModelGateway(provider, budget) as gateway:
+    async with ModelGateway(
+        provider, budget, observe_dispatch=memory.observe_dispatch if memory else None
+    ) as gateway:
         return await render(sandbox, work, request.outputs, gateway, progress, selection, memory)

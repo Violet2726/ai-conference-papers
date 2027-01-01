@@ -35,6 +35,95 @@ def test_nonterminal_usage_is_a_separate_snapshot_with_no_identifiers(tmp_path):
     assert list(tmp_path.iterdir()) == [path]
 
 
+async def test_dispatch_report_matches_overlapping_calls_and_excludes_replay(tmp_path, monkeypatch):
+    import asyncio
+    from dataclasses import asdict
+
+    import httpx
+
+    from scisvc.errors import ServiceError
+    from scisvc.provider.gateway import ModelGateway
+    from scisvc.provider.profile import ProviderInput
+    from scisvc.renderer import _complete
+
+    sample = public_benchmark.PUBLIC_PAPERS["article"]
+    checksum = sample["sha256"]
+    out = tmp_path / "checkpoint.json"
+
+    async def submit(*args, memory):
+        return memory
+
+    manager = SimpleNamespace(submit=submit)
+    benchmark_checkpoint.record_benchmark(manager, checksum, out)
+    memory = await manager.submit("owner", "id", SimpleNamespace(kind="pdf"), "sensitive")
+    matched = asyncio.Event()
+
+    async def reply(request):
+        prompt = json.loads(request.content)["messages"][0]["content"]
+        if prompt == "long glossary":
+            await asyncio.wait_for(matched.wait(), timeout=5)
+            count, finish = {"prompt_tokens": 19, "completion_tokens": 1024}, "length"
+        elif prompt == "private source":
+            matched.set()
+            count, finish = {"prompt_tokens": 47, "completion_tokens": 21}, "stop"
+        elif prompt == "partial":
+            count, finish = {"completion_tokens": 22}, "stop"
+        else:
+            raise httpx.ReadTimeout("unknown")
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"finish_reason": finish, "message": {"content": "draft"}}],
+                "usage": count,
+            },
+        )
+
+    def request(n, kind, text):
+        return dict(
+            number=n, request_kind=kind, json_mode=False, messages=[dict(role="user", content=text)]
+        )
+
+    monkeypatch.setattr(
+        "scisvc.provider.gateway.make_client",
+        lambda p: httpx.AsyncClient(
+            base_url=p.base_url + "/", transport=httpx.MockTransport(reply)
+        ),
+    )
+    provider = ProviderInput(
+        base_url="http://127.0.0.1:8000/v1",
+        model="probe",
+        api_key="sensitive",
+        max_parallel_requests=2,
+    )
+    first = request(1, "glossary", "long glossary")
+    second = request(2, "paragraph_batch", "private source")
+    async with ModelGateway(provider, observe_dispatch=memory.observe_dispatch) as gateway:
+        await asyncio.gather(
+            _complete(gateway, first, 1, memory), _complete(gateway, second, 2, memory)
+        )
+        await _complete(gateway, request(3, "paragraph_batch", "partial"), 3, memory)
+        with pytest.raises(ServiceError, match="timed out"):
+            await _complete(gateway, request(4, "marker_repair", "unknown"), 4, memory)
+        replay = benchmark_checkpoint.read(checksum, out, resume=True)
+        assert "error" in await _complete(gateway, first, 1, replay)
+        usage = asdict(gateway.budget.usage())
+    assert usage["reused"] == 1 and usage["model_requests"] == 4
+    assert usage["unreported_requests"] == 2
+    benchmark_checkpoint.check_usage(tmp_path, checksum, usage)
+    raw = (tmp_path / "usage-by-purpose.json").read_text()
+    assert all(word not in raw for word in ("private", "draft", "sensitive", "unknown", "owner"))
+    rows = json.loads(raw)["purposes"]
+    assert rows["glossary"]["length_stops"] == rows["glossary"]["model_requests"] == 1
+    assert rows["marker_repair"]["prompt_tokens"] is None
+    assert rows["paragraph_batch"]["completion_tokens"] == 43
+    assert rows["paragraph_batch"]["prompt_tokens"] == 47
+    assert rows["paragraph_batch"]["dispatch_ms"] >= rows["paragraph_batch"]["longest_ms"] >= 0
+    with pytest.raises(ValueError, match="disagrees"):
+        benchmark_checkpoint.check_usage(tmp_path, checksum, usage | {"prompt_tokens": 100})
+    with pytest.raises(ValueError, match="Unexpected"):
+        benchmark_checkpoint.check_usage(tmp_path, "a" * 64, usage)
+
+
 def test_cache_resumes_an_interrupted_download_and_checks_even_a_cache_hit(tmp_path, monkeypatch):
     content = b"some test data"
     spec = Download(

@@ -5,6 +5,9 @@ from types import SimpleNamespace
 
 import pytest
 from scripts import public_benchmark as study
+from scripts.benchmark_checkpoint import _measure
+
+from scisvc.provider.budget import CompletionUsage
 
 
 def settings(folder, sample="holdout"):
@@ -57,6 +60,10 @@ def test_group_inference_preserves_attribution_and_never_retries_a_task(
         assert all(sample[k] in source for k in ["title", "authors", "url", "license", "copyright"])
         assert not (job.output / "references.json").exists()
         ok = len(requested) > 1 or not failure
+        usage = CompletionUsage(116, 40, "complete", 1)
+        _measure(sample["sha256"], job.output / "usage-by-purpose.json")(
+            "paragraph_batch", 0.7, usage, False
+        )
         (job.output / "paper.json").write_text(
             json.dumps(
                 {
@@ -64,6 +71,12 @@ def test_group_inference_preserves_attribution_and_never_retries_a_task(
                     "source_pages": sample["source_pages"],
                     "pages": pages,
                     "status": "succeeded" if ok else "failed",
+                    "usage": dict(
+                        model_requests=1,
+                        unreported_requests=0,
+                        prompt_tokens=116,
+                        completion_tokens=40,
+                    ),
                     "files": {"monolingual": {}, "bilingual": {}} if ok else {},
                 }
             )

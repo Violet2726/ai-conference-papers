@@ -122,9 +122,12 @@ def test_upload_is_private_metered_and_replayable(live):
     assert not model.requests
 
 
-def test_preview_sends_only_selected_page_and_preserves_numbering(live):
+def test_preview_sends_only_selected_page_and_preserves_numbering(live, tmp_path, monkeypatch):
+    from scripts import benchmark_checkpoint
+
     client, user, other, model, settings = live
-    info = upload(client, user, three_pages()).json()
+    document = three_pages()
+    info = upload(client, user, document).json()
     uid = info["upload_id"]
     assert info["pages"] == 3
     for first, last in ((2, 1), (0, 1), (3, 4)):
@@ -136,6 +139,11 @@ def test_preview_sends_only_selected_page_and_preserves_numbering(live):
         assert res.status_code == 422, res.text
     assert not model.requests
     key = uuid4()
+    checksum = hashlib.sha256(document).hexdigest()
+    monkeypatch.setattr(benchmark_checkpoint, "PUBLIC_SAMPLES", {checksum})
+    benchmark_checkpoint.record_benchmark(
+        client.app.state.manager, checksum, tmp_path / "checkpoint.json"
+    )
     request = pdf(uid, pages={"first": 2, "last": 2}, outputs=["bilingual", "monolingual"])
     response = client.post("/v1/translations", headers=headers(user, key), json=request)
     assert response.status_code == 202, response.text
@@ -146,6 +154,7 @@ def test_preview_sends_only_selected_page_and_preserves_numbering(live):
     assert task["quality"]["page_mapping"] == [{"source_page": 2, "output_page": 1}]
     assert task["quality"]["coverage"]["checked_pages"] == 1
     assert task["usage"]["model_requests"] == len(model.requests) > 0
+    benchmark_checkpoint.check_usage(tmp_path, checksum, task["usage"])
     for prompt in model.requests:
         assert "outofrange" not in json.dumps(prompt).lower()
     assert (

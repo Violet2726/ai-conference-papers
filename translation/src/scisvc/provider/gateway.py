@@ -1,6 +1,8 @@
 """Send one bounded completion and account for every dispatch, including ambiguous failures."""
 
 import asyncio
+import time
+from collections.abc import Callable
 
 import httpx
 from pydantic import BaseModel, Field
@@ -166,6 +168,9 @@ async def _request(
         raise ServiceError("MODEL_OUTPUT_INVALID", "Invalid response envelope.", 502) from None
 
 
+DispatchObserver = Callable[[str, float, CompletionUsage | None, bool], None]
+
+
 class ModelGateway:
     """The single OpenAI-compatible request path used by checks and PDF translation."""
 
@@ -173,8 +178,11 @@ class ModelGateway:
         self,
         provider: ProviderInput,
         budget: RequestBudget | None = None,
+        *,
+        observe_dispatch: DispatchObserver | None = None,
     ):
         self.provider = provider
+        self.observe_dispatch = observe_dispatch
         self.budget = budget or RequestBudget(provider)
         self.client = make_client(provider)
         self._gate = _ModelRequestGate(
@@ -214,7 +222,7 @@ class ModelGateway:
         if json_mode and self.provider.json_mode:
             options["response_format"] = {"type": "json_object"}
 
-        choice, request_usage = await self._dispatch(options, estimate)
+        choice, request_usage = await self._dispatch(request_kind, options, estimate)
         if choice.finish_reason == "length" and request_kind != "glossary":
             # This is a completed, metered request. Never put its partial
             # text in a checkpoint. One larger request goes through the
@@ -222,7 +230,7 @@ class ModelGateway:
             larger = self.budget.after_truncation(estimate, request_usage)
             if larger is not None:
                 choice, extra = await self._dispatch(
-                    {**options, field: larger[1]}, larger, retry=True
+                    request_kind, {**options, field: larger[1]}, larger, retry=True
                 )
                 request_usage = _combined_usage(request_usage, extra)
         if choice.finish_reason == "length":
@@ -244,7 +252,7 @@ class ModelGateway:
         return content, request_usage
 
     async def _dispatch(
-        self, options: dict, estimate: tuple[int, int], *, retry: bool = False
+        self, purpose: str, options: dict, estimate: tuple[int, int], *, retry: bool = False
     ) -> tuple[_Choice, CompletionUsage]:
         reservation = await self._gate.acquire(sum(estimate))
         try:
@@ -256,21 +264,27 @@ class ModelGateway:
             raise
         # No other thread owns the HTTP exchange. Close it and settle the
         # reservation before cancellation or timeout reaches the task owner.
-        tokens = None
+        started = time.monotonic()
+        request_usage = None
+        length_stop = False
         try:
             async with asyncio.timeout(self.provider.timeout_seconds):
                 response = await _request(
                     self.client, self.provider, options, self.budget, self._gate
                 )
             request_usage = _usage(response)
-            tokens = request_usage.total_tokens
+            length_stop = bool(response.choices and response.choices[0].finish_reason == "length")
             self.budget.complete(estimate, request_usage)
         except TimeoutError:
             raise ServiceError("PROVIDER_TIMEOUT", "The provider timed out.", 504) from None
         except httpx.HTTPError as exc:
             raise classify_provider_error(exc) from None
         finally:
-            self._gate.finish(reservation, tokens)
+            self._gate.finish(reservation, request_usage.total_tokens if request_usage else None)
+            if self.observe_dispatch:
+                self.observe_dispatch(
+                    purpose, time.monotonic() - started, request_usage, length_stop
+                )
 
         if not response.choices:
             raise ServiceError("MODEL_OUTPUT_INVALID", "The model returned no text.", 502)

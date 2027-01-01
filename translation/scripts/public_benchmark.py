@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from scripts.benchmark_checkpoint import check_usage
 from scripts.edition_checks import compare_editions
 from scripts.inference import BUILD
 from scripts.live_acceptance import run
@@ -64,6 +65,7 @@ def prepare(name: str, directory: Path, model: str, *, summaries: bool = True) -
         "Changes include machine translation, reflow and a side-by-side layout.",
         "checkpoint.json records unreviewed replies and acknowledged glossary length stops.",
         "It may include rejected translations and incomplete phrases.",
+        "usage-by-purpose.json counts this run's PDF model dispatches. Timings can overlap.",
         f"{model}. No model weights included.",
     ]
     if (pages := sample["pages"]) != "all":
@@ -148,6 +150,7 @@ def evaluate(args, *, also=(), frozen=None, model_key=None, profile=None, previo
                 or set(review["files"]) != {"monolingual", "bilingual"}
             ):
                 raise ValueError(f"Unexpected output for {name}")
+            check_usage(out, sample["sha256"], review["usage"])
             checks = compare_editions(
                 pdf,
                 out / "paper-monolingual.pdf",

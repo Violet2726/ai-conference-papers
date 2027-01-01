@@ -4,10 +4,71 @@ import hashlib
 import json
 from pathlib import Path
 
+from scisvc.provider.budget import CompletionUsage
 from scisvc.renderer import PURPOSES, SavedCompletions
 from scripts.test_support import PUBLIC_PAPERS
 
 PUBLIC_SAMPLES = {sample["sha256"] for sample in PUBLIC_PAPERS.values()}
+DISPATCH_REPORT = "usage-by-purpose.json"
+
+
+def _replace(output: Path, data: dict) -> None:
+    tmp = output.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False))
+    tmp.replace(output)
+
+
+def _measure(checksum: str, output: Path):
+    """Count only this run's metered dispatches, even when calls overlap."""
+    purposes = {}
+    report = dict(source_sha256=checksum, purposes=purposes)
+    _replace(output, report)
+
+    def observe(purpose: str, seconds: float, usage: CompletionUsage | None, length_stop: bool):
+        if purpose not in PURPOSES:
+            raise ValueError("Invalid public study purpose")
+        row = purposes.setdefault(
+            purpose,
+            dict(
+                model_requests=0,
+                unreported_requests=0,
+                prompt_tokens=None,
+                completion_tokens=None,
+                length_stops=0,
+                dispatch_ms=0,
+                longest_ms=0,
+            ),
+        )
+        duration = round(seconds * 1000)
+        row["dispatch_ms"] += duration
+        row["longest_ms"] = max(row["longest_ms"], duration)
+        row["model_requests"] += 1
+        row["length_stops"] += int(length_stop)
+        row["unreported_requests"] += int(usage is None or usage.total_tokens is None)
+        if usage:
+            for key in ("prompt_tokens", "completion_tokens"):
+                if (value := getattr(usage, key)) is not None:
+                    row[key] = (row[key] or 0) + value
+        try:
+            _replace(output, report)
+        except OSError:
+            # A measurement failure must not discard a settled reply. Check
+            # the terminal file against the task receipt after saving the PDF.
+            pass
+
+    return observe
+
+
+def check_usage(output: Path, checksum: str, usage: dict) -> None:
+    report = json.loads((output / DISPATCH_REPORT).read_bytes())
+    rows = report["purposes"]
+    if report["source_sha256"] != checksum or not rows.keys() <= PURPOSES:
+        raise ValueError("Unexpected dispatch report")
+    for key in ("model_requests", "unreported_requests", "prompt_tokens", "completion_tokens"):
+        values = [row[key] for row in rows.values() if row[key] is not None]
+        total = sum(values) if values or key.endswith("_requests") else None
+        if usage[key] != total:
+            raise ValueError(f"Dispatch report disagrees with the task receipt for {key}")
 
 
 def fingerprint(data: dict) -> str:
@@ -49,10 +110,9 @@ def record_benchmark(manager, checksum: str, output: Path, previous: Path | None
     def save(replies):
         data = dict(source_sha256=checksum, completed=memory.by_kind, replies=replies)
         data["sha256"] = fingerprint(data)
-        tmp = output.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False))
-        tmp.replace(output)
+        _replace(output, data)
 
+    memory.observe_dispatch = _measure(checksum, output.with_name(DISPATCH_REPORT))
     if previous:
         save(memory.previous)
     memory.persist = save

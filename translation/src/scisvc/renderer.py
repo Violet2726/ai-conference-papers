@@ -15,7 +15,7 @@ from scisvc.channel import PART_PAGES
 from scisvc.database import encode, sha
 from scisvc.errors import ServiceError
 from scisvc.models import QualityReview
-from scisvc.provider.gateway import ModelGateway
+from scisvc.provider.gateway import DispatchObserver, ModelGateway
 from scisvc.quality.report import quality_review_from_metrics
 from scisvc.sandbox import Sandbox, failure, terminate
 
@@ -63,6 +63,7 @@ class SavedCompletions:
     since: float = field(default_factory=time.monotonic)
 
     reserved: tuple[int, int] = (0, 0)
+    observe_dispatch: DispatchObserver | None = None
 
     @classmethod
     def from_checkpoint(cls, source_sha256: str, rows: object, count: int) -> SavedCompletions:
