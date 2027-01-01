@@ -17,7 +17,7 @@ on:
       paper:
         type: choice
         description: Public paper or evaluation set for live inference (full or model)
-        options: [article, statistics, range, holdout, segmented, ensembles, lasso, indic, causal, spatial]
+        options: [article, statistics, range, holdout, segmented, ensembles, lasso, indic, causal, spatial, cycles]
         default: article
       model:
         type: choice

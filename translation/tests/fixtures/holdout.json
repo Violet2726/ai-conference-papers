@@ -68,5 +68,17 @@
     "sha256": "354dd4369f3c3a6c1175115103d15922f292607fbc86a727e6943f2b5eab04b6",
     "source_pages": 6,
     "pages": "all"
+  },
+  "cycles": {
+    "paper": "10.5194/ascmo-10-1-2024",
+    "title": "Comparison of climate time series – Part 5: Multivariate annual cycles",
+    "authors": "Timothy DelSole and Michael K. Tippett",
+    "url": "https://ascmo.copernicus.org/articles/10/1/2024/",
+    "pdf_url": "https://ascmo.copernicus.org/articles/10/1/2024/ascmo-10-1-2024.pdf",
+    "copyright": "© Author(s) 2024",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "sha256": "dbcaaa9515541ab66511f014b463904855a09eae68ba491f648a77c1e06023f1",
+    "source_pages": 27,
+    "pages": {"first": 2, "last": 4}
   }
 }
