@@ -196,6 +196,33 @@ def test_acronym_copies_must_belong_to_an_explicit_plural_in_this_row():
     assert recover("使用 [[V1]]。", "Use RNNs.", {}, batch) == "使用 [[V1]]。"
 
 
+def test_acronym_echo_retains_one_balanced_source_expansion():
+    from scisvc.translation.markers import _drop_literal_marker_duplicates as recover
+
+    source = "Graph neural network ([[V1]]) features."
+    slots = {"[[V1]]": "GNN"}
+    for text in (
+        "（GNN）[[V1]]",
+        "[[V1]] （GNN）",
+        "GNN（[[V1]]）",
+        "（[[V1]]）\u00a0GNN",
+    ):
+        assert recover(text, slots, source) == "（[[V1]]）"
+    assert recover("(GNN) [[V1]]", slots, source) == "([[V1]])"
+    assert recover("[[V1]] (GNN)", slots, "Use [[V1]] features.") == "[[V1]]"
+    for separate in (
+        "（GNN）与[[V1]]",
+        "（GNN）\n[[V1]]",
+        "（GNN)[[V1]]",
+        "（GN）[[V1]]",
+        "ST-GNN（[[V1]]）",
+        "（[[V1]]）GNN-v2",
+    ):
+        assert recover(separate, slots, source) == separate
+    assert recover("（GNN）[[V1]]", slots, "GNN and ([[V1]])") == "（GNN）[[V1]]"
+    assert recover("（GNN）[[V1]]", slots, "Use [[V1]] features.") == "（GNN）[[V1]]"
+
+
 def test_bare_identifier_with_a_stranded_id_after_terminal_punctuation():
     from scisvc.translation.markers import _drop_literal_marker_duplicates as recover
 

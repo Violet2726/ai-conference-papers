@@ -141,6 +141,33 @@ def _literal_variants(plain: str) -> list[str]:
     return sorted((variant for variant in variants if variant), key=len, reverse=True)
 
 
+def _parenthesized_echo(text: str, token: str, literal: str, source: str) -> str:
+    """Drop an adjacent duplicate without losing a source abbreviation's brackets."""
+    if "(" not in text and "（" not in text:
+        return text
+    value, slot = re.escape(literal), re.escape(token)
+    gap = r"[ \t\u00a0]*"
+    wrapped = re.search(rf"\({gap}{slot}{gap}\)|（{gap}{slot}{gap}）", source)
+    for left, right in (("（", "）"), ("(", ")")):
+        if left not in text or right not in text:
+            continue
+        opening, closing = re.escape(left) + gap, gap + re.escape(right)
+        bracketed_token = opening + slot + closing
+        bracketed_value = opening + value + closing
+        alternatives = [
+            slot + gap + bracketed_value,
+            rf"(?<![A-Za-z0-9_-]){value}{gap}{bracketed_token}",
+        ]
+        if wrapped:
+            # Only the source can license the reverse order. An arbitrary
+            # parenthesized quantity before the slot may be a separate term.
+            alternatives.extend(
+                (bracketed_value + gap + slot, rf"{bracketed_token}{gap}{value}(?![A-Za-z0-9_-])")
+            )
+        text = re.sub("|".join(alternatives), left + token + right if wrapped else token, text)
+    return text
+
+
 def _drop_literal_marker_duplicates(
     candidate: str, markers: dict[str, str], protected_source: str = ""
 ) -> str:
@@ -194,16 +221,10 @@ def _drop_literal_marker_duplicates(
                 candidate,
             )
         for variant in _literal_variants(plain):
-            if variant in protected_source:
+            if variant in protected_source or variant not in candidate:
                 continue
             # Parenthesised copies first, so no unbalanced bracket remains.
-            for pattern in (
-                f"{marker}（{variant}）",
-                f"{marker}({variant})",
-                f"{variant}（{marker}）",
-                f"{variant}({marker})",
-            ):
-                candidate = candidate.replace(pattern, marker)
+            candidate = _parenthesized_echo(candidate, marker, variant, protected_source)
             escaped = re.escape(variant)
             candidate = re.sub(
                 rf"(?<![A-Za-z0-9_]){escaped} ?{re.escape(marker)}",
