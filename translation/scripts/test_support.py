@@ -42,7 +42,8 @@ def paper_pdf() -> bytes:
     )
     page.insert_textbox((40, 90, 280, 700), left, fontsize=10)
     page.insert_textbox((320, 90, 570, 700), right, fontsize=10)
-    payload = document.tobytes()
+    # This in-memory specimen is also a cross-client digest fixture.
+    payload = document.tobytes(no_new_id=True)
     document.close()
     return payload
 

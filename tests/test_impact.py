@@ -58,6 +58,8 @@ def test_consumer_workflows_are_not_global_triggers():
 
 
 def test_shared_fixtures_and_runner_configuration_reach_all_consumers():
+    for path in ("tests/translation-receipts.json", "translation/tests/fixtures/reference_papers.json"):
+        assert {"translation", "pdf", "interop", "accounts"} <= plan([path])
     for path in ("confpapers/export.py", "uv.lock", "paperdata/codec.py"):
         assert {"wheels", "swift", "web", "interop"} <= plan([path])
     assert "data" in plan(["tests/relevance.json"])

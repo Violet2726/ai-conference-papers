@@ -82,14 +82,16 @@ import Foundation
                                        budget: budget, consent: true), "text")
             try write(TranslationOrder(source: .paper(paper, pin), profile: config.model, features: config.features,
                                        budget: budget, consent: true, pages: .pages(2, 4)), "pdf")
-            if FileManager.default.fileExists(atPath: directory.appending(path: "completed-pdf").path) {
+            do {
                 let result: TranslationJob = try read("completed-pdf")
+                let offset: TranslationJob = try read("offset-pdf")
                 guard let quality = try result.checked().quality, let counts = quality.coverage,
-                      result.readable, !result.summary, result.paper == paper.id,
+                      result.readable, !result.summary, result.paper == nil,
+                      let located = try offset.checked().quality,
                       let end = result.end, quality.page_mapping.count == end - result.start + 1 else {
                     throw TranslationError.invalid
                 }
-                try write(quality.reasons.map(quality.pages(for:)), "review-pages")
+                try write(located.reasons.map(located.pages(for:)), "review-pages")
                 try write([counts.required, counts.verified, counts.retained, counts.source_pages, counts.checked_pages],
                           "review-counts")
                 for name in ["damaged-mapping", "damaged-counts"] {
@@ -100,11 +102,11 @@ import Foundation
                     } catch TranslationError.quality { }
                 }
             }
-            if FileManager.default.fileExists(atPath: directory.appending(path: "completed").path) {
-                let completed: TranslationJob = try read("completed")
-                _ = try completed.checked()
-                try completed.translationKeyBytes().write(to: directory.appending(path: "translation-identity"))
-            }
+            let completed: TranslationJob = try read("completed")
+            guard let id = try completed.checked().paper else { throw TranslationError.source }
+            let original = try await db.paper(id: id)
+            try original.summarySourceBytes().write(to: directory.appending(path: "summary-input"))
+            try completed.translationKeyBytes().write(to: directory.appending(path: "translation-identity"))
             return
         }
         if step == "models" {
@@ -135,11 +137,12 @@ import Foundation
                   user.preference_revision > 0 else { throw LibraryError.invalid }
             let reply: TranslationJob = try read("job")
             _ = try reply.checked()
-            if let key = config.translationID, let hash = config.sourceHash {
-                let completed: TranslationJob = try read("completed")
-                let text: TextArtifact = try read("artifact")
-                try await library.saveTranslation(text.libraryRecord(for: paper, job: completed, sourceHash: hash, key: key, created: 500))
-            }
+            let completed: TranslationJob = try read("completed")
+            let text: TextArtifact = try read("artifact")
+            guard let key = config.translationID, let hash = config.sourceHash,
+                  let sourceID = completed.paper else { throw TranslationError.source }
+            let original = try await db.paper(id: sourceID)
+            try await library.saveTranslation(text.libraryRecord(for: original, job: completed, sourceHash: hash, key: key, created: 500))
             let id = config.queryID!
             try await library.remember(query: query, id: id, snapshot: pin, at: 400, pinned: true)
             try await library.change(card: paper, snapshot: pin) {

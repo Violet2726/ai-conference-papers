@@ -1,0 +1,148 @@
+{
+  "pdf": {
+    "artifact_state": "available",
+    "available_outputs": [
+      "bilingual",
+      "monolingual"
+    ],
+    "created_at": "2026-01-01T00:00:00Z",
+    "error": null,
+    "expires_at": "2026-01-02T00:00:01Z",
+    "id": "00000000-0000-4000-8000-000000000002",
+    "kind": "pdf",
+    "limits": {
+      "input_tokens": 40000,
+      "max_cost_usd": null,
+      "output_tokens": 12000,
+      "requests": 20,
+      "seconds": 120
+    },
+    "model": "reference",
+    "outputs": [
+      "bilingual",
+      "monolingual"
+    ],
+    "pages": {
+      "first": 1,
+      "last": 1
+    },
+    "progress": {
+      "blocks_done": null,
+      "blocks_total": null,
+      "page": null,
+      "page_count": null,
+      "part_first": null,
+      "part_last": null,
+      "percent": 100.0,
+      "stage": "done"
+    },
+    "provider_id": "local",
+    "quality": {
+      "coverage": {
+        "checked_pages": 1,
+        "required": 3,
+        "retained": 0,
+        "source_pages": 1,
+        "verified": 3
+      },
+      "level": "checked",
+      "page_mapping": [
+        {
+          "output_page": 1,
+          "source_page": 1
+        }
+      ],
+      "reasons": [],
+      "semantic_review": "not_performed"
+    },
+    "source": {
+      "type": "upload",
+      "upload_id": "00000000-0000-4000-8000-000000000003"
+    },
+    "source_pages": 1,
+    "source_sha256": "4b3bd7f81e3083cc2e67d3a3f9d03bdc0471a9ad874962f7d3eb26c129e65b7c",
+    "status": "succeeded",
+    "target_language": "zh-CN",
+    "updated_at": "2026-01-01T00:00:01Z",
+    "usage": {
+      "completion_tokens": 101,
+      "cost_estimate_source": null,
+      "estimated_cost_usd": null,
+      "model_requests": 2,
+      "prompt_tokens": 1922,
+      "retries": 0,
+      "reused": 0,
+      "status": "complete",
+      "total_tokens": 2023,
+      "unreported_requests": 0
+    },
+    "usage_state": "known"
+  },
+  "summary": {
+    "artifact_state": "available",
+    "available_outputs": [
+      "text"
+    ],
+    "created_at": "2026-01-01T00:00:00Z",
+    "error": null,
+    "expires_at": "2026-01-02T00:00:01Z",
+    "id": "00000000-0000-4000-8000-000000000001",
+    "kind": "summary",
+    "limits": {
+      "input_tokens": 40000,
+      "max_cost_usd": null,
+      "output_tokens": 12000,
+      "requests": 3,
+      "seconds": 120
+    },
+    "model": "reference",
+    "outputs": [
+      "text"
+    ],
+    "pages": null,
+    "progress": {
+      "blocks_done": null,
+      "blocks_total": null,
+      "page": null,
+      "page_count": null,
+      "part_first": null,
+      "part_last": null,
+      "percent": 100.0,
+      "stage": "done"
+    },
+    "provider_id": "local",
+    "quality": {
+      "coverage": {
+        "required": 2,
+        "retained": 0,
+        "verified": 2
+      },
+      "level": "checked",
+      "page_mapping": [],
+      "reasons": [],
+      "semantic_review": "not_performed"
+    },
+    "source": {
+      "reader_paper_id": "icml-2025-x5RQnF7Vw9",
+      "type": "text"
+    },
+    "source_pages": null,
+    "source_sha256": "9780fc8928bc9c12a36fd08116cd59f58080551d47f2c1fce465e4fd3a3bc773",
+    "status": "succeeded",
+    "target_language": "zh-CN",
+    "updated_at": "2026-01-01T00:00:01Z",
+    "usage": {
+      "completion_tokens": 94,
+      "cost_estimate_source": null,
+      "estimated_cost_usd": null,
+      "model_requests": 1,
+      "prompt_tokens": 954,
+      "retries": 0,
+      "reused": 0,
+      "status": "complete",
+      "total_tokens": 1048,
+      "unreported_requests": 0
+    },
+    "usage_state": "known"
+  }
+}

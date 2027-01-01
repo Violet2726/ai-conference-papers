@@ -43,6 +43,10 @@ RULES = [
     (("tools/accept_wheel.",), "wheels"),
     (("tools/assess.", "tools/oracle.", "tests/relevance.json"), "data"),
     (("tests/translation-papers.json",), "translation pdf interop iphone"),
+    (
+        ("tests/translation-receipts.json", "translation/tests/fixtures/reference_papers.json"),
+        "translation pdf interop",
+    ),
     (("tools/math/",), "math"),
     (("tools/", "tests/"), "python"),
     (("cloud/README",), ""),

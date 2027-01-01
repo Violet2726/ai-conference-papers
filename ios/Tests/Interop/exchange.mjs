@@ -35,23 +35,33 @@ try {
   assert.equal(account.name, '跨端 Interop')
   write('account', account)
   const { task } = await import('../../../contracts/translation.ts')
-  const capture = process.env.ACP_SERVICE_CAPTURE
-  if (capture) {
-    const { job, result } = JSON.parse(readFileSync(capture))
-    assert.equal(job.status, 'succeeded')
-    assert.equal(job.source.reader_paper_id, 'acl-2023-short.133')
-    write('completed', task(job))
-    write('artifact', result)
-  }
-  const pdfCapture = process.env.ACP_PDF_CAPTURE
-  if (pdfCapture) {
-    const { job } = JSON.parse(readFileSync(pdfCapture))
+  // scripts.http_acceptance checks both deliveries against the running
+  // service. The account job must also work without an installed renderer.
+  const { summary, pdf: receivedPDF } = JSON.parse(readFileSync('../tests/translation-receipts.json'))
+  const refs = JSON.parse(readFileSync('../translation/tests/fixtures/reference_papers.json'))
+  const reference = refs.papers.find(p => p.paper_id === summary.source.reader_paper_id)
+  assert.equal(summary.status, 'succeeded')
+  assert.equal(summary.kind, 'summary')
+  assert.ok(reference?.title_zh && reference.abstract_zh)
+  write('completed', task(summary))
+  write('artifact', { title: reference.title_zh, abstract: reference.abstract_zh, target_language: 'zh-CN' })
+  {
+    const job = task(receivedPDF)
     assert.equal(job.status, 'succeeded')
     assert.equal(job.kind, 'pdf')
-    assert.equal(job.source.reader_paper_id, 'acl-2023-short.133')
-    assert.equal(job.source_sha256, 'd4e9e7ebb223af1fcdb4933e9a177e62a304647576984bcba6615bd6212b2358')
+    assert.equal(job.source.type, 'upload')
+    assert.equal(job.source.reader_paper_id, undefined)
     assert.ok(job.quality.page_mapping.length)
-    write('completed-pdf', task(job))
+    write('completed-pdf', job)
+    // Exercise output-only evidence on an offset selection as well as
+    // the unmodified clean receipt. Never attach this case to a paper.
+    const offset = structuredClone(job)
+    offset.pages = { first: 4, last: 4 }
+    offset.source_pages = 7
+    offset.quality.page_mapping[0].source_page = 4
+    offset.quality.level = 'review'
+    offset.quality.reasons = [{ code: 'pdf_links_not_fully_preserved', output_pages: [1] }]
+    write('offset-pdf', task(offset))
     const damaged = structuredClone(job)
     damaged.quality.page_mapping[0].output_page += 1
     assert.throws(() => task(damaged))
@@ -93,10 +103,12 @@ try {
   const [pin, criteria] = read('identity')
   assert.equal(read('search-link'), 'https://ai-conference-papers-web.vercel.app' + exchange.searchPath(pin, criteria))
   console.log('Verified Web → Swift → Web public review and snapshot-pinned query URL.')
-  if (pdfCapture) {
+  {
     const { quality } = read('completed-pdf')
     const { locatedReasons } = await import('../../../contracts/editions.ts')
-    assert.deepEqual(read('review-pages'), locatedReasons(quality).map(r => r.source_pages ?? []))
+    const located = locatedReasons(read('offset-pdf').quality).map(r => r.source_pages ?? [])
+    assert.deepEqual(located, [[4]])
+    assert.deepEqual(read('review-pages'), located)
     assert.deepEqual(read('review-counts'), ['required', 'verified', 'retained', 'source_pages', 'checked_pages']
       .map(k => quality.coverage[k] ?? null))
     console.log('Verified Services PDF page mapping, review signals and coverage. Rejected damaged records.')
@@ -117,19 +129,21 @@ try {
   const job = initial(randomUUID(), text, Date.now())
   assert.equal(digest('digest'), job.source_sha256)
   write('job', job)
-  write('config', { owner, model, features, queryID: digest('identity'), sourceHash: job.source_sha256,
-    translationID: capture ? digest('translation-identity') : undefined })
+  assert.equal(digest('summary-input'), summary.source_sha256)
+  write('config', { owner, model, features, queryID: digest('identity'), sourceHash: digest('summary-input'),
+    translationID: digest('translation-identity') })
   swift('save')
   const batch = read('batch')
   const reply = await sync(owner, batch)
-  assert.equal(reply.accepted.length, capture ? 3 : 2)
+  assert.equal(reply.accepted.length, 3)
   assert.deepEqual((await sync(owner, batch)).accepted, reply.accepted)
   const accepted = await prepare(batch, reply)
   assert.equal(accepted.rows.length, reply.accepted.length)
   write('reply', reply)
   swift('edit')
-  if (capture) {
+  {
     const row = reply.changes.find((r) => r.table === 'translations')
+    assert.equal(row.value.paperId, reference.paper_id)
     assert.equal(row.value.abstract, read('artifact').abstract)
     assert.equal(row.value.title, read('artifact').title)
     console.log('Verified Services artifact in Swift and Web library.')
@@ -163,7 +177,7 @@ try {
   assert.equal(read('batch').edits.length, 0)
   const native = read('from-iphone')
   const records = await validateBackup(native)
-  assert.equal(records.length, capture ? 3 : 2)
+  assert.equal(records.length, 3)
   const data = { papers: [], queries: [], translations: [] }
   for (const row of records) data[row.table].push(row.value)
   const parts = await backupFiles(data)

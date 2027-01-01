@@ -54,6 +54,10 @@ Apple 目标的 `Scripts/build-core.sh` 会执行 [math_package.py](Scripts/math
 
 在临时 PostgreSQL 上核对并发笔记、备份、引用、模型设置和译文页码时，先准备 Node 24 和 `npm ci`，按[云端测试](../cloud/README.md)设置隔离测试库，执行 `npm run build`、`ios/Scripts/test-web.sh`。测试会使用独立的临时客户端和回环端口。
 
+客户端联调必读[两份服务回执](../tests/translation-receipts.json)。固定模型返回的公开摘要须与目录指纹和[人工参考译文](../translation/tests/fixtures/reference_papers.json)一致。另一份回执来自合成双栏 PDF，未关联目录论文。隔离引擎作业的 `scripts.http_acceptance --pdf` 会重做两次请求，核对服务输出。只有在审阅契约变更后，才在同一条命令中附加 `--record-receipts` 更新样本。身份和时间已固定，提示词长度变化不必刷新样本。此项检验传输和存储，不评价模型语义。
+
+下载译本时，阅读器随版本保存核验页码、问题代码和计数。可从阅读器菜单的“译稿核对”离线查看、跳页，再回到先前的阅读位置。备份不含模型的术语文本或完整任务。已有旧译本可通过再次下载相同文件或恢复包含核验信息的备份补全记录。
+
 [集成工作流](../.github/workflows/ci.yml)按改动范围调用 [iPhone 构建](../.github/workflows/ios.yml)。Xcode 26.6 环境运行宿主测试后，`ios/Scripts/apple.sh device` 检查 iPhoneOS arm64 和最低系统版本并生成未签名 IPA，`ios/Scripts/apple.sh simulator` 独立编译 iOS 26.5 模拟器程序，验证 iPhone 17 上的交互和数据保留。目录更新触发宿主检索和下载验证，无需重打设备包。
 
 译本联调使用[两篇已核验的公开论文](../tests/translation-papers.json)。先由集成工作流分别运行 `[model-check] [page-range]` 和 `[model-check] [statistics]`，再在推送的末条提交中加入 `[reader-check 节选运行ID 全文运行ID]`，填写链接中 `actions/runs/` 后的数字。CI 核对两次运行的仓库、分支、PDF 作业、文件散列和原文页码。原文、译文和双语版仅导入模拟器，逐篇核对切换、离线重启与覆盖更新。重开时同时检查工具栏页码和 PDFKit 视口中心实际显示的页面。

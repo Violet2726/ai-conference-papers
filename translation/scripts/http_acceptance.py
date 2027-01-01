@@ -17,6 +17,36 @@ import httpx
 from scripts.test_support import paper_pdf, reference_papers
 
 
+def client_receipts(jobs, *, record):
+    """Compare the two fixed loopback orders with the Swift/Web replay.
+
+    Discard run identities, not the input fingerprints or page checks.
+    The reference model estimates token counts from the literal prompts,
+    so prompt edits should not require refreshing a delivery fixture.
+    """
+    target = Path(__file__).resolve().parents[2] / "tests/translation-receipts.json"
+    baseline = {} if record else json.loads(target.read_bytes())
+    for i, kind in enumerate(("summary", "pdf"), 1):
+        job = jobs[kind]
+        job.update(
+            id=f"00000000-0000-4000-8000-{i:012}",
+            created_at="2026-01-01T00:00:00Z",
+            updated_at="2026-01-01T00:00:01Z",
+            expires_at="2026-01-02T00:00:01Z",
+        )
+        if kind == "pdf":
+            job["source"]["upload_id"] = "00000000-0000-4000-8000-000000000003"
+        usage = job["usage"]
+        assert usage["prompt_tokens"] + usage["completion_tokens"] == usage["total_tokens"]
+        if not record:
+            for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
+                usage[key] = baseline[kind]["usage"][key]
+    if record:
+        target.write_text(json.dumps(jobs, indent=2, sort_keys=True) + "\n")
+    elif jobs != baseline:
+        raise ValueError("Delivery contract changed. Inspect both receipts before updating them.")
+
+
 def run(args):
     ref = reference_papers()[0]
     origin = "http://127.0.0.1:5173"
@@ -83,6 +113,8 @@ def run(args):
                 limits=dict(requests=20, input_tokens=40000, output_tokens=12000, seconds=120),
             )
 
+            jobs = {}
+
             def translate(body):
                 key = str(uuid4())
                 headers = {"Idempotency-Key": key}
@@ -145,7 +177,12 @@ def run(args):
                         == artifact.headers["X-Content-SHA256"]
                     )
                     if kind == "text":
-                        assert artifact.json()["title"] == ref["title_zh"]
+                        assert artifact.json() == dict(
+                            title=ref["title_zh"],
+                            abstract=ref["abstract_zh"],
+                            source_language="en",
+                            target_language="zh-CN",
+                        )
                     else:
                         assert artifact.content.startswith(b"%PDF-")
                         if args.artifacts:
@@ -158,6 +195,7 @@ def run(args):
                 assert client.get(path).status_code == 404
                 assert client.get(f"/v1/operations/{key}").status_code == 410
                 result[body["kind"]] = report
+                jobs[body["kind"]] = task
                 result["checks"].append(body["kind"] + "-submit-replay-history-download-delete")
 
             translate(
@@ -202,6 +240,8 @@ def run(args):
                 )
                 check(client.delete("/v1/uploads/" + upload["upload_id"]), 204)
                 result["checks"].append("upload-receipt-delete")
+                client_receipts(jobs, record=args.record_receipts)
+                result["checks"].append("client-receipts")
             return result
     finally:
         proc.terminate()
@@ -220,4 +260,8 @@ if __name__ == "__main__":
     parser.add_argument("--catalog", type=Path)
     parser.add_argument("--snapshot")
     parser.add_argument("--artifacts", type=Path)
-    print(json.dumps(run(parser.parse_args()), ensure_ascii=False, indent=2))
+    parser.add_argument("--record-receipts", action="store_true")
+    options = parser.parse_args()
+    if options.record_receipts and not options.pdf:
+        parser.error("--record-receipts requires --pdf")
+    print(json.dumps(run(options), ensure_ascii=False, indent=2))
