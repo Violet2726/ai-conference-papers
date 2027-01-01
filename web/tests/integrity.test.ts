@@ -10,7 +10,7 @@ import { Engine } from '../src/data/engine.ts'
 import { Store } from '../../paperdata/reader/snapshot.ts'
 import { digest, readLimited } from '../../contracts/bytes.ts'
 import { queryFrom } from '../../contracts/query.ts'
-import type { Pin, Match } from '../../contracts/catalog.ts'
+import type { Entry, Pack, Pin, Match } from '../../contracts/catalog.ts'
 import { formats } from '../../contracts/formats.ts'
 import type { Format } from '../../contracts/formats.ts'
 import { excerpt } from '../src/ui/snippet.ts'
@@ -33,6 +33,45 @@ const entry = {
   version: 1,
   modified: 2,
 }
+
+test('a packed read combines adjacent members only and delivers exact byte slices', async () => {
+  const calls: number[][] = []
+  const bytes = Uint8Array.from({ length: 28 }, (_, i) => i)
+  const reader = Object.assign(
+    async (path: string, size: number, _signal?: AbortSignal, pack?: Pack) => {
+      if (!pack) return raw(path)
+      calls.push([pack.offset, size])
+      return bytes.subarray(pack.offset, pack.offset + size)
+    },
+    { packed: true },
+  )
+  const store = await Store.open(reader, pin)
+  const parts: Entry[] = [2, 5, 8, 17, 20, 23].map((offset, index) => ({
+    ...store.manifest.files[0]!,
+    path: 'search/cards/' + index + '.json.gz',
+    bytes: 3,
+    pack: { path: 'search/cards/p1-' + (index < 5 ? '0' : '5') + '.bin', bytes: 28, offset },
+  }))
+  const seen = new Set<string>()
+  await store.feed(parts, (block, value) => {
+    const start = block.pack!.offset
+    assert.deepEqual(value, bytes.subarray(start, start + 3))
+    seen.add(block.path)
+  })
+  assert.deepEqual(calls, [
+    [2, 9],
+    [17, 6],
+    [23, 3],
+  ])
+  assert.equal(seen.size, parts.length)
+  calls.length = 0
+  reader.packed = false
+  await store.feed(parts, () => {})
+  assert.deepEqual(
+    calls,
+    parts.map((p) => [p.pack!.offset, 3]),
+  )
+})
 
 test('shared data read survives cancellation of one subscriber', async () => {
   let release!: () => void

@@ -1,5 +1,5 @@
 import { digest } from '../../contracts/bytes.ts'
-import { pooled, readStatic } from './snapshot.ts'
+import { readStatic } from './snapshot.ts'
 import type { Store } from './snapshot.ts'
 import { CONTRACT, ensure, fail } from '../../contracts/catalog.ts'
 import type { Entry, Paper } from '../../contracts/catalog.ts'
@@ -119,11 +119,11 @@ export class Core {
       const reply = this.invoke<T>(request, body)
       if ('result' in reply) return reply.result
       if (!store || !('need' in reply) || !reply.need.length) fail('DATA_INCOMPLETE')
-      await pooled(reply.need, 8, async (block) => {
-        const bytes = await store.raw(block, signal)
-        signal?.throwIfAborted()
-        this.scalar({ op: 'feed', path: block.path }, bytes)
-      })
+      await store.feed(
+        reply.need,
+        (block, bytes) => this.scalar({ op: 'feed', path: block.path }, bytes),
+        signal,
+      )
     }
   }
 

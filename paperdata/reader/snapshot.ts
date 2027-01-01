@@ -2,12 +2,10 @@ import { CatalogFailure, ensure, fail } from '../../contracts/catalog.ts'
 import type { Entry, Manifest, Pack, Pin } from '../../contracts/catalog.ts'
 import { checkManifest, checkEntry } from '../../contracts/manifest.ts'
 import { digest, readLimited } from '../../contracts/bytes.ts'
-export type ReadAsset = (
-  path: string,
-  limit: number,
-  signal?: AbortSignal,
-  pack?: Pack,
-) => Promise<Uint8Array<ArrayBuffer>>
+export type ReadAsset = {
+  (path: string, limit: number, signal?: AbortSignal, pack?: Pack): Promise<Uint8Array<ArrayBuffer>>
+  packed?: boolean
+}
 // Retry an interrupted public GET once, including a dropped response body.
 // Both attempts share the 25 s deadline. HTTP errors and bad data remain visible.
 export async function readStatic(
@@ -70,7 +68,7 @@ export async function readStatic(
   }
 }
 export function sameOriginReader(base: string, packed: boolean): ReadAsset {
-  return async (path, limit, signal, location) => {
+  const read: ReadAsset = async (path, limit, signal, location) => {
     try {
       const pack = packed ? location : undefined
       return (await readStatic(new URL(pack?.path ?? path, base), limit, signal, 'default', pack)).bytes
@@ -80,6 +78,8 @@ export function sameOriginReader(base: string, packed: boolean): ReadAsset {
       return fail('DATA_INCOMPLETE', path)
     }
   }
+  read.packed = packed
+  return read
 }
 function json(bytes: Uint8Array) {
   try {
@@ -110,11 +110,46 @@ export class Store {
     checkManifest(m, pin)
     return new Store(pin, reader, m, bytes)
   }
-  // The shared core validates, decompresses and caches its own index blocks.
-  // Collapse concurrent downloads without retaining a second decoded copy.
-  raw(entry: Entry, signal?: AbortSignal) {
-    checkEntry(entry)
-    return this.share(entry.path, (s) => this.readAsset(entry.path, entry.bytes, s, entry.pack), signal)
+  // The core orders members by block. Join adjacent ranges in the same
+  // pack without fetching any gaps. Each member still goes through its
+  // own digest, size and decompression checks in the core.
+  async feed(
+    blocks: Entry[],
+    accept: (block: Entry, bytes: Uint8Array<ArrayBuffer>) => void,
+    signal?: AbortSignal,
+  ) {
+    const ranges: { first: Entry; size: number; parts: Entry[] }[] = []
+    for (const block of blocks) {
+      checkEntry(block)
+      const last = ranges.at(-1)
+      const start = last?.first.pack
+      const pack = block.pack
+      if (
+        this.readAsset.packed &&
+        start &&
+        pack &&
+        start.path === pack.path &&
+        start.bytes === pack.bytes &&
+        start.offset + last.size === pack.offset
+      ) {
+        last.parts.push(block)
+        last.size += block.bytes
+      } else ranges.push({ first: block, size: block.bytes, parts: [block] })
+    }
+    await pooled(ranges, 8, async ({ first, size, parts }) => {
+      const bytes = await this.share(
+        first.path + ':' + size,
+        (s) => this.readAsset(first.path, size, s, first.pack),
+        signal,
+      )
+      signal?.throwIfAborted()
+      ensure(bytes.length === size, 'range')
+      let start = 0
+      for (const part of parts) {
+        accept(part, bytes.subarray(start, start + part.bytes))
+        start += part.bytes
+      }
+    })
   }
 
   private share(
