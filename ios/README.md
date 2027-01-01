@@ -60,7 +60,9 @@ Apple 目标的 `Scripts/build-core.sh` 会执行 [math_package.py](Scripts/math
 
 普通构建验证原文阅读和同一源码递增构建号的覆盖安装，不上传交付包。交付构建另外要求两份译稿通过联读，并在独立模拟器上重建[已验收的历史版本](Scripts/baseline.json)。旧版使用自己的 Rust 核心和 UI 测试下载目录及原文、保存摘录和阅读位置、写入收藏、笔记与标签。随后直接安装本次候选版本。工作流核对两份可执行文件的 UUID、实际启动版本、离线数据块、书库内容和文件散列。更新基线时一并核对旧提交、构建号、目录指纹及归档测试名称。若持久化格式发生迁移，应按新旧数据的实际含义进行比较，并保留旧格式的可恢复性。
 
-工作流核对两次测试的模拟器型号、系统、用例和截图，再发布未签名包并在 Windows PowerShell 5.1 验证下载。模拟器附件中 `Summary.json`、`Tests.json` 和 `manifest.json` 可用于定位失败步骤、界面层级与录屏。`previous/` 保存历史版本的测试记录。`previous/Upgrade.json` 仅在跨版本检查通过后生成。上述过程不涉及个人签名和物理设备。
+工作流核对两次测试的模拟器型号、系统、用例和截图，再发布未签名包并在 Windows PowerShell 5.1 验证下载。上述过程不涉及个人签名和物理设备。
+
+`iPhone-17-simulator` 保留截图、界面层级及 `Summary.json`、`Tests.json` 和 `manifest.json`。`previous/` 保存历史版本的测试记录，跨版本检查通过后才会生成 `previous/Upgrade.json`。清单列出 Xcode 导出的全部附件。仅在失败时单独上传已有录屏，按清单的 `exportedFileName` 从 `iPhone-17-videos` 或 `iPhone-17-previous-videos` 查找。测试证据保留 7 天。
 
 按[维护文档](../docs/maintenance.md#手动验收)可对集成分支的当前版本单独发起阅读与交付验收。
 
