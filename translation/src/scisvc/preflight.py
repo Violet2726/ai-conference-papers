@@ -12,6 +12,7 @@ import pymupdf
 
 from scisvc.channel import protocol_output
 from scisvc.links import _page_point, _restore_source_toc, web_link
+from scisvc.printing import output_profile
 
 
 def _opening_view(doc, xref: int) -> bool:
@@ -172,6 +173,8 @@ def inspect(payload: dict) -> dict:
                     return {"error": "OUTPUT_COVERAGE_FAILED"}
                 result["incomplete_link_pages"] = _copy_selection_links(doc, selected, start - 1)
                 _restore_source_toc(doc, selected, first_source_page=start - 1)
+                if profile := output_profile(doc):
+                    profile.install(selected)
                 selected.save("/job/selected.pdf", garbage=4, deflate=True)
         if payload.get("mode") == "output":
             if doc.page_count != payload["expected"]:

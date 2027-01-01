@@ -66,7 +66,7 @@ def make_document(variant):
         return doc.tobytes()
 
 
-def three_pages():
+def three_pages(profile):
     with pymupdf.open() as doc, pymupdf.open(stream=paper_pdf(), filetype="pdf") as paper:
         doc.new_page().insert_text((60, 75), "Excluded opening page. OutOfRangeAlpha.")
         chart = paper[0]
@@ -76,6 +76,15 @@ def three_pages():
         doc.insert_pdf(paper)
         doc.new_page().insert_text((60, 75), "Excluded final page. OutOfRangeOmega.")
         doc.set_toc([[1, "Outside", 1], [2, "Selected page", 2], [1, "Excluded", 3]])
+        stream = doc.get_new_xref()
+        doc.update_object(stream, "<</N 3 /Private (OutOfRangeStream)>>")
+        doc.update_stream(stream, profile)
+        doc.xref_set_key(
+            doc.pdf_catalog(),
+            "OutputIntents",
+            f"[<</Type/OutputIntent/S/GTS_PDFA1/DestOutputProfile {stream} 0 R "
+            f"/Info(OutOfRangePrinter)/PrivatePage {doc[0].xref} 0 R>>]",
+        )
         return doc.tobytes()
 
 
@@ -123,10 +132,12 @@ def test_upload_is_private_metered_and_replayable(live):
 
 
 def test_preview_sends_only_selected_page_and_preserves_numbering(live, tmp_path, monkeypatch):
+    from PIL import ImageCms
     from scripts import benchmark_checkpoint
 
     client, user, other, model, settings = live
-    document = three_pages()
+    profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+    document = three_pages(profile)
     info = upload(client, user, document).json()
     uid = info["upload_id"]
     assert info["pages"] == 3
@@ -171,6 +182,15 @@ def test_preview_sends_only_selected_page_and_preserves_numbering(live, tmp_path
         with pymupdf.open(stream=res.content, filetype="pdf") as out:
             assert out.page_count == 1
             assert "OutOfRange" not in out[0].get_text()
+            intent = out.xref_get_key(out.pdf_catalog(), "OutputIntents")
+            assert intent[0] == "array" and "/DestOutputProfile" in intent[1]
+            for ref in range(1, out.xref_length()):
+                assert "OutOfRange" not in out.xref_object(ref)
+            assert any(
+                out.xref_stream(ref) == profile
+                for ref in range(1, out.xref_length())
+                if out.xref_get_key(ref, "N") == ("int", "3") and out.xref_is_stream(ref)
+            )
             assert "贝叶斯" in out[0].get_text()
             dx = 612 if kind == "bilingual" else 0
             labels = [

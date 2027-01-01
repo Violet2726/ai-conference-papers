@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 import pymupdf
 
+from scisvc.printing import output_profile
 from scisvc.text_normalization import comparison_surface
 from scisvc.translation.anchors import (
     PageSearch,
@@ -360,6 +361,7 @@ def restore_source_links(
     """Copy intact source geometry or reassign reflowed link anchors by page."""
     result = {}
     with pymupdf.open(source_path) as source:
+        profile = output_profile(source)
         for kind, path in artifacts.items():
             incomplete_pages = []
             metrics = Counter(
@@ -376,7 +378,7 @@ def restore_source_links(
             )
             temporary = path.with_name(f".{path.name}.links.partial.pdf")
             with pymupdf.open(path) as output:
-                changed = False
+                changed = profile.install(output) if profile else False
                 for index, page in enumerate(output):
                     original = index + first_source_page
                     if 0 <= original < source.page_count:
