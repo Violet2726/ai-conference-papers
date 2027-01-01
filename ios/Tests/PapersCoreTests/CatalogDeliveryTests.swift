@@ -42,6 +42,46 @@ private actor Delivery {
     }
 }
 
+@Test func reviewRetriesAtTheFailedPageAndKeepsBothKindsBoundToTheCheckedCatalog() async throws {
+    let host = try Delivery()
+    let root = TemporaryCatalog()
+    let db = try host.open(in: root.url)
+    let ids = ["acl-2023-short.133", "aaai-2023-25070"]
+    let selected = Review(snapshot: db.info.snapshot, query: Query(), ids: ids)
+    await host.interrupt(after: 0)
+    await #expect(throws: CatalogDeliveryError.offline) { try await db.review(selected) }
+    await host.interrupt(after: .max)
+    let report = try await db.review(selected)
+    let first = try await db.selection(in: report, limit: 1)
+    #expect(first.total == ids.count && first.items.map(\.id) == [ids[0]])
+
+    await host.interrupt(after: 0)
+    await #expect(throws: CatalogDeliveryError.offline) {
+        try await db.selection(in: report, offset: 1, limit: 1)
+    }
+    #expect(try await db.selection(in: report, limit: 1).items.map(\.id) == [ids[0]])
+    await host.interrupt(after: .max)
+    #expect(try await db.selection(in: report, offset: 1, limit: 1).items.map(\.id) == [ids[1]])
+
+    let query = Query("retrieval")
+    let all = try await db.review(Review(snapshot: db.info.snapshot, query: query))
+    let reference = try await db.search(query, limit: 31, explaining: true)
+    let page = try await db.selection(in: all, offset: 30, limit: 1)
+    #expect(page.total == reference.total && page.items == Array(reference.items.suffix(1)))
+    let last = try #require(page.items.first)
+    #expect(page.evidence[last.id]?.matches.isEmpty == false)
+
+    let input = try #require(String(data: host.manifest.data, encoding: .utf8))
+    let newer = try CatalogManifest(Data(input.replacingOccurrences(of: host.manifest.info.release,
+                                                                    with: "data-next").utf8))
+    let next = try host.open(in: root.url.appending(path: "Next"), seed: newer)
+    await host.interrupt(after: 0)
+    for previous in [report, all] {
+        await #expect(throws: Review.Problem.snapshot) { try await next.selection(in: previous) }
+    }
+    #expect(await host.requested.isEmpty)
+}
+
 @Test func selectableEditionsRetainGlobalScoresAndSurviveAnInterruptedUpgrade() async throws {
     let host = try Delivery()
     let root = TemporaryCatalog()

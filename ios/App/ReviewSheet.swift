@@ -25,7 +25,7 @@ struct ReviewSheet: View {
     @State private var report: ReviewReport?
     @State private var rows = [Paper]()
     @State private var evidence = [String: SearchEvidence]()
-    @State private var failure: String?
+    @State private var failure: (any Error)?
 
     var body: some View {
         NavigationStack {
@@ -37,8 +37,11 @@ struct ReviewSheet: View {
                 }
                 if let failure {
                     Section {
-                        Label(failure, systemImage: "exclamationmark.triangle")
+                        Label(failure.localizedDescription, systemImage: "exclamationmark.triangle")
                             .foregroundStyle(.secondary).textSelection(.enabled)
+                        if failure is CatalogDeliveryError || failure is URLError {
+                            Button(rows.isEmpty ? "重试" : "重新加载后续结果") { self.failure = nil }
+                        }
                     }
                 } else if report == nil {
                     ProgressView("正在本机核对").frame(maxWidth: .infinity)
@@ -51,19 +54,25 @@ struct ReviewSheet: View {
                     Button("关闭", systemImage: "xmark") { dismiss() }
                 }
             }
-            .task {
-                guard document == nil, failure == nil else { return }
+            .task(id: failure == nil) {
+                guard report == nil, failure == nil else { return }
                 do {
-                    let snapshot = workspace.pin, source = input
-                    let file = try await Task.detached(priority: .userInitiated) {
-                        try source.read(snapshot: snapshot)
-                    }.value
-                    try Task.checkCancellation()
-                    document = file
+                    // A retry must check the file the user opened, even if
+                    // the document provider has since changed it or gone away.
+                    let file: Review
+                    if let document { file = document }
+                    else {
+                        let snapshot = workspace.pin, source = input
+                        file = try await Task.detached(priority: .userInitiated) {
+                            try source.read(snapshot: snapshot)
+                        }.value
+                        try Task.checkCancellation()
+                        document = file
+                    }
                     let checked = try await workspace.catalog.review(file)
                     try Task.checkCancellation()
                     report = checked
-                } catch { if !Task.isCancelled { failure = error.localizedDescription } }
+                } catch { if !Task.isCancelled { failure = error } }
             }
         }
     }
@@ -83,7 +92,7 @@ struct ReviewSheet: View {
                        systemImage: "magnifyingglass") {
                     use(file.query)
                     dismiss()
-                }
+                }.accessibilityIdentifier("useReviewedQuery")
             }
         } footer: {
             Text("只在本机核对。打开复核文件不会自动收藏、上传或更改笔记。")
@@ -122,6 +131,7 @@ struct ReviewSheet: View {
         return Section(subset ? "按文件中的选文顺序" : "按检索顺序") {
             ForEach(rows) { paper in
                 PaperLink(card: paper, evidence: evidence[paper.id], origin: document?.query)
+                    .accessibilityIdentifier("reviewed-" + paper.id)
             }
             if count == 0 {
                 Text("没有符合条件的论文。").foregroundStyle(.secondary)
@@ -131,15 +141,13 @@ struct ReviewSheet: View {
                     .task {
                         let offset = rows.count
                         do {
-                            let catalog = workspace.catalog
-                            let page: SearchPage
-                            if subset { page = try await catalog.selection(in: result, offset: offset) }
-                            else { page = try await catalog.search(result.document.query, offset: offset, explaining: true) }
+                            let limit = offset == 0 ? SearchPage.firstBatch : SearchPage.nextBatch
+                            let page = try await workspace.catalog.selection(in: result, offset: offset, limit: limit)
                             guard !Task.isCancelled, offset == rows.count else { return }
                             guard !page.items.isEmpty else { throw CatalogError.integrity }
                             evidence.merge(page.evidence) { _, current in current }
                             rows.append(contentsOf: page.items)
-                        } catch { if !Task.isCancelled { failure = error.localizedDescription } }
+                        } catch { if !Task.isCancelled, offset == rows.count { failure = error } }
                     }
             }
         }

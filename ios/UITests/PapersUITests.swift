@@ -32,6 +32,17 @@ final class PapersUITests: XCTestCase {
         add(image)
     }
 
+    private func paste(in field: XCUIElement, app: XCUIApplication) {
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        let paste = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label == %@ OR label == %@", "粘贴", "Paste")
+        ).firstMatch
+        if !paste.exists { field.press(forDuration: 0.7) }
+        XCTAssertTrue(paste.waitForExistence(timeout: 10))
+        paste.tap()
+    }
+
     func testCatalogDownload() throws {
         let app = launch()
         capture("First launch")
@@ -127,14 +138,7 @@ final class PapersUITests: XCTestCase {
         app.buttons["notes"].tap()
         let note = app.textViews["note"]
         XCTAssertTrue(note.waitForExistence(timeout: 10))
-        note.tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
-        let paste = app.descendants(matching: .any).matching(
-            NSPredicate(format: "label == %@ OR label == %@", "粘贴", "Paste")
-        ).firstMatch
-        if !paste.exists { note.press(forDuration: 0.7) }
-        XCTAssertTrue(paste.waitForExistence(timeout: 10))
-        paste.tap()
+        paste(in: note, app: app)
         let pasted = app.textViews.matching(NSPredicate(format: "identifier == 'note' AND value == %@", first)).firstMatch
         XCTAssertTrue(pasted.waitForExistence(timeout: 10))
         capture("Pasted formula")
@@ -258,6 +262,49 @@ final class PapersUITests: XCTestCase {
         XCTAssertEqual(credits.count, 1)
         XCTAssertTrue(credits.firstMatch.label.contains("Weizhe Lin"))
         capture("Author evidence")
+    }
+
+    func testSharedSearchLink() throws {
+        let app = launch()
+        let id = "acl-2023-short.133"
+        let field = app.searchFields.firstMatch
+        func item(_ name: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(identifier: name).firstMatch
+        }
+        type(id, in: field, app: app)
+        let original = item("hit-" + id)
+        XCTAssertTrue(original.waitForExistence(timeout: 25))
+        let menu = app.buttons["searchOptions"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 10))
+        menu.tap()
+        let share = app.buttons["shareSearch"]
+        XCTAssertTrue(share.waitForExistence(timeout: 10))
+        share.tap()
+        let link = item("shareSearchURL")
+        XCTAssertTrue(link.waitForExistence(timeout: 15))
+        link.tap()
+        let copy = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == %@ OR label IN %@", "com.apple.UIKit.activity.CopyToPasteboard",
+            ["拷贝", "复制", "Copy"] as NSArray
+        )).firstMatch
+        XCTAssertTrue(copy.waitForExistence(timeout: 12))
+        copy.tap()
+        XCTAssertTrue(copy.waitForNonExistence(timeout: 12))
+
+        // Start a fresh search. The URL must survive the activity sheet and
+        // an actual paste, with no access to the runner's clipboard.
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        XCTAssertFalse(original.exists)
+        paste(in: field, app: app)
+        let checked = item("reviewed-" + id)
+        XCTAssertTrue(checked.waitForExistence(timeout: 20))
+        capture("Verified link")
+        item("useReviewedQuery").tap()
+        XCTAssertTrue(checked.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(original.waitForExistence(timeout: 20))
+        capture("Reopened search")
     }
 
     func testSaveAndRelaunchOffline() throws {

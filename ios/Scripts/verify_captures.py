@@ -13,6 +13,7 @@ REQUIRED = {
     "PapersUITests/testPublishedPDFAndOfflineResume()": "Jump to Equations",
     "PapersUITests/testSaveAndRelaunchOffline()": "Bibliography",
     "PapersUITests/testSearchAndEvidence()": "Author evidence",
+    "PapersUITests/testSharedSearchLink()": "Reopened search",
     "PapersUITests/testStyledAbstract()": "Wrapped method name",
     "PapersUITests/testVerifyLocalInstallation()": "Fixed query timings",
     "PublisherLayoutTests/testPrintedDestinations()": "Publisher layout",
@@ -33,6 +34,7 @@ HISTORICAL = {
 BASELINE = json.loads(Path(__file__).with_name("baseline.json").read_bytes())
 
 EXTRA = {
+    "PapersUITests/testSharedSearchLink()": ("Verified link",),
     "PapersUITests/testFullTranslation()": ("Full offline review",),
     "PapersUITests/testTranslatedEditions()": ("Partial offline review",),
     "PapersUITests/testNativeMathAndLiteralSource()": (

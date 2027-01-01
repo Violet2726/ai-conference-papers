@@ -125,10 +125,14 @@ extension Catalog {
     }
 
     public func selection(in report: ReviewReport, offset: Int = 0, limit: Int = 30) async throws -> SearchPage {
+        // The snapshot belongs to this catalog instance. Both kinds of
+        // review must reject a page from a replacement catalog.
+        guard report.document.snapshot == info.snapshot else { throw Review.Problem.snapshot }
+        if report.document.ids == nil {
+            return try await search(report.document.query, offset: offset, limit: limit, explaining: true)
+        }
         try await beginRead()
         defer { endRead() }
-        guard report.document.snapshot == info.snapshot else { throw Review.Problem.snapshot }
-        guard report.document.ids != nil else { throw Review.Problem.selection }
         guard offset >= 0, (1...200).contains(limit) else { throw CatalogError.invalid("无效分页。") }
         let result: Ranked = try await request(.init(op: "rank", query: report.document.query, limit: 0))
         return try await page(result, ordinals: Array(report.ordinals.dropFirst(offset).prefix(limit)),

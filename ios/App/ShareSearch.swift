@@ -12,6 +12,7 @@ struct ShareSearch: View {
     @State private var result: StagedExport?
     @State private var message: String?
     @State private var link: URL?
+    @State private var retry = 0
 
     init(query: Query, total: Int, loaded: [Paper]) {
         self.query = query
@@ -54,7 +55,8 @@ struct ShareSearch: View {
                             Label("导出复核文件", systemImage: "square.and.arrow.up")
                         }.accessibilityIdentifier("exportReview")
                     } else if let message {
-                        Text(message).foregroundStyle(.red)
+                        Text(message).foregroundStyle(.secondary)
+                        Button("重新准备分享") { retry += 1 }
                     } else if ids?.isEmpty == true {
                         Text("请至少选择一篇论文。").foregroundStyle(.secondary)
                     } else {
@@ -72,25 +74,28 @@ struct ShareSearch: View {
                 }
             }
             .task(id: ids) { await prepare(ids) }
-            .onDisappear { result?.clear(); result = nil }
+            .id(retry)
+            .onDisappear { result?.clear(); result = nil; link = nil }
         }
     }
 
     private func prepare(_ ids: [String]?) async {
+        guard !Task.isCancelled else { return }
         link = nil
         message = nil
         result?.clear()
         result = nil
         guard ids?.isEmpty != true else { return }
         do {
-            let data = try await workspace.catalog.exportReview(query, ids: ids)
+            let catalog = workspace.catalog
+            let data = try await catalog.exportReview(query, ids: ids)
             try Task.checkCancellation()
             let staged = try await Task.detached(priority: .userInitiated) {
                 try StagedExport.single(data, suffix: "review.json")
             }.value
             guard !Task.isCancelled else { staged.clear(); return }
             if (ids?.count ?? 0) < 2 {
-                link = try? SearchLink.url(for: query, snapshot: workspace.pin, paper: ids?.first)
+                link = try? SearchLink.url(for: query, snapshot: catalog.info.snapshot, paper: ids?.first)
             }
             result = staged
         } catch {
