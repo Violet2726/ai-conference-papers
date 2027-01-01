@@ -1,4 +1,5 @@
 from scisvc.inspection.alignment import _dp_align_interval
+from scisvc.inspection.completeness import tracked_spans
 from scisvc.inspection.english import _unchanged_english_run
 
 _ALIGNMENT_PROSE = (
@@ -343,3 +344,53 @@ def test_alignment_string_only_split_maps_but_stays_unverified():
     assert excerpt == "generalizes reliably"
     assert block_index == 0
     assert status["alignment_unverified"]
+
+
+def test_whole_paragraphs_require_unique_complete_visible_runs():
+    source = ["◇ Compared with a different baseline", "the improvement is 5.1%."]
+    target = ["◇ 与另一种基线相比，", "表现提升了", "5.1%。"]
+    pair = (
+        "(cid:8) Compared with a different baseline the improvement is 5.1%.",
+        "(cid:8) 与另一种基线相比，<style id='5'>表现提升了</style>5.1%。",
+    )
+    assert list(tracked_spans([pair], source, target)) == [(range(2), range(3))]
+    for visible in (
+        target + target,
+        target[:-1],
+        target[:-1] + ["51%。"],
+        target[:-1] + ["5.1%。原文另有一段。"],
+        ["★ 与另一种基线相比，", *target[1:]],
+    ):
+        assert not list(tracked_spans([pair], source, visible))
+    assert not list(tracked_spans([pair, pair], source, target))
+    assert not list(tracked_spans([pair], [*source, *source], target))
+
+
+def test_translated_line_wrapping_needs_both_text_and_colocated_paper_evidence():
+    source = [
+        ("The paper analyses several time-dependent phenomena in a large cohort.", 0, 0, 320, 14),
+        ("Observed changes occurred after the final trial.", 0, 14, 260, 30),
+    ]
+    target = [
+        ("本文分析大型队列中随时间而变化的现象。观察到的变化发生在", 0, 0, 310, 15),
+        ("末次试验后。", 0, 16, 34, 28),
+    ]
+    row = (" ".join(item[0] for item in source), "".join(item[0] for item in target))
+
+    def unresolved(shift, rows, dx=0):
+        status = {}
+        score, *_ = _unchanged_english_run(
+            source,
+            [(text, x + shift, y, r + shift, b) for text, x, y, r, b in target],
+            alignment_status=status,
+            output_x_offset=dx,
+            translations=rows,
+        )
+        assert not score
+        return status["alignment_unverified"]
+
+    assert unresolved(0, [])
+    assert not unresolved(0, [row])
+    assert not unresolved(580, [row], -580)
+    assert unresolved(580, [row])
+    assert unresolved(0, [(row[0], row[1][:-1])])

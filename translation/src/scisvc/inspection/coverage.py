@@ -9,6 +9,7 @@ from pathlib import Path
 
 from scisvc.classification.figures import is_sentence_shaped_row
 from scisvc.inspection.annotations import _has_retained_english_annotation
+from scisvc.inspection.completeness import DocumentCoverage
 from scisvc.inspection.english import _unchanged_english_run
 from scisvc.inspection.fidelity import (
     identifier_fidelity_records,
@@ -86,6 +87,7 @@ def _scan_alignment(
     tracking_retained_texts: dict[int, list[tuple[str, ...]]],
     vocabulary=None,
     literals: dict[int, list[str]] | None = None,
+    coverage: DocumentCoverage | None = None,
 ) -> tuple[list[int], list[dict], list[int]]:
     source_geometry_blocks_by_page = source.geometry
     if vocabulary:
@@ -149,6 +151,7 @@ def _scan_alignment(
                 reference_blocks=retained_blocks,
                 output_x_offset=output_x_offset,
                 alignment_status=alignment_status,
+                translations=coverage.rows.get(number, ()) if coverage else (),
             )
             if alignment_status.get("alignment_unverified"):
                 # Magnitude travels with the record so the review
@@ -251,9 +254,11 @@ def evaluate_coverage(
         progress["stage"] = "tracking_inspection"
         started = time.perf_counter()
         final_text = {kind: pages.texts for kind, pages in outputs.items()}
+        coverage = DocumentCoverage()
         tracking, tracking_flags, error = inspect_translation_tracking(
             work_dir,
             required=True,
+            coverage=coverage,
             expected_pages=page_count,
             final_translation_pages=final_text,
             document_labels=translator.document_labels,
@@ -281,7 +286,7 @@ def evaluate_coverage(
                     )
         progress["stage"] = "final_validation"
         visible, alignments, listings = _scan_alignment(
-            source, outputs, retained, translator.document_vocabulary, literals
+            source, outputs, retained, translator.document_vocabulary, literals, coverage
         )
         residual = sorted(set(visible).union(tracking["uncertain_pages"]))
         ids = identifier_fidelity_records(source.texts, final_text)

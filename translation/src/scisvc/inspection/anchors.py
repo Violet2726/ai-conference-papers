@@ -11,6 +11,7 @@ from scisvc.classification.surface import (
     plain_text,
 )
 from scisvc.inspection.alignment import _dp_align_interval
+from scisvc.inspection.completeness import tracked_spans
 from scisvc.inspection.words import _english_words, classify_block
 from scisvc.quality.language import _has_han
 from scisvc.text_normalization import comparison_surface
@@ -25,6 +26,24 @@ class BlockMapping:
     source_classes: list[bool]
 
 
+def _coincide(left, right):
+    """Require the same physical location even for exact tracked paragraphs."""
+
+    def bounds(boxes):
+        x, y, r, b = zip(*boxes, strict=True)
+        return min(x), min(y), max(r), max(b)
+
+    if not all(left) or not all(right):
+        return False
+    x, y, r, b = bounds(left)
+    u, v, w, h = bounds(right)
+    width = min(r, w) - max(x, u)
+    height = min(b, h) - max(y, v)
+    return (
+        width > 0 and height > 0 and 2 * width * height >= min((r - x) * (b - y), (w - u) * (h - v))
+    )
+
+
 def map_blocks(
     source_blocks: list[str],
     output_blocks: list[str],
@@ -34,6 +53,7 @@ def map_blocks(
     output_x_offset: float,
     translatable_source_blocks: set[int],
     alignment_status: dict | None,
+    translations=(),
 ) -> BlockMapping:
     # PyMuPDF can split one source row into many blocks or merge several
     # rows into one. Exact text signatures provide identity anchors and
@@ -254,6 +274,26 @@ def map_blocks(
         # The exact retained title inside the shared Han block
         # identifies the merged block as this row's translation.
         alignment_unverified_sources.discard(neighbor)
+
+    # The tracker cannot certify what was printed. Require independent, unique
+    # whole-block matches in both PDFs and physical overlap. The residue scan
+    # below still checks the actual characters of the matched translation.
+    if (
+        aligned is not None
+        and translations
+        and (alignment_unverified_sources or weak_output_indices)
+    ):
+        for src, dst in tracked_spans(translations, source_blocks, output_blocks):
+            if not _coincide(
+                [source_geometries[i] for i in src], [adjusted_output_geometries[i] for i in dst]
+            ):
+                continue
+            if any((i in src) != (j in dst) for i, j in anchor_pairs.items()):
+                continue
+            for index in src:
+                output_indices_by_source[index] = list(dst)
+            alignment_unverified_sources.difference_update(src)
+            weak_output_indices.difference_update(dst)
 
     assigned_output_indices = {
         output_index for mapping in output_indices_by_source for output_index in mapping

@@ -7,7 +7,71 @@ import unicodedata
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
+from scisvc.text_shape import RICH_TAG_PATTERN
+
 from .fidelity import han_sequence
+
+# A font's unmapped leading glyph appears as a CID in the engine and
+# a symbol in the publisher PDF. Never remove CIDs inside the prose.
+_LEADER = re.compile(r"^\(cid:\d+\)")
+
+
+def _compact(text: str) -> str:
+    return "".join(unicodedata.normalize("NFKC", text).split())
+
+
+def _locate_blocks(blocks):
+    """Match one complete, contiguous run, including punctuation and digits."""
+    pieces = [_compact(text) or "\0" for text in blocks]
+    text = "".join(pieces)
+    boundaries = {0: 0}
+    pos = 0
+    for i, part in enumerate(pieces, 1):
+        pos += len(part)
+        boundaries[pos] = i
+
+    def locate(needle, symbol):
+        start = text.find(needle)
+        if start < 0 or text.find(needle, start + 1) >= 0:
+            return None
+        end = start + len(needle)
+        glyph = ""
+        if symbol:
+            if start == 0 or unicodedata.category(text[start - 1]) != "So":
+                return None
+            start -= 1
+            glyph = text[start]
+        if start not in boundaries or end not in boundaries:
+            return None
+        return range(boundaries[start], boundaries[end]), glyph
+
+    return locate
+
+
+def tracked_spans(pairs, sources, outputs):
+    """Locate whole tracked pairs in both printed streams. Evidence stays in memory."""
+    left, right = _locate_blocks(sources), _locate_blocks(outputs)
+    spans = []
+    for source, target in pairs:
+        src = _compact(source)
+        dst = _compact(RICH_TAG_PATTERN.sub("", target))
+        symbol = _LEADER.match(src)
+        if symbol:
+            if not dst.startswith(symbol[0]):
+                continue
+            src, dst = src[symbol.end() :], dst[symbol.end() :]
+        # A short recurring label, name or number cannot identify the paragraph.
+        if len(_text_key(src)) < 18 or len(han_sequence(dst)) < 4:
+            continue
+        a, b = left(src, symbol), right(dst, symbol)
+        if a and b and a[1] == b[1]:
+            spans.append((a[0], b[0]))
+    # Do not let two different rows claim the same printed block.
+    used_src = Counter(i for src, _ in spans for i in src)
+    used_dst = Counter(i for _, dst in spans for i in dst)
+    for src, dst in spans:
+        if all(used_src[i] == 1 for i in src) and all(used_dst[i] == 1 for i in dst):
+            yield src, dst
 
 
 def _text_key(value: str) -> str:
@@ -66,7 +130,7 @@ def review_reason(code: str, details: object, required: bool) -> str | None:
 class DocumentCoverage:
     """Count each located source row once and verify it in each rendered output."""
 
-    rows: dict[int, list[tuple[int, str]]] = field(default_factory=lambda: defaultdict(list))
+    rows: dict[int, list[tuple[str, str]]] = field(default_factory=lambda: defaultdict(list))
     suspect: set[tuple[int, int]] = field(default_factory=set)
     absent: set[tuple[int, int]] = field(default_factory=set)
     locations: dict[str, set[int]] = field(default_factory=lambda: defaultdict(set))
@@ -90,6 +154,10 @@ class DocumentCoverage:
         occurrence, and never give a repeated tracking record extra weight.
         """
         key = _text_key(source)
+        if glyph := _LEADER.match(source):
+            prose = _text_key(source[glyph.end() :])
+            if len(prose) >= 18:
+                key = prose
         if not key:
             return None, False
         hits = [i for i, text in enumerate(self._keys) if key in text]
@@ -102,7 +170,7 @@ class DocumentCoverage:
         return i + 1, False
 
     def record(self, page: int, source: str, output: str) -> None:
-        self.rows[page].append((_weight(source), han_sequence(output)))
+        self.rows[page].append((source, output))
 
     def flag(
         self,
@@ -137,7 +205,8 @@ class DocumentCoverage:
         confirmed = 0.0
         missing = set()
         measured = []
-        for page, rows in sorted(self.rows.items()):
+        for page, paragraphs in sorted(self.rows.items()):
+            rows = [(_weight(src), han_sequence(dst)) for src, dst in paragraphs]
             actual = han_sequence(pages[page - 1])
             available = Counter(actual[i : i + 2] for i in range(len(actual) - 1))
             if any(len(text) == 1 for _, text in rows):

@@ -280,3 +280,27 @@ def test_an_incomplete_clause_can_preserve_every_link_and_still_need_review(tmp_
     assert q.reasons[0].code == "incomplete_clause"
     assert q.reasons[0].source_pages == [8] and q.reasons[0].output_pages == [2]
     assert "example.org" not in q.model_dump_json()
+
+
+def test_cross_group_with_unmapped_list_symbol_is_counted_once(tmp_path):
+    label = "(cid:9) "
+    row = {"pdf_unicode": label + SOURCE, "output": label + ZH}
+    data = {"page": [{"paragraph": []}], "cross_page": [{"paragraph": [row, row]}]}
+    (tmp_path / "translate_tracking.json").write_text(json.dumps(data))
+    result, _, error = inspect_translation_tracking(
+        tmp_path,
+        required=True,
+        expected_pages=1,
+        source_pages=["◆ " + SOURCE],
+        final_translation_pages={"monolingual": ["◆ " + ZH]},
+    )
+    assert error is None
+    assert result["required_rows"] == result["verified_rows"] == 1
+    _, _, error = inspect_translation_tracking(
+        tmp_path,
+        required=True,
+        expected_pages=1,
+        source_pages=["◆ " + SOURCE],
+        final_translation_pages={"monolingual": ["◆ " + SOURCE]},
+    )
+    assert error == "OUTPUT_TRANSLATION_MISSING"

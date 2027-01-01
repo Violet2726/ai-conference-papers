@@ -77,6 +77,7 @@ def _unchanged_english_run(
     reference_blocks: frozenset[int] | set[int] = frozenset(),
     output_x_offset: float = 0.0,
     alignment_status: dict[str, object] | None = None,
+    translations: Iterable[tuple[str, str]] = (),
 ) -> tuple[int, str, int, int]:
     if alignment_status is not None:
         alignment_status.clear()
@@ -107,6 +108,7 @@ def _unchanged_english_run(
         output_x_offset,
         prose.translatable_blocks,
         alignment_status,
+        translations,
     )
     # A cited identifier must keep both its spelling and its reference.
     # The exact multiplicity check also protects any uncited use as prose.

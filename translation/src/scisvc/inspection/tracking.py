@@ -13,6 +13,8 @@ from scisvc.classification.provenance import (
 from scisvc.classification.surface import (
     DocumentVocabulary,
 )
+from scisvc.inspection.completeness import DocumentCoverage
+from scisvc.inspection.fidelity import han_sequence
 from scisvc.inspection.rows import (
     _literal_style_tag_count,
     split_sequence_values,
@@ -26,6 +28,7 @@ def inspect_translation_tracking(
     work_dir: Path,
     *,
     required: bool,
+    coverage: DocumentCoverage | None = None,
     expected_pages: int | None = None,
     final_translation_pages: dict[str, list[str]] | None = None,
     document_labels: set[str] | None = None,
@@ -108,7 +111,7 @@ def inspect_translation_tracking(
         tracked_pages,
         expected_pages,
     )
-    counts = RowCounts()
+    counts = RowCounts(coverage=coverage if coverage is not None else DocumentCoverage())
     if source_pages is not None and len(source_pages) == tracked_pages:
         counts.coverage.index(source_pages, page_translation_groups)
     page_number = 0
@@ -273,7 +276,7 @@ def reconcile_pages(ctx: InspectionContext, counts: RowCounts) -> Verdict:
             "expected_pages": ctx.expected_pages,
             "translatable_pages": sorted(evidence.rows),
             "translated_han_characters_by_page": [
-                sum(len(text) for _, text in evidence.rows.get(page, ()))
+                sum(len(han_sequence(text)) for _, text in evidence.rows.get(page, ()))
                 for page in range(1, ctx.tracked_pages + 1)
             ],
             "final_pdf_translation_coverage": final_pdf_translation_coverage,
