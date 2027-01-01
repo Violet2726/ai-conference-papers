@@ -78,6 +78,7 @@ jobs:
         if: inputs.data && matrix.os == 'ubuntu-24.04'
         with:
           name: catalog-offline
+          retention-days: 7
           path: publication/
           compression-level: 0
           if-no-files-found: error

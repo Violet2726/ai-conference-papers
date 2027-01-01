@@ -55,6 +55,43 @@ def _cases(nodes):
             yield from _cases(node.get("children", []))
 
 
+def annotate_failures(folder: Path) -> None:
+    """Locate failures without publishing assertion text, user content or attachment names."""
+    for path, run in ((folder, "Candidate"), (folder / "previous", "Baseline")):
+        report = path / "Summary.json"
+        if not report.is_file():
+            continue
+        failures = json.loads(report.read_bytes()).get("testFailures", [])
+        if not failures:
+            continue
+        index = path / "manifest.json"
+        manifest = json.loads(index.read_bytes()) if index.is_file() else []
+        failed = {item.get("testIdentifierString") for item in failures}
+        # Only constants from the checked-in acceptance list may become
+        # workflow commands. A screenshot records progress, not a pass.
+        for test, final in (REQUIRED | TRANSLATED).items():
+            if test not in failed:
+                continue
+            captures = [
+                item["suggestedHumanReadableName"]
+                for case in manifest
+                if case["testIdentifier"] == test
+                for item in case["attachments"]
+            ]
+            seen = [
+                label
+                for label in (*EXTRA.get(test, ()), final)
+                if any(name.startswith(label + "_") for name in captures)
+            ]
+            suite = test.split("/")[0]
+            print(
+                f"::error file=ios/UITests/{suite}.swift,title={run} iPhone test failed::"
+                f"{test} — recorded checkpoints: {', '.join(seen) or 'none'}"
+            )
+        if failed - REQUIRED.keys() - TRANSLATED.keys():
+            print(f"::error::{run} failed outside the named checkpoints. See the test summary.")
+
+
 def _run(folder: Path, required: dict[str, str]) -> None:
     summary = json.loads((folder / "Summary.json").read_bytes())
     if (
@@ -81,7 +118,11 @@ def _run(folder: Path, required: dict[str, str]) -> None:
     ):
         raise ValueError("Missing, retried or unsuccessful iPhone test")
     manifest = json.loads((folder / "manifest.json").read_bytes())
-    reviews = json.loads((folder / "reviews.json").read_bytes()) if TRANSLATED.keys() <= required.keys() else {}
+    reviews = (
+        json.loads((folder / "reviews.json").read_bytes())
+        if TRANSLATED.keys() <= required.keys()
+        else {}
+    )
     for test, final in required.items():
         files = [
             capture
@@ -145,4 +186,7 @@ def verify(folder: Path, translated: bool) -> None:
 
 
 if __name__ == "__main__":
-    verify(Path(sys.argv[1]), bool(os.environ["READER_RUNS"]))
+    if len(sys.argv) == 3 and sys.argv[1] == "--annotate-failures":
+        annotate_failures(Path(sys.argv[2]))
+    else:
+        verify(Path(sys.argv[1]), bool(os.environ["READER_RUNS"]))

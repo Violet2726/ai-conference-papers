@@ -12,6 +12,7 @@ from ios.Scripts.verify_captures import (
     HISTORICAL,
     REQUIRED,
     TRANSLATED,
+    annotate_failures,
     verify,
     verify_upgrade,
 )
@@ -199,6 +200,41 @@ def _capture_run(tmp_path, required):
     data = {"testNodes": [dict(nodeType="Test Plan", children=tests)]}
     (tmp_path / "Tests.json").write_text(json.dumps(data))
     return summary, rows
+
+
+def test_simulator_diagnostics_only_publish_named_checkpoints(tmp_path, capsys):
+    test = "PapersUITests/testNativeMathAndLiteralSource()"
+    summary, rows = _capture_run(tmp_path, {test: REQUIRED[test]})
+    annotate_failures(tmp_path)
+    assert capsys.readouterr().out == ""
+
+    private = "sensitive\n::warning::untrusted"
+    summary.update(
+        failedTests=1,
+        passedTests=0,
+        testFailures=[
+            dict(testIdentifierString=test, failureText=private),
+            dict(testIdentifierString=private),
+        ],
+    )
+    (tmp_path / "Summary.json").write_text(json.dumps(summary))
+    rows[0]["attachments"] = rows[0]["attachments"][:2] + [dict(suggestedHumanReadableName=private)]
+    (tmp_path / "manifest.json").write_text(json.dumps(rows))
+    previous = tmp_path / "previous"
+    previous.mkdir()
+    old = "PapersUITests/testCatalogDownload()"
+    (previous / "Summary.json").write_text(
+        json.dumps({"testFailures": [dict(testIdentifierString=old)]})
+    )
+    annotate_failures(tmp_path)
+    messages = capsys.readouterr().out.splitlines()
+    assert len(messages) == 3
+    assert all(line.startswith("::error") and "sensitive" not in line for line in messages)
+    assert test in messages[0] and "Inline notation, Formula detail" in messages[0]
+    assert "Pasted formula" not in messages[0]
+    assert old in messages[2] and "Baseline" in messages[2] and "none" in messages[2]
+    with pytest.raises(ValueError, match="Incomplete iPhone"):
+        verify(tmp_path, translated=False)
 
 
 def _upgrade_proof(folder):

@@ -101,6 +101,9 @@ jobs:
             !ios/.builds/captures/**/*.mp4
           if-no-files-found: error
           retention-days: 7
+      - name: Identify failed simulator cases and recorded checkpoints
+        if: failure() && hashFiles('ios/.builds/captures/**/Summary.json') != ''
+        run: python3 Scripts/verify_captures.py --annotate-failures .builds/captures
       - name: Check executed tests, public reader evidence and the upgraded application
         if: inputs.deliver
         env:

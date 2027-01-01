@@ -69,6 +69,8 @@ Apple 目标的 `Scripts/build-core.sh` 会执行 [math_package.py](Scripts/math
 
 `iPhone-17-simulator` 保留截图、界面层级及 `Summary.json`、`Tests.json` 和 `manifest.json`。`previous/` 保存历史版本的测试记录，跨版本检查通过后才会生成 `previous/Upgrade.json`。清单列出 Xcode 导出的全部附件。仅在失败时单独上传已有录屏，按清单的 `exportedFileName` 从 `iPhone-17-videos` 或 `iPhone-17-previous-videos` 查找。测试证据保留 7 天。
 
+界面测试失败后，工作流注释列出失败的候选版或历史版用例和已经录到的固定检查点。注释不转发断言正文、界面内容或附件名。截图只能定位执行进度，应从该次运行的测试记录和附件确认具体原因。
+
 按[维护文档](../docs/maintenance.md#手动验收)可对集成分支的当前版本单独发起阅读与交付验收。
 
 以对应提交的 Actions 结果和设备记录为准。绿色构建说明自动检查通过。免费签名、安装、续签和物理设备的耗时与内存需要在目标设备上另行验证。
