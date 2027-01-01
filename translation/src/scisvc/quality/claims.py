@@ -194,9 +194,6 @@ def _quantity_role_changed(source: str, target: str) -> bool:
     return False
 
 
-NEUTRAL_IMPROVEMENT = re.compile("改善")
-
-
 def reversed_predicate(source: str, target: str):
     """Find one opposed movement, with aligned sentences and a unique target span.
 
@@ -211,6 +208,10 @@ def reversed_predicate(source: str, target: str):
         return None
     found = None
     for original, translated in zip(en, zh, strict=True):
+        # Reordering inside the sentence is normal, but a value or a
+        # subject moving to another sentence invalidates the alignment.
+        if sorted(MARKER_PATTERN.findall(original)) != sorted(MARKER_PATTERN.findall(translated)):
+            return None
         lower = original.casefold()
         if verb := raised_cost(lower, translated):
             if (
@@ -221,7 +222,9 @@ def reversed_predicate(source: str, target: str):
                 or _DOWN_ZH.search(translated)
             ):
                 return None
-            found = (original, translated, verb, NEUTRAL_IMPROVEMENT)
+            # The source specifies improvement, without specifying a sign.
+            # Preserve exactly that reading. No increase/decrease inference.
+            found = (original, translated, verb, "改善")
             continue
         if not _opposed(lower, translated, INCREASE, DECREASE, _UP_ZH, _DOWN_ZH):
             continue

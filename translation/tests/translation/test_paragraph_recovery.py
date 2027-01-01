@@ -519,28 +519,29 @@ def test_review_one_reversed_verb_without_changing_its_sentence_or_neighbours(
     assert calls == [{"request_kind": "paragraph_repair", "json_mode": True}]
 
 
-@pytest.mark.parametrize("verb", ["改善", "降低", "减少了两倍", "", "提高"])
-def test_improvement_review_can_only_restore_the_neutral_verb(monkeypatch, verb):
+@pytest.mark.parametrize(
+    ("source_metric", "output_metric", "verb"),
+    [
+        ("response latency", "响应时延", "提升"),
+        ("character error rate", "字符错误率", "提高"),
+        ("perplexity", "困惑度", "增加"),
+        ("failure rate", "故障率", "增大"),
+    ],
+)
+def test_improvement_has_a_unique_neutral_reading_without_a_second_request(
+    monkeypatch, source_metric, output_metric, verb
+):
     from scisvc.quality.claims import needs_claim_review
     from scisvc.translation.paragraphs import validate_candidate
 
-    calls = []
-
-    def complete(messages, **opts):
-        calls.append(opts["request_kind"])
-        assert json.loads(messages[-1]["content"])["verb"] == "提升"
-        return json.dumps({"replacement": verb})
-
-    session = _translator_with_completion(monkeypatch, complete)
-    src = "We collected 5 samples. The kernel improves response latency."
+    session = _translator_with_completion(monkeypatch, lambda *a, **kw: pytest.fail("model call"))
+    src = f"We collected 5 samples. The kernel significantly improves {source_metric}."
     masked, markers = session._protect_engine_input(src)
-    claim = "我们采集了 [[V1]] 个样本。该内核提升了响应时延。"
-    assert "latency" in session.terminology.context(masked, markers)["quality_change"]
+    claim = f"我们采集了 [[V1]] 个样本。该内核显著{verb}了{output_metric}。"
+    assert "quality_change" in session.terminology.context(masked, markers)
     result = validate_candidate(session, src, masked, claim, markers)
-    expected = "改善" if verb == "改善" else "提升"
-    assert result == f"我们采集了 5 个样本。该内核{expected}了响应时延。"
-    assert needs_claim_review(src, result) == (verb != "改善")
-    assert calls == ["paragraph_repair"]
+    assert result == f"我们采集了 5 个样本。该内核显著改善了{output_metric}。"
+    assert not needs_claim_review(src, result)
 
 
 def test_only_one_unambiguous_unqualified_movement_is_eligible_for_review():
@@ -556,6 +557,17 @@ def test_only_one_unambiguous_unqualified_movement_is_eligible_for_review():
         ("One rose. Two fell.", "第一个降低。第二个提高。"),
         ("The error fell. We retested.", "我们复测后误差升高。"),
         ("The error fell. The error rose.", "误差升高。误差升高。"),
+        ("The update may improve failure rate.", "更新提高了失败率。"),
+        ("We did not improve latency.", "我们没有提高延迟。"),
+        ("We improve latency prediction.", "我们提高了延迟预测的精度。"),
+        ("We increased latency intentionally.", "我们有意增加了延迟。"),
+        ("We improve inference latency.", "我们提高了推理速度。"),
+        ("We improve latency and increase cost.", "我们提高了延迟，也增加了成本。"),
+        ("We improve latency.", "我们提升了准确率，增加了延迟。"),
+        (
+            "[[V1]] improves word error rate. [[V2]] does not.",
+            "[[V2]] 提高了词错误率。[[V1]] 并未如此。",
+        ),
     ):
         assert reversed_predicate(original, candidate) is None
 
