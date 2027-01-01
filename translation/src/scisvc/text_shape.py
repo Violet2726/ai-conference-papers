@@ -96,6 +96,17 @@ _AUTHOR_YEAR = rf"{_AUTHORS}(?:\s*,\s*|\s+){CITATION_YEAR}"
 AUTHOR_YEAR_CITATION = re.compile(
     rf"\((?=[^()]*?(?:[,;&]|\band\b|\bet al\.)){_AUTHOR_YEAR}(?:\s*;\s*{_AUTHOR_YEAR})*\)"
 )
+# In running prose a two-word name before "et al." can swallow a
+# sentence opener ("Following Smith et al.") or a preceding sentence.
+# A linked year can touch "et al." directly, unlike a function call.
+_NARRATIVE_AUTHOR = (
+    r"[A-Z][\w'’.-]+(?:\s+(?:et al\.|(?:&|and)\s+[A-Z][\w'’.-]+))*(?:\s+[A-Z][\w'’.-]+)?"
+)
+NARRATIVE_CITATION = re.compile(
+    rf"\b{_NARRATIVE_AUTHOR}(?:\s+|(?<=et al\.))\({CITATION_YEAR}"
+    rf"(?:\s*;\s*(?:[a-z]|{CITATION_YEAR}))*\)"
+)
+AUTHOR_CITATIONS = (AUTHOR_YEAR_CITATION, NARRATIVE_CITATION)
 
 
 CAPTION_PREFIX = re.compile(r"^(?:table|figure|fig\.)\s+(?:[A-Z]?\d+[A-Za-z]?|[IVX]+)\s*[:.]", re.I)

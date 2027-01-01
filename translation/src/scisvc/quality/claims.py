@@ -19,7 +19,12 @@ from scisvc.quality.measurements import (
 )
 from scisvc.quality.numbers import FACTOR_OF
 from scisvc.quality.results import misplaced_results, result_alignment
-from scisvc.text_shape import ENGINE_PLACEHOLDER_PATTERN, MARKER_PATTERN, RICH_TAG_PATTERN
+from scisvc.text_shape import (
+    AUTHOR_CITATIONS,
+    ENGINE_PLACEHOLDER_PATTERN,
+    MARKER_PATTERN,
+    RICH_TAG_PATTERN,
+)
 
 _NEGATED_CAUSALITY = re.compile(
     r"\b(?:(?:does|do|did|can|could|would|is|are|has|have)\s+not|cannot|"
@@ -159,6 +164,16 @@ def _quantity_role_changed(source: str, target: str) -> bool:
     """Flag a change in what a preserved value measures, even across sentence breaks."""
     if not any(c.isdecimal() for c in source):
         return False
+    # A complete attribution is never a quantity. Restrict the check to
+    # an exact cited work and clause-final classifiers, so 次年 and 次序
+    # in the following prose cannot be mistaken for a frequency.
+    if ")" in target and ("每" in target or re.search(r"\)\s*[次个名位份轮倍]", target)):
+        compact = "".join(target.split())
+        for pattern in AUTHOR_CITATIONS:
+            for match in pattern.finditer(source):
+                work = re.escape("".join(match[0].split()))
+                if re.search(rf"(?:每{work}|{work}[次个名位份轮倍])(?=[.,;:!?。]|$)", compact):
+                    return True
     if any(re.search(rf"(?<!\d){y}\s*(?:名|位|次)", target) for y in _EVENT_YEAR.findall(source)):
         return True
     if any(re.search(rf"(?<!\d){r}\s*次", target) for r in _TRAIN_FRACTION.findall(source.lower())):

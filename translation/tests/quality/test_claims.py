@@ -154,6 +154,19 @@ def test_measurement_review_catches_explicit_reversals(source, translation):
     assert needs_claim_review(source, translation)
 
 
+def test_a_cited_method_cannot_become_a_count_or_frequency():
+    work = "<style id='7'>Fields et al.</style><style id='8'>(2023b)</style>"
+    source = f"The procedure follows {work}."
+    assert needs_claim_review(source, "实验流程为每 Fields et al.（2023b）次。")
+    assert needs_claim_review(source, "实验流程为每 Fields et al. (2023b)。")
+    assert needs_claim_review(source, "我们进行了 Fields et al.(2023b) 轮，随后停止。")
+    assert not needs_claim_review(source, "实验流程依据 Fields et al. (2023b)。")
+    assert not needs_claim_review(source, "我们参考了 Fields et al.（2023b）次年的工作。")
+    assert not needs_claim_review(source, "我们进行了 Fields et al.(2022) 轮。")
+    assert not needs_claim_review("We sampled 2023 times.", "我们采样了 2023 次。")
+    assert not needs_claim_review("For FUNC(2023) inputs.", "我们使用了 FUNC(2023) 个输入。")
+
+
 def test_authored_mutation_controls_and_faults():
     from scripts.corpus.claims import evaluate
 

@@ -12,6 +12,7 @@ from scisvc.protection import ACRONYM, DIMENSION, MEASUREMENT, METRIC_RUN
 from scisvc.quality.claims import conditional_roles
 from scisvc.quality.results import result_roles
 from scisvc.text_shape import (
+    AUTHOR_CITATIONS,
     ENGINE_PLACEHOLDER_PATTERN,
     INTEGER_CALL,
     MARKER_PATTERN,
@@ -173,6 +174,10 @@ def marker_guidance(groups: Iterable[dict[str, str]]) -> str:
                 ].append(token)
             elif _YEAR.fullmatch(plain):
                 kinds["year-shaped value (an event year after its name, not a count)"].append(token)
+            elif any(pattern.fullmatch(plain) for pattern in AUTHOR_CITATIONS):
+                kinds[
+                    "author-year citations (preserve attribution, never a count or frequency)"
+                ].append(token)
             elif plain.isdecimal():
                 kinds[
                     "integers (preserve list numbering, its delimiters and reference numbers. "

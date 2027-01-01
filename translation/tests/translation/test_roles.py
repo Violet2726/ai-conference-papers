@@ -13,6 +13,21 @@ from scisvc.translation.roles import (
 )
 
 
+def test_citations_supply_a_closed_role_even_across_link_styles():
+    source = (
+        "Following <style id='1'>Rivers et al.</style><style id='3'>(2022b)</style>, "
+        "we used the same protocol (Lake and Field, 2017)."
+    )
+    text, slots = protect(source)
+    assert text.startswith("Following ") and restore(text, slots) == source
+    guide = marker_guidance([slots])
+    assert "author-year citations" in guide and all(slot in guide for slot in slots)
+    assert all(name not in guide for name in ("Rivers", "Lake", "Field", "2022", "2017"))
+    assert "citations" not in marker_guidance(
+        [{"[[V1]]": "2022", "[[V2]]": "FUNC(2021)", "[[V3]]": "[1, 256]"}]
+    )
+
+
 def test_role_hints_come_only_from_closed_categories():
     guide = marker_guidance(
         [

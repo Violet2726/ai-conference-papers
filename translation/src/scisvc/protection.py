@@ -10,8 +10,7 @@ from scisvc.errors import ServiceError
 from scisvc.literals import _literal_spans, _visible_stream
 from scisvc.quality.results import score_bindings
 from scisvc.text_shape import (
-    AUTHOR_YEAR_CITATION,
-    CITATION_YEAR,
+    AUTHOR_CITATIONS,
     CODE_PATTERN,
     DOTTED_LEADERS_PATTERN,
     EMAIL_PATTERN,
@@ -62,17 +61,6 @@ MARKER_CONTRACT = (
 
 _LATEX_REF = re.compile(
     r"\\(?:cite[a-zA-Z*]*|ref|eqref|autoref|label)\*?(?:\[[^\]]*\]){0,2}\{[^{}]*\}"
-)
-
-
-_AUTHOR = r"[A-Z][\w'’.-]+(?:\s+(?:et al\.|(?:&|and)\s+[A-Z][\w'’.-]+))*(?:\s+[A-Z][\w'’.-]+)?"
-
-
-_NARRATIVE_AUTHOR_YEAR_CITATION = re.compile(
-    # The year can start at the very next glyph of a linked "et al." run.
-    # Without this author signal, keep the space requirement for a name
-    # so that a function call with a year-shaped argument remains distinct.
-    rf"\b{_AUTHOR}(?:\s+|(?<=et al\.))\({CITATION_YEAR}(?:\s*;\s*(?:[a-z]|{CITATION_YEAR}))*\)"
 )
 
 
@@ -260,8 +248,7 @@ _VALUES = (
     OPTIMIZER_PATTERN,
     DIMENSION,
     _LATEX_REF,
-    AUTHOR_YEAR_CITATION,
-    _NARRATIVE_AUTHOR_YEAR_CITATION,
+    *AUTHOR_CITATIONS,
     NUMERIC_CITATION,
     ACRONYM,
     URL_PATTERN,
