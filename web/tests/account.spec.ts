@@ -1,6 +1,8 @@
 import { test as base, expect, type BrowserContext, type Page } from '@playwright/test'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { gunzipSync } from 'node:zlib'
+import type { Card } from '../../contracts/catalog.ts'
 import { database } from '../../cloud/db.ts'
 import { sync } from '../../cloud/library.ts'
 import { listModels, updateModel } from '../../cloud/models.ts'
@@ -327,6 +329,107 @@ test('independent devices sync notes, recover offline edits and share a masked m
   } finally {
     for (const context of contexts) await context.close()
   }
+})
+
+test('paged library sync reads only affected records and applies remote removals', async ({
+  page,
+  person,
+}) => {
+  const count = 213
+  const root = (process.env.ACP_DATA ?? '../paperdata/release') + '/'
+  const unpack = (path: string) => JSON.parse(gunzipSync(readFileSync(root + path)).toString())
+  const cards: Card[] = []
+  for (const chunk of unpack('search/cards.json.gz')) {
+    cards.push(...unpack(chunk.path))
+    if (cards.length >= count) break
+  }
+  const record = (index: number, base = 0, deleted = false) => {
+    const card = cards[index - 1]!
+    const key = card.id
+    return {
+      table: 'papers',
+      key,
+      mutation: randomUUID(),
+      base,
+      value: deleted
+        ? null
+        : {
+            card,
+            snapshot: features.snapshot,
+            read: false,
+            version: 1 + base,
+            modified: 1 + base,
+            saved: index,
+            opened: 0,
+            note: (base ? 'Revised note ' : 'Original note ') + 'test '.repeat(800),
+          },
+    }
+  }
+  let cursor = 0
+  for (let start = 1; start <= count; start += 100) {
+    const edits = Array.from({ length: Math.min(100, count - start + 1) }, (_, i) => record(start + i))
+    const reply = await sync(person.id, { edits, cursor })
+    expect(reply.accepted).toHaveLength(edits.length)
+    cursor = reply.cursor
+  }
+  expect(cursor).toBe(count)
+  await page.addInitScript((id) => {
+    localStorage.setItem('papers.account-id', id)
+    // Count materialized records rather than assuming a runtime on a particular runner.
+    const getAll = IDBObjectStore.prototype.getAll
+    IDBObjectStore.prototype.getAll = function (...args) {
+      const result = getAll.apply(this, args)
+      if (this.name === 'papers') {
+        result.addEventListener('success', () => {
+          const root = document.documentElement
+          root.dataset.fullReads = String(Number(root.dataset.fullReads || 0) + result.result.length)
+        })
+      }
+      return result
+    }
+  }, person.id)
+  const pulls: number[] = []
+  await page.context().route('**/api/**', async (route) => {
+    const request = route.request()
+    const url = new URL(request.url())
+    if (url.pathname === '/api/translation')
+      return route.fulfill({
+        json: { client_id: person.id, features, models: [], active: [], recent: [], uploads: [] },
+      })
+    if (url.searchParams.get('path') !== 'library') return route.fulfill({ json: person })
+    expect(request.headers()['x-acp-account']).toBe(person.id)
+    const data = await sync(person.id, request.postDataJSON())
+    pulls.push(data.changes.length)
+    return route.fulfill({ json: data })
+  })
+  await page.goto('/#/library')
+  const saved = page.locator('.tabs button').filter({ hasText: '已收藏' })
+  await expect(saved).toContainText(String(count))
+  await expect(page.locator('.paper-row [data-open]').first()).toHaveAttribute(
+    'data-open',
+    cards[count - 1]!.id,
+  )
+  await page.locator('.tabs button').filter({ hasText: '有笔记' }).click()
+  await expect(page.locator('.row-note').first()).toContainText('Original note')
+
+  // This tab shares the database but cannot pull the replacement itself.
+  const peer = await page.context().newPage()
+  await peer.route('**/api/account?path=library', (route) => route.abort())
+  await peer.goto('/#/library')
+  const shelf = peer.locator('.tabs button').filter({ hasText: '已收藏' })
+  await expect(shelf).toContainText(String(count))
+  await sync(person.id, {
+    cursor,
+    edits: [record(count, count, true), record(count - 1, count - 1)],
+  })
+  await page.evaluate(() => window.dispatchEvent(new Event('online')))
+  await expect(saved).toContainText(String(count - 1))
+  await expect(page.locator('.row-note').first()).toContainText('Revised note')
+  await expect(shelf).toContainText(String(count - 1))
+  await peer.locator('.tabs button').filter({ hasText: '有笔记' }).click()
+  await expect(peer.locator('.row-note').first()).toContainText('Revised note')
+  await expect(page.locator('html')).toHaveAttribute('data-full-reads', '0')
+  expect(pulls.filter(Boolean)).toEqual([100, 100, 13, 2])
 })
 
 test('another device adding the first model preserves a local draft and the remote default', async ({

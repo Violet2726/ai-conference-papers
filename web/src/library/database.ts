@@ -6,7 +6,9 @@ import { libraryTables } from '../../../contracts/library.ts'
 export const collections = [...libraryTables, 'operations'] as const
 type Collection = (typeof collections)[number]
 type Mutate<T> = (present: T | undefined) => T | undefined
-export type Change = { collection: Collection; key: string | null }
+// A sync page carries keys only. Older tabs see key:null and refresh the
+// collection. Never broadcast a draft or replay a remote page as a local edit.
+export type Change = { collection: Collection; key: string | null; synced?: string[] }
 const cacheName = owner ? 'conference-papers:' + owner : 'conference-papers'
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v))
 export const storageMode = shallowRef<'opening' | 'persistent' | 'temporary' | 'closed'>('opening')
@@ -65,7 +67,11 @@ function openDatabase() {
           channel.onmessage = ({ data }) => {
             if (
               collections.includes(data?.collection) &&
-              (typeof data.key === 'string' || data.key === null)
+              (typeof data.key === 'string' || data.key === null) &&
+              (data.synced === undefined ||
+                (data.key === null &&
+                  Array.isArray(data.synced) &&
+                  data.synced.every((key: unknown) => typeof key === 'string')))
             )
               emit(data)
           }
@@ -149,11 +155,23 @@ export async function byPaper<T extends { paperId: string }>(id: string): Promis
   if (!db) return localRows<T>('translations').filter((item) => item.paperId === id)
   return read(db, 'translations', (store) => store.index('paper').getAll(id))
 }
-export async function get<T>(table: Collection, key: string): Promise<T | undefined> {
+export async function getMany<T>(table: Collection, keys: string[]): Promise<(T | undefined)[]> {
   const db = await connect()
-  if (db) return read(db, table, (store) => store.get(key))
-  const hit = volatile.get(table)!.get(key)
-  return hit === undefined ? undefined : (clone(hit) as T)
+  if (!db)
+    return keys.map((key) => {
+      const hit = volatile.get(table)!.get(key)
+      return hit === undefined ? undefined : (clone(hit) as T)
+    })
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(table)
+    const store = tx.objectStore(table)
+    const reads = keys.map((key) => store.get(key))
+    tx.oncomplete = () => resolve(reads.map((request) => request.result))
+    tx.onabort = () => reject(tx.error ?? new Error('storage aborted'))
+  })
+}
+export async function get<T>(table: Collection, key: string): Promise<T | undefined> {
+  return (await getMany<T>(table, [key]))[0]
 }
 export type PendingEdit = {
   table: Restorable
@@ -177,7 +195,9 @@ export async function change<T>(table: Collection, key: string, fn: Mutate<T>): 
   const db = await connect()
   if (!db) {
     const mem = volatile.get(table)!
-    const next = fn(mem.get(key) as T | undefined)
+    const current = mem.get(key) as T | undefined
+    const next = fn(current)
+    if (next === current) return current
     if (next === undefined) mem.delete(key)
     else mem.set(key, clone(next))
     announce({ collection: table, key })
@@ -188,11 +208,13 @@ export async function change<T>(table: Collection, key: string, fn: Mutate<T>): 
     const store = tx.objectStore(table)
     const req = store.get(key)
     let result: T | undefined
+    let changed = false
     let cause: unknown
     req.onsuccess = () => {
       try {
         result = fn(req.result)
         if (result === req.result) return
+        changed = true
         queueEdit(tx, table, key, result)
         if (result === undefined) store.delete(key)
         else store.put(clone(result), key)
@@ -203,7 +225,7 @@ export async function change<T>(table: Collection, key: string, fn: Mutate<T>): 
     }
     tx.onabort = () => reject(cause ?? tx.error ?? new Error('storage aborted'))
     tx.oncomplete = () => {
-      announce({ collection: table, key })
+      if (changed) announce({ collection: table, key })
       resolve(result)
     }
   })

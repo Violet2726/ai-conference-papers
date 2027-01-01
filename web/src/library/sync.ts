@@ -91,7 +91,7 @@ async function apply(db: IDBDatabase, sent: SyncBatch, result: SyncResult) {
   const sync = tx.objectStore('sync')
   const cursor = sync.get('cursor')
   cursor.onsuccess = () => sync.put(Math.max(cursor.result ?? 0, result.cursor), 'cursor')
-  const touched = new Set<Restorable>()
+  const touched: Record<Restorable, string[]> = { papers: [], queries: [], translations: [] }
   for (const row of page.rows) {
     const { table, key } = row,
       id = [table, key]
@@ -125,11 +125,14 @@ async function apply(db: IDBDatabase, sent: SyncBatch, result: SyncResult) {
       }
       if (value === null) tx.objectStore(table).delete(key)
       else tx.objectStore(table).put(value, key)
-      touched.add(table)
+      touched[table].push(key)
     }
   }
   await done(tx)
-  for (const collection of touched) announce({ collection, key: null })
+  for (const collection of tables) {
+    const synced = touched[collection]
+    if (synced.length) announce({ collection, key: null, synced })
+  }
 }
 
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -169,7 +172,13 @@ async function run(reviewed: boolean) {
       throw error
     })
     await apply(db, batch, result)
-    more = result.more || batch.edits.length > 0
+    more = result.more
+    if (!more && !dirty && (batch.edits.length || result.changes.length)) {
+      // The committed outbox includes unsent edits, concurrent drafts and
+      // conflict merges. A remote-only page does not require an empty POST.
+      await localStatus(db)
+      more = pendingCount.value > 0
+    }
   } while (more || dirty)
   if (syncReset.value) await reviewRequired(db, false)
   lastSync.value = Date.now()
@@ -212,8 +221,8 @@ export function syncNow(reviewed = false) {
 
 export function startSync() {
   if (!owner) return
-  subscribe(({ collection }) => {
-    if (collection === 'operations') return
+  subscribe(({ collection, synced }) => {
+    if (collection === 'operations' || synced) return
     pendingCount.value = Math.max(1, pendingCount.value)
     dirty = true
     if (!running) schedule()

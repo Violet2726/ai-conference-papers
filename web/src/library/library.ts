@@ -6,7 +6,15 @@ import { queryFrom } from '../../../contracts/query.ts'
 import { backupFiles } from '../../../contracts/backup.ts'
 import { digest } from '../../../contracts/bytes.ts'
 import { notify, t, recordVisits } from '../ui/preferences.ts'
-import { change, storageMode, editHistory, get, readLibrary, subscribe, restore } from './database.ts'
+import {
+  change,
+  storageMode,
+  editHistory,
+  getMany,
+  readLibrary,
+  subscribe,
+  restore,
+} from './database.ts'
 import type { Batch } from '../../../contracts/library.ts'
 
 import type { Entry, SavedQuery } from '../../../contracts/library.ts'
@@ -72,20 +80,20 @@ export async function initLibrary() {
   function enqueue(read: () => Promise<void>) {
     updates = updates.then(read).catch(error)
   }
-  subscribe(({ collection, key }) => {
-    if (collection !== 'queries' && collection !== 'papers') return
-    if (!key) return enqueue(refresh)
-    enqueue(async () => {
-      if (collection === 'papers') {
-        const entry = await get<Entry>('papers', key)
-        if (entry) items.set(key, entry)
-        else items.delete(key)
-      } else {
-        const query = await get<SavedQuery>('queries', key)
-        if (query) requests.set(key, query)
-        else requests.delete(key)
-      }
+  async function refreshKeys<T>(table: 'papers' | 'queries', keys: string[], target: Map<string, T>) {
+    const rows = await getMany<T>(table, keys)
+    keys.forEach((id, i) => {
+      const row = rows[i]
+      if (row === undefined) target.delete(id)
+      else target.set(id, row)
     })
+  }
+  subscribe(({ collection, key, synced }) => {
+    if (collection !== 'queries' && collection !== 'papers') return
+    const keys = key ? [key] : synced
+    if (!keys) return enqueue(refresh)
+    if (collection === 'papers') enqueue(() => refreshKeys(collection, keys, items))
+    else enqueue(() => refreshKeys(collection, keys, requests))
   })
   window.addEventListener('focus', () => enqueue(refresh))
   await updates
