@@ -15,6 +15,12 @@ _NAME = r"[A-Z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)*"
 _ABBREVIATION = r"[a-z]?[A-Z][A-Z0-9]{1,14}(?:-[A-Z0-9]{1,8})*"
 _METRIC = rf"(?:[A-Z][a-z]{{1,15}}[ -])?{_ABBREVIATION}"
 _PAIR = re.compile(rf"({_METRIC})\s+(and|or|&)\s+({_METRIC})")
+_NAMED_PAIR = re.compile(rf"(?<![\w./@-]){_PAIR.pattern}(?![\w/@-]|\.[a-zA-Z0-9])")
+_MEASURE_HEAD = re.compile(r"\s+(?:scores?|metrics?|measures?)\b", re.I)
+_MEASURE_CHANGE = re.compile(
+    r"\b(?:points?|improvements?|gains?|increases?|decreases?|drops?|reductions?)\s+in\s+$",
+    re.I,
+)
 _SCALE = rf"(?:{_PAIR.pattern}|{_METRIC}|[a-zμ]{{1,10}})"
 _SCORE = re.compile(rf"(?<![\w.,+−-])({_SCALAR})\s+({_ABBREVIATION})(?![\w/-])")
 _PLACE = MARKER_PATTERN.pattern
@@ -80,9 +86,34 @@ def _reports(source: str, markers: dict[str, str]):
         yield match
 
 
+def _joined_measures(pair: re.Match[str]) -> str:
+    return pair[1] + (" 或 " if pair[2] == "or" else " 和 ") + pair[3]
+
+
+def _measure_pairs(text: str):
+    """Keep coordinate names together without claiming any value or setting for them."""
+    if "respectively" in text.casefold() or not re.search(r"\s(?:and|or|&)\s", text):
+        return
+    for pair in _NAMED_PAIR.finditer(text):
+        left, right = pair.span()
+        lead = text[max(0, left - 64) : left]
+        if re.search(rf"{_ABBREVIATION}\s*,\s*$", lead):
+            continue
+        change = _MEASURE_CHANGE.search(lead)
+        if _MEASURE_HEAD.match(text, right):
+            # Without a left boundary, the apparent first descriptor
+            # might be a determiner ("The"). Only bind plain names.
+            if change or all(re.fullmatch(_ABBREVIATION, pair[i]) for i in (1, 3)):
+                yield pair
+        elif change and re.match(
+            r"\s*(?:$|[,.;:)]|(?:in|on|for|over|across|with|by)\b)", text[right : right + 32]
+        ):
+            yield pair
+
+
 def score_bindings(text: str) -> dict[tuple[int, int], str]:
     """Group descriptors in the raw source before sequential marker IDs are allocated."""
-    bound = {}
+    bound = {pair.span(): _joined_measures(pair) for pair in _measure_pairs(text)}
     known = {}
     for group in _parallel_results(text, {}):
         # Bind whole names before isolated acronym matches can split
@@ -94,8 +125,7 @@ def score_bindings(text: str) -> dict[tuple[int, int], str]:
         if unit and (pair := _PAIR.fullmatch(unit)):
             # Two named metrics can share one change. Keep the change
             # separate so it can follow both names in Chinese.
-            join = " 或 " if pair[2] == "or" else " 和 "
-            bound[match.span("unit")] = pair[1] + join + pair[3]
+            bound[match.span("unit")] = _joined_measures(pair)
         elif unit and re.fullmatch(_ABBREVIATION, unit):
             known.setdefault(unit, []).append(match.start())
     if known:

@@ -43,6 +43,57 @@ def test_parallel_names_do_not_split_at_their_last_acronym():
 
 
 @pytest.mark.parametrize(
+    ("source", "measure"),
+    [
+        ("We gained 4 points in BLEU and ROUGE scores.", "BLEU 和 ROUGE"),
+        ("A 9.2 point gain in Pixel F1 and AP on TEST-A.", "Pixel F1 和 AP"),
+        ("We see reductions in MSE and MAE across tasks.", "MSE 和 MAE"),
+        ("We report CER or WER metrics.", "CER 或 WER"),
+        ("We compute the BLEU-4 and COMET-22 scores.", "BLEU-4 和 COMET-22"),
+    ],
+)
+def test_coordinate_measures_preserve_one_noun_phrase_and_its_connective(source, measure):
+    from scisvc.quality.fields import validate_text_integrity
+
+    protected, slots = protect(source, translate_counts=True)
+    assert list(slots.values()).count(measure) == 1
+    assert not results_by_setting(protected, slots)
+    restored = restore(protected, slots)
+    assert restored == source.replace(" and ", " 和 ").replace(" or ", " 或 ")
+    validate_text_integrity(source, restored)
+
+
+def test_named_measures_keep_their_own_change_and_setting(monkeypatch):
+    session = _translator_with_completion(monkeypatch, lambda *_: pytest.fail("model call"))
+    source = "We report a gain of 4 points in Macro F1 and MCC on TASK-A."
+    text, slots = session._protect_engine_input(source)
+    assert list(slots.values()) == ["4", "Macro F1 和 MCC", "TASK-A"]
+    translated = validate_candidate(
+        session, source, text, "我们在 [[V3]] 上报告的 [[V2]] 提高了 [[V1]] 分。", slots
+    )
+    assert translated == "我们在 TASK-A 上报告的 Macro F1 和 MCC 提高了 4 分。"
+
+
+def test_coordination_keeps_parallel_evidence_separate_and_ignores_ambiguous_heads():
+    for source in (
+        "We see gains in MSE and MAE by 4% and 7%, respectively.",
+        "We see 4% and 7% improvements in MSE and MAE scores, respectively.",
+        "We use AP and MCC in each experiment.",
+        "We see gains in AP and MAP@10 on TEST-A.",
+        "We see gains in AP and MCC models.",
+        "We report AP, MCC and F1 metrics.",
+        "The FID and IS scores vary.",
+        "See https://example.org/AP and MCC metrics.",
+    ):
+        _, slots = protect(source, translate_counts=True)
+        assert not any(" 和 " in value or " 或 " in value for value in slots.values())
+    text, slots = protect(
+        "We see gains in MSE and MAE by 4% and 7%, respectively.", translate_counts=True
+    )
+    assert results_by_setting(text, slots) == {"V1": "V3", "V2": "V4"}
+
+
+@pytest.mark.parametrize(
     ("revision", "accepted"),
     [
         ("该模型的 [[V1]] 和 [[V2]] 分别提高了 [[V3]] 和 [[V4]]。", True),
