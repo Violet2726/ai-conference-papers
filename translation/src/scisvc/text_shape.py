@@ -17,6 +17,7 @@ LIST_GLYPHS = frozenset("•◦▪‣●")
 # Count and repair the same source sentences. Equations often define
 # several symbols inside one sentence using parenthetical abbreviations.
 _ABBREVIATIONS = REFERENCE_ABBREVIATIONS | {
+    "a.k.a",
     "al",
     "approx",
     "cf",
@@ -29,8 +30,12 @@ _ABBREVIATIONS = REFERENCE_ABBREVIATIONS | {
     "vs",
     "w.r.t",
 }
+# Title case distinguishes prefixes from units and acronyms (ms, MR).
 _ABBREVIATION_END = re.compile(
-    r"(?<![A-Za-z])(?:" + "|".join(map(re.escape, sorted(_ABBREVIATIONS))) + r")\.$", re.I
+    r"(?<![A-Za-z])(?:(?-i:Mr|Mrs|Ms|Prof)|"
+    + "|".join(map(re.escape, sorted(_ABBREVIATIONS)))
+    + r")\.$",
+    re.I,
 )
 _SENTENCE_GAP = re.compile(r"(?<=[.!?])\s+(?=[A-Z\[\"“'(])")
 

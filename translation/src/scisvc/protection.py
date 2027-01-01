@@ -31,6 +31,7 @@ from scisvc.text_shape import (
     TEMPLATE_FIELD_PATTERN,
     UNCLOSED_MARKER,
     URL_PATTERN,
+    abbreviation_end,
     formula_calls,
     glued_prose_spans,
     is_uppercase_heading,
@@ -538,9 +539,14 @@ def _protected_spans(
                     )
                 ):
                     continue
+                # Do not turn a name prefix such as “Ms.” into a unit
+                # marker and leave the period as a sentence break.
                 if (
                     pattern is _UNIT
-                    and len(match[0]) == 1
+                    and (
+                        len(match[0]) == 1
+                        or abbreviation_end(surface[match.start() : match.end() + 1])
+                    )
                     and not (
                         re.search(r"\d\s*$", surface[: match.start()])
                         or any(a <= start and end <= b for a, b in formula_spans)

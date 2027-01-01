@@ -188,3 +188,34 @@ def test_formula_glosses_use_the_same_boundaries_for_coverage_and_repair():
     extra = " We publish the data. We record the estimates. Both methods improve results."
     with pytest.raises(ServiceError, match="omit whole sentences"):
         _validate_sentence_completeness(source + extra, "只报告了一项结果。", "paragraph")
+
+
+@pytest.mark.parametrize("prefix", ["Dr.", "Prof.", "Mr.", "Ms.", "Mrs.", "Lee, a.k.a."])
+def test_repair_keeps_the_name_with_its_prefix(prefix):
+    from scisvc.protection import protect
+    from scisvc.quality.fields import _source_prose_sentence_count
+    from scisvc.text_shape import abbreviation_end
+    from scisvc.translation.pieces import _split_sentences
+
+    first = f"The same account belongs to {prefix} Rivera on the second list."
+    second = "We removed all duplicate entries."
+    source = f"{first} {second}"
+    assert _split_sentences(protect(source)[0]) == [first, second]
+    assert _source_prose_sentence_count(source) == 2
+    assert abbreviation_end(first.partition(" Rivera")[0])
+
+
+def test_measurement_and_acronym_periods_still_end_sentences():
+    from scisvc.protection import protect
+    from scisvc.text_shape import source_sentences
+
+    text = "We trained on MR. The latency was 25 ms. We used MS. Results follow."
+    assert list(source_sentences(text)) == [
+        "We trained on MR.",
+        "The latency was 25 ms.",
+        "We used MS.",
+        "Results follow.",
+    ]
+    protected, values = protect(text)
+    assert "ms" in values.values()
+    assert len(list(source_sentences(protected))) == 4
