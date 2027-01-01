@@ -8,7 +8,12 @@ from itertools import pairwise
 
 from scisvc.literals import specimen
 from scisvc.protection import ACRONYM
-from scisvc.text_shape import IDENTIFIER_WITH_DIGIT_PATTERN, MARKER_PATTERN, RICH_TAG_PATTERN
+from scisvc.text_shape import (
+    ENGINE_PLACEHOLDER_PATTERN,
+    IDENTIFIER_WITH_DIGIT_PATTERN,
+    MARKER_PATTERN,
+    RICH_TAG_PATTERN,
+)
 
 
 @dataclass(slots=True, frozen=True)
@@ -326,12 +331,52 @@ def _space_glued_markers(candidate: str, protected_source: str, markers: dict[st
     return "".join(rebuilt)
 
 
+def _parenthesized_symbol(
+    candidate: str,
+    source: str,
+    token: str,
+    markers: dict[str, str],
+    formulas: dict[str, str],
+) -> str | None:
+    """A literal variable between the same delimiters can keep its PDF glyph."""
+    slot = RICH_TAG_PATTERN.sub("", markers[token]).strip()
+    glyph = formulas.get(slot, "")
+    if not ENGINE_PLACEHOLDER_PATTERN.fullmatch(slot) or len(glyph) != 1 or not glyph.isalpha():
+        return None
+    if not re.search(r"\(\s*" + re.escape(token) + r"\s*\)", source):
+        return None
+    # Never borrow a symbol from another occurrence, formula, or literal.
+    if glyph in MARKER_PATTERN.sub("", source):
+        return None
+    for other, raw in markers.items():
+        if other != token:
+            visible = RICH_TAG_PATTERN.sub("", raw)
+            if glyph in ENGINE_PLACEHOLDER_PATTERN.sub(lambda m: formulas.get(m[0], ""), visible):
+                return None
+    plain = MARKER_PATTERN.sub("", candidate)
+    if plain.count(glyph) != 1:
+        return None
+    match = re.search(r"[（(]\s*(" + re.escape(glyph) + r")\s*[）)]", candidate)
+    if not match:
+        return None
+    return candidate[: match.start(1)] + token + candidate[match.end(1) :]
+
+
 def restore_spelled_identifiers(
-    candidate: str, source: str, missing: dict[str, str], markers: dict[str, str]
+    candidate: str,
+    source: str,
+    missing: dict[str, str],
+    markers: dict[str, str],
+    *,
+    formulas: dict[str, str] | None = None,
 ) -> str | None:
     """Rebind exact source spellings in place without changing visible content."""
     if len(missing) == 1:
         token, raw = next(iter(missing.items()))
+        if formulas and (
+            bound := _parenthesized_symbol(candidate, source, token, markers, formulas)
+        ):
+            return bound
         if word := specimen(token[2:].partition("_")[0], raw):
             # A model may print the specimen itself. Reattach the source
             # typography only to an exact and uniquely attributable copy.

@@ -391,6 +391,31 @@ def test_plain_to_styled_continuation_does_not_split_a_word():
     assert b.startswith("<style id='1'>") and b.endswith("</style>")
 
 
+def test_colored_body_ending_in_plain_prose_keeps_values_on_the_printed_page():
+    rows = [
+        {
+            "input": "We find {v7}<style id='6'>% faster convergence over the baseline, "
+            "a difference of 17–23% across benchmarks. The underlying data are</style>"
+        },
+        {"input": "extremely diverse."},
+    ]
+    text = (
+        "收敛速度提高了{v7}<style id='6'>%，在各项基准测试中相差 17–23%。"
+        "各个数据集覆盖了不同的实验条件，因此底层数据的多样性极强。</style>"
+    )
+    values = {"m": "{v7}", "n": "17–23%"}
+    a, b = _split_continuation_translation(
+        text,
+        [130, 18],
+        _atomic_value_spans(text, values),
+        [Counter({"{v7}": 1}), Counter()],
+        rows=rows,
+    )
+    assert "{v7}<style id='6'>%" in a and "17–23%" in a
+    assert a.endswith("</style>") and "<" not in b and 3 < len(b) < 14
+    assert a.removesuffix("</style>") + b == text.removesuffix("</style>")
+
+
 def test_folded_body_style_returns_to_both_columns_without_moving_math():
     rows = [
         {"input": "<style id='5'>One boundary crosses a hyphe-</style>"},

@@ -660,6 +660,52 @@ def test_timing_repair_must_prove_each_method_duration_and_basis(monkeypatch, re
     )
 
 
+def test_sentence_recovery_reviews_the_actual_reconstructed_rates(monkeypatch):
+    from scisvc.quality.measurements import timing_alignment
+    from scisvc.translation.paragraphs import validate_candidate
+
+    source = (
+        "We measured execution time. "
+        "Inference takes 9 seconds per batch with CPU and 12 ms per image with GPU."
+    )
+    calls = []
+
+    damaged = (
+        "使用 [[V5]] 时，每个 batch [[V1]] 秒，使用 [[V2]] 时每张图像 "
+        "耗时 [[V3]] [[V4]] 和 [[V1]] 秒。"
+    )
+
+    def complete(messages, **opts):
+        payload = json.loads(messages[-1]["content"])
+        calls.append(opts["request_kind"])
+        if len(calls) == 1:
+            text = damaged
+        elif len(calls) == 2:
+            text = "我们测量了执行时间。"
+        elif len(calls) == 3:
+            text = (
+                "使用 [[V5]] 时，推理时间约为每个 batch [[V1]] 秒，"
+                "使用 [[V2]] 时每张图像耗时 [[V3]] [[V4]]。"
+            )
+        else:
+            assert payload["candidate"] == ""
+            assert payload["expected_markers"] == ["[[Rate_V1]]", "[[Rate_V3]]"]
+            text = "我们测量了执行时间。推理用时分别为 [[Rate_V1]] 和 [[Rate_V3]]。"
+        return json.dumps({"translation": text})
+
+    session = _translator_with_completion(monkeypatch, complete)
+    protected, markers = session._protect_engine_input(source)
+    result = validate_candidate(session, source, protected, damaged, markers)
+    assert calls == [
+        "paragraph_repair",
+        "paragraph_sentence_repair",
+        "paragraph_sentence_repair",
+        "paragraph_repair",
+    ]
+    assert timing_alignment(source, result) is True
+    assert result.startswith("我们测量了执行时间。")
+
+
 def test_recovered_markers_do_not_hide_reassigned_measurements(monkeypatch):
     from scisvc.quality.measurements import timing_alignment
     from scisvc.translation.paragraphs import validate_candidate

@@ -132,6 +132,7 @@ def translate_piece(
     # piece for that is waste, and re-asking the whole paragraph
     # is the deterministic failure decomposition exists to avoid.
     prose = model_prose(piece, piece_markers, fragment=bool(opening or closing))
+    context = session.terminology.context(prose.text, prose.markers, formulas)
     feedback = ""
     for attempt in range(2):
         response = session._completion(
@@ -158,7 +159,7 @@ def translate_piece(
                             "protected_source": prose.text,
                             "paragraph_context": neighbours,
                             "expected_markers": list(prose.markers),
-                            **session.terminology.context(prose.text, prose.markers, formulas),
+                            **context,
                         },
                         ensure_ascii=False,
                     ),
@@ -185,7 +186,7 @@ def translate_piece(
             return None
         try:
             piece_translation, _piece_candidate = restore_model_text(
-                session, prose.wrap(parsed["translation"]), piece, piece_markers
+                session, prose.wrap(parsed["translation"]), piece, piece_markers, formulas=formulas
             )
             piece_translation = piece_translation.strip()
             validate_paragraph(
@@ -211,6 +212,16 @@ def translate_piece(
             if attempt == 1:
                 return None
             feedback = _piece_failure_feedback(piece_error)
+            # An unsuccessful marker-only edit may report an invalid reply
+            # with no details. Compare the actual draft to its visible slots.
+            omitted = [m for m in prose.markers if m not in parsed["translation"]]
+            if omitted:
+                context = {**context, "omitted_markers": omitted}
+                feedback += (
+                    " Your draft omitted the slots listed in omitted_markers. "
+                    "Keep each exact slot with its own translated referent. "
+                    "Notation hints never replace a slot."
+                )
     return None
 
 

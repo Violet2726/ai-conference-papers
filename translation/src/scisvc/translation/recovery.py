@@ -35,12 +35,17 @@ if TYPE_CHECKING:
 
 
 def restore_model_text(
-    session: BoundedOpenAITranslator, candidate: str, source_request: str, markers: dict[str, str]
+    session: BoundedOpenAITranslator,
+    candidate: str,
+    source_request: str,
+    markers: dict[str, str],
+    *,
+    formulas: dict[str, str] | None = None,
 ) -> tuple[str, str]:
     # Initial replies, paragraph revisions and sentence repairs must
     # all preserve the direction of a conditional relationship. Never
     # infer a swap from a change in word order alone.
-    translated, candidate = _restore_markers(session, candidate, source_request, markers)
+    translated, candidate = _restore_markers(session, candidate, source_request, markers, formulas)
     pair = reversed_condition(source_request, candidate)
     if pair:
         try:
@@ -57,7 +62,11 @@ def restore_model_text(
 
 
 def _restore_markers(
-    session: BoundedOpenAITranslator, candidate: str, source_request: str, markers: dict[str, str]
+    session: BoundedOpenAITranslator,
+    candidate: str,
+    source_request: str,
+    markers: dict[str, str],
+    formulas: dict[str, str] | None,
 ) -> tuple[str, str]:
     candidate = restore_marker_labels(candidate, markers)
     candidate = resolve_acronym_copies(candidate, source_request, markers)
@@ -75,7 +84,9 @@ def _restore_markers(
             raise
 
     missing = {token: value for token, value in markers.items() if token not in present}
-    spelled = restore_spelled_identifiers(candidate, source_request, missing, markers)
+    spelled = restore_spelled_identifiers(
+        candidate, source_request, missing, markers, formulas=formulas
+    )
     if spelled is not None:
         spelled = _space_glued_markers(spelled, source_request, markers)
         return restore(spelled, markers), spelled

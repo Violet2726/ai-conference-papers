@@ -97,7 +97,9 @@ def validate_candidate(
             source, space_rich_boundaries(translated), session.document_text
         )
     try:
-        translated, candidate = restore_model_text(session, candidate, protected_source, markers)
+        translated, candidate = restore_model_text(
+            session, candidate, protected_source, markers, formulas=formulas
+        )
     except ServiceError as error:
         if error.code not in {"MODEL_OUTPUT_INVALID", "PROTECTED_CONTENT_MISMATCH"}:
             raise
@@ -136,7 +138,9 @@ def validate_candidate(
             # The repair candidate is model output like any other: route
             # it through marker repair instead of failing the paragraph
             # when the model drops or duplicates a protected marker.
-            translated, candidate = restore_model_text(session, repaired, protected_source, markers)
+            translated, candidate = restore_model_text(
+                session, repaired, protected_source, markers, formulas=formulas
+            )
             translated = fit_formula_styles(source, translated)
             translated = _complete_terminal_math_quantifier(source, translated.strip())
             validate_paragraph(
@@ -230,7 +234,10 @@ def validate_candidate(
     # quoted model answers the source itself may end mid-sentence.
     unfinished = candidate and unfinished_link(source, translated)
     conflict = candidate and not unfinished and reversed_predicate(protected_source, candidate)
-    timing = candidate and timing_alignment(source, translated) is False
+    # Sentence recovery discards the bad whole-paragraph candidate. Its
+    # restored output still has measurable rates and the fresh translation
+    # below needs only the source. Never send the rejected text for review.
+    timing = timing_alignment(source, translated) is False
     if unfinished or timing or (conflict and needs_claim_review(source, translated)):
         # The first candidate passed every structural check. Try once,
         # keeping it for review if the edit loses content or introduces

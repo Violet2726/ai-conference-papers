@@ -467,6 +467,72 @@ def test_hyphenated_names_rebind_as_whole_values_and_never_as_substrings(monkeyp
         assert bind(candidate.replace("QA-NET", bad), src, markers, markers) is None
 
 
+def test_piece_retry_reports_the_slots_missing_before_a_failed_marker_edit(monkeypatch):
+    from scisvc.translation.sentence_repair import translate_piece
+
+    requests = []
+
+    def complete(messages, **opts):
+        data = json.loads(messages[-1]["content"])
+        if opts["request_kind"] == "marker_repair":
+            return json.dumps({"output": "改写了整个句子。"})
+        requests.append(data)
+        if len(requests) == 1:
+            return json.dumps({"translation": "我们通过 [[input_V3]] 预测目标。"})
+        return json.dumps({"translation": "我们通过输入 [[input_V3]] 预测目标 [[target_V8]]。"})
+
+    session = _translator_with_completion(monkeypatch, complete)
+    text = translate_piece(
+        session,
+        "We predict the target [[target_V8]] from input [[input_V3]].",
+        {"[[target_V8]]": "{v2}", "[[input_V3]]": "{v4}"},
+        neighbours={},
+        opening="",
+        closing="",
+        layout_label="plain text",
+        piece_index=0,
+        piece_count=2,
+        formulas={"{v2}": "y", "{v4}": "x"},
+    )
+    assert "omitted_markers" not in requests[0]
+    assert requests[1]["omitted_markers"] == ["[[target_V8]]"]
+    assert text == "我们通过输入 {v4} 预测目标 {v2}。"
+
+
+def test_literal_variable_regains_its_own_pdf_glyph_only_with_identical_anchors(monkeypatch):
+    from scisvc.translation.markers import restore_spelled_identifiers
+
+    token = "[[size_V3]]"
+    slot = "</style>{v4}<style id='5'>"
+    source = f"The batch size ({token}) affects convergence."
+    markers = {token: slot}
+    formulas = {"{v4}": "β"}
+    session = _translator_with_completion(monkeypatch, lambda *a, **kw: pytest.fail())
+    candidate = "收敛情况取决于批大小（β）。"
+    text, protected = restore_model_text(session, candidate, source, markers, formulas=formulas)
+    assert protected == candidate.replace("β", token)
+    assert text == candidate.replace("β", slot)
+    for wrong in ["（ß）", "（β²）", "β", "（β）和（β）", "（α）", "[β]"]:
+        assert (
+            restore_spelled_identifiers(wrong, source, markers, markers, formulas=formulas) is None
+        )
+    for other in [source.replace("(", ""), source + " At β = 1."]:
+        assert (
+            restore_spelled_identifiers(candidate, other, markers, markers, formulas=formulas)
+            is None
+        )
+    assert (
+        restore_spelled_identifiers(
+            candidate,
+            source,
+            markers,
+            {**markers, "[[V6]]": "{v7}"},
+            formulas={**formulas, "{v7}": "2β"},
+        )
+        is None
+    )
+
+
 def test_literal_example_spelling_keeps_its_layout_after_reordering():
     from scisvc.translation.markers import restore_spelled_identifiers
     from scisvc.translation.roles import label_expressions, readings

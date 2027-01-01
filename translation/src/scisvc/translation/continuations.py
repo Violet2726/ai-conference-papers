@@ -409,10 +409,11 @@ def _atomic_value_spans(
 
 
 def _folded_run(translated: str, rows: list[dict], target: int, widths: list[float]):
-    """Find a body style that was closed and reopened at a hyphenated word.
+    """Find a body run which absorbed text across the physical boundary.
 
-    After joining the word the whole run is normally atomic. Split only the
-    exact pair folded at that boundary, restoring each side's own style ID.
+    A hyphen can join two styled runs. A final style on the first row can
+    also wrap the whole translation, including the plain continuation.
+    Keep the closing and opening tags on the rows that own them.
     """
     if len(rows) != 2:
         return None
@@ -420,6 +421,15 @@ def _folded_run(translated: str, rows: list[dict], target: int, widths: list[flo
     left = re.search(r"(<style id=['\"]?\d+['\"]?>)[^<>]*[a-zA-Z][-\u00ad](</style>)$", a)
     right = re.match(r"(<style id=['\"]?\d+['\"]?>)[^\W_]", b)
     if not right:
+        # A long terminal run sent to a short, unstyled row can trigger
+        # independent retranslation of just that row, losing its prefix.
+        if RICH_TAG_PATTERN.search(b) or not re.match(r"[a-zA-Z]", b):
+            return None
+        trailing = re.search(r"(<style id=['\"]?\d+['\"]?>)[^<>]*[a-zA-Z]-?(</style>)$", a)
+        if trailing:
+            run = re.search(re.escape(trailing[1]) + r"([^<>]+)</style>$", translated)
+            if run and widths[run.start(1)] < target < widths[run.end(1)]:
+                return run, trailing[2], ""
         return None
     # A plain-to-styled word has only a right tag. In that case the
     # caller also requires the chosen cut to coincide with that tag.
@@ -430,6 +440,12 @@ def _folded_run(translated: str, rows: list[dict], target: int, widths: list[flo
         if widths[run.start(1)] < target < widths[run.end(1)]:
             return run, left[2] if left else "", right[1]
     return None
+
+
+def _close_run(text, run, closing, opening, cut):
+    # Without a second font, move the closing tag instead of duplicating it.
+    tail = text[cut:] if opening else text[cut : run.end(1)] + text[run.end() :]
+    return [text[:cut] + closing, opening + tail]
 
 
 def _locator_break(previous, source, translated, target, widths):
@@ -561,7 +577,7 @@ def _split_continuation_translation(
                     # number and every protected value remain intact.
                     run, closing, opening = folded
                     if closing and crossing == [run.span()] and run.start(1) < edge < run.end(1):
-                        return [translated[:edge] + closing, opening + translated[edge:]]
+                        return _close_run(translated, run, closing, opening, edge)
         # The collapsed run can otherwise push a full paragraph into the
         # second column. Keep every other atomic value and formula constraint.
         # A reference noun and its styled identifier must stay together.
@@ -592,7 +608,7 @@ def _split_continuation_translation(
                         cut is None or abs(widths[split] - target) < abs(widths[cut] - target)
                     ):
                         if closing:
-                            return [translated[:split] + closing, opening + translated[split:]]
+                            return _close_run(translated, run, closing, opening, split)
                         before = translated[: run.start()]
                         moved = translated[run.start(1) : split]
                         # Spaces inserted around the style tag would
