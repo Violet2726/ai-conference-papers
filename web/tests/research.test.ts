@@ -440,6 +440,43 @@ test('styled prose keeps exact Unicode hit offsets, adjacent links and copyable 
     assert.ok(!richText(value).some((x) => 'source' in x), value)
 })
 
+test('prose in inline delimiters wraps at words while operands and their offsets stay intact', () => {
+  const first = '🧮 $\\textit{A $\\underline{G}$raph study}$'
+  const second = '$\\textbf{Spelling out the name} (\\textbf{SON})$'
+  const expression = '$\\text{All} + \\text{Some}$'
+  const text = [first, second, expression].join(' / ')
+  const hit = (word: string): Match => {
+    const start = Array.from(text.slice(0, text.indexOf(word))).length
+    return {
+      field: 'abstract',
+      start,
+      end: start + word.length,
+      expanded: false,
+      term: word,
+      text: word,
+    }
+  }
+  const chunks = richText(text, [hit('G'), hit('study'), hit('SON')])
+  const parts = chunks.flatMap((run) => ('parts' in run ? run.parts : [run]))
+  assert.equal(
+    parts.map((p) => p.text).join(''),
+    '🧮 A Graph study / Spelling out the name (SON) / ' + expression,
+  )
+  assert.equal(chunks.map((r) => ('parts' in r ? r.source : r.text)).join(''), text)
+  assert.deepEqual(
+    parts.filter((p) => p.mark).map((p) => p.text),
+    ['G', 'study', 'SON'],
+  )
+  const initial = parts.find((p) => p.text === 'G')!
+  assert.ok('style' in initial && initial.style === 'textit underline')
+  // A match on syntax must retain the whole original expression.
+  const raw = richText(text, [hit('underline')])
+  assert.deepEqual(
+    raw.flatMap((chunk) => ('mark' in chunk && chunk.mark ? [chunk.text] : [])),
+    [first.slice(3)],
+  )
+})
+
 test('prose symbols and link commands preserve source data without hiding destinations', () => {
   const url = 'https://example.org/alpha'
   const text =

@@ -5,14 +5,15 @@ import { scanMathFields } from '../../../tools/math/catalog.ts'
 // or include it in a test artifact.
 if (process.stdout.isTTY) throw Error('Pipe this test to the Swift reader')
 let fields = 0
-const { total } = await scanMathFields(async (text, spans) => {
+const { readerFormulas, styledGroups } = await scanMathFields(async (text, _, { formulas, prose }) => {
   fields++
   const line = JSON.stringify({
     text,
-    spans: spans.map(({ index, end, latex, display }) => ({
+    spans: formulas.map(({ index, end, latex, display }) => ({
       index, end, latex, display, literal: text.slice(index, end),
     })),
+    prose,
   })
   if (!process.stdout.write(line + '\n')) await once(process.stdout, 'drain')
 })
-process.stdout.write(JSON.stringify({ fields, total }) + '\n')
+process.stdout.write(JSON.stringify({ fields, total: readerFormulas, styledGroups }) + '\n')

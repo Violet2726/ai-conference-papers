@@ -2,9 +2,13 @@
 //! TextKit and the DOM (UTF-16), never catalog search evidence (scalars).
 use serde::Serialize;
 use std::borrow::Cow;
+mod prose;
+pub use prose::reading;
 
 #[derive(Debug, Serialize)]
 pub struct Formula<'a> {
+    #[serde(skip)]
+    bytes: std::ops::Range<usize>,
     start_utf16: usize,
     end_utf16: usize,
     display: bool,
@@ -122,8 +126,12 @@ fn close<'a>(input: &'a str, right: &str, max: usize, budget: &mut usize) -> Opt
 }
 
 pub fn spans(text: &str) -> Vec<Formula<'_>> {
+    scan(text).unwrap_or_default()
+}
+
+fn scan(text: &str) -> Option<Vec<Formula<'_>>> {
     if !text.contains(['$', '\\']) || text.encode_utf16().count() > 100_000 {
-        return vec![];
+        return None;
     }
     // An untrusted text can contain thousands of overlapping, unmatched
     // opening delimiters. Bound rescans and fall back to the literal field.
@@ -156,6 +164,7 @@ pub fn spans(text: &str) -> Vec<Formula<'_>> {
             units = start_utf16 + text[start..next].encode_utf16().count();
             head = next;
             spans.push(Formula {
+                bytes: start..next,
                 start_utf16,
                 end_utf16: units,
                 display,
@@ -163,8 +172,8 @@ pub fn spans(text: &str) -> Vec<Formula<'_>> {
             });
         }
         if budget == 0 || spans.len() > 1024 {
-            return vec![];
+            return None;
         }
     }
-    spans
+    Some(spans)
 }

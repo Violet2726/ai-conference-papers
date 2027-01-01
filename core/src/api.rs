@@ -23,6 +23,9 @@ enum Command {
     MathSpans {
         text: String,
     },
+    ReadingSpans {
+        text: String,
+    },
     SyncPage,
     Reconcile,
     Landmarks {
@@ -193,6 +196,7 @@ impl Session {
                 response(crate::equation::crop(width, height, body)?)
             }
             Command::MathSpans { text } => response(crate::math::spans(&text)),
+            Command::ReadingSpans { text } => response(crate::math::reading(&text)),
             Command::SyncPage => response(crate::sync::page(body)?),
             Command::Reconcile => response(crate::sync::merge(body)?),
             Command::PaperId { text } => response(identity::paper_id(&text)),

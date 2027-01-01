@@ -59,6 +59,7 @@ export function typeset(el: HTMLElement) {
   prepare(el, pending)
   if (!pending.length) return
   const life = new AbortController()
+  const printing = window.matchMedia('print')
   el.addEventListener(
     'scroll',
     ({ target }) => {
@@ -72,6 +73,13 @@ export function typeset(el: HTMLElement) {
     for (const { target } of entries) {
       const frame = target.closest<HTMLElement>('.tex')!
       const content = frame.firstElementChild as HTMLElement
+      // Print preview can use a completely different page width. Measure
+      // the expression in body ems, independently of the chosen text size.
+      if (target === content && !printing.matches && frame.closest('.reader')) {
+        const em = parseFloat(getComputedStyle(frame).fontSize)
+        if (em && content.offsetWidth)
+          frame.style.setProperty('--math-ems', String(Math.ceil(content.offsetWidth / em)))
+      }
       const wide = frame.clientWidth > 0 && content.offsetWidth > frame.clientWidth
       if (!wide && !frame.classList.contains('wide')) continue
       frame.classList.toggle('wide', wide)

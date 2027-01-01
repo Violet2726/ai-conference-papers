@@ -1,6 +1,7 @@
 import UIKit
 import SwiftUI
 import PapersCore
+import CoreText
 
 struct ArticleDisplayMenu: View {
     @AppStorage("article.serif") private var serif = true
@@ -17,7 +18,7 @@ struct ArticleDisplayMenu: View {
             }
             Toggle("英文衬线字体", isOn: $serif)
             Toggle("宽松行距", isOn: $spacious)
-            Toggle("数学排版", isOn: $math)
+            Toggle("公式与行内样式", isOn: $math)
                 .accessibilityIdentifier("typesetMath")
         }
         .accessibilityIdentifier("articleDisplay")
@@ -77,16 +78,17 @@ private struct SelectableParagraph: UIViewRepresentable {
                 return
             }
             accessibilityCustomRotors = [UIAccessibilityCustomRotor(name: "数学公式") { [weak self] search in
-                guard let self, projection == nil, let body = text,
-                      body.utf8.elementsEqual(literal.source.utf8) else { return nil }
+                guard let self, let document,
+                      document.source.utf8.elementsEqual(literal.source.utf8) else { return nil }
                 let item = search.currentItem
                 var focus: NSRange?
                 if item.targetElement === self, let range = item.targetRange {
-                    focus = NSRange(location: offset(from: beginningOfDocument, to: range.start),
-                                    length: offset(from: range.start, to: range.end))
+                    let visible = NSRange(location: offset(from: beginningOfDocument, to: range.start),
+                                          length: offset(from: range.start, to: range.end))
+                    focus = projection?.originalRange(visible) ?? visible
                 }
                 guard let span = literal.formulaRange(relativeTo: focus, forward: search.searchDirection == .next),
-                      let target = textRange(for: span) else { return nil }
+                      let target = textRange(for: projection?.visibleRange(span) ?? span) else { return nil }
                 rotorSpan = span
                 return UIAccessibilityCustomRotorItemResult(targetElement: self, targetRange: target)
             }]
@@ -94,7 +96,9 @@ private struct SelectableParagraph: UIViewRepresentable {
 
         func formulaForBrowsing() -> FormulaSelection? {
             guard let document, !document.formulas.isEmpty else { return nil }
-            if let rotorSpan, let focused = formula(in: rotorSpan) { return focused }
+            if let rotorSpan, let index = document.formulaIndex(intersecting: rotorSpan) {
+                return FormulaSelection(document: document, index: index)
+            }
             if selectedRanges.count == 1, let range = selectedRanges.first,
                let selected = formula(in: range) { return selected }
             return FormulaSelection(document: document, index: 0)
@@ -235,7 +239,7 @@ private struct SelectableParagraph: UIViewRepresentable {
         let text: String
         let typeSize: DynamicTypeSize
         let size: Int
-        let serif, spacious, translated, voiceOver: Bool
+        let serif, spacious, translated, voiceOver, math: Bool
         let matches: [SearchMatch]
         let width: CGFloat
         let scheme: ColorScheme
@@ -269,10 +273,11 @@ private struct SelectableParagraph: UIViewRepresentable {
     }
 
     private func render(_ view: TextView, width: CGFloat, coordinator: Coordinator) {
-        // Keep the complete, navigable string when a screen reader is active.
+        // With VoiceOver, retain all operators as navigable text. Ordinary
+        // prose still flows without reading font commands aloud.
         let available = math && !voiceOver && width.isFinite ? max(0, floor(width)) : 0
         let layout = Layout(text: text, typeSize: typeSize, size: size, serif: serif && !translated,
-                            spacious: spacious, translated: translated, voiceOver: voiceOver, matches: matches,
+                            spacious: spacious, translated: translated, voiceOver: voiceOver, math: math, matches: matches,
                             width: available, scheme: scheme)
         guard coordinator.last != layout || coordinator.last?.text.utf8.elementsEqual(text.utf8) != true else { return }
         let recommended = UIFont.preferredFont(forTextStyle: .body, compatibleWith: view.traitCollection)
@@ -302,14 +307,18 @@ private struct SelectableParagraph: UIViewRepresentable {
                 value.addAttribute(.accessibilitySpeechPunctuation, value: true, range: formula.range)
             }
         }
-        let projection = typeset(parsed, into: value, font: font, style: style, width: available,
-                                 traits: view.traitCollection, preserving: selected)
         let scalars = text.unicodeScalars
-        for match in matches where match.field == "abstract" {
-            guard let lower = match.start, let upper = match.end, lower >= 0, upper > lower, upper <= scalars.count else { continue }
+        let evidence = matches.compactMap { match -> NSRange? in
+            guard match.field == "abstract", let lower = match.start, let upper = match.end,
+                  lower >= 0, upper > lower, upper <= scalars.count else { return nil }
             let a = scalars.index(scalars.startIndex, offsetBy: lower)
             let b = scalars.index(a, offsetBy: upper - lower)
-            let raw = NSRange(a..<b, in: text)
+            return NSRange(a..<b, in: text)
+        }
+        let projection = typeset(parsed, into: value, font: font, style: style, width: available,
+                                 traits: view.traitCollection, preserving: selected,
+                                 evidence: evidence, previous: sameSource ? view.projection : nil)
+        for raw in evidence {
             let range = projection?.visibleRange(raw) ?? raw
             value.addAttributes([.backgroundColor: UIColor.systemYellow.withAlphaComponent(0.29),
                                  .underlineStyle: NSUnderlineStyle.single.rawValue,
@@ -336,14 +345,31 @@ private struct SelectableParagraph: UIViewRepresentable {
     }
 
     private func typeset(_ parsed: MathText?, into value: NSMutableAttributedString, font: UIFont, style: NSParagraphStyle,
-                         width: CGFloat, traits: UITraitCollection, preserving selections: [NSRange]) -> MathText.Projection? {
-        guard width > 0, let parsed, !parsed.formulas.isEmpty else { return nil }
+                         width: CGFloat, traits: UITraitCollection, preserving selections: [NSRange],
+                         evidence: [NSRange], previous: MathText.Projection?) -> MathText.Projection? {
+        guard math, let parsed, !parsed.formulas.isEmpty || !parsed.prose.isEmpty else { return nil }
         let color = UIColor.label.resolvedColor(with: traits)
         let scale = UIGraphicsImageRendererFormat(for: traits).scale
         var rendered = IndexSet()
+        var replacements: [(NSRange, NSAttributedString)] = []
+        let prose = parsed.proseCandidates(preserving: selections, matches: evidence, previous: previous)
+        for index in prose {
+            let group = parsed.prose[index]
+            let line = NSMutableAttributedString(string: "")
+            for part in group.pieces {
+                let run = NSMutableAttributedString(attributedString: value.attributedSubstring(from: part.range))
+                let span = NSRange(location: 0, length: run.length)
+                run.addAttribute(.font, value: styled(font, part.styles), range: span)
+                if part.styles.contains(.underline) {
+                    run.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: span)
+                }
+                line.append(run)
+            }
+            replacements.append((group.range, line))
+        }
         // Bound bitmap memory for very large text and model-generated input.
         var pixels = FormulaLayout.pixelBudget
-        let candidates = parsed.attachmentCandidates(limit: Self.inlineLimit, preserving: selections)
+        let candidates = parsed.attachmentCandidates(limit: width > 0 ? Self.inlineLimit : 0, preserving: selections)
         for index in candidates.reversed() {
             let formula = parsed.formulas[index]
             guard let formulaLayout = FormulaLayout(formula.latex, display: formula.display,
@@ -356,9 +382,36 @@ private struct SelectableParagraph: UIViewRepresentable {
             let glyph = NSMutableAttributedString(attributedString: NSAttributedString(attachment: attachment))
             glyph.addAttributes([.font: font, .paragraphStyle: style],
                                 range: NSRange(location: 0, length: glyph.length))
-            value.replaceCharacters(in: formula.range, with: glyph)
+            replacements.append((formula.range, glyph))
             rendered.insert(index)
         }
-        return rendered.isEmpty ? nil : parsed.projection(attachments: rendered)
+        guard !replacements.isEmpty else { return nil }
+        for (range, replacement) in replacements.sorted(by: { $0.0.location > $1.0.location }) {
+            value.replaceCharacters(in: range, with: replacement)
+        }
+        return parsed.projection(attachments: rendered, prose: prose)
+    }
+
+    private func styled(_ font: UIFont, _ styles: [MathText.Prose.Style]) -> UIFont {
+        guard !styles.isEmpty else { return font }
+        var descriptor = font.fontDescriptor
+        var traits = descriptor.symbolicTraits
+        for style in styles {
+            switch style {
+            case .textbf: traits.insert(.traitBold)
+            case .emph, .textit: traits.insert(.traitItalic)
+            case .texttt: descriptor = descriptor.withDesign(.monospaced) ?? descriptor
+            case .textrm: descriptor = descriptor.withDesign(.serif) ?? descriptor
+            case .textsf: descriptor = descriptor.withDesign(.default) ?? descriptor
+            case .textsc:
+                // Request small caps without rewriting the selectable string.
+                let feature: [UIFontDescriptor.FeatureKey: Int] = [
+                    .type: Int(kLowerCaseType), .selector: Int(kLowerCaseSmallCapsSelector)
+                ]
+                descriptor = descriptor.addingAttributes([.featureSettings: [feature]])
+            case .text, .mbox, .underline: break
+            }
+        }
+        return UIFont(descriptor: descriptor.withSymbolicTraits(traits) ?? descriptor, size: font.pointSize)
     }
 }

@@ -13,6 +13,7 @@ REQUIRED = {
     "PapersUITests/testPublishedPDFAndOfflineResume()": "Jump to Equations",
     "PapersUITests/testSaveAndRelaunchOffline()": "Bibliography",
     "PapersUITests/testSearchAndEvidence()": "Author evidence",
+    "PapersUITests/testStyledAbstract()": "Wrapped method name",
     "PapersUITests/testVerifyLocalInstallation()": "Fixed query timings",
     "PublisherLayoutTests/testPrintedDestinations()": "Publisher layout",
 }

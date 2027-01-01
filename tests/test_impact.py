@@ -161,6 +161,7 @@ def test_manual_runs_do_not_depend_on_a_previous_commit_message():
     for path in ("ios/App/FormulaLayout.swift", "ios/Scripts/math_package.py"):
         assert plan([path]) == {"iphone", "math", "wasm"}
     assert plan(["core/src/math.rs"]) == plan(["core/src/api.rs"]) | {"math"}
+    assert plan(["core/src/math/prose.rs"]) == plan(["core/src/math.rs"])
     assert plan(["web/src/data/math.ts"]) == plan(["web/src/data/client.ts"]) | {"math"}
     full = dispatch("full", "123 456")
     assert full == push("[full-check] [reader-check 123 456] [model-check] [gemma4]")

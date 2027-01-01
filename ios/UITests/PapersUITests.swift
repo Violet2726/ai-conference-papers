@@ -77,7 +77,7 @@ final class PapersUITests: XCTestCase {
             XCTAssertTrue(display.waitForExistence(timeout: 10))
             display.tap()
             let item = app.descendants(matching: .any).matching(
-                NSPredicate(format: "identifier == %@ OR label == %@", "typesetMath", "数学排版")
+                NSPredicate(format: "identifier == %@ OR label == %@", "typesetMath", "公式与行内样式")
             ).firstMatch
             XCTAssertTrue(item.waitForExistence(timeout: 10))
             item.tap()
@@ -168,6 +168,28 @@ final class PapersUITests: XCTestCase {
         XCTAssertGreaterThan(typeset.frame.height, normalHeight * 1.3)
         XCTAssertTrue(typeset.frame.intersects(app.frame))
         capture("Large type notation")
+    }
+
+    func testStyledAbstract() throws {
+        let app = launch()
+        type("neurips-2025-jR1lvwexLt", in: app.searchFields.firstMatch, app: app)
+        let row = app.descendants(matching: .any).matching(identifier: "hit-neurips-2025-jR1lvwexLt").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 25))
+        row.tap()
+        let paragraph = app.descendants(matching: .any).matching(identifier: "typesetAbstract").firstMatch
+        XCTAssertTrue(paragraph.waitForExistence(timeout: 15))
+        let text = paragraph.value as? String ?? paragraph.label
+        XCTAssertTrue(text.contains("plasticity"))
+        XCTAssertTrue(text.contains("Self-Evolving Pseudo-Rehearsal for Catastrophic Forgetting with Task Similarity(SERS)"))
+        XCTAssertFalse(text.contains(#"\text"#))
+        XCTAssertFalse(text.contains("\u{fffc}"))
+        // The name is in the middle of the paragraph. Leave the wrapped
+        // letters on screen so the captured typography can be reviewed.
+        if paragraph.frame.midY > app.frame.maxY * 0.75 {
+            app.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(paragraph.frame.intersects(app.frame))
+        capture("Wrapped method name")
     }
 
     func testPrintedNameAndLiteralSearch() throws {

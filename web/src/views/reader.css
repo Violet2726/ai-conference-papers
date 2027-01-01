@@ -681,6 +681,7 @@
 @media print {
   @page {
     margin: 18mm;
+    margin: min(18mm, 7%);
   }
   :root {
     font-size: 11pt;
@@ -764,6 +765,17 @@
   .reader .abstract {
     font-size: 11.5pt;
     line-height: 1.65;
+  }
+  .reader .abstract,
+  #reader-title {
+    container-type: inline-size;
+  }
+  /* Keep the normal size when possible. Leave room for glyph overhang
+     and font metric rounding when fitting an indivisible expression. */
+  .reader :is(.abstract, #reader-title) .rich .tex {
+    font-size: min(1em, calc(95cqi / var(--math-ems, 1)));
+    overflow: visible;
+    break-inside: avoid;
   }
   .abstract-head {
     break-after: avoid;

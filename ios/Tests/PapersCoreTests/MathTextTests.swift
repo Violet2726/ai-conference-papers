@@ -2,6 +2,69 @@ import Foundation
 import Testing
 @testable import PapersCore
 
+@Test func reflowedProseAndAttachmentsKeepDistinctSelectionSemantics() throws {
+    let source = #"👨🏽‍🔬 $\textit{A $\underline{G}$raph study}$: $x_i$ \textbf{95\% valid}."#
+    let text = try MathText(source)
+    #expect(text.formulas.map(\.literal) == ["$x_i$"])
+    try #require(text.prose.count == 2)
+    #expect(text.prose[0].pieces[1].styles == [.textit, .underline])
+    let layout = text.projection(attachments: [0], prose: [0, 1])
+    let visible = "👨🏽‍🔬 A Graph study: \u{fffc} 95% valid." as NSString
+    #expect(layout.length == visible.length)
+    #expect(layout.quote(NSRange(location: 0, length: visible.length)) == source)
+    #expect(layout.quote(visible.range(of: "A Graph study")) == #"$\textit{A $\underline{G}$raph study}$"#)
+    #expect(layout.quote(visible.range(of: "Graph")) == "Graph")
+    #expect(layout.quote(visible.range(of: "Graph study: \u{fffc} 95%")) == "Graph study: $x_i$ 95%")
+    #expect(layout.quote(visible.range(of: "\u{fffc} 95% valid")) == #"$x_i$ \textbf{95\% valid}"#)
+    #expect(layout.formulaSource(at: visible.range(of: "G")) == nil)
+    #expect(layout.formulaSource(at: visible.range(of: "\u{fffc}")) == "$x_i$")
+    #expect(layout.visibleRange((source as NSString).range(of: "study")) == visible.range(of: "study"))
+    #expect(layout.quote(NSRange(location: 1, length: 2)) == nil)
+    for start in 0...layout.length {
+        for end in start...layout.length {
+            let span = NSRange(location: start, length: end - start)
+            let raw = try #require(layout.originalRange(span))
+            #expect(layout.visibleRange(raw) == span)
+        }
+    }
+}
+
+@Test func adjacentStylesDoNotBorrowDelimitersFromTheirNeighbours() throws {
+    let source = #"\textbf{North}\emph{East}$a$\textit{West}📐"#
+    let text = try MathText(source)
+    try #require(text.prose.count == 3 && text.formulas.count == 1)
+    let layout = text.projection(attachments: [0], prose: [0, 1, 2])
+    let visible = "NorthEast\u{fffc}West📐" as NSString
+    #expect(layout.quote(visible.range(of: "thEa")) == "thEa")
+    #expect(layout.quote(visible.range(of: "East")) == #"\emph{East}"#)
+    #expect(layout.quote(visible.range(of: "thEast\u{fffc}We")) == #"th\emph{East}$a$We"#)
+    #expect(layout.quote(visible.range(of: "\u{fffc}West📐")) == #"$a$\textit{West}📐"#)
+    #expect(layout.formulaSource(at: visible.range(of: "\u{fffc}")) == "$a$")
+}
+
+@Test func hiddenMarkupAndActiveLiteralSelectionsTakePriorityOverTypography() throws {
+    let source = #"\textbf{One} \emph{two \underline{letters}} and $x_0$"#
+    let text = try MathText(source)
+    let raw = source as NSString
+    let markup = raw.range(of: "underline")
+    let content = raw.range(of: "letters")
+    let crossing = raw.range(of: #"wo \underline{let"#)
+    let all = NSRange(location: 0, length: raw.length)
+    #expect(text.proseCandidates(preserving: [all], matches: [content]) == [0, 1])
+    #expect(text.proseCandidates(preserving: [markup], matches: []) == [0])
+    #expect(text.proseCandidates(preserving: [], matches: [crossing]) == [0])
+    #expect(text.proseCandidates(preserving: [], matches: [markup]) == [0])
+    #expect(text.proseCandidates(preserving: [crossing], matches: []) == [0])
+    let original = text.projection(attachments: [0], prose: [0, 1])
+    let chosen = try #require(original.visibleRange(crossing))
+    #expect(original.quote(chosen) == "wo let")
+    let preserved = try #require(original.originalRange(chosen))
+    let drawn = text.proseCandidates(preserving: [preserved], matches: [], previous: original)
+    let resized = text.projection(attachments: [], prose: drawn)
+    #expect(drawn == [0, 1])
+    #expect(resized.quote(try #require(resized.visibleRange(preserved))) == "wo let")
+}
+
 @Test func selectedEquationRestoresItsExactSourceOnce() throws {
     let source = #"👩🏽‍🔬 é α $x_i$ and $\\beta + 1$, bad $\unknown{z}$."#
     let text = try MathText(source)

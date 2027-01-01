@@ -1,4 +1,4 @@
-import { mathSpans, type Formula } from '../data/math.ts'
+import { mathSpans, readingSpans } from '../data/math.ts'
 import { isWebURL } from '../../../contracts/catalog.ts'
 import type { Match } from '../../../contracts/catalog.ts'
 
@@ -78,6 +78,11 @@ export function texSelection(s: Selection) {
     end = formula(range.endContainer)
   if (start) range.setStartBefore(start)
   if (end) range.setEndAfter(end)
+  // A selection wholly inside a styled group clones its children only.
+  // Restore the delimiters for the complete group, never a substring.
+  const root = range.commonAncestorContainer
+  const group = (root instanceof Element ? root : root.parentElement)?.closest<HTMLElement>('.tex-prose')
+  if (group && range.toString().length === Number(group.dataset.length)) return group.title
   const fragment = range.cloneContents()
   const rendered = fragment.querySelectorAll<HTMLElement>('span.tex, .tex-prose')
   if (!rendered.length) return
@@ -88,34 +93,10 @@ export function texSelection(s: Selection) {
   return fragment.textContent
 }
 
-// Read only groups composed of styled text. A formula inside the group,
-// an embedded address or an unknown command needs its original context.
-function readProse(text: string, index: number) {
-  const token =
-    /\\(emph|text(?:it|bf|tt|sf|rm|sc)?|underline|mbox)[ \t]*\{|\\([%&#_{}])|\{\\(em|bf|it|tt|sf|rm|sc)[ \t]+|\}|[^{}$\\^_~%&#\n]+/gy
-  token.lastIndex = index
-  const nested: string[] = []
-  const pieces: { index: number; end: number; style: string }[] = []
-  let m: RegExpExecArray | null
-  while ((m = token.exec(text)) && token.lastIndex - index <= 900) {
-    if (m[1]) {
-      nested.push(m[1])
-    } else if (m[3]) {
-      nested.push(m[3] === 'em' ? 'emph' : 'text' + m[3])
-    } else if (m[0] === '}') {
-      nested.pop()
-      if (!nested.length) return { end: token.lastIndex, pieces }
-    } else {
-      if (m[0].includes('://')) return
-      pieces.push({ index: m.index + (m[2] ? 1 : 0), end: token.lastIndex, style: nested.join(' ') })
-    }
-  }
-}
-
+type Interval = { index: number; end: number }
 interface TextRun {
   index: number
   end: number
-  math?: Formula | undefined
   pieces: { index: number; end: number; style: string }[]
   symbol?: string
   url?: string
@@ -147,12 +128,12 @@ function texLink(text: string, start: number) {
   return { end, url, caption, pieces: [{ index, end: index + url.length, style: '' }] }
 }
 
-function* textRuns(text: string, formulas: Formula[]): Generator<TextRun> {
+function* textRuns(text: string, reservedSpans: Interval[]): Generator<TextRun> {
   if (text.length > 100000 || !/[\\*]/.test(text)) return
   // Keep source offsets for emphasis just as for TeX. Scientific
   // suffixes (A*), multiplication, code, URLs and math stay literal.
   const commands =
-    /(?<!\\)(?:\{\\(?:em|bf|it|tt|sf|rm|sc)[ \t]+|\\(?:[a-zA-Z]+[ \t]*\{|(?:times|textasciitilde)(?![a-zA-Z])|[%&#_])|(?<![\p{L}\p{N}_*])(\*{1,2})([\p{L}\p{N}][^*\n`$\\{}]*?)(?<!\s)\1(?![\p{L}\p{N}_*]))/gu
+    /(?<!\\)(?:\\(?:(?:url|href)\{|(?:times|textasciitilde)(?![a-zA-Z])|[%&#_])|(?<![\p{L}\p{N}_*])(\*{1,2})([\p{L}\p{N}][^*\n`$\\{}]*?)(?<!\s)\1(?![\p{L}\p{N}_*]))/gu
   const literal = /(?:https?:\/\/[^\s{}]+|`[^`\n]+`)/gi
   let reserved = literal.exec(text)
   let m: RegExpExecArray | null
@@ -160,9 +141,9 @@ function* textRuns(text: string, formulas: Formula[]): Generator<TextRun> {
     const start = m.index
     while (reserved && literal.lastIndex <= start) reserved = literal.exec(text)
     if (reserved && reserved.index <= start) continue
-    const math = formulas.find((f) => f.index <= start && start < f.end)
+    if (reservedSpans.some((f) => f.index <= start && start < f.end)) continue
     if (m[1]) {
-      if (math || m[2]!.includes('://')) continue
+      if (m[2]!.includes('://')) continue
       const width = m[1].length
       const end = commands.lastIndex
       yield {
@@ -172,8 +153,7 @@ function* textRuns(text: string, formulas: Formula[]): Generator<TextRun> {
       }
       continue
     }
-    if (!m[0].startsWith('{') && !m[0].endsWith('{')) {
-      if (math) continue
+    if (!m[0].endsWith('{')) {
       const end = commands.lastIndex
       if (
         m[0] === '\\times' &&
@@ -189,33 +169,23 @@ function* textRuns(text: string, formulas: Formula[]): Generator<TextRun> {
       }
       continue
     }
-    if (!math && (m[0] === '\\url{' || m[0] === '\\href{')) {
-      const link = texLink(text, start)
-      if (link) {
-        commands.lastIndex = link.end
-        yield { index: start, ...link }
-      }
-      continue
+    const link = texLink(text, start)
+    if (link) {
+      commands.lastIndex = link.end
+      yield { index: start, ...link }
     }
-    const prose = readProse(text, start)
-    if (!prose?.pieces.length) continue
-    if (math && (math.display || math.body.trim() !== text.slice(start, prose.end))) continue
-    const index = math?.index ?? start
-    const end = math?.end ?? prose.end
-    commands.lastIndex = end
-    yield { index, end, math, pieces: prose.pieces }
   }
 }
 
 function formulaRanges(text: string, prose = false) {
   let previous = 0,
     point = 0
-  const formulas = [...mathSpans(text)]
-  const spans = prose
-    ? [...formulas, ...[...textRuns(text, formulas)].filter((run) => !run.math)].sort(
-        (a, b) => a.index - b.index,
-      )
-    : formulas
+  let spans: Interval[]
+  if (prose) {
+    const reading = readingSpans(text)
+    const groups = [...reading.formulas, ...reading.prose]
+    spans = [...groups, ...textRuns(text, groups)].sort((a, b) => a.index - b.index)
+  } else spans = [...mathSpans(text)]
   return spans.map((m) => {
     const start = point + Array.from(text.slice(previous, m.index)).length
     point = start + Array.from(text.slice(m.index, m.end)).length
@@ -264,7 +234,7 @@ export function fragments(text: string, matches: Match[] = []) {
 
 // Keep explicit HTTPS destinations visible. Never turn a label or a
 // formula into a link.
-function* sourceLinks(text: string, formulas: Formula[]) {
+function* sourceLinks(text: string, formulas: Interval[]) {
   const urls = /(?<![\p{L}\p{N}/@])https:\/\/[^\s<>"'{}\\[\]‘’“”]+/giu
   for (const m of text.matchAll(urls)) {
     // Some published abstracts contain literal Markdown, duplicate addresses
@@ -295,10 +265,13 @@ export function richText(text: string, matches: Match[] = [], links = false) {
         length?: number
       }
   )[] = []
-  const formulas = [...mathSpans(text)]
-  const runs = [...textRuns(text, formulas), ...(links ? sourceLinks(text, formulas) : [])].sort(
-    (a, b) => a.index - b.index,
-  )
+  const { formulas, prose } = readingSpans(text)
+  const groups = [...formulas, ...prose]
+  const runs: (TextRun | (Interval & { href: string }))[] = [
+    ...prose,
+    ...textRuns(text, groups),
+    ...(links ? sourceLinks(text, groups) : []),
+  ].sort((a, b) => a.index - b.index)
   let offset = 0,
     point = 0
   let consumed = 0

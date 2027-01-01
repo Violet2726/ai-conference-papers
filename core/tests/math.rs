@@ -1,6 +1,127 @@
 use confpapers_core::Session;
 use serde_json::{Value, json};
 
+fn reading(text: &str) -> Value {
+    let cmd = serde_json::to_vec(&json!({"op":"reading_spans", "text":text})).unwrap();
+    let response: Value = serde_json::from_slice(&Session::default().run(&cmd, &[])).unwrap();
+    assert!(response["result"].is_object(), "{response}");
+    response["result"].clone()
+}
+
+fn read_range(text: &str, item: &Value) -> String {
+    let source: Vec<_> = text.encode_utf16().collect();
+    let start = item["start_utf16"].as_u64().unwrap() as usize;
+    let end = item["end_utf16"].as_u64().unwrap() as usize;
+    assert!(start < end);
+    String::from_utf16(&source[start..end]).unwrap()
+}
+
+#[test]
+fn typography_is_separate_from_math_and_traces_each_piece_of_printed_text() {
+    let text = r"🧑🏽‍🔬 $\textit{A $\underline{G}$raph étude}$, $x_i$ and \textbf{90\%} then \(\text{Test data} (\textbf{D})\).";
+    let result = reading(text);
+    let math = result["formulas"].as_array().unwrap();
+    assert_eq!(math.len(), 1);
+    assert_eq!(read_range(text, &math[0]), "$x_i$");
+    let groups = result["prose"].as_array().unwrap();
+    let raw: Vec<_> = groups.iter().map(|g| read_range(text, g)).collect();
+    assert_eq!(
+        raw,
+        [
+            r"$\textit{A $\underline{G}$raph étude}$",
+            r"\textbf{90\%}",
+            r"\(\text{Test data} (\textbf{D})\)",
+        ]
+    );
+    let printed: Vec<_> = groups
+        .iter()
+        .map(|g| {
+            g["pieces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| read_range(text, p))
+                .collect::<String>()
+        })
+        .collect();
+    assert_eq!(printed, ["A Graph étude", "90%", "Test data (D)"]);
+    assert_eq!(
+        groups[0]["pieces"][1]["styles"],
+        json!(["textit", "underline"])
+    );
+    assert_eq!(groups[1]["pieces"][1]["styles"], json!(["textbf"]));
+    assert_eq!(groups[2]["pieces"][1]["styles"], json!([]));
+    assert_eq!(
+        reading(r"{\em a {\bf title}}")["prose"][0]["pieces"][1]["styles"],
+        json!(["emph", "textbf"])
+    );
+}
+
+#[test]
+fn preserve_operators_unknown_commands_links_and_unbalanced_markup() {
+    for value in [
+        r"$\text{energy}+\text{bias}$",
+        r"$\text{rank}(\textbf{A})$",
+        r"$\texttt{Connected}(\texttt{X},\texttt{Y})$",
+        r"$\textbf{10\%}, \textbf{11\%}$",
+        r"$\text{score}_{i}$",
+        r"$\text{group}(\alpha)$",
+        r"$\text{piece $A$ goes here}$",
+        r"$$\textbf{display}$$",
+        r"$\text{group}(\text{bad}$",
+        r"$\text{missing $\underline{A}}$",
+        r"\textbf{https://example.org}",
+        r"\textit{keep \unknown{raw}}",
+        r"\textit{no close",
+        r"\\textit{literal}",
+        r"\text{a_b}",
+        r"Code: \x{literal}",
+        r"`\textbf{code}`",
+        r"\textbf{\href{https://example.org}{X}}",
+        r"\begin{equation*} \frac{\textrm{max}}{\textrm{min}} \end{equation*}",
+        r"\unknown{\textit{nested}}",
+    ] {
+        let result = reading(value);
+        assert_eq!(result["prose"], json!([]), "{value}");
+        assert_eq!(
+            result["formulas"].as_array().unwrap().len(),
+            spans(value).len(),
+            "{value}"
+        );
+    }
+    assert_eq!(reading(&r"\textbf{a}".repeat(1300))["prose"], json!([]));
+    assert_eq!(
+        reading(&format!("{}{}", " ".repeat(100_000), r"\textbf{a}"))["prose"],
+        json!([])
+    );
+}
+
+#[test]
+fn a_literal_token_does_not_hide_the_next_group_or_cross_tex_quotes() {
+    let text = "\x60\\text{source}\x60 \\textit{first}, \x60\\emph{one}' and \x60\\emph{two}'";
+    let result = reading(text);
+    let groups: Vec<_> = result["prose"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| read_range(text, g))
+        .collect();
+    assert_eq!(groups, [r"\textit{first}", r"\emph{one}", r"\emph{two}"]);
+}
+
+#[test]
+fn protect_math_environments_but_keep_prose_in_lists_readable() {
+    let raw = r"\begin{enumerate*}\item \textbf{Approach} \begin{align}x = \text{score}\end{align}\item \emph{Evaluation}\end{enumerate*}";
+    let result = reading(raw);
+    let groups: Vec<_> = result["prose"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| read_range(raw, g))
+        .collect();
+    assert_eq!(groups, [r"\textbf{Approach}", r"\emph{Evaluation}"]);
+}
+
 fn spans(text: &str) -> Vec<(String, String, bool)> {
     let cmd = serde_json::to_vec(&json!({"op":"math_spans", "text":text})).unwrap();
     let response = Session::default().run(&cmd, &[]);

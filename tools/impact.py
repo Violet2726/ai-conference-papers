@@ -25,7 +25,7 @@ RULES = [
     (("ios/README", "ios/INSTALL"), ""),
     (("ios/",), "iphone"),
     (("core/tests/", "core/notices."), "rust"),
-    (("core/src/math.",), "rust wheels data web interop iphone math"),
+    (("core/src/math.", "core/src/math/"), "rust wheels data web interop iphone math"),
     (("LICENSE", "core/NOTICES.txt"), "rust wheels web iphone"),
     (("core/build-wasm.",), "rust web interop"),
     (("core/", "rust-toolchain.toml"), "rust wheels data web interop iphone"),

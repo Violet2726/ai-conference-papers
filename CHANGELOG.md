@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Share source ranges for inline typography and equations in core 2.5.0. Styled phrases wrap in both readers. Copying a whole expression preserves its TeX, and a partial phrase yields the selected text. Long equations fit the printed column.
 - Resolve OpenReview discussion links to the paper in shared core 2.4.0. The saved query drops comment and referrer parameters. Repeated or unknown parameters remain invalid.
 - Read selected fields, match spans, facets and coverage warnings in CLI text output. Batch lookups retain the original input positions even on partial failure.
 

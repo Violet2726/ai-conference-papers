@@ -1568,6 +1568,77 @@ test('styled sentences reflow and a partial excerpt does not acquire unselected 
   await expect(page.locator('#paper-notes')).toHaveValue('“unified adapter”\n')
 })
 
+test('long typographic groups keep the last word, source and partial selection in narrow columns', async ({
+  page,
+}) => {
+  test.skip(!full, 'styled initials and a parenthesized method name in released abstracts')
+  for (const [id, tail] of [
+    ['icml-2026-jntRRU4zcb', 'exogenous'],
+    ['neurips-2025-jR1lvwexLt', '(SERS)'],
+  ] as const) {
+    await page.setViewportSize({ width: 375, height: 812 })
+    await lookup(page, id)
+    await title(page).first().click()
+    const group = page.locator('.reader .abstract .tex-prose').filter({ hasText: tail })
+    await expect(group).toHaveCount(1)
+    const literal = await group.getAttribute('title')
+    expect(literal).toMatch(/^\$\\text/)
+    expect(await copyRange(group)).toBe(literal)
+    await page.evaluate(() => getSelection()?.removeAllRanges())
+    await btn(page, 'A+ 放大正文').click()
+    for (const print of [false, true]) {
+      if (print) {
+        await page.setViewportSize({ width: 657, height: 985 })
+        await page.emulateMedia({ media: 'print' })
+      }
+      expect(
+        await group.evaluate((el) => {
+          const column = el.closest('p')!.getBoundingClientRect()
+          const lines = Array.from(el.getClientRects())
+          return (
+            lines.length > 1 &&
+            lines.every((r) => r.left >= column.left - 1 && r.right <= column.right + 1)
+          )
+        }),
+      ).toBe(true)
+    }
+    await page.emulateMedia({ media: 'screen' })
+  }
+})
+
+test('printed display math fits the page without a scroll gesture or a lost right operand', async ({
+  page,
+}) => {
+  test.skip(!full, 'published regret bound with nested sums')
+  await lookup(page, 'neurips-2025-phC2nmJywQ')
+  await title(page).first().click()
+  const display = page.locator('.reader .abstract .tex:has(.katex-display)').first()
+  await expect(display.locator('.katex-html')).toContainText('log')
+  const source = await display.getAttribute('title')
+  await page.evaluate(() => document.fonts.ready)
+  await page.emulateMedia({ media: 'print' })
+  for (const width of [657, 423, 260]) {
+    await page.setViewportSize({ width, height: 920 })
+    await expect
+      .poll(() =>
+        display.evaluate((el) => {
+          const column = el.closest('p')!.getBoundingClientRect()
+          const bounds = el.querySelector('.katex-html')!.getBoundingClientRect()
+          return (
+            bounds.width > 0 &&
+            bounds.left >= column.left - 1 &&
+            bounds.right <= column.right + 1 &&
+            el.scrollWidth <= el.clientWidth + 1
+          )
+        }),
+      )
+      .toBe(true)
+  }
+  await page.emulateMedia({ media: 'screen' })
+  await expect(display).toHaveClass(/wide/)
+  expect(await copyRange(display)).toBe(source)
+})
+
 test('a late math renderer preserves a partial source selection until the excerpt is saved', async ({
   page,
 }) => {
