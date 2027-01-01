@@ -165,5 +165,19 @@
     "source_pages": 10,
     "sha256": "32b676af519ade9c6a17af57b2b9bbf521cd6a3a17b6646e59c1bcbedd943972",
     "pages": {"first": 7, "last": 8}
+  },
+  "canopy": {
+    "paper": "jmlr-27-24-1592",
+    "title": "Contrasting Local and Global Modeling with Machine Learning and Satellite Data: A Case Study Estimating Tree Canopy Height in African Savannas",
+    "authors": "Esther Rolf, Lucia Gordon, Milind Tambe and Andrew Davies",
+    "copyright": "© 2026 Esther Rolf, Lucia Gordon, Milind Tambe and Andrew Davies",
+    "url": "https://www.jmlr.org/papers/v27/24-1592.html",
+    "pdf_url": "https://www.jmlr.org/papers/volume27/24-1592/24-1592.pdf",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "license_notice": "Esther Rolf, Lucia Gordon, Milind Tambe and Andrew Davies (2026). Contrasting Local and Global Modeling with Machine Learning and Satellite Data: A Case Study Estimating Tree Canopy Height in African Savannas. JMLR 27(45):1–37. http://jmlr.org/papers/v27/24-1592.html.",
+    "source_bytes": 4745986,
+    "source_pages": 37,
+    "sha256": "79c13649ffbf53a70182676c2859f0359872c057fc1fe373d492f892bffbb6b8",
+    "pages": {"first": 18, "last": 19}
   }
 }

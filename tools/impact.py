@@ -112,30 +112,24 @@ def changes(base: str) -> list[str]:
     return [os.fsdecode(name) for name in raw.split(b"\0") if name]
 
 
-# Scope runs from a sparse checkout. Check these explicit choices against
-# the full public manifests and the manual dispatch form in test_impact.
+# Scope checks out just this script and the public sample manifest.
+_PANEL = Path(__file__).resolve().parents[1] / "translation/tests/fixtures/holdout.json"
+_HOLDOUT = json.loads(_PANEL.read_bytes())
+if (
+    not isinstance(_HOLDOUT, dict)
+    or not _HOLDOUT
+    or any(
+        not re.fullmatch(r"[a-z][a-z0-9_-]*", name)
+        or name in {"article", "range", "statistics", "holdout"}
+        for name in _HOLDOUT
+    )
+):
+    raise ValueError("Expected distinct public paper names in holdout.json")
 _SAMPLES = {
     "page-range": "range",
     "statistics": "statistics",
     "holdout": "holdout",
-    **{
-        f"holdout {name}": name
-        for name in (
-            "segmented",
-            "ensembles",
-            "lasso",
-            "indic",
-            "causal",
-            "spatial",
-            "cycles",
-            "umap",
-            "bitnet",
-            "wefe",
-            "ultra",
-            "efficient",
-            "mec",
-        )
-    },
+    **{f"holdout {name}": name for name in _HOLDOUT},
 }
 
 

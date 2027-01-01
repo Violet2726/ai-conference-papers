@@ -17,7 +17,7 @@ on:
       paper:
         type: choice
         description: Public paper or evaluation set for live inference (full or model)
-        options: [article, statistics, range, holdout, segmented, ensembles, lasso, indic, causal, spatial, cycles, umap, bitnet, wefe, ultra, efficient, mec]
+        options: [article, statistics, range, holdout, segmented, ensembles, lasso, indic, causal, spatial, cycles, umap, bitnet, wefe, ultra, efficient, mec, canopy]
         default: article
       model:
         type: choice
@@ -55,7 +55,9 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-          sparse-checkout: tools/impact.py
+          sparse-checkout: |
+            tools/impact.py
+            translation/tests/fixtures/holdout.json
           sparse-checkout-cone-mode: false
       - id: plan
         env:
