@@ -11,15 +11,13 @@ from scisvc.classification.rows import (
 from scisvc.errors import ServiceError
 from scisvc.paragraph_validation import validate_paragraph
 from scisvc.protection import restore
-from scisvc.quality.changes import margins_confirmed, misplaced_margin
 from scisvc.quality.claims import (
+    assignment_evidence,
     needs_claim_review,
     neutral_improvement,
     reversed_condition,
 )
 from scisvc.quality.language import incomplete_clause, unfinished_link
-from scisvc.quality.measurements import timing_alignment
-from scisvc.quality.results import result_alignment
 from scisvc.quality.rich_text import fit_formula_styles, space_rich_boundaries
 from scisvc.translation.contents import _render_dotted_leaders
 from scisvc.translation.markers import (
@@ -207,16 +205,14 @@ def validate_candidate(
     # Sentence recovery discards the bad whole-paragraph candidate. Its
     # restored output still has measurable rates and the fresh translation
     # below needs only the source. Never send the rejected text for review.
-    timing = timing_alignment(source, translated) is False
-    results = result_alignment(source, translated) is False
-    margin = misplaced_margin(source, translated)
-    reassigned = timing or results or margin
+    evidence = assignment_evidence(source, translated)
+    conflicts = {f"changed_{name}": True for name, matched in evidence.items() if not matched}
     # Opposite verbs can express the same fact using reciprocal metrics.
     # Only restore a literal improvement here, never guess a sign.
     revision = None
-    if candidate and not (unfinished or reassigned):
+    if candidate and not (unfinished or conflicts):
         revision = neutral_improvement(protected_source, candidate)
-    if unfinished or reassigned or (revision and needs_claim_review(source, translated)):
+    if unfinished or conflicts or (revision and needs_claim_review(source, translated)):
         # The first candidate passed every structural check. Try once,
         # keeping it for review if the edit loses content or introduces
         # a new warning. Never start a cascade of speculative repairs.
@@ -226,27 +222,21 @@ def validate_candidate(
                     session,
                     protected_source,
                     # Do not prime a new translation with the wrong assignments.
-                    "" if reassigned else candidate,
+                    "" if conflicts else candidate,
                     markers,
                     layout_label=layout_label,
-                    validation_details={
-                        "incomplete_clause": bool(unfinished),
-                        "changed_timing": bool(timing),
-                        "changed_results": results,
-                        "changed_margin": margin,
-                    },
+                    validation_details={"incomplete_clause": bool(unfinished), **conflicts},
                 )
             revision = restore_marker_labels(revision, markers)
             revised = restore(
                 normalize_marker_context(revision, protected_source, markers), markers
             )
             revised = checked(revised)
+            # A revision must also preserve the other assignments we
+            # could verify before the edit. Losing evidence is not a fix.
             if (
                 not incomplete_clause(source, revised)
-                and (not timing or timing_alignment(source, revised) is True)
-                and (not results or result_alignment(source, revised) is True)
-                and (not margin or margins_confirmed(source, revised))
-                and not needs_claim_review(source, revised)
+                and not needs_claim_review(source, revised, require_assignments=evidence)
                 and not reversed_condition(source, revised)
             ):
                 translated = revised

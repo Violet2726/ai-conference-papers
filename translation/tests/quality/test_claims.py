@@ -451,16 +451,16 @@ def test_an_improvement_margin_cannot_become_the_reference_value(source, good, b
 
 
 def test_formula_and_range_margins_are_accounted_for_individually():
-    from scisvc.quality.changes import change_roles, margins_confirmed
+    from scisvc.quality.changes import change_roles, margin_alignment
 
     source = "We beat [[V1]] by [[V2]]% on [[V3]] and by over [[V4]] on [[V5]]."
     markers = {"[[V2]]": "</style>{v5}<style id='9'>", "[[V4]]": "5–7%"}
     assert change_roles(source, markers) == {"improvement_over_baseline": ["V2", "V4"]}
     raw = "We beat B by {v5}% on MNIST and by over 5–7% on CIFAR."
-    assert margins_confirmed(raw, "比 B 提高了 {v5}%，在 CIFAR 上则高出超过 5-7%。")
-    assert not margins_confirmed(raw, "比 B 提高了 {v5}%，在 CIFAR 上是 5–7%。")
-    assert not margins_confirmed(raw, "比 B 提升到 {v5}%，在 CIFAR 上提高了 5–7%。")
-    assert not margins_confirmed("We beat B by 7% and by 7%.", "比 B 提高了 7%，准确率 7%。")
+    assert margin_alignment(raw, "比 B 提高了 {v5}%，在 CIFAR 上则高出超过 5-7%。") is True
+    assert margin_alignment(raw, "比 B 提高了 {v5}%，在 CIFAR 上是 5–7%。") is None
+    assert margin_alignment(raw, "比 B 提升到 {v5}%，在 CIFAR 上提高了 5–7%。") is False
+    assert margin_alignment("We beat B by 7% and by 7%.", "比 B 提高了 7%，准确率 7%。") is None
 
 
 def test_a_percentile_comparison_is_not_an_improvement_margin():

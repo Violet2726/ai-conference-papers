@@ -292,7 +292,7 @@ def test_comparisons_keep_event_and_context_roles_inside_the_bound_markers():
     ],
 )
 def test_paired_rates_are_one_value_with_the_same_role_before_and_after_masking(span):
-    from scisvc.quality.changes import change_roles, margins_confirmed, misplaced_margin
+    from scisvc.quality.changes import change_roles, margin_alignment
 
     source = f"Accuracy increased by {span}."
     protected, slots = protect(source)
@@ -302,8 +302,8 @@ def test_paired_rates_are_one_value_with_the_same_role_before_and_after_masking(
     assert "paired percentages" in guide and "[[V1]]" in guide
     assert span not in guide
     assert change_roles(protected, slots) == {"increase_by": ["V1"]}
-    assert margins_confirmed(source, f"准确率提高了 {span}。")
-    assert misplaced_margin(source, f"准确率提高至 {span}。")
+    assert margin_alignment(source, f"准确率提高了 {span}。") is True
+    assert margin_alignment(source, f"准确率提高至 {span}。") is False
 
 
 def test_year_shaped_pairs_preserve_both_endpoints_without_assigning_an_event():

@@ -322,8 +322,10 @@ def _readings(text: str):
         previous = amount.end()
 
 
-def _unmatched(source: str, translated: str):
-    """Pair signed observations before considering direction-neutral improvements."""
+def margin_alignment(source: str, translated: str) -> bool | None:
+    """False for conflicting readings, True only when every change is accounted for."""
+    if "%" not in source and "％" not in source:
+        return None
     expected = Counter(_changes(RICH_TAG_PATTERN.sub("", source)))
     if not expected:
         return None
@@ -345,23 +347,10 @@ def _unmatched(source: str, translated: str):
                 count -= matches
                 extra[value, direction, limit] -= matches
             missing[value, kind, limit] = count
-    return +missing, +extra
-
-
-def misplaced_margin(source: str, translated: str) -> bool:
-    """Require explicit conflicting roles for the same percentage."""
-    if "%" not in source and "％" not in source:
-        return False
-    if not (unmatched := _unmatched(source, translated)):
-        return False
+    missing, extra = +missing, +extra
+    if not missing:
+        return True
     # The same value may occur in unrelated statements. Only compare
     # unmatched occurrences after pairing all confirmed readings.
-    missing, extra = unmatched
     values = {k for k, _, _ in missing}
-    return any(k in values for k, _, _ in extra)
-
-
-def margins_confirmed(source: str, revision: str) -> bool:
-    """Only accept an edit with positive evidence for each occurrence."""
-    unmatched = _unmatched(source, revision)
-    return unmatched is not None and not unmatched[0]
+    return False if any(k in values for k, _, _ in extra) else None

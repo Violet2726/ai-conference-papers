@@ -351,12 +351,14 @@ def result_alignment(source: str, target: str) -> bool | None:
         for group in _parallel_results(source, {})
     ]
     checks.extend(_score_series(source, target))
-    location = _setting_alignment(source, target)
-    if location is False or False in checks:
+    # An explicit list can coexist with separate per-setting claims. A
+    # match for the list cannot confirm an ambiguous rewrite of the rest.
+    reports = list(_reports(source, {}))
+    if len(reports) >= 2 and len({m["name"] for m in reports}) == len(reports):
+        checks.append(_setting_alignment(source, target, reports))
+    if False in checks:
         return False
-    if checks:
-        return True if all(checks) else None
-    return location
+    return True if checks and all(checks) else None
 
 
 def _measure_alignment(report, reports, locations, target: str) -> bool | None:
@@ -399,7 +401,7 @@ def _measure_alignment(report, reports, locations, target: str) -> bool | None:
     return True if owners == {name} and len(witness.findall(target)) == 1 else None
 
 
-def _setting_alignment(source: str, target: str) -> bool | None:
+def _setting_alignment(source: str, target: str, reports: list[re.Match[str]]) -> bool | None:
     """Check explicit assignments without assuming that the two languages order results alike.
 
     One result per setting, one named setting per clause, unique literal
@@ -407,10 +409,7 @@ def _setting_alignment(source: str, target: str) -> bool | None:
     """
     if "在" not in target:
         return None
-    reports = list(_reports(source, {}))
     names = {m["name"] for m in reports}
-    if len(reports) < 2 or len(names) != len(reports):
-        return None
     locations = {}
     # Keep an introductory locative ("在 … 上，") with its predicate.
     for clause in re.split(r"[。;；!?！？\n]|(?<![上中下])[，,](?!\d)", target):

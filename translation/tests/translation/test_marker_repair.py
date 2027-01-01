@@ -70,7 +70,7 @@ def test_unproven_position_cannot_assign_a_style_to_arbitrary_prose(candidate):
     ],
 )
 def test_parallel_gains_can_share_one_named_comparator(monkeypatch, source, expected):
-    from scisvc.quality.changes import margins_confirmed
+    from scisvc.quality.changes import margin_alignment
     from scisvc.translation.paragraphs import validate_candidate
     from scisvc.translation.roles import marker_guidance
 
@@ -82,7 +82,7 @@ def test_parallel_gains_can_share_one_named_comparator(monkeypatch, source, expe
     candidate = "该方法优于 [[Comparator_V1]]。"
     text = validate_candidate(session, source, marked, candidate, slots)
     assert text == "该方法优于 " + expected + "。"
-    assert margins_confirmed(source, text)
+    assert margin_alignment(source, text) is True
     assert restore_model_text(session, candidate, marked, slots) == (text, candidate)
 
 

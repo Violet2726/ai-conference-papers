@@ -2,7 +2,7 @@
 
 import pytest
 
-from scisvc.quality.changes import change_roles, margins_confirmed, misplaced_margin
+from scisvc.quality.changes import change_roles, margin_alignment
 from scisvc.quality.claims import needs_claim_review
 
 
@@ -38,10 +38,9 @@ from scisvc.quality.claims import needs_claim_review
 )
 def test_percent_list_is_not_a_list_of_absolute_scores(source, right, wrong):
     assert not needs_claim_review(source, right)
-    assert margins_confirmed(source, right)
-    assert misplaced_margin(source, wrong)
+    assert margin_alignment(source, right) is True
+    assert margin_alignment(source, wrong) is False
     assert needs_claim_review(source, wrong)
-    assert not margins_confirmed(source, wrong)
 
 
 @pytest.mark.parametrize(
@@ -67,21 +66,18 @@ def test_percent_list_is_not_a_list_of_absolute_scores(source, right, wrong):
     ],
 )
 def test_bounds_remain_attached_to_their_measurements(source, right, wrong):
-    assert margins_confirmed(source, right)
-    assert not misplaced_margin(source, right)
-    assert not margins_confirmed(source, wrong)
-    assert misplaced_margin(source, wrong)
+    assert margin_alignment(source, right) is True
+    assert margin_alignment(source, wrong) is False
     assert needs_claim_review(source, wrong)
 
 
 def test_limit_scope_never_borrows_another_clause_or_an_unconfirmed_number():
     source = "Performance improved by approximately 9%."
-    assert not margins_confirmed(source, "性能改善，结果约为 9%。")
-    assert not misplaced_margin(source, "性能改善，结果约为 9%。")
-    assert misplaced_margin(source, "约有五千条数据，性能提高了 9%。")
-    assert not margins_confirmed(source, "性能约提高了 19%。")
-    assert margins_confirmed("We improved by {v1}%.", "性能提高了约 {v1}%。")
-    assert not misplaced_margin("Errors did not decrease by over 8%.", "错误并未减少 8%。")
+    assert margin_alignment(source, "性能改善，结果约为 9%。") is None
+    assert margin_alignment(source, "约有五千条数据，性能提高了 9%。") is False
+    assert margin_alignment(source, "性能约提高了 19%。") is None
+    assert margin_alignment("We improved by {v1}%.", "性能提高了约 {v1}%。") is True
+    assert margin_alignment("Errors did not decrease by over 8%.", "错误并未减少 8%。") is None
 
 
 def test_changes_share_glyphs_and_markers_but_never_the_underlying_values():
@@ -110,30 +106,31 @@ def test_comparisons_and_unrelated_percentages_are_not_new_levels():
         "The error rate fell. Training ends by 20% of the total budget.",
         "Our method improves precision by 4% and 20% of the results are missing.",
     ):
-        assert not misplaced_margin(original, "新结果达到 20%。")
+        assert margin_alignment(original, "新结果达到 20%。") is None
 
 
 def test_partial_list_requires_a_second_explicit_value_to_confirm():
     source = "Our method improved both rates by 5% and 6%, respectively."
-    assert not margins_confirmed(source, "分别提高了 5%，另一个是 6%。")
-    assert misplaced_margin(source, "第一项提高了 5%，另一项提高至 6%。")
-    assert margins_confirmed(source, "第一项提高了 5%，另一项提高了 6%。")
+    assert margin_alignment(source, "分别提高了 5%，另一个是 6%。") is None
+    assert margin_alignment(source, "第一项提高了 5%，另一项提高至 6%。") is False
+    assert margin_alignment(source, "第一项提高了 5%，另一项提高了 6%。") is True
 
 
 def test_the_same_percentage_can_be_a_measurement_and_an_unrelated_level():
     source = "A improved by 12%. The error rate on B fell to 12%."
-    assert not misplaced_margin(source, "B 的错误率降至 12%。A 的增幅为 12%。")
-    assert misplaced_margin(source, "B 的错误率降至 12%。A 提升至 12%。")
+    assert margin_alignment(source, "B 的错误率降至 12%。A 的增幅为 12%。") is True
+    assert margin_alignment(source, "B 的错误率降至 12%。A 提升至 12%。") is False
 
 
 def test_improvements_do_not_imply_that_a_metric_is_higher():
     source = "Recognition improves the word error rate by 5%."
-    assert margins_confirmed(source, "识别的词错误率降低了 5%。")
-    assert not misplaced_margin(source, "识别的词错误率降低了 5%。")
-    assert misplaced_margin(source, "识别的词错误率降至 5%。")
-    assert not misplaced_margin("The gains further increase to 9%.", "增幅达到 9%。")
-    assert not misplaced_margin("A beats B while cutting cost by 18%.", "成本降低了 18%。")
-    assert not misplaced_margin("Our method improves a lower bound by 2%.", "下界提高了 2%。")
+    assert margin_alignment(source, "识别的词错误率降低了 5%。") is True
+    assert margin_alignment(source, "识别的词错误率降至 5%。") is False
+    assert margin_alignment("The gains further increase to 9%.", "增幅达到 9%。") is None
+    assert margin_alignment("A beats B while cutting cost by 18%.", "成本降低了 18%。") is None
+    assert (
+        margin_alignment("Our method improves a lower bound by 2%.", "下界提高了 2%。") is not False
+    )
 
 
 def test_an_explicit_interval_has_the_same_result_in_raw_text_and_slot_form():
@@ -143,4 +140,4 @@ def test_an_explicit_interval_has_the_same_result_in_raw_text_and_slot_form():
     assert not change_roles(
         "Performance increased from [[V2]] to [[V3]].", {"[[V2]]": "ABC", "[[V3]]": "8%"}
     )
-    assert margins_confirmed("Performance increased from 5% to 8%.", "性能从 5% 提升至 8%。")
+    assert margin_alignment("Performance increased from 5% to 8%.", "性能从 5% 提升至 8%。") is True

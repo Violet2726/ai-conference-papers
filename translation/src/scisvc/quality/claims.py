@@ -2,6 +2,7 @@
 
 import re
 import unicodedata
+from collections.abc import Collection
 
 from scisvc.quality.changes import (
     DECREASE,
@@ -9,7 +10,7 @@ from scisvc.quality.changes import (
     NEGATIVE_ZH,
     QUALIFIED,
     SENTENCE,
-    misplaced_margin,
+    margin_alignment,
     raised_cost,
 )
 from scisvc.quality.measurements import (
@@ -342,19 +343,31 @@ def reversed_condition(source: str, target: str) -> tuple[str, str] | None:
     return None
 
 
-def needs_claim_review(source: str, translated: str) -> bool:
-    """Flag clear reversals for inspection and abstain on ambiguous sentence alignment."""
+def assignment_evidence(source: str, target: str) -> dict[str, bool]:
+    """Keep conclusive matches and conflicts. An absent key means we cannot tell."""
+    checks = {
+        "timing": timing_alignment(source, target),
+        "results": result_alignment(source, target),
+        "margin": margin_alignment(source, target),
+    }
+    return {name: result for name, result in checks.items() if result is not None}
+
+
+def needs_claim_review(
+    source: str, translated: str, *, require_assignments: Collection[str] = ()
+) -> bool:
+    """Flag contradictions. Only revisions must also confirm previously observed assignments."""
     if not source or not translated:
-        return False
+        return bool(require_assignments)
     # Style IDs are not numbers from the experiment. A word or its
     # preposition may change font without changing the relationship.
     source = unicodedata.normalize("NFKC", RICH_TAG_PATTERN.sub("", source))
     target = unicodedata.normalize("NFKC", RICH_TAG_PATTERN.sub("", translated))
+    evidence = assignment_evidence(source, target)
     if (
-        timing_alignment(source, target) is False
-        or result_alignment(source, target) is False
+        not all(evidence.values())
+        or any(name not in evidence for name in require_assignments)
         or any(misplaced_results(source, target))
-        or misplaced_margin(source, target)
         or _quantity_role_changed(source, target)
         or _reversed_replacement(source, target)
     ):

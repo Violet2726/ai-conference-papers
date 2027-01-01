@@ -23,6 +23,46 @@ def test_parallel_results_keep_each_measurement_including_across_marker_streams(
     assert result_alignment(source, "CAT1、MODE3 和 SET2。它们分别下降了 5%、2% 和 8%。") is None
 
 
+def test_a_parallel_list_cannot_confirm_an_unrelated_pair_of_results():
+    source = (
+        "Scores fell by 5%, 2% and 8% on CAT1, SET2, and MODE3, respectively. "
+        "We obtain 62.4 mAP on COCO and 63.8 mAP on VOC12."
+    )
+    lead = "在 CAT1、SET2 和 MODE3 上分别下降了 5%、2% 和 8%。"
+    certain = "在 VOC12 上得到 63.8 mAP，在 COCO 上得到 62.4 mAP。"
+    ambiguous = "在 COCO 和 VOC12 上得到 63.8 mAP 和 62.4 mAP。"
+    assert result_alignment(source, lead + certain) is True
+    assert result_alignment(source, lead + ambiguous) is None
+    assert not needs_claim_review(source, lead + ambiguous)
+    assert result_alignment(source, lead.replace("分别", "") + certain) is None
+    assert result_alignment(source, lead.replace("CAT1、SET2", "SET2、CAT1") + ambiguous) is False
+
+
+@pytest.mark.parametrize("retain_margin", [True, False])
+def test_a_score_repair_must_preserve_a_previously_verified_cost_reduction(
+    monkeypatch, retain_margin
+):
+    source = "We reduce costs by 9%. We obtain 62.4 mAP on COCO and 63.8 mAP on VOC12."
+    margin = "成本降低了 [[V1]]。"
+    draft = margin + "在 [[V3]] 上得到 [[V4]]，在 [[V5]] 上得到 [[V2]]。"
+    revised = (margin if retain_margin else "成本发生了变化，结果为 [[V1]]。") + (
+        "在 [[V5]] 上得到 [[V4]]，在 [[V3]] 上得到 [[V2]]。"
+    )
+    calls = []
+
+    def complete(messages, **opts):
+        calls.append(opts["request_kind"])
+        return json.dumps({"translation": revised})
+
+    session = _translator_with_completion(monkeypatch, complete)
+    protected, slots = session._protect_engine_input(source)
+    result = validate_candidate(session, source, protected, draft, slots)
+    assert calls == ["paragraph_repair"]
+    assert result_alignment(source, result) is retain_margin
+    assert needs_claim_review(source, result) is not retain_margin
+    assert "成本降低了" in result
+
+
 def test_noncorresponding_lists_never_supply_parallel_result_evidence():
     for source in (
         "We evaluate M1 and M2 by 3% and 7%.",
