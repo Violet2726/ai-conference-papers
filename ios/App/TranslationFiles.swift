@@ -93,6 +93,7 @@ extension TranslationCenter {
                                     hash: job.source_sha256, first: ranged ? job.start : nil, last: ranged ? job.end : nil)
         let count = original ? job.source_pages : job.end.map { $0 - job.start + 1 }
         let result = try await workspace.pdfs.download(spec, origin: origin, expectedPages: count)
+        guard job.matchesPDF(result) else { throw PDFError.mapping }
         // The per-file grant can carry a more recent desktop position than the last sync.
         if let position = spec.position, position.sha256 == result.source, position.at > result.visited,
            let location = result.position(for: position), workspace.tracking {

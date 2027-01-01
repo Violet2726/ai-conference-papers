@@ -103,6 +103,57 @@ public struct TranslationJob: Decodable, Identifiable, Sendable {
     }
     public var token: String { updated_at + "/" + artifact_state.rawValue }
 
+    /// The cloud retention deadline and this account's downloaded files
+    /// have independent lifetimes. Resolve a job once for both the file
+    /// list and every page link in its report.
+    public struct PDFEditions: Sendable {
+        public let local: [PDFKind: PDFFile]
+        public let kinds: [PDFKind]
+
+        public func review(preferred: PDFKind?) -> PDFKind? {
+            if let preferred, preferred != .original, kinds.contains(preferred) { return preferred }
+            let order: [PDFKind] = [.bilingual, .monolingual]
+            return order.first { local[$0] != nil } ?? order.first { kinds.contains($0) }
+        }
+    }
+
+    public func pdfEditions(in files: [PDFFile], excluding unreadable: Set<String> = []) -> PDFEditions {
+        guard !summary else { return PDFEditions(local: [:], kinds: []) }
+        var local = [PDFKind: PDFFile]()
+        var ambiguous = Set<PDFKind>()
+        for file in files where !unreadable.contains(file.digest) && matchesPDF(file) {
+            let kind = file.origin.kind
+            if let previous = local[kind] {
+                // Conflicting restored copies do not establish which
+                // translation the quality report actually describes.
+                if previous.digest != file.digest { ambiguous.insert(kind) }
+                if previous.origin.paper != nil { continue }
+            }
+            local[kind] = file
+        }
+        for kind in ambiguous { local.removeValue(forKey: kind) }
+        let kinds = PDFKind.allCases.filter { kind in
+            if local[kind] != nil { return true }
+            if kind == .original { return source.upload_id != nil || (readable && source.type == "paper") }
+            return readable && available_outputs.contains(kind.rawValue)
+        }
+        return PDFEditions(local: local, kinds: kinds)
+    }
+
+    public func matchesPDF(_ file: PDFFile) -> Bool {
+        guard !summary, file.source == source_sha256, !source_sha256.allSatisfy({ $0 == "0" }),
+              file.pages > 0 else { return false }
+        if let id = file.origin.paper, source_match == "unconfirmed" || id != paper { return false }
+        if file.origin.kind == .original {
+            return file.digest == source_sha256 && file.origin.task == nil && file.start == 1 &&
+                (source_pages == nil || file.pages == source_pages)
+        }
+        guard status == .succeeded, file.origin.task == id, outputs.contains(file.origin.kind.rawValue),
+              let last = end ?? quality?.page_mapping.last?.source_page else { return false }
+        return file.start == start && file.pages == last - start + 1 &&
+            (file.origin.last == nil || file.origin.last == last)
+    }
+
     public func checked() throws -> Self {
         guard UUID(uuidString: id) != nil, kind == "summary" || kind == "pdf",
               target_language == "zh-CN", source_sha256.matches("^[0-9a-f]{64}$"),

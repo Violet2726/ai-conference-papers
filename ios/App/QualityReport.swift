@@ -112,8 +112,39 @@ func reviewLabel(_ code: String) -> String {
 struct QualityReport: View {
     let job: TranslationJob
     let report: TranslationJob.Quality
+    let edition: PDFKind?
     let locate: (Int) -> Void
     let repair: (Int) -> Void
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    private func actions(for page: Int) -> some View {
+        let layout = textSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+            : AnyLayout(HStackLayout(spacing: 12))
+        let output = page - job.start + 1
+        return layout {
+            if let edition {
+                Button { locate(page) } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("核对原文第 \(page) 页")
+                        if page != output {
+                            Text("\(edition.label)第 \(output) 页").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("reviewSource-\(page)")
+                .accessibilityLabel("核对原文第 \(page) 页，打开\(edition.label)第 \(output) 页")
+            } else {
+                Text("原文第 \(page) 页").frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if job.readable {
+                Button { repair(page) } label: { Text("重译此页…").frame(minHeight: 44) }
+                    .accessibilityLabel("设置原文第 \(page) 页的重译")
+            }
+        }.buttonStyle(.borderless)
+    }
 
     var body: some View {
         Section {
@@ -128,10 +159,10 @@ struct QualityReport: View {
                         LabeledContent("已检查页数", value: "\(checked) / \(total)")
                     }
                     if let required = counts.required, let verified = counts.verified, required > 0 {
-                        LabeledContent("通过自动核验的文本行", value: "\(verified) / \(required)")
+                        LabeledContent("通过自动核验的内容单元", value: "\(verified) / \(required)")
                     }
                     if let retained = counts.retained, retained > 0 {
-                        LabeledContent("保留原文的文本行", value: String(retained))
+                        LabeledContent("保留原文的内容单元", value: String(retained))
                     }
                 }.font(.subheadline).monospacedDigit()
             }
@@ -150,16 +181,11 @@ struct QualityReport: View {
                             .font(.callout).textSelection(.enabled)
                     }
                     let pages = report.pages(for: reason)
-                    if !pages.isEmpty {
+                    if pages.count == 1, let page = pages.first {
+                        actions(for: page)
+                    } else if !pages.isEmpty {
                         DisclosureGroup("涉及 \(pages.count) 页") {
-                            ForEach(pages, id: \.self) { page in
-                                HStack {
-                                    Button("对照第 \(page) 页") { locate(page) }
-                                        .accessibilityLabel("打开译稿，核对原文第 \(page) 页")
-                                    Spacer()
-                                    Button("重译此页") { repair(page) }
-                                }.buttonStyle(.borderless).disabled(!job.readable).padding(.vertical, 5)
-                            }
+                            ForEach(pages, id: \.self) { page in actions(for: page) }
                         }
                     }
                 }.font(.subheadline)

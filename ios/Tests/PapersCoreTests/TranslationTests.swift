@@ -133,3 +133,52 @@ import Testing
         """#.utf8))
     #expect(throws: TranslationError.quality) { try invalid.checkCoverage() }
 }
+
+@Test func expiredReportsOpenOnlyTheMatchingLocalEdition() throws {
+    let task = UUID().uuidString.lowercased()
+    let paper = "acl-2023-short.133"
+    let source = String(repeating: "b", count: 64)
+    func job(_ state: String, match: String = "confirmed") throws -> TranslationJob {
+        let json = #"""
+        {"id":"\#(task)","provider_id":"cloud","model":"test","kind":"pdf","target_language":"zh-CN",
+         "status":"succeeded","artifact_state":"\#(state)","source_sha256":"\#(source)",
+         "source":{"type":"paper","paper_id":"\#(paper)"},"source_pages":12,"source_match":"\#(match)",
+         "outputs":["bilingual","monolingual"],"available_outputs":\#(state == "available" ? #"["bilingual","monolingual"]"# : "[]"),
+         "pages":{"first":4,"last":5},"progress":{"percent":100},
+         "usage":{"model_requests":1,"unreported_requests":0},"usage_state":"known",
+         "limits":{"requests":5,"input_tokens":2000,"output_tokens":2000,"seconds":60},
+         "created_at":"2026-12-30","updated_at":"2026-12-31",
+         "quality":{"level":"review","semantic_review":"not_performed",
+                    "reasons":[{"code":"pdf_math_symbols","source_pages":[5]}],
+                    "page_mapping":[{"output_page":1,"source_page":4},{"output_page":2,"source_page":5}]}}
+        """#
+        return try JSONDecoder().decode(TranslationJob.self, from: Data(json.utf8)).checked()
+    }
+    func copy(_ kind: PDFKind, _ letter: String = "a", first: Int = 4, pages: Int = 2,
+              owner: String? = nil, fingerprint: String? = nil, article: String? = nil) -> PDFFile {
+        let origin = PDFFile.Origin(title: "A", paper: article ?? paper, kind: kind, task: owner ?? task,
+                                    hash: fingerprint ?? source, first: first, last: first + pages - 1)
+        return PDFFile(origin: origin, digest: String(repeating: letter, count: 64), pages: pages, bytes: 740, added: .now)
+    }
+    let expired = try job("expired")
+    let cloud = try job("available")
+    let original = PDFFile(origin: .init(title: "A", paper: paper), digest: source, pages: 12, bytes: 720, added: .now)
+    let local = copy(.monolingual)
+    let other = copy(.bilingual, "c")
+    let choices = expired.pdfEditions(in: [original, local])
+    #expect(choices.kinds == [.original, .monolingual])
+    #expect(choices.review(preferred: .bilingual) == .monolingual)
+    #expect(choices.local[.monolingual] == local)
+    #expect(expired.pdfEditions(in: [original]).review(preferred: nil) == nil)
+    #expect(expired.pdfEditions(in: [local], excluding: [local.digest]).kinds.isEmpty)
+    #expect(cloud.pdfEditions(in: [local]).review(preferred: nil) == .monolingual)
+    #expect(cloud.pdfEditions(in: [local]).review(preferred: .bilingual) == .bilingual)
+    #expect(expired.pdfEditions(in: [local, other]).review(preferred: nil) == .bilingual)
+    #expect(expired.pdfEditions(in: [local, copy(.monolingual, "d")]).kinds.isEmpty)
+    let unrelated = [copy(.bilingual, first: 3), copy(.monolingual, pages: 3),
+                     copy(.monolingual, owner: UUID().uuidString), copy(.bilingual, article: "acl-2023-short.44"),
+                     copy(.bilingual, fingerprint: String(repeating: "d", count: 64))]
+    #expect(expired.pdfEditions(in: unrelated).kinds.isEmpty)
+    let unconfirmed = try job("expired", match: "unconfirmed")
+    #expect(unconfirmed.pdfEditions(in: [original, local, other]).kinds.isEmpty)
+}

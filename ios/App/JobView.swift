@@ -15,13 +15,16 @@ struct JobView: View {
     @State private var message: String?
     @State private var cancel = false
     @State private var delete = false
-    @State private var preview: PDFKind = .bilingual
+    @State private var preview: PDFKind?
+    @State private var unreadable = Set<String>()
     private var center: TranslationCenter { workspace.translations }
     private var item: TranslationJob? { center.job(id) }
 
     var body: some View {
         List {
             if let item {
+                let editions = item.pdfEditions(in: workspace.documents, excluding: unreadable)
+                let review = editions.review(preferred: preview)
                 summary(item)
                 if let message { Section { Text(message).foregroundStyle(.red).textSelection(.enabled) } }
                 if item.readable && item.summary {
@@ -41,11 +44,10 @@ struct JobView: View {
                         Section { Button("读取译文") { run { try await loadText(item) } } }
                     }
                 }
-                if !item.summary { files(item) }
+                if !item.summary { files(item, editions, review) }
                 if let report = item.quality {
-                    QualityReport(job: item, report: report) { page in
-                        let kind = item.available_outputs.contains(preview.rawValue) ? preview : .monolingual
-                        read(kind, item, page)
+                    QualityReport(job: item, report: report, edition: review) { page in
+                        if let review { read(review, item, editions.local[review], page) }
                     } repair: { page in
                         draft = TranslationDraft(prior: item, repairPage: page)
                     }
@@ -109,29 +111,25 @@ struct JobView: View {
             if let date = serverDate(job.created_at) { LabeledContent("提交于", value: date.formatted()) }
             if let date = job.expires_at.flatMap(serverDate) { LabeledContent("到期时间", value: date.formatted()) }
             if !job.active && job.artifact_state == .expired {
-                Text("云端文件已过期，可在「离线 PDF」或书库中检查已保存的副本。").font(.footnote)
+                Text("云端文件已过期，已下载的副本仍可在本机阅读。").font(.footnote)
             }
         }
     }
 
-    @ViewBuilder private func files(_ job: TranslationJob) -> some View {
-        let kinds = PDFKind.allCases.filter { kind in
-            if kind == .original {
-                return job.source.upload_id != nil || (job.readable && job.source.type == "paper")
-            }
-            return job.readable && job.available_outputs.contains(kind.rawValue)
-        }
+    @ViewBuilder private func files(_ job: TranslationJob, _ editions: TranslationJob.PDFEditions,
+                                    _ review: PDFKind?) -> some View {
+        let kinds = editions.kinds
         if !kinds.isEmpty {
             Section {
                 ForEach(kinds, id: \.self) { kind in
-                    let local = localFile(kind, job)
-                    Button { read(kind, job) } label: {
+                    let local = editions.local[kind]
+                    Button { read(kind, job, local) } label: {
                         Label((local == nil ? "下载并打开" : "阅读") + kind.label,
                               systemImage: local == nil ? "arrow.down.doc" : "book")
                     }
                 }
-                if kinds.contains(.monolingual) && kinds.contains(.bilingual) {
-                    Picker("核对时打开", selection: $preview) {
+                if let review, kinds.contains(.monolingual) && kinds.contains(.bilingual) {
+                    Picker("核对时打开", selection: Binding(get: { review }, set: { preview = $0 })) {
                         Text("译文").tag(PDFKind.monolingual)
                         Text("双语对照").tag(PDFKind.bilingual)
                     }
@@ -196,17 +194,24 @@ struct JobView: View {
         text = try await center.text(for: job)
     }
 
-    private func localFile(_ kind: PDFKind, _ job: TranslationJob) -> PDFFile? {
-        workspace.documents.first { file in
-            file.origin.kind == kind && file.source == job.source_sha256 &&
-                (kind == .original || file.origin.task == job.id)
+    private func read(_ kind: PDFKind, _ job: TranslationJob, _ local: PDFFile?, _ page: Int? = nil) {
+        run {
+            let file: PDFFile
+            if let local {
+                do { try await workspace.pdfs.verify(local) }
+                catch {
+                    unreadable.insert(local.digest)
+                    message = "本机副本未通过完整性检查。可重新下载或从备份恢复。"
+                    return
+                }
+                file = local
+            } else {
+                file = try await center.download(kind, job: job, workspace: workspace)
+                unreadable.remove(file.digest)
+            }
+            requested = page
+            open = file
         }
-    }
-
-    private func read(_ kind: PDFKind, _ job: TranslationJob, _ page: Int? = nil) {
-        requested = page
-        if let copy = localFile(kind, job) { open = copy }
-        else { run { open = try await center.download(kind, job: job, workspace: workspace) } }
     }
 
     private func run(_ operation: @escaping @MainActor () async throws -> Void) {
