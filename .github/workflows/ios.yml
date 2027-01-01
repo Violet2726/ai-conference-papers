@@ -2,6 +2,9 @@ name: Papers for iPhone
 on:
   workflow_call:
     inputs:
+      reader:
+        type: string
+        required: true
       deliver:
         type: boolean
         required: true
@@ -16,7 +19,7 @@ defaults:
 
 jobs:
   iphone:
-    name: ${{ inputs.deliver && 'iPhone and native tests' || 'Native tests' }}
+    name: ${{ inputs.reader != '' && 'iPhone, translated editions and upgrade' || inputs.deliver && 'iPhone, original PDF and upgrade' || 'Native tests' }}
     permissions:
       contents: read
       actions: read
@@ -38,22 +41,14 @@ jobs:
         if: inputs.deliver
         run: Scripts/apple.sh device
       - name: Fetch the requested public paper translations for offline reader verification
-        if: inputs.deliver && github.event_name == 'push' && github.ref == 'refs/heads/dev/monorepo' && contains(github.event.head_commit.message, '[reader-check ')
+        if: inputs.deliver && inputs.reader != ''
         env:
           GH_TOKEN: ${{ github.token }}
+          READER_RUNS: ${{ inputs.reader }}
         run: |
-          runs=$(git log -1 --format=%B | sed -nE 's/^.*\[reader-check ([0-9]+ [0-9]+)\].*$/\1/p')
-          [[ "$runs" =~ ^[1-9][0-9]+[[:space:]][1-9][0-9]+$ ]]
-          read -r range statistics <<< "$runs"
+          read -r range statistics <<< "$READER_RUNS"
           for sample in range statistics; do
             run="${!sample}"
-            # The PDF job owns this artifact. Other clients and this workflow
-            # can be running concurrently or have independent failures.
-            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" \
-              --jq '[.head_repository.full_name,.path,.head_branch,.event]|join(" ")')" \
-              = "$GITHUB_REPOSITORY .github/workflows/ci.yml dev/monorepo push"
-            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" \
-              --jq '[.jobs[] | select(.name == "pdf / pdf" and .conclusion == "success")] | length')" = 1
             gh run download "$run" -R "$GITHUB_REPOSITORY" -n public-model-evaluation -D ".builds/reader/$sample"
             test -s ".builds/reader/$sample/paper.json"
           done
@@ -65,6 +60,7 @@ jobs:
         run: |
           xcrun xcresulttool export attachments --path .builds/Tests.xcresult --output-path .builds/captures
           xcrun xcresulttool get test-results summary --path .builds/Tests.xcresult | tee .builds/captures/Summary.json
+          xcrun xcresulttool get test-results tests --path .builds/Tests.xcresult > .builds/captures/Tests.json
           if [[ -s .builds/Updated.png ]]; then mv .builds/Updated.png .builds/captures/; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always() && hashFiles('ios/.builds/captures/**') != ''
@@ -72,8 +68,13 @@ jobs:
           name: iPhone-17-simulator
           path: ios/.builds/captures
           retention-days: 7
+      - name: Check executed tests, public reader evidence and the upgraded application
+        if: inputs.deliver
+        env:
+          READER_RUNS: ${{ inputs.reader }}
+        run: python3 Scripts/verify_captures.py .builds/captures
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: inputs.deliver && success() && github.ref == 'refs/heads/dev/monorepo' && github.event_name == 'push'
+        if: success() && inputs.deliver && inputs.reader != '' && github.ref == 'refs/heads/dev/monorepo'
         with:
           name: Papers-iPhone-${{ github.run_number }}
           path: ios/.builds/delivery
@@ -83,7 +84,7 @@ jobs:
 
   windows:
     name: Verify download with Windows PowerShell 5.1
-    if: inputs.deliver && github.ref == 'refs/heads/dev/monorepo' && github.event_name == 'push'
+    if: inputs.deliver && inputs.reader != '' && github.ref == 'refs/heads/dev/monorepo'
     needs: iphone
     runs-on: windows-2025
     timeout-minutes: 8

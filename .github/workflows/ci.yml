@@ -5,6 +5,25 @@ on:
   pull_request:
     branches: [dev/monorepo]
   workflow_dispatch:
+    inputs:
+      suite:
+        type: choice
+        description: Full acceptance, verified reader delivery, or live inference
+        options: [full, reader, model]
+        required: true
+      reader_runs:
+        description: Range and statistics run IDs separated by a space (required for full or reader)
+        type: string
+      paper:
+        type: choice
+        description: Public paper for live inference (full or model)
+        options: [article, statistics, range]
+        default: article
+      model:
+        type: choice
+        description: Local model for live inference (full or model)
+        options: [qwen3, qwen35, gemma4]
+        default: qwen3
 
 permissions:
   contents: read
@@ -27,6 +46,9 @@ jobs:
       swift: ${{ steps.plan.outputs.swift }}
       iphone: ${{ steps.plan.outputs.iphone }}
       wasm: ${{ steps.plan.outputs.wasm }}
+      reader: ${{ steps.plan.outputs.reader }}
+      paper: ${{ steps.plan.outputs.paper }}
+      model: ${{ steps.plan.outputs.model }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -37,9 +59,28 @@ jobs:
       - id: plan
         env:
           BASE: ${{ github.event.before || github.event.pull_request.base.sha }}
-          LIVE_PAPERS: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[model-check]') }}
-          READER_PAPERS: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[reader-check ') }}
         run: python3 tools/impact.py
+      - name: Check reader inputs before allocating build runners
+        if: steps.plan.outputs.reader != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          READER_RUNS: ${{ steps.plan.outputs.reader }}
+        run: |
+          read -r range statistics <<< "$READER_RUNS"
+          for run in "$range" "$statistics"; do
+            # The PDF job owns this artifact. Other clients and this workflow
+            # can be running concurrently or have independent failures.
+            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" \
+              --jq 'select(.event == "push" or .event == "workflow_dispatch") | [.head_repository.full_name,.path,.head_branch]|join(" ")')" \
+              = "$GITHUB_REPOSITORY .github/workflows/ci.yml dev/monorepo"
+            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" \
+              --jq '[.jobs[] | select(.name == "pdf / pdf" and .conclusion == "success")] | length')" = 1
+            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?name=public-model-evaluation" \
+              --jq '[.artifacts[] | select(.expired == false and .size_in_bytes > 0)] | length')" = 1 || {
+              echo "::error::Run $run needs an unexpired public-model-evaluation artifact."
+              exit 1
+            }
+          done
 
   core:
     needs: scope
@@ -125,10 +166,14 @@ jobs:
     needs: [scope, core]
     if: needs.scope.outputs.pdf == 'true'
     uses: ./.github/workflows/system.yml
+    with:
+      paper: ${{ needs.scope.outputs.paper }}
+      model: ${{ needs.scope.outputs.model }}
 
   ios:
     needs: scope
     if: needs.scope.outputs.swift == 'true' || needs.scope.outputs.iphone == 'true'
     uses: ./.github/workflows/ios.yml
     with:
+      reader: ${{ needs.scope.outputs.reader }}
       deliver: ${{ needs.scope.outputs.iphone == 'true' }}

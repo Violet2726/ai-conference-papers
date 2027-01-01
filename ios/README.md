@@ -51,6 +51,8 @@ ios/Scripts/test-core.sh --extended
 
 [集成工作流](../.github/workflows/ci.yml)按改动范围调用 [iPhone 构建](../.github/workflows/ios.yml)。Xcode 26.6 环境运行宿主测试后，`ios/Scripts/apple.sh device` 检查 iPhoneOS arm64 和最低系统版本并生成未签名 IPA，`ios/Scripts/apple.sh simulator` 独立编译 iOS 26.5 模拟器程序，验证 iPhone 17 上的交互和数据保留。目录更新触发宿主检索和下载验证，无需重打设备包。
 
-译本联调使用[两篇已核验的公开论文](../tests/translation-papers.json)。先由集成工作流分别运行 `[model-check] [page-range]` 和 `[model-check] [statistics]`，再在推送的末条提交中加入 `[reader-check 节选运行ID 全文运行ID]`，填写链接中 `actions/runs/` 后的数字。CI 核对两次运行的仓库、分支、PDF 作业、文件散列和原文页码。原文、译文和双语版仅导入模拟器，逐篇核对切换、离线重启与覆盖更新。
+译本联调使用[两篇已核验的公开论文](../tests/translation-papers.json)。先由集成工作流分别运行 `[model-check] [page-range]` 和 `[model-check] [statistics]`，再在推送的末条提交中加入 `[reader-check 节选运行ID 全文运行ID]`，填写链接中 `actions/runs/` 后的数字。CI 核对两次运行的仓库、分支、PDF 作业、文件散列和原文页码。原文、译文和双语版仅导入模拟器，逐篇核对切换、离线重启与覆盖更新。重开时同时检查工具栏页码和 PDFKit 视口中心实际显示的页面。未指定译稿的普通构建只验证原文阅读及升级，不上传交付包。指定两份译稿时，工作流还核对实际完成的测试、两份译稿的重开截图和更新后截图，再发布未签名包并在 Windows PowerShell 5.1 验证下载。失败时从模拟器附件的 `Summary.json`、`Tests.json` 和 `manifest.json` 定位对应步骤、界面层级与录屏。
+
+按[维护文档](../docs/maintenance.md#手动验收)可对集成分支的当前版本单独发起阅读与交付验收。
 
 以对应提交的 Actions 结果和设备记录为准。绿色构建说明自动检查通过。免费签名、安装、续签和物理设备的耗时与内存需要在目标设备上另行验证。

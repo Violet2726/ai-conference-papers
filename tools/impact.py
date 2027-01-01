@@ -1,8 +1,10 @@
 """Plan independent builds from a complete Git diff, including both sides of moves."""
 
+import json
 import os
 import re
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 
 # First match wins. The outputs are consumers, not folders to build recursively.
@@ -14,6 +16,7 @@ RULES = [
     ((".github/workflows/translation.",), "translation"),
     ((".github/workflows/system.",), "pdf"),
     ((".github/", "tools/impact.py", "tests/test_impact.py"), " ".join(ALL)),
+    (("ios/Scripts/verify_captures.",), "python iphone"),
     (("ios/Tests/Interop/", "ios/Scripts/test-web."), "interop"),
     (("ios/Tests/", "ios/Scripts/oracle.", "ios/Scripts/sample.", "ios/Scripts/test-core."), "swift"),
     (("ios/Sources/", "ios/Scripts/build-core."), "iphone interop"),
@@ -23,16 +26,19 @@ RULES = [
     (("LICENSE", "core/NOTICES.txt"), "rust wheels web iphone"),
     (("core/build-wasm.",), "rust web interop"),
     (("core/", "rust-toolchain.toml"), "rust wheels data web interop iphone"),
+    (("paperdata/pipeline/compile.",), "data web swift"),
     (("paperdata/pipeline/", "paperdata/schema/", "paperdata/sources/"), "data"),
     # Existing installations select a new publication without recompiling the app.
     (("paperdata/release/", "paperdata/pin.json"), "data web interop pdf swift"),
-    (("paperdata/reader/", "paperdata/publish."), "web interop"),
-    (("paperdata/",), "wheels data interop"),
-    (("confpapers/", "pyproject.toml", "uv.lock", "README.en.md"), "wheels interop"),
+    (("paperdata/publish.",), "data web interop"),
+    (("paperdata/reader/",), "web interop"),
+    (("paperdata/",), "wheels data web interop swift"),
+    (("confpapers/", "pyproject.toml", "uv.lock"), "wheels web swift interop"),
+    (("README.en.md",), "wheels"),
     (("contracts/catalog/",), "data web interop swift"),
     (("tools/handoff.",), "python web swift"),
     (("tools/accept_wheel.",), "wheels"),
-    (("tools/assess.", "tools/oracle."), "data"),
+    (("tools/assess.", "tools/oracle.", "tests/relevance.json"), "data"),
     (("tests/translation-papers.json",), "translation pdf interop iphone"),
     (("tools/", "tests/"), "python"),
     (("cloud/README",), ""),
@@ -49,6 +55,7 @@ RULES = [
     (("web/tests/account.",), "accounts"),
     (("web/tests/translation.",), "pdf"),
     (("web/tests/",), "web"),
+    (("web/playwright.", "web/tools/serve.", "web/vite.config."), "web interop pdf"),
     (("web/src/translation/", "web/package.json"), "web interop pdf"),
     (("web/README", "web/docs/images/", "web/docs/design-system.md"), ""),
     (("web/",), "web interop"),
@@ -92,13 +99,101 @@ def changes(base: str) -> list[str]:
     return [os.fsdecode(name) for name in raw.split(b"\0") if name]
 
 
-if __name__ == "__main__":
-    paths = changes(os.getenv("BASE", ""))
-    jobs = plan(
-        paths, live=os.getenv("LIVE_PAPERS") == "true", reader=os.getenv("READER_PAPERS") == "true"
+@dataclass(frozen=True)
+class Acceptance:
+    suite: str = "changed"
+    reader: str = ""
+    paper: str = ""
+    model: str = ""
+
+    def __post_init__(self):
+        if self.suite not in {"changed", "full", "reader", "model"}:
+            raise ValueError("Unknown acceptance suite")
+        if self.reader or self.suite in {"full", "reader"}:
+            if not re.fullmatch(r"[1-9][0-9]{0,18} [1-9][0-9]{0,18}", self.reader):
+                raise ValueError("Provide range and full translation run IDs separated by a space")
+            if len(set(self.reader.split())) != 2:
+                raise ValueError("Two different translation runs are required")
+        if self.paper or self.model or self.suite in {"full", "model"}:
+            if self.paper not in {"article", "range", "statistics"}:
+                raise ValueError("Choose one public evaluation paper")
+            if self.model not in {"qwen3", "qwen35", "gemma4"}:
+                raise ValueError("Choose one evaluation model")
+
+    def jobs(self, paths: list[str]) -> set[str]:
+        if self.suite == "full":
+            paths = ["<full>"]
+        elif self.suite != "changed":
+            paths = []
+        return plan(paths, live=bool(self.model), reader=bool(self.reader))
+
+
+def acceptance(event: str, payload: dict) -> Acceptance:
+    if event not in {"push", "workflow_dispatch"}:
+        return Acceptance()
+    if payload.get("ref") != "refs/heads/dev/monorepo":
+        raise ValueError("Run acceptance on dev/monorepo only")
+    if event == "workflow_dispatch":
+        inputs = payload["inputs"]
+        suite = inputs["suite"]
+        if suite not in {"reader", "model", "full"}:
+            raise ValueError("Select full, reader or model")
+        return Acceptance(
+            suite,
+            inputs.get("reader_runs", "") if suite != "model" else "",
+            inputs.get("paper", "") if suite != "reader" else "",
+            inputs.get("model", "") if suite != "reader" else "",
+        )
+
+    message = (payload.get("head_commit") or {}).get("message", "").lower()
+    selectors = re.findall(
+        r"\[(reader-check|model-check|full-check|page-range|statistics|gemma4|qwen35)\b", message
     )
+    tags = re.findall(r"\[([^\[\]\r\n]+)\]", message)
+    if len(selectors) != len(set(selectors)):
+        raise ValueError("Do not repeat acceptance selectors")
+    for tag in selectors:
+        if tag != "reader-check" and tag not in tags:
+            raise ValueError(f"Malformed [{tag}] selector")
+    reader = ""
+    if "reader-check" in selectors:
+        reader = next(
+            (tag.removeprefix("reader-check ") for tag in tags if tag.startswith("reader-check ")), ""
+        )
+        if not reader:
+            raise ValueError("Expected [reader-check RANGE_RUN STATISTICS_RUN]")
+    papers = [p for tag, p in (("page-range", "range"), ("statistics", "statistics")) if tag in tags]
+    models = [tag for tag in ("gemma4", "qwen35") if tag in tags]
+    live = "model-check" in tags
+    if len(papers) > 1 or len(models) > 1 or ((papers or models) and not live):
+        raise ValueError("Select one paper and one model with [model-check]")
+    return Acceptance(
+        "full" if "full-check" in tags else "changed",
+        reader,
+        (papers or ["article"])[0] if live else "",
+        (models or ["qwen3"])[0] if live else "",
+    )
+
+
+if __name__ == "__main__":
+    event = os.getenv("GITHUB_EVENT_NAME", "")
+    payload = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes()) if event else {}
+    checks = acceptance(event, payload)
+    paths = changes(os.getenv("BASE", "")) if checks.suite == "changed" else []
+    jobs = checks.jobs(paths)
     print("Changed paths:", len(paths), "Consumers:", " ".join(sorted(jobs)))
     if out := os.getenv("GITHUB_OUTPUT"):
         with Path(out).open("a") as f:
             for job in [*ALL, "wasm"]:
                 print(f"{job}={str(job in jobs).lower()}", file=f)
+            print(f"reader={checks.reader}", file=f)
+            print(f"paper={checks.paper}", file=f)
+            print(f"model={checks.model}", file=f)
+    if summary := os.getenv("GITHUB_STEP_SUMMARY"):
+        with Path(summary).open("a") as f:
+            print(f"### Acceptance · {checks.suite}", file=f)
+            print("Selected consumers —", ", ".join(sorted(jobs)) or "none", file=f)
+            print("\nReal inference —", checks.paper or "not requested", checks.model, file=f)
+            print("\nReader editions —", checks.reader or "not requested", file=f)
+            if "iphone" in jobs and not checks.reader:
+                print("\nOriginal PDF only. No translated reader or verified IPA delivery.", file=f)

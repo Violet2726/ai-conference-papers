@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-Download the latest successful iOS push, or verify an Actions artifact ZIP.
+Download the latest successful iOS build, or verify an Actions artifact ZIP.
 Only reads the build. Signing and installation stay in AltStore Classic.
 #>
 [CmdletBinding()]
@@ -109,7 +109,7 @@ try {
                 if ($buildRun.path -ceq '.github/workflows/ci.yml' -and
                     $buildRun.head_repository.full_name -ceq $repo -and $buildRun.head_branch -ceq $Branch -and
                     $buildRun.head_sha -ceq $item.workflow_run.head_sha -and $buildRun.run_number -eq $number -and
-                    $buildRun.event -ceq 'push' -and $buildRun.conclusion -ceq 'success') {
+                    $buildRun.event -cin @('push', 'workflow_dispatch') -and $buildRun.conclusion -ceq 'success') {
                     $run = $buildRun
                 }
             }

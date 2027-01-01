@@ -54,6 +54,24 @@ Web Worker、命令行与 iPhone 都从 `core/` 选择实现，项目只保留�
 
 集成分支末条提交带 `[model-check]` 时，PDF 作业对[固定来源的公开论文](../tests/translation-papers.json)运行真实模型。默认用 Qwen3 处理论文全文，`[page-range]` 选择另一篇论文的第 4–7 页，`[statistics]` 选择统计学论文。模型可独立切换为 `[qwen35]` 或 `[gemma4]`。参数只作用于验收作业。产物包含原作者署名、文件摘要、页码映射、模型回答与质量提醒，需结合原文检查。用[模拟器联调步骤](../ios/README.md)检查阅读和覆盖安装。
 
+## 手动验收
+
+默认分支仍为 `sdk`，发起验收时必须明确选择 `dev/monorepo`。下列命令在已有权限的 GitHub CLI 执行。只验证一种模型与论文组合时用 `model`，只做原生联读、覆盖升级和下载验证时用 `reader`。已有有效译稿时直接复用。样本过期或需更换引擎版本时，分别生成节选与全文译稿。
+
+~~~sh
+gh workflow run ci.yml --ref dev/monorepo -f suite=model -f paper=range -f model=gemma4
+gh workflow run ci.yml --ref dev/monorepo -f suite=model -f paper=statistics -f model=gemma4
+~~~
+
+核对两次运行的 `pdf / pdf` 作业与 `public-model-evaluation` 产物。将两个运行网址末尾的数字 ID 按节选、统计论文全文的顺序赋给 `RANGE_RUN` 和 `STATISTICS_RUN`。运行序号和作业 ID 均不能代替运行 ID。全量验收用 `full`，同时检查所有客户端、数据、各平台 wheel、云端和翻译，并独立执行所选的整篇或指定页段推理。下列两条按需选一条执行。
+
+~~~sh
+gh workflow run ci.yml --ref dev/monorepo -f suite=reader -f reader_runs="$RANGE_RUN $STATISTICS_RUN"
+gh workflow run ci.yml --ref dev/monorepo -f suite=full -f reader_runs="$RANGE_RUN $STATISTICS_RUN" -f paper=article -f model=qwen3
+~~~
+
+推送时也可在同一末条提交上组合 `[full-check]`、`[reader-check 节选ID 全文ID]`、`[model-check]` 与所选模型、论文标记。缺少样本、重复或冲突的选择会中止验收。普通改动按差异选取作业，查看 `scope` 摘要确认实际范围。模型和模拟器附件保留 7 天。自动核验不评定语义，必须另外复核译稿及与原文的对应关系。
+
 ## 采集更新
 
 1. 用 `paperdata.pipeline.collect` 采集变化的届次，对照 [届次登记](../paperdata/sources/editions.json) 检查来源、输入散列、轨道、条数、DOI 和作者顺序。用 `python -m paperdata.pipeline.volumes --input work/input` 核对 ACL、PMLR 原始卷册和 SIGIR 日程。卷册有误时，在对应论文的 `articles` 条目中登记 PDF、订正后的摘要散列和逐处 `corrections`。原片段必须唯一，替换文字须能在同一篇出版稿的首页摘要中核实。保留上游文件与原始声明，核验材料不进入网页。

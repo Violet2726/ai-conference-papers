@@ -1,6 +1,11 @@
 """Keep release independence and the joint acceptance edges explicit."""
 
-from tools.impact import ALL, plan
+import json
+
+import pytest
+
+from ios.Scripts.verify_captures import REQUIRED, TRANSLATED, verify
+from tools.impact import ALL, Acceptance, acceptance, plan
 
 
 def test_release_can_ship_without_rebuilding_an_installed_client():
@@ -9,7 +14,7 @@ def test_release_can_ship_without_rebuilding_an_installed_client():
     assert "swift" in data
     assert plan(["ios/Tests/PapersCoreTests/CatalogTests.swift"]) == {"swift"}
     assert data.isdisjoint({"iphone", "wheels", "translation"})
-    assert plan(["paperdata/pipeline/compile.py"]) == {"python", "data", "wasm"}
+    assert plan(["paperdata/pipeline/compile.py"]) == {"python", "data", "wasm", "web", "swift"}
 
 
 def test_changes_follow_implementations_and_consumers():
@@ -41,3 +46,101 @@ def test_consumer_workflows_are_not_global_triggers():
     assert plan(["cloud/tools/image.ts"]) == {"interop", "pdf", "accounts", "wasm"}
     assert plan([".github/workflows/ci.yml"]) == {*ALL, "wasm"}
     assert {"web", "swift", "python"} <= plan(["tools/handoff.py"])
+
+
+def test_shared_fixtures_and_runner_configuration_reach_all_consumers():
+    for path in ("confpapers/export.py", "uv.lock", "paperdata/codec.py"):
+        assert {"wheels", "swift", "web", "interop"} <= plan([path])
+    assert "data" in plan(["tests/relevance.json"])
+    assert "data" in plan(["paperdata/publish.ts"])
+    assert {"web", "accounts", "pdf"} <= plan(["web/playwright.config.ts"])
+
+
+BRANCH = "refs/heads/dev/monorepo"
+
+
+def push(message):
+    return acceptance("push", {"ref": BRANCH, "head_commit": {"message": message}})
+
+
+def test_end_to_end_selection_is_explicit_and_bound_to_the_integration_branch():
+    assert push("Regular edit") == Acceptance()
+    assert push("[model-check]") == Acceptance(paper="article", model="qwen3")
+    assert push("[model-check] [statistics] [gemma4]") == Acceptance(paper="statistics", model="gemma4")
+    assert push("[page-range] [model-check] [qwen35]") == Acceptance(paper="range", model="qwen35")
+    assert push("[reader-check 123 456]").jobs([]) == {"iphone"}
+    assert acceptance("pull_request", {"head_commit": {"message": "[model-check]"}}) == Acceptance()
+    with pytest.raises(ValueError):
+        acceptance("workflow_dispatch", {"ref": "refs/heads/sdk", "inputs": {"suite": "full"}})
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "[reader-check 123]",
+        "[reader-check 123 123]",
+        "[reader-check 123 456] [reader-check 123 456]",
+        "[reader-check 123 456\nmodel=qwen3]",
+        "[reader-check 123 456",
+        "[full-check]",
+        "[full-check] [model-check]",
+        "[full-check] [reader-check 123 456]",
+        "[model-check] [page-range] [statistics]",
+        "[model-check] [gemma4] [qwen35]",
+        "[model-check invalid]",
+        "[qwen35]",
+    ],
+)
+def test_invalid_acceptance_cannot_fall_back_to_a_smaller_suite(message):
+    with pytest.raises(ValueError):
+        push(message)
+
+
+def test_manual_runs_do_not_depend_on_a_previous_commit_message():
+    def dispatch(suite, runs=""):
+        return acceptance(
+            "workflow_dispatch",
+            {
+                "ref": BRANCH,
+                "head_commit": {"message": "[statistics] [model-check]"},
+                "inputs": {"suite": suite, "reader_runs": runs, "paper": "article", "model": "gemma4"},
+            },
+        )
+
+    assert dispatch("reader", "123 456").jobs(["core/src/lib.rs"]) == {"iphone"}
+    assert dispatch("model").jobs(["ios/App/Reader.swift"]) == {"pdf", "wasm"}
+    full = dispatch("full", "123 456")
+    assert full == push("[full-check] [reader-check 123 456] [model-check] [gemma4]")
+    assert full.jobs([]) == {*ALL, "wasm"}
+    with pytest.raises(ValueError):
+        dispatch("full")
+
+
+def test_delivery_requires_real_reader_checkpoints_and_no_skipped_cases(tmp_path):
+    required = REQUIRED | TRANSLATED
+    summary = dict(
+        totalTestCount=len(required),
+        passedTests=len(required),
+        failedTests=0,
+        skippedTests=0,
+        expectedFailures=0,
+    )
+    report = tmp_path / "Summary.json"
+    report.write_text(json.dumps(summary))
+    manifest = tmp_path / "manifest.json"
+    (tmp_path / "Updated.png").write_bytes(b"updated")
+    rows = []
+    for test, checkpoint in required.items():
+        filename = f"{len(rows)}.png"
+        (tmp_path / filename).write_bytes(b"test")
+        capture = dict(suggestedHumanReadableName=checkpoint + "_0_case.png", exportedFileName=filename)
+        rows.append(dict(testIdentifier=test, attachments=[capture]))
+    manifest.write_text(json.dumps(rows))
+    verify(tmp_path, True)
+    report.write_text(json.dumps(dict(summary, skippedTests=1)))
+    with pytest.raises(ValueError, match="Incomplete"):
+        verify(tmp_path, True)
+    report.write_text(json.dumps(summary))
+    manifest.write_text(json.dumps(rows[:-1]))
+    with pytest.raises(ValueError, match="Partial translation resumed"):
+        verify(tmp_path, True)
