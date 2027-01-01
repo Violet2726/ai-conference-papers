@@ -1,5 +1,7 @@
 """Measure agreement between source-backed terms and validated translations."""
 
+import re
+
 from scisvc.glossary import _HAN, _term_occurs, attested_rendering, term_rows
 
 # When does low adherence ask a human to look? A faithful row may
@@ -18,6 +20,39 @@ LOW_ADHERENCE_MAX_RATIO = 0.5
 
 
 LOW_ADHERENCE_REPORT_LIMIT = 20
+
+
+def _grammatical_variant(term: dict[str, str], rows: list[tuple[str, str]]) -> bool:
+    """Allow a grammatical change only with evidence for *each* mention.
+
+    The literal counters still measure the model-supplied glossary. A missing
+    modifier or a missing comparison must remain visible to reviewers.
+    """
+    src, target = term["src"], term["tgt"]
+    # Chinese adverbial 地 is optional. Require the entire modified stem,
+    # never a substring shared between unrelated technical terms.
+    if re.fullmatch(r"[a-zA-Z]{3,}ly", src, re.I) and re.fullmatch(
+        r"[\u3400-\u9fff]{2,}地", target
+    ):
+        return all(_term_occurs(dst, target[:-1]) for _, dst in rows)
+    # Verb and adjunct have different syntax: "we compared" vs "compared
+    # with". Do not extend the equivalence to a noun or a compound term.
+    if src.casefold() not in {"compared", "contrasted"} or target not in {
+        "比较",
+        "对比",
+        "相比",
+        "相较",
+    }:
+        return False
+    adjunct = re.compile(rf"\b{re.escape(src)}\s+(?:to|with|against)\b", re.I)
+    return all(
+        _term_occurs(dst, target)
+        or (
+            adjunct.search(original)
+            and re.search(r"(?:与|和|跟)[^。！？；\n]{1,80}(?:相比|相较|对比|比较)|相[较比]于", dst)
+        )
+        for original, dst in rows
+    )
 
 
 def _inflected_phrase(term, glossary, mentions):
@@ -90,6 +125,7 @@ def _glossary_adherence(
                 # alternative supported by aligned text is not variation.
                 and not (rendered == 0 and attested_rendering(containing, term["src"]))
                 and not _inflected_phrase(term, glossary, mentions)
+                and not _grammatical_variant(term, containing)
             ):
                 low_adherence_terms.append(
                     {

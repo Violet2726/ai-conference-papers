@@ -62,6 +62,39 @@ def test_glossary_adherence_counts_renderings_without_gating():
     assert _glossary_adherence([], rows) is None
 
 
+def test_grammatical_variants_require_positive_evidence_in_every_row():
+    terms = [
+        {"src": "significantly", "tgt": "显著地"},
+        {"src": "compared", "tgt": "比较"},
+        {"src": "substantially", "tgt": "大幅地"},
+    ]
+    rows = [
+        ("Compared with A, B rises significantly.", "与 A 相比，B 显著上升。"),
+        ("C is significantly faster compared to D.", "相较于 D，C 显著更快。"),
+        ("We compared losses. Both fell significantly.", "我们比较了损失，二者均显著下降。"),
+        ("Rates fell substantially.", "比率大幅下降。"),
+        ("Loss increased substantially.", "损失大幅增加。"),
+        ("This substantially boosts precision.", "这大幅提高了精确度。"),
+    ]
+    result = _glossary_adherence(terms, rows)
+    assert (result["rendered_rows"], result["source_rows"]) == (1, 9)
+    assert result["low_adherence_terms"] == []
+    for source, target, missing in [
+        ("Compared with B, A is faster.", "A 更快。", "compared"),
+        ("We compared distributions.", "我们与以往相比有进步。", "compared"),
+        ("A rose significantly.", "A 上升。", "significantly"),
+        ("Distances declined substantially.", "距离略有缩短。", "substantially"),
+    ]:
+        review = _glossary_adherence(terms, [*rows, (source, target)])
+        assert [entry["src"] for entry in review["low_adherence_terms"]] == [missing]
+
+
+def test_comparative_construction_does_not_excuse_technical_terms():
+    terms = [{"src": "contrastive learning", "tgt": "对比学习"}]
+    rows = [(f"We use contrastive learning {n}.", "与基线相比效果较好。") for n in range(3)]
+    assert _glossary_adherence(terms, rows)["low_adherence_term_count"] == 1
+
+
 def test_low_adherence_terms_grade_minority_rendering_only():
     glossary = [
         {"src": "tractable", "tgt": "可解"},

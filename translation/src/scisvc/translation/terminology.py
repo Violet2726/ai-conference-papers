@@ -152,6 +152,8 @@ class DocumentGlossary:
                                 "and less frequent concepts. Choose the shortest reusable form "
                                 "seen in the paper. Include a longer phrase only if its meaning "
                                 "cannot be composed from its parts. Check early and late uses. "
+                                "Omit ordinary comparison verbs and degree adverbs in isolation. "
+                                "Retain complete technical phrases such as statistical terms. "
                                 "Omit entries with incompatible senses, transparent combinations, "
                                 "standalone acronyms, author names and citations. Use the exact "
                                 "source spelling and one concise Chinese equivalent per entry. "

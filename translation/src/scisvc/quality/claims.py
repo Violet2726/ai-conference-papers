@@ -41,13 +41,37 @@ _LOWER_ZH = re.compile(r"最少|至少|不少于|不低于|下限为|大于等�
 
 
 _INSIGNIFICANT = re.compile(
-    r"\b(?:not|no)\s+statistically\s+significant\b|"
-    r"\b(?:did\s+not|failed\s+to)\s+reach\s+statistical\s+significance\b|"
+    r"\b(?:not|no|(?:is|are|was|were)n['’]t)\s+statistically\s+significant\b|"
+    r"\b(?:did\s+not|didn['’]t|failed\s+to)\s+reach\s+statistical\s+significance\b|"
     r"\bno\s+statistical\s+significance\b"
+)
+_SIGNIFICANT = re.compile(
+    r"\b(?:is|are|was|were|remains?|remained|became)\s+statistically\s+significant\b|"
+    r"\b(?:reached|attained|achieved)\s+statistical\s+significance\b"
 )
 _SIGNIFICANT_ZH = re.compile(
     r"(?:具有|达到|达到了|显示出|呈现|存在|有)统计(?:学)?(?:显著性|意义)|统计(?:学)?上显著"
 )
+_INSIGNIFICANT_ZH = re.compile(
+    r"(?:无|未|不|没有|缺乏)(?:具备|具有|存在|达到|呈现|显示出|有|达)?统计(?:学)?(?:意义|显著性)|"
+    r"统计(?:学)?上(?:并)?(?:不|未达|没有达到)显著"
+)
+
+
+def _reversed_significance(source: str, target: str) -> bool:
+    """Compare explicit statistical claims, independent of adverb choice in prose."""
+    negative = bool(_INSIGNIFICANT.search(source))
+    positive = bool(_SIGNIFICANT.search(source))
+    if negative == positive or re.search(r"\b(?:if|whether|unless|assuming)\b", source):
+        return False
+    if positive and _QUALIFIED.search(source):
+        return False
+    opposed = bool(_INSIGNIFICANT_ZH.search(target))
+    confirmed = any(
+        _SIGNIFICANT_ZH.search(clause) and not _NEGATIVE_ZH.search(clause)
+        for clause in re.split(r"[。！？；，,;]", target)
+    )
+    return opposed != confirmed and positive == opposed
 
 
 def _opposed(source, target, up, down, up_zh, down_zh) -> bool:
@@ -89,10 +113,8 @@ def _slope(source: str, target: str) -> bool | None:
 def _suspicious(source: str, target: str) -> bool:
     if measurement_changed(source, target):
         return True
-    if _INSIGNIFICANT.search(source):
-        for clause in re.split(r"[。！？；，,;]", target):
-            if _SIGNIFICANT_ZH.search(clause) and not _NEGATIVE_ZH.search(clause):
-                return True
+    if _reversed_significance(source, target):
+        return True
     if _NEGATED_CAUSALITY.search(source):
         for clause in re.split(r"[。！？；，,;]", target):
             if _CAUSAL_ASSERTION.search(clause) and not _NEGATIVE_ZH.search(clause):
