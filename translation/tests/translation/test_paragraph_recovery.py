@@ -145,6 +145,71 @@ def test_caption_decomposition_keeps_style_pair_in_one_piece(monkeypatch):
     assert "以及年龄分类的准确率百分比" in result[0]["output"]
 
 
+def test_partial_repair_keeps_only_confirmed_sentences_with_identical_context(monkeypatch):
+    from scisvc.translation.sentence_repair import translate_by_sentence
+
+    source = "We collect the samples. We evaluate the model."
+    requests = []
+
+    def complete(messages, **opts):
+        assert opts["request_kind"] == "paragraph_sentence_repair"
+        part = json.loads(messages[-1]["content"])["protected_source"]
+        requests.append(part)
+        if part.startswith("We collect"):
+            return json.dumps({"translation": "我们收集样本。"})
+        if len(requests) <= 3:
+            return json.dumps({"translation": part})
+        return json.dumps({"translation": "我们评估模型。"})
+
+    session = _translator_with_completion(monkeypatch, complete)
+    assert translate_by_sentence(session, source, source, {}) is None
+    assert len(requests) == 3 and not session.translations.pairs()
+    assert translate_by_sentence(session, source, source, {}) == "我们收集样本。我们评估模型。"
+    assert len(requests) == 4 and requests[-1] == "We evaluate the model."
+    changed = source.replace("the model", "the model again")
+    translate_by_sentence(session, changed, changed, {})
+    assert requests[4] == "We collect the samples."
+    fresh = _translator_with_completion(monkeypatch, complete)
+    translate_by_sentence(fresh, source, source, {})
+    assert requests.count("We collect the samples.") == 3
+
+
+def test_repaired_sentence_cache_distinguishes_glyphs_vocabulary_and_layout(monkeypatch):
+    from scisvc.translation.sentence_repair import translate_piece
+
+    calls = []
+
+    def complete(messages, **opts):
+        calls.append(messages)
+        return json.dumps({"translation": "我们估计 [[V1]] 的值。"})
+
+    session = _translator_with_completion(monkeypatch, complete)
+    params = dict(
+        neighbours={},
+        opening="",
+        closing="",
+        layout_label="plain text",
+        piece_index=0,
+        piece_count=2,
+        formulas={"{v1}": "x"},
+    )
+
+    def repair():
+        return translate_piece(
+            session, "We estimate the value of [[V1]].", {"[[V1]]": "{v1}"}, **params
+        )
+
+    assert repair() == repair() == "我们估计 {v1} 的值。"
+    assert len(calls) == 1
+    params["formulas"]["{v1}"] = "y"
+    repair()
+    params["layout_label"] = "caption"
+    repair()
+    session.terminology._terms = [{"src": "estimate", "tgt": "估算"}]
+    repair()
+    assert len(calls) == 4
+
+
 def test_failed_sentence_piece_retries_once_with_check_feedback(monkeypatch):
     # A dense paragraph once failed a whole paper when one sentence
     # piece repeated the same protected-content mismatch with no

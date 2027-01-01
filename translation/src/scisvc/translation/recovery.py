@@ -229,6 +229,25 @@ def review_predicate(session: BoundedOpenAITranslator, candidate: str, conflict)
     return candidate
 
 
+def marker_feedback(source: str, markers: dict[str, str], extra: Counter[str]) -> str:
+    """Rephrase repeated referents instead of deleting a grammatical subject."""
+    if any(
+        ACRONYM.fullmatch(markers.get(token, ""))
+        and re.search(rf"{re.escape(token)},?\s+(?:which|that)\b", source)
+        for token in extra
+    ):
+        return (
+            " The source uses a relative clause about a name. Where the draft repeated that "
+            "name, use an unambiguous pronoun or combine the clauses. Use its marker once. "
+            "Keep every predicate, comparison, qualification and list item."
+        )
+    return (
+        " The candidate has extra markers. Reconstruct the affected clauses from "
+        "the source. Remove repetitions together with their wording and keep every "
+        "comparison complete. Never just delete a marker and leave dangling modifiers."
+    )
+
+
 def repair_translation(
     session: BoundedOpenAITranslator,
     source_request: str,
@@ -253,15 +272,6 @@ def repair_translation(
     # in repair and in sentence decomposition. Added values are
     # the candidate's own text, so naming them leaks nothing
     # behind markers; missing values are named only as counts.
-    # A relative clause can be rendered as a new sentence, repeating
-    # its subject and one marker. Removing the marker would leave a
-    # predicate with the wrong subject. Offer a grammatical alternative.
-    restated = any(
-        ACRONYM.fullmatch(expected_markers.get(token, ""))
-        and re.search(rf"{re.escape(token)},?\s+(?:which|that)\b", source_request)
-        and re.search(rf"[。；;.]\s*{re.escape(token)}", candidate)
-        for token in actual - expected
-    )
     details = validation_details or {}
     untranslated_fragments = sorted(set(details.get("untranslated_english_fragments") or []))
     untranslated_keyword_terms = details.get("untranslated_keyword_terms") or []
@@ -377,13 +387,7 @@ def repair_translation(
             else ""
         )
         + (
-            " A source name is repeated as a clause subject. Use a pronoun or combine the "
-            "clauses to express its properties, with its marker exactly once. Keep all "
-            "comparisons, qualifications and list items."
-            if restated
-            else " The candidate has extra markers. Reconstruct the affected clauses from "
-            "the source. Remove repetitions together with their wording and keep every "
-            "comparison complete. Never just delete a marker and leave dangling modifiers."
+            marker_feedback(source_request, expected_markers, actual - expected)
             if actual - expected
             else ""
         )

@@ -664,6 +664,36 @@ def test_hyphenated_names_rebind_as_whole_values_and_never_as_substrings(monkeyp
         assert bind(candidate.replace("QA-NET", bad), src, markers, markers) is None
 
 
+def test_piece_retry_contains_evidence_for_repeated_subjects_without_relaxing_counts(monkeypatch):
+    from scisvc.translation.sentence_repair import translate_piece
+
+    prompts = []
+
+    def complete(messages, **options):
+        assert options["request_kind"] == "paragraph_sentence_repair"
+        prompts.append(messages)
+        if len(prompts) == 1:
+            return json.dumps({"translation": "我们使用 [[V4]]，而 [[V4]] 仅有两个步骤。"})
+        return json.dumps({"translation": "我们使用 [[V4]]，该方法仅有两个步骤。"})
+
+    session = _translator_with_completion(monkeypatch, complete)
+    translated = translate_piece(
+        session,
+        "We use [[V4]], which requires only two steps.",
+        {"[[V4]]": "ABC"},
+        neighbours={},
+        opening="",
+        closing="",
+        layout_label="plain text",
+        piece_index=0,
+        piece_count=2,
+    )
+    assert len(prompts) == 2
+    assert "pronoun" in prompts[1][0]["content"] and "ABC" not in prompts[1][0]["content"]
+    assert json.loads(prompts[1][-1]["content"])["extra_markers"] == ["[[V4]]"]
+    assert translated == "我们使用 ABC，该方法仅有两个步骤。"
+
+
 def test_piece_retry_reports_the_slots_missing_before_a_failed_marker_edit(monkeypatch):
     from scisvc.translation.sentence_repair import translate_piece
 

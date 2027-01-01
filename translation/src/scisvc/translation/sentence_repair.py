@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+from collections import Counter
 from typing import TYPE_CHECKING
 
 from scisvc.errors import ServiceError
@@ -25,7 +27,7 @@ from scisvc.translation.prompts import (
 if TYPE_CHECKING:
     from scisvc.translation.translator import BoundedOpenAITranslator
 
-from scisvc.translation.recovery import restore_model_text
+from scisvc.translation.recovery import marker_feedback, restore_model_text
 from scisvc.translation.roles import marker_guidance
 
 
@@ -133,6 +135,19 @@ def translate_piece(
     # is the deterministic failure decomposition exists to avoid.
     prose = model_prose(piece, piece_markers, fragment=bool(opening or closing))
     context = session.terminology.context(prose.text, prose.markers, formulas)
+    # A failed paragraph can reach the same decomposition again via
+    # the layout engine's fallback. Reuse only validated pieces with
+    # identical instructions, layout, glyphs, neighbours and vocabulary.
+    # The assembled paragraph still passes the complete validation below.
+    key = hashlib.sha256(
+        json.dumps(
+            [piece, piece_markers, neighbours, opening, closing, layout_label, formulas, context],
+            ensure_ascii=False,
+            sort_keys=True,
+        ).encode()
+    ).digest()
+    if saved := session.translations.piece(key):
+        return saved
     feedback = ""
     for attempt in range(2):
         response = session._completion(
@@ -194,6 +209,7 @@ def translate_piece(
                 opening + piece_translation + closing,
                 layout_label=layout_label,
             )
+            session.translations.remember_piece(key, piece_translation)
             return piece_translation
         except ServiceError as piece_error:
             session._record_repair_diagnostic(
@@ -212,6 +228,12 @@ def translate_piece(
             if attempt == 1:
                 return None
             feedback = _piece_failure_feedback(piece_error)
+            extras = Counter(MARKER_PATTERN.findall(parsed["translation"])) - Counter(
+                prose.markers.keys()
+            )
+            if extras:
+                context = {**context, "extra_markers": list(extras.elements())}
+                feedback += marker_feedback(prose.text, prose.markers, extras)
             # An unsuccessful marker-only edit may report an invalid reply
             # with no details. Compare the actual draft to its visible slots.
             omitted = [m for m in prose.markers if m not in parsed["translation"]]

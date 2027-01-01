@@ -52,6 +52,19 @@ class DocumentTranslations:
         self._rows: dict[RowKey, tuple[str, str]] = {}
         self._titles: dict[str, str] = {}
         self._groups: dict[GroupKey, tuple[str, ...]] = {}
+        # Valid fragments of an incomplete row are not glossary evidence.
+        # Keep only a short window for this document's fallback callbacks.
+        self._pieces: dict[bytes, str] = {}
+
+    def piece(self, key: bytes) -> str | None:
+        with self._lock:
+            return self._pieces.get(key)
+
+    def remember_piece(self, key: bytes, translated: str) -> None:
+        with self._lock:
+            if key not in self._pieces and len(self._pieces) >= 128:
+                self._pieces.pop(next(iter(self._pieces)))
+            self._pieces[key] = translated
 
     def continuation(self, rows: list[dict]) -> dict[int, str] | None:
         """Chinese word order can put a neighbouring value in a different layout slice."""
