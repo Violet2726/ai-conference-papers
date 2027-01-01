@@ -50,7 +50,7 @@ struct ContinueReading: View {
             Section("继续阅读") {
                 Button { open = current } label: {
                     HStack(alignment: .center, spacing: 14) {
-                        PagePreview(document: DocumentAnalysis(url: workspace.pdfs.url(current)),
+                        PagePreview(document: workspace.pdfs.preview(current),
                                     page: page, size: 80)
                             .id(current.id).frame(width: 58)
                         VStack(alignment: .leading, spacing: 6) {

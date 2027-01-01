@@ -37,8 +37,16 @@ FORMULA = r"$\{(x_1, y_1), \ldots, (x_n, y_n)\}$"
 
 EXTRA = {
     "PapersUITests/testSharedSearchLink()": ("Verified link",),
-    "PapersUITests/testFullTranslation()": ("Full offline review",),
-    "PapersUITests/testTranslatedEditions()": ("Partial offline review",),
+    "PapersUITests/testFullTranslation()": (
+        "Full downloaded editions",
+        "Full downloads",
+        "Full offline review",
+    ),
+    "PapersUITests/testTranslatedEditions()": (
+        "Partial downloaded editions",
+        "Partial downloads",
+        "Partial offline review",
+    ),
     "PapersUITests/testNativeMathAndLiteralSource()": (
         "Inline notation",
         "Formula detail",

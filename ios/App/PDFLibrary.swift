@@ -1,6 +1,5 @@
 import Foundation
 import CoreGraphics
-import CryptoKit
 import PapersCore
 
 struct FileGrant: Decodable, Sendable {
@@ -8,20 +7,6 @@ struct FileGrant: Decodable, Sendable {
     let sha256: String
     let bytes: Int
     let position: PDFPosition?
-}
-
-enum PDFError: LocalizedError {
-    case size, unreadable, locked, unavailable, publisher(Int), mapping
-    var errorDescription: String? {
-        switch self {
-        case .size: "文件为空或超过 256 MB。"
-        case .unreadable: "没有收到完整可读的 PDF。可通过出版页获取文件，再从「文件」导入。"
-        case .locked: "此 PDF 受密码保护，请先在设备上解锁。"
-        case .unavailable: "此文件不在本机，请重新下载。"
-        case .publisher(let code): "来源未提供可下载的文件（\(code)）。请检查出版页的访问权限。"
-        case .mapping: "文件页数和任务页码不一致，已停止打开。"
-        }
-    }
 }
 
 /// Publisher files use a cookie-free session. A signed grant must never follow redirects.
@@ -88,15 +73,41 @@ actor PDFLibrary {
         entries = rows
     }
 
-    nonisolated func url(_ file: PDFFile) -> URL {
+    private nonisolated func url(_ file: PDFFile) -> URL {
         directory.appending(path: file.digest + ".pdf")
     }
 
+    // Visible rows can read a thumbnail without scanning every PDF in the list.
+    nonisolated func preview(_ file: PDFFile) -> DocumentAnalysis {
+        DocumentAnalysis(url: url(file), previewBytes: file.bytes)
+    }
+
     func open(_ file: PDFFile) throws -> URL {
+        guard file.digest.isDigest, let saved = try list().first(where: { $0.id == file.id }),
+              file.source == saved.source, file.start == saved.start, file.pages == saved.pages,
+              file.bytes == saved.bytes else { throw PDFError.unavailable }
+        return try verifiedURL(file)
+    }
+
+    private func verifiedURL(_ file: PDFFile) throws -> URL {
         let path = url(file)
-        guard file.digest.isDigest, try list().contains(where: { $0.id == file.id }),
-              (try? path.resourceValues(forKeys: [.fileSizeKey]).fileSize) == file.bytes else { throw PDFError.unavailable }
+        try file.verifyContents(at: path)
         return path
+    }
+
+    func exportFiles(progress: @MainActor @Sendable (Int, Int) -> Void) async throws -> ([PDFFile], [URL]) {
+        let records = try list()
+        var seen = Set<String>()
+        let copies = records.filter { seen.insert($0.digest).inserted }
+        var urls = [URL]()
+        for file in copies {
+            try Task.checkCancellation()
+            await progress(urls.count + 1, copies.count)
+            do { urls.append(try verifiedURL(file)) }
+            catch is CancellationError { throw CancellationError() }
+            catch { throw PDFError.export(file.origin.title, error.localizedDescription) }
+        }
+        return (records, urls)
     }
 
     @discardableResult
@@ -158,11 +169,11 @@ actor PDFLibrary {
         return try save(temp, origin: origin, grant: grant, expectedPages: expectedPages)
     }
 
-    func transfer(_ path: URL, to raw: String, reservation: String) async throws {
-        guard let url = PDFGrant.upload(raw, owner: owner, reservation: reservation),
-              path.deletingLastPathComponent().standardizedFileURL.path == directory.standardizedFileURL.path else {
+    func transfer(_ file: PDFFile, to raw: String, reservation: String) async throws {
+        guard let url = PDFGrant.upload(raw, owner: owner, reservation: reservation) else {
             throw CloudError.invalidFile
         }
+        let path = try open(file)
         var request = URLRequest(url: url)
         request.httpMethod = "PUT"
         request.setValue("application/pdf", forHTTPHeaderField: "Content-Type")
@@ -218,33 +229,8 @@ actor PDFLibrary {
 
     func verify(_ file: PDFFile) throws {
         let path = try open(file)
-        let (bytes, digest) = try inspect(path)
-        guard file.digest == digest, file.bytes == bytes, let pdf = CGPDFDocument(path as CFURL),
+        guard let pdf = CGPDFDocument(path as CFURL),
               pdf.isUnlocked, pdf.numberOfPages == file.pages else { throw PDFError.unreadable }
-    }
-
-    private func inspect(_ path: URL, copyTo staging: URL? = nil) throws -> (Int, String) {
-        let input = try FileHandle(forReadingFrom: path)
-        defer { try? input.close() }
-        let output = try staging.map { try FileHandle(forWritingTo: $0) }
-        var bytes = 0, hash = SHA256()
-        do {
-            while let data = try input.read(upToCount: 1 << 20), !data.isEmpty {
-                try Task.checkCancellation()
-                if bytes == 0 && !data.starts(with: "%PDF-".utf8) { throw PDFError.unreadable }
-                bytes += data.count
-                guard bytes <= Self.maxBytes else { throw PDFError.size }
-                hash.update(data: data)
-                try output?.write(contentsOf: data)
-            }
-            try output?.close()
-        } catch {
-            try? output?.close()
-            throw error
-        }
-        let digest = hash.finalize().map { String(format: "%02x", $0) }.joined()
-        guard bytes > 0 else { throw PDFError.size }
-        return (bytes, digest)
     }
 
     // Stage once under file protection. Hash and bound the byte stream before parsing it.
@@ -254,7 +240,7 @@ actor PDFLibrary {
         let staging = directory.appending(path: UUID().uuidString + ".part")
         defer { try? files.removeItem(at: staging) }
         try Data().write(to: staging, options: .completeFileProtection)
-        let (bytes, digest) = try inspect(path, copyTo: staging)
+        let (bytes, digest) = try PDFFile.inspect(path, copyTo: staging)
         if let grant, grant.bytes != bytes || grant.sha256 != digest { throw CloudError.invalidFile }
         if let restored, restored.bytes != bytes || restored.digest != digest { throw CloudError.invalidFile }
         guard let pdf = CGPDFDocument(staging as CFURL) else { throw PDFError.unreadable }

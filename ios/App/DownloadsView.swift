@@ -37,7 +37,7 @@ private struct PDFRow: View {
             ByteCountFormatter.string(fromByteCount: Int64(file.bytes), countStyle: .file)
         HStack(spacing: 14) {
             if !typeSize.isAccessibilitySize {
-                PagePreview(document: DocumentAnalysis(url: workspace.pdfs.url(file)),
+                PagePreview(document: workspace.pdfs.preview(file),
                             page: page, size: grouped ? 54 : 88)
                     .frame(width: grouped ? 62 : (file.origin.kind == .bilingual ? 84 : 62))
             }
@@ -130,7 +130,7 @@ struct DownloadsView: View {
                 if workspace.online && file.origin.kind == .original {
                     Button("翻译 PDF", systemImage: "character.book.closed") { draft = TranslationDraft(local: file) }
                 }
-                PDFShare(file: file, url: workspace.pdfs.url(file))
+                PDFShare(file: file)
                 Button("移除本机副本", systemImage: "trash", role: .destructive) { removing = file }
             }
     }

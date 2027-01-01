@@ -5,6 +5,7 @@ import PapersCore
 struct BackupView: View {
     @Environment(Workspace.self) private var workspace
     @State private var working = false
+    @State private var checking: Task<Void, Never>?
     @State private var importing = false
     @State private var files: StagedExport?
     @State private var choosingPDF = false
@@ -34,15 +35,8 @@ struct BackupView: View {
                 else { Text("与网页版共用 JSON 格式。大书库会分卷，请逐个文件恢复。备份可直接阅读，请保存在可信位置。") }
             }
             Section {
-                Button("导出 PDF 与阅读索引", systemImage: "doc.on.doc") {
-                    run {
-                        let records = try await workspace.pdfs.list()
-                        let urls = Set(records.map { workspace.pdfs.url($0) })
-                        files = try await Task.detached(priority: .userInitiated) {
-                            try StagedExport.documents(records, urls: Array(urls))
-                        }.value
-                    }
-                }.disabled(workspace.documents.isEmpty)
+                Button("导出 PDF 与阅读索引", systemImage: "doc.on.doc") { exportPDFs() }
+                    .disabled(workspace.documents.isEmpty)
                 Button("从文件夹恢复 PDF", systemImage: "folder") { choosingPDF = true; importing = true }
             } footer: {
                 Text("请导出到新的空文件夹。Papers-PDF.json 记录标题、论文关联、译本与位置。同一份 PDF 只导出一次。恢复时选择该文件夹，保留已有副本。")
@@ -51,7 +45,15 @@ struct BackupView: View {
             if let problem { Text(problem).foregroundStyle(.red) }
         }
         .disabled(working)
-        .overlay { if working { ProgressView(progress).padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14)) } }
+        .overlay {
+            if working {
+                VStack(spacing: 14) {
+                    ProgressView(progress)
+                    if let checking { Button("取消") { checking.cancel() } }
+                }.padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+            }
+        }
+        .onDisappear { checking?.cancel() }
         .navigationTitle("备份与恢复").navigationBarTitleDisplayMode(.inline)
         .interactiveDismissDisabled(working)
         .sheet(item: $files) { export in
@@ -100,17 +102,33 @@ struct BackupView: View {
         }
     }
 
-    private func run(_ work: @escaping @MainActor () async throws -> Void) {
+    private func exportPDFs() {
+        run(cancellable: true) {
+            let (records, urls) = try await workspace.pdfs.exportFiles { n, count in
+                progress = "核对 PDF  \(n) / \(count)"
+            }
+            try Task.checkCancellation()
+            let export = try await Task.detached(priority: .userInitiated) {
+                try StagedExport.documents(records, urls: urls)
+            }.value
+            if Task.isCancelled { export.clear() }
+            else { files = export }
+        }
+    }
+
+    private func run(cancellable: Bool = false, _ work: @escaping @MainActor () async throws -> Void) {
         guard !working else { return }
         working = true
         progress = "正在处理书库"
         problem = nil
         message = nil
-        Task {
-            defer { working = false }
+        let task = Task {
+            defer { working = false; checking = nil }
             do { try await work() }
+            catch is CancellationError { return }
             catch { problem = error is DecodingError ? "无法识别此备份，请检查书库文件或 PDF 索引是否完整。" : error.localizedDescription }
         }
+        if cancellable { checking = task }
     }
 
     nonisolated static func removeInterruptedExports() {

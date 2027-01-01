@@ -252,7 +252,7 @@ private struct ReadingControls: View {
                             ReadButton(card: card)
                         }
                         Button("隐藏工具栏", systemImage: "rectangle.expand.vertical") { session.chrome = false }
-                        PDFShare(file: session.file, url: session.url)
+                        PDFShare(file: session.file)
                     }
                     .accessibilityIdentifier("readerOptions")
                     .disabled(session.restoring)

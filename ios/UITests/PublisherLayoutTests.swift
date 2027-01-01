@@ -31,6 +31,7 @@ final class PublisherLayoutTests: XCTestCase {
         }
         let pdf = try XCTUnwrap(PDFDocument(data: data))
         XCTAssertEqual(pdf.pageCount, 10)
+        try checkLocalCopy(data, digest: digest, pages: pdf.pageCount)
         let provider = try XCTUnwrap(CGDataProvider(data: data as CFData))
         let drawing = try XCTUnwrap(CGPDFDocument(provider))
         try comparePageAccess(data, count: pdf.pageCount)
@@ -90,6 +91,25 @@ final class PublisherLayoutTests: XCTestCase {
             preview.name = "LI-RAGE equation \(i + 1)"
             preview.lifetime = .keepAlways
             add(preview)
+        }
+    }
+
+    private func checkLocalCopy(_ data: Data, digest: String, pages: Int) throws {
+        let url = URL.temporaryDirectory.appending(path: UUID().uuidString + ".pdf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let file = PDFFile(origin: .init(title: "LI-RAGE"), digest: digest,
+                           pages: pages, bytes: data.count, added: Date())
+        try data.write(to: url)
+        try file.verifyContents(at: url)
+        // A PDFKit-readable copy of the same length and page count can still
+        // be a different edition. Alter a byte in the binary marker comment.
+        var changed = data
+        let marker = try XCTUnwrap(changed.firstIndex(where: { $0 > 128 }))
+        changed[marker] ^= 1
+        try changed.write(to: url)
+        XCTAssertEqual(PDFDocument(url: url)?.pageCount, pages)
+        XCTAssertThrowsError(try file.verifyContents(at: url)) { error in
+            XCTAssertEqual(error as? PDFError, .changed)
         }
     }
 

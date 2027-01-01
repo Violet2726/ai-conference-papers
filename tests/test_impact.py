@@ -407,15 +407,18 @@ def test_delivery_requires_real_reader_checkpoints_and_no_skipped_cases(tmp_path
     with pytest.raises(ValueError, match="Incomplete"):
         verify(tmp_path, True)
     report.write_text(json.dumps(summary))
-    manifest.write_text(json.dumps(rows).replace("Partial translation resumed_", "Other_"))
-    with pytest.raises(ValueError, match="Partial translation resumed"):
-        verify(tmp_path, True)
-    with pytest.raises(ValueError, match="Formula excerpt"):
-        manifest.write_text(json.dumps(rows).replace("Formula excerpt_", "Other_"))
-        verify(tmp_path, True)
-    with pytest.raises(ValueError, match="Partial offline review"):
-        manifest.write_text(json.dumps(rows).replace("Partial offline review_", "Other_"))
-        verify(tmp_path, True)
+    for checkpoint in (
+        "Formula excerpt",
+        "Partial translation resumed",
+        "Partial offline review",
+        "Full downloaded editions",
+        "Full downloads",
+        "Partial downloaded editions",
+        "Partial downloads",
+    ):
+        manifest.write_text(json.dumps(rows).replace(checkpoint + "_", "Other_"))
+        with pytest.raises(ValueError, match=checkpoint):
+            verify(tmp_path, True)
     manifest.write_text(json.dumps(rows))
     reviews = tmp_path / "reviews.json"
     reports = json.loads(reviews.read_bytes())

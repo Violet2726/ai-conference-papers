@@ -12,12 +12,16 @@ struct PDFHit: Identifiable, Sendable {
 /// The view, search and layout never share PDFKit objects. Keep only one rendered page at a time.
 actor DocumentAnalysis {
     let url: URL
+    private let previewBytes: Int?
     private var layouts = [Int: [ReadingRegion]]()
     private var thumbnails: CGPDFDocument?
     var outline: DocumentContents?
     var landmarks = [ReadingLandmark.Side?: DocumentContents]()
 
-    init(url: URL) { self.url = url }
+    init(url: URL, previewBytes: Int? = nil) {
+        self.url = url
+        self.previewBytes = previewBytes
+    }
 
     /// Keep the drawing handle only while the page browser is in use.
     /// Library rows perform one-shot renders and retain no open document.
@@ -27,6 +31,11 @@ actor DocumentAnalysis {
 
     func thumbnail(_ index: Int, pixels: Int, equation: ReadingLandmark.EquationWindow? = nil) throws -> CGImage {
         try Task.checkCancellation()
+        if let previewBytes {
+            let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+            guard info.isRegularFile == true, info.isSymbolicLink == false, info.fileSize == previewBytes
+            else { throw PDFError.changed }
+        }
         guard let document = thumbnails ?? CGPDFDocument(url as CFURL), let page = document.page(at: index),
               let image = try ReadingLandmark.thumbnail(of: page, pixels: pixels, equation: equation)
         else { throw PDFError.unreadable }

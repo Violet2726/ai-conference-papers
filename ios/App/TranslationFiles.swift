@@ -15,8 +15,13 @@ extension TranslationCenter {
     func upload(_ file: PDFFile, from library: PDFLibrary, consent: Bool) async throws -> Upload {
         guard consent else { throw TranslationError.permission }
         guard let features, file.bytes <= features.limits.max_pdf_bytes else { throw CloudError.service("PDF_TOO_LARGE") }
-        if let existing = uploads.first(where: { $0.sha256 == file.digest && $0.bytes == file.bytes }) { return existing }
-        let path = try await library.open(file)
+        // Validate the user's selected copy before reusing a remote file or
+        // creating a reservation. A PUT checks it again after the network wait.
+        _ = try await library.open(file)
+        if let existing = uploads.first(where: { $0.sha256 == file.digest && $0.bytes == file.bytes }) {
+            guard existing.pages == file.pages else { throw TranslationError.source }
+            return existing
+        }
         let op = try await begin("upload")
         defer { endOperation() }
         do {
@@ -29,7 +34,7 @@ extension TranslationCenter {
                 guard let url = reservation.url, let id = reservation.id, UUID(uuidString: id) != nil else {
                     throw TranslationError.invalid
                 }
-                try await library.transfer(path, to: url, reservation: id)
+                try await library.transfer(file, to: url, reservation: id)
                 result = try await cloud.request(.translation, "uploads/" + id, method: "POST")
                 guard result.id == id else { throw TranslationError.source }
             }

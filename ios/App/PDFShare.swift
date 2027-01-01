@@ -4,20 +4,22 @@ import UniformTypeIdentifiers
 import PapersCore
 
 private struct SharedPDF: Transferable {
-    let url: URL
+    let library: PDFLibrary
+    let file: PDFFile
     let name: String
 
     static var transferRepresentation: some TransferRepresentation {
         FileRepresentation(exportedContentType: .pdf) { (item: SharedPDF) in
-            SentTransferredFile(item.url)
+            let url = try await item.library.open(item.file)
+            return SentTransferredFile(url)
         }
         .suggestedFileName { $0.name }
     }
 }
 
 struct PDFShare: View {
+    @Environment(Workspace.self) private var workspace
     let file: PDFFile
-    let url: URL
 
     private var filename: String {
         var name = String()
@@ -40,7 +42,7 @@ struct PDFShare: View {
     }
 
     var body: some View {
-        let document = SharedPDF(url: url, name: filename)
+        let document = SharedPDF(library: workspace.pdfs, file: file, name: filename)
         ShareLink(item: document, preview: SharePreview(document.name, image: Image(systemName: "doc.richtext"))) {
             Label("分享 PDF", systemImage: "square.and.arrow.up")
         }

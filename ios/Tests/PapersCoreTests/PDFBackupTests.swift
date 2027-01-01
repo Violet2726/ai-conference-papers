@@ -4,6 +4,48 @@ import Testing
 
 private let aclDigest = "d4e9e7ebb223af1fcdb4933e9a177e62a304647576984bcba6615bd6212b2358"
 
+@Test func checkEditionBytesBeforeReadingSharingOrBackup() throws {
+    let dir = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+    let fm = FileManager.default
+    try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: dir) }
+    let path = dir.appending(path: "测试文件 1.pdf")
+    let staging = dir.appending(path: "copy.part")
+    var data = Data("%PDF-1.7\n".utf8)
+    data.append(Data(repeating: 65, count: 2 << 20))
+    try data.write(to: path)
+    try Data().write(to: staging)
+    let copy = try PDFFile.inspect(path, copyTo: staging)
+    #expect(copy.digest == fingerprint(data))
+    #expect(copy.bytes == data.count)
+    #expect(try Data(contentsOf: staging) == data)
+    let translated = PDFFile.Origin(title: "译文", kind: .monolingual, task: UUID().uuidString,
+                                    hash: aclDigest, first: 4, last: 5)
+    let file = PDFFile(origin: translated, digest: copy.digest, pages: 2, bytes: data.count, added: Date())
+    try PDFBackup.validate([file])
+    try file.verifyContents(at: staging)
+
+    data[data.endIndex - 1] ^= 1
+    try data.write(to: path)
+    #expect(throws: PDFError.changed) { try file.verifyContents(at: path) }
+    try data.dropLast().write(to: path)
+    #expect(throws: PDFError.changed) { try file.verifyContents(at: path) }
+    try fm.removeItem(at: path)
+    #expect(throws: PDFError.unavailable) { try file.verifyContents(at: path) }
+    try fm.createSymbolicLink(at: path, withDestinationURL: staging)
+    #expect(throws: PDFError.changed) { try file.verifyContents(at: path) }
+    #expect(throws: PDFError.unreadable) { try file.verifyContents(at: dir) }
+    try file.verifyContents(at: staging)
+}
+
+@Test func cancelledPDFCheckDoesNotTouchTheFile() async {
+    let task = Task {
+        withUnsafeCurrentTask { $0?.cancel() }
+        #expect(throws: CancellationError.self) { try PDFFile.inspect(URL.temporaryDirectory) }
+    }
+    await task.value
+}
+
 @Test func offlineIndexPreservesDocumentRelationsAndFocus() async throws {
     let db = try testCatalog()
     let paper = try await db.paper(id: "acl-2023-short.133")
