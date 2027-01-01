@@ -210,6 +210,59 @@ def test_text_cells_follow_printed_gutters_and_block_boundaries():
     assert not table(rows + [(45, 50, 118, 57, "spanning", 3, 0, 0)])
 
 
+def test_open_reference_table_keeps_complete_attributions_and_hanging_lists():
+    from scisvc.translation.grids import GRID_LAYOUT
+
+    def word(x, y, text, block, line=0):
+        return (x, y, x + 4 * len(text), y + 8, text, block, line, 0)
+
+    # A single PDF line contains multiple column headers. The first
+    # author list and first wrapped description cross block boundaries.
+    header = [word(5, 3, "Tool", 0), word(57, 3, "Citation", 0), word(148, 3, "Scope", 0)]
+    rows = [
+        word(5, 20, "rowMap", 1),
+        word(57, 20, "König", 1, 1),
+        word(57, 31, "et al.", 2),
+        word(86, 30, "(2017)", 2),
+        word(145, 20, "•", 2, 1),
+        word(154, 20, "Detects", 2, 1),
+        word(154, 31, "regions", 3),
+        word(145, 42, "•", 3, 1),
+        word(154, 42, "Training", 3, 1),
+        word(5, 59, "variant", 4),
+        word(57, 59, "Le, Wu, and", 4, 1),
+        word(57, 70, "Souza (2024)", 4, 2),
+        word(145, 59, "•", 4, 3),
+        word(154, 59, "Rescoring", 4, 3),
+    ]
+    rules = [(0, 210, y) for y in (0, 15, 83)]
+
+    def run(words, glyphs=()):
+        table = SimpleNamespace(cls=1, xyxy=[0, 0, 210, 83])
+        result = SimpleNamespace(names={1: "table"}, boxes=[table])
+        align_tables(result, words, [], rules=rules, glyphs=glyphs)
+        return [b.xyxy for b in result.boxes[1:]] if result.names[table.cls] == GRID_LAYOUT else []
+
+    def printed(text, y, face):
+        return [({"c": c, "origin": (5, y)}, {"font": face}) for c in text]
+
+    glyphs = [printed(name, y, "accent") for name, y in (("rowMap", 26), ("variant", 65))]
+    for text in ("rowMap", "variant"):
+        glyphs.append(printed("See ", 97, "roman") + printed(text, 97, "accent"))
+    regions = run(header + rows, glyphs)
+    assert len(regions) == 6
+    assert [154, 20, 182, 39] in regions and [154, 42, 186, 50] in regions
+    assert all(x >= 154 for x, y, _, _ in regions if y > 15)
+    assert len(run(header + rows)) == 8  # no separate evidence for the labels
+    # An orphan bullet, a spanning header, a non-citation or an
+    # incomplete final cell leaves the ordinary detector in charge.
+    assert not run(header + rows[:5] + rows[6:])
+    assert not run([word(5, 3, "Overlapping heading", 0), *header[1:]] + rows)
+    assert not run(header + rows + [word(31, 27, "Across", 7)])
+    assert not run(header + rows[:-2] + [word(57, 70, "only a label", 4, 2), *rows[-2:]])
+    assert not run(header + rows[:-1])
+
+
 def test_a_value_column_requires_a_table_and_must_not_swallow_descriptions():
     def layout(values, name="table"):
         result = SimpleNamespace(

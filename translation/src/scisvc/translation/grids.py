@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from copy import copy
 from itertools import groupby, pairwise
 from math import ceil, floor
@@ -11,7 +11,7 @@ from statistics import median
 
 from scisvc.classification.decision import classify_row
 from scisvc.protection import MEASUREMENT
-from scisvc.text_shape import CAPTION_PREFIX
+from scisvc.text_shape import AUTHOR_YEAR_CELL, CAPTION_PREFIX
 from scisvc.translation.geometry import background_rects, horizontal_rules, layout_class
 
 # In the engine a figure still accepts fallback lines. A form/table region
@@ -233,7 +233,127 @@ def _ruled_prose(body, cuts, edges, gap):
     return {}
 
 
-def _align_cells(result, table, words, rules) -> None:
+def _column_gutters(words, gap):
+    runs = []
+    for _, line in groupby(words, key=lambda w: w[5:7]):
+        spans = list(line)
+        runs.append((min(w[0] for w in spans), max(w[2] for w in spans)))
+    end = min(runs)[0]
+    cuts = []
+    for x, r in sorted(runs):
+        if x - end > gap:
+            cuts.append((x + end) / 2)
+        end = max(end, r)
+    return cuts
+
+
+def _named_entries(lines, top, bottom):
+    """A stand-alone name repeated in a contrasting face in running prose."""
+    labels, mentions = set(), set()
+    for row in lines:
+        if not row:
+            continue
+        inside = top < row[0][0]["origin"][1] < bottom
+        if not inside and len({s["font"] for c, s in row if c["c"].strip()}) < 2:
+            continue
+        for face, group in groupby(row, key=lambda pair: pair[1]["font"]):
+            text = "".join(ch["c"] for ch, _ in group).strip()
+            if re.fullmatch(r"[A-Za-z][\w.-]+", text):
+                (labels if inside else mentions).add((face, text))
+    return {name for _, name in labels & mentions}
+
+
+def _comparison_cells(body, edges, gap, lines):
+    """Recover comparison rows across PDF blocks in an open, three-rule table.
+
+    The header can close a body gutter when two labels share one PDF line.
+    Require an unbroken gutter through all data, a separate label above each
+    column, and a common first baseline for every cell in a row.
+    """
+    header, data = [], []
+    for word in body:
+        (header if (word[1] + word[3]) / 2 < edges[1] else data).append(word)
+    if not data or not header or max(w[1] for w in header) - min(w[1] for w in header) > gap:
+        return None
+    cuts = _column_gutters(data, gap)
+    if not cuts or any(bisect_left(cuts, w[0]) != bisect_left(cuts, w[2]) for w in header):
+        return None
+    stubs = [w for w in data if w[0] < cuts[0]]
+    if max(w[0] for w in stubs) - min(w[0] for w in stubs) > gap:
+        return None
+    starts = sorted(w[1] for w in stubs)
+    columns = len(cuts) + 1
+    if len(starts) < 2 or (len(starts) + 1) * columns > len(body):
+        return None
+    if any(b - a < 2 * gap for a, b in pairwise(starts)):
+        return None
+    cells = {}
+    for word in body:
+        row = 0
+        if (word[1] + word[3]) / 2 >= edges[1]:
+            row = bisect_right(starts, word[1] + gap)
+            if not row:
+                return None
+        column = bisect_left(cuts, word[0])
+        cells.setdefault((row, column), []).append(word)
+    if len(cells) != (len(starts) + 1) * columns:
+        return None
+    for (row, _), values in cells.items():
+        # The year can use a shorter font than the surname on its line.
+        tops = {k: min(w[1] for w in run) for k, run in groupby(values, key=lambda w: w[5:7])}
+        values.sort(key=lambda w: (tops[w[5:7]], w[0]))
+        if row and abs(values[0][1] - starts[row - 1]) > gap:
+            return None
+
+    # Keep an entire author/year column intact. A lone date or a
+    # capitalized phrase in a description cannot establish attribution.
+    fixed = set()
+    for col in range(columns):
+        texts = [" ".join(w[4] for w in cells[i, col]) for i in range(1, len(starts) + 1)]
+        if all(AUTHOR_YEAR_CELL.fullmatch(t) for t in texts) and any(
+            re.search(r",|&|\band\b|\bet al\.", t) for t in texts
+        ):
+            fixed.add(col)
+    if not fixed:
+        return None
+    names = _named_entries(lines, edges[0], edges[-1])
+    if all(w[4] in names for w in stubs) and any(
+        re.search(r"[a-z][A-Z]|[0-9_]", w[4]) for w in stubs
+    ):
+        fixed.add(0)
+    regions = []
+    for (row, col), cell in cells.items():
+        if row and col in fixed:
+            continue
+        # The original bullet owns its ink. Reflow all continuation
+        # lines in the same cell without generating another bullet.
+        parts = [[]]
+        for i, w in enumerate(cell):
+            if w[4] in {"•", "▪", "◦"}:
+                if (
+                    (i and abs(cell[i - 1][1] - w[1]) <= gap)
+                    or i + 1 == len(cell)
+                    or abs(cell[i + 1][1] - w[1]) > gap
+                ):
+                    return None
+                if parts[-1]:
+                    parts.append([])
+            else:
+                parts[-1].append(w)
+        for part in parts:
+            if part:
+                regions.append(
+                    [
+                        min(w[0] for w in part),
+                        min(w[1] for w in part),
+                        max(w[2] for w in part),
+                        max(w[3] for w in part),
+                    ]
+                )
+    return regions
+
+
+def _align_cells(result, table, words, rules, glyphs) -> None:
     """Split PDF text blocks on the gutters of a prose table.
 
     A block can be one wrapped cell, a row of independent labels or several
@@ -256,24 +376,25 @@ def _align_cells(result, table, words, rules) -> None:
             if abs(x - left) < 5 and abs(r - right) < 5 and top - 5 < y < bottom + 5
         }
     )
-    if len(edges) >= 3 and edges[0] - top < 12 and bottom - edges[-1] < 12:
+    framed = len(edges) >= 3 and edges[0] - top < 12 and bottom - edges[-1] < 12
+    if framed:
         body = [w for w in body if edges[0] < (w[1] + w[3]) / 2 < edges[-1]]
         if not body:
             return
     # An unruled header can sit a full baseline above the first rule.
     # It still participates in the clear-gutter test. Only rows bounded
     # by two printed rules can supply a multi-line cell below it.
-    lines = []
-    for _, line in groupby(body, key=lambda w: w[5:7]):
-        spans = list(line)
-        lines.append((min(w[0] for w in spans), max(w[2] for w in spans)))
     gap = median(w[3] - w[1] for w in body) / 3
-    end = min(lines)[0]
-    cuts = []
-    for x, r in sorted(lines):
-        if x - end > gap:
-            cuts.append((x + end) / 2)
-        end = max(end, r)
+    if framed and len(edges) == 3:
+        if regions := _comparison_cells(body, edges, gap, glyphs):
+            table.cls = layout_class(result, GRID_LAYOUT)
+            for bounds in regions:
+                cell = copy(table)
+                cell.cls = layout_class(result, "table_cell")
+                cell.xyxy = bounds
+                result.boxes.append(cell)
+            return
+    cuts = _column_gutters(body, gap)
     if not cuts:
         return
     cells = []
@@ -397,7 +518,7 @@ def label_candidates(result, words):
             yield text
 
 
-def align_tables(result, words, blocks, stacked=(), rules=()) -> None:
+def align_tables(result, words, blocks, stacked=(), rules=(), glyphs=()) -> None:
     # A single paragraph spanning several measurement columns would
     # typeset its labels through the rules separating the rows.
     graphic = next((i for i, name in result.names.items() if name == "figure"), None)
@@ -424,7 +545,7 @@ def align_tables(result, words, blocks, stacked=(), rules=()) -> None:
             box.xyxy = [left, top, edge, bottom]
             box.cls = graphic
         else:
-            _align_cells(result, box, words, rules)
+            _align_cells(result, box, words, rules, glyphs)
     _unassigned_captions(result, blocks)
 
 

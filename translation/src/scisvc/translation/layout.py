@@ -646,7 +646,7 @@ class TextBoxLayoutModel:
             stacked = list(
                 stacked_formulas(lines, [*rules, *(s for s in short_rules if s[1] - s[0] < 4)])
             )
-            align_tables(result, source_words, source_blocks, stacked, rules)
+            align_tables(result, source_words, source_blocks, stacked, rules, lines)
             if source_page is not None:
                 recover_numbered_displays(result, source_words)
                 separate_formulas(result, source_blocks, source_words, text_label_ids)

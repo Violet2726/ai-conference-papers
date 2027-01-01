@@ -89,6 +89,7 @@ NUMERIC_CITATION = re.compile(
     r"\[(?P<ids>\d+(?:\s*[,;–-]\s*\d+)*)(?:\s*[,;]\s*§\s*\d+(?:\.\d+)*)?\]"
 )
 CITATION_YEAR = r"(?:1\d{3}|20\d{2})[a-z]?"
+AUTHOR_YEAR_CELL = re.compile(rf"{_AUTHORS}\s+\({CITATION_YEAR}\)")
 _AUTHOR_YEAR = rf"{_AUTHORS}(?:\s*,\s*|\s+){CITATION_YEAR}"
 # Without a comma, an isolated capitalized word and a year may
 # be a date. A list, conjunction or "et al." supplies the evidence.
