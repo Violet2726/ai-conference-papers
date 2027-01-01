@@ -42,17 +42,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          run=$(git log -1 --format=%B | sed -nE 's/^.*\[reader-check ([0-9]+)\].*$/\1/p')
-          [[ "$run" =~ ^[1-9][0-9]+$ ]]
-          # The PDF job owns this artifact. Other clients and this workflow
-          # can be running concurrently or have independent failures.
-          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" \
-            --jq '[.head_repository.full_name,.path,.head_branch,.event]|join(" ")')" \
-            = "$GITHUB_REPOSITORY .github/workflows/ci.yml dev/monorepo push"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" \
-            --jq '[.jobs[] | select(.name == "pdf / pdf" and .conclusion == "success")] | length')" = 1
-          gh run download "$run" -R "$GITHUB_REPOSITORY" -n public-model-evaluation -D .builds/reader
-          test -s .builds/reader/paper.json
+          runs=$(git log -1 --format=%B | sed -nE 's/^.*\[reader-check ([0-9]+ [0-9]+)\].*$/\1/p')
+          [[ "$runs" =~ ^[1-9][0-9]+[[:space:]][1-9][0-9]+$ ]]
+          read -r range statistics <<< "$runs"
+          for sample in range statistics; do
+            run="${!sample}"
+            # The PDF job owns this artifact. Other clients and this workflow
+            # can be running concurrently or have independent failures.
+            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" \
+              --jq '[.head_repository.full_name,.path,.head_branch,.event]|join(" ")')" \
+              = "$GITHUB_REPOSITORY .github/workflows/ci.yml dev/monorepo push"
+            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" \
+              --jq '[.jobs[] | select(.name == "pdf / pdf" and .conclusion == "success")] | length')" = 1
+            gh run download "$run" -R "$GITHUB_REPOSITORY" -n public-model-evaluation -D ".builds/reader/$sample"
+            test -s ".builds/reader/$sample/paper.json"
+          done
       - name: Exercise native UI on iPhone 17 (iOS 26.5)
         if: inputs.deliver
         run: Scripts/apple.sh simulator

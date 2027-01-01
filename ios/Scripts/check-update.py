@@ -57,8 +57,8 @@ def library(root):
         db.close()
     receipt = rows["local/comparison"]
     sections = {item["id"]: item["count"] for item in receipt["sections"]}
-    editions = Path(".builds/reader/paper.json").is_file()
-    if sections["notes"] != 2 or sections["bookmarks"] != 1 or sections["files"] != (4 if editions else 1):
+    editions = Path(".builds/reader").is_dir()
+    if sections["notes"] != 2 or sections["bookmarks"] != 1 or sections["files"] != (7 if editions else 1):
         raise ValueError("missing comparison for stored notes, bookmark or offline file")
     paper = rows["papers/aaai-2023-25070"]["value"]
     if not paper["saved"] or paper["note"] != "Ad hoc teamwork" or paper.get("tags") != ["Agents"]:
@@ -80,16 +80,25 @@ def library(root):
             if path.stat().st_size != item["bytes"] or hashlib.file_digest(stream, "sha256").hexdigest() != item["digest"]:
                 raise ValueError("damaged downloaded file")
     if editions:
-        copies = {f["origin"]["kind"]: f for f in files if f["origin"].get("paper") == "acl-2025-long.502"}
-        for kind, count, page in (("original", 16, 5), ("monolingual", 4, 2), ("bilingual", 4, 2)):
-            file = copies[kind]
-            if (file["pages"], file["page"]) != (count, page) or file["visited"] <= 0:
-                raise ValueError(f"incorrect offline {kind} position")
-        position = rows["papers/acl-2025-long.502"]["value"]["pdfPosition"]
-        if (position["page"] != 5 or position["sha256"] != copies["original"]["digest"]
-                or (position["first"], position["last"]) != (4, 7) or position["copy"]["kind"] != "monolingual"
-                or position["copy"]["id"] != copies["monolingual"]["origin"]["task"]):
-            raise ValueError("partial edition no longer anchored to its original source page")
+        samples = json.loads(Path("../tests/translation-papers.json").read_bytes())
+        for key in ("range", "statistics"):
+            sample = samples[key]
+            paper = sample["paper"]
+            scope = sample["pages"] if sample["pages"] != "all" else {}
+            source_page = scope.get("first", 1) + 1
+            total = sample["source_pages"]
+            length = scope.get("last", total) - scope.get("first", 1) + 1
+            copies = {f["origin"]["kind"]: f for f in files if f["origin"].get("paper") == paper}
+            for kind, count, page in (("original", total, source_page), ("monolingual", length, 2), ("bilingual", length, 2)):
+                file = copies[kind]
+                if (file["pages"], file["page"]) != (count, page) or file["visited"] <= 0:
+                    raise ValueError(f"incorrect offline {kind} position for {paper}")
+            position = rows[f"papers/{paper}"]["value"]["pdfPosition"]
+            if (position["page"] != source_page or position["sha256"] != copies["original"]["digest"]
+                    or position.get("first") != scope.get("first") or position.get("last") != scope.get("last")
+                    or position["copy"]["kind"] != "monolingual"
+                    or position["copy"]["id"] != copies["monolingual"]["origin"]["task"]):
+                raise ValueError(f"{paper} is no longer anchored to its original source page")
     return rows, files
 
 

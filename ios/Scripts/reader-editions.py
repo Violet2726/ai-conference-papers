@@ -1,4 +1,4 @@
-"""Import a public Services range evaluation into a fresh simulator, never the app bundle."""
+"""Verify public model evaluations and import them only into a fresh simulator."""
 import hashlib
 import json
 import subprocess
@@ -11,16 +11,18 @@ from confpapers import Catalog
 from paperdata.snapshot import Store
 
 
-def prepare(result: Path, container: Path):
-    report = json.loads((result / "paper.json").read_bytes())
-    paper = "acl-2025-long.502"
-    expected = "db94931982d58ca9ab25842bf03a4a710fe4b555bd4c24ac2dfbf9b86ca78dbc"
+def editions(db: Catalog, sample: dict, result: Path, directory: Path):
+    raw = (result / "paper.json").read_bytes()
+    report = json.loads(raw)
+    paper = sample["paper"]
+    expected = sample["sha256"]
+    pages = sample["pages"]
+    total = sample["source_pages"]
     if (report["status"] != "succeeded" or report["source_sha256"] != expected
-            or report["pages"] != {"first": 4, "last": 7} or report["source_pages"] != 16):
-        raise ValueError("Expected the public Uni-Retrieval evaluation for pages 4–7")
-    with Catalog(Store(Path("../paperdata/release"), json.loads(Path("../paperdata/pin.json").read_bytes())["snapshot"])) as db:
-        card = db.get(paper)
-    if card["pdf_url"] != "https://aclanthology.org/2025.acl-long.502.pdf":
+            or report["pages"] != pages or report["source_pages"] != total):
+        raise ValueError(f"Expected the public {paper} evaluation for {pages}")
+    card = db.get(paper)
+    if card["pdf_url"] != sample["url"].rstrip("/") + ".pdf":
         raise ValueError("Unrecognized publisher URL")
     original = subprocess.check_output([
         "curl", "--fail", "--silent", "--show-error", "--location", "--retry", "3", "--max-time", "90",
@@ -28,32 +30,40 @@ def prepare(result: Path, container: Path):
     ])
     if hashlib.sha256(original).hexdigest() != expected:
         raise ValueError("Publisher source no longer matches this translation")
-
-    directory = container / "Library/Application Support/Library/PDF/device"
-    directory.mkdir(parents=True, exist_ok=False)
-    # The anonymous evaluation has no account or cloud job. Group the two
-    # local files by this exact report without synthesizing a server record.
-    key = str(uuid.UUID(bytes=hashlib.sha256((result / "paper.json").read_bytes()).digest()[:16], version=4))
-    origin = dict(title=card["title"], paper=paper)
-    files = []
+    # Public runs have no account. Group the two local editions by the
+    # verified report, without inventing an account or a remote task.
+    key = str(uuid.UUID(bytes=hashlib.sha256(raw).digest()[:16], version=4))
+    scope = {} if pages == "all" else pages
+    selected = list(range(scope.get("first", 1), scope.get("last", total) + 1))
     for kind in ("original", "monolingual", "bilingual"):
-        start = dict(origin, kind=kind)
+        origin = dict(title=card["title"], paper=paper, kind=kind)
         if kind == "original":
-            data, pages = original, 16
+            data, count = original, total
         else:
             info = report["files"][kind]
             data = (result / f"paper-{kind}.pdf").read_bytes()
             if (len(data) != info["bytes"] or hashlib.sha256(data).hexdigest() != info["sha256"]
-                    or [row["source"] for row in info["pages"]] != [4, 5, 6, 7]):
+                    or [row["source"] for row in info["pages"]] != selected):
                 raise ValueError(f"Unverified {kind} edition")
-            start.update(hash=expected, task=key, first=4, last=7)
-            pages = 4
+            origin.update(hash=expected, task=key, **scope)
+            count = len(selected)
         digest = hashlib.sha256(data).hexdigest()
         (directory / f"{digest}.pdf").write_bytes(data)
-        files.append(dict(origin=start, digest=digest, bytes=len(data), pages=pages,
-                          added=time.time() - 978307200, page=1, visited=0))
+        yield dict(origin=origin, digest=digest, bytes=len(data), pages=count,
+                   added=time.time() - 978307200, page=1, visited=0)
+    print(f"Verified {paper}, original and both translations from {report['model']}.")
+
+
+def prepare(results: Path, container: Path):
+    directory = container / "Library/Application Support/Library/PDF/device"
+    directory.mkdir(parents=True, exist_ok=False)
+    samples = json.loads(Path("../tests/translation-papers.json").read_bytes())
+    pin = json.loads(Path("../paperdata/pin.json").read_bytes())
+    files = []
+    with Catalog(Store(Path("../paperdata/release"), pin["snapshot"])) as db:
+        for name in ("range", "statistics"):
+            files.extend(editions(db, samples[name], results / name, directory))
     (directory / "index.json").write_text(json.dumps(files, ensure_ascii=False))
-    print(f"Verified {paper}, source and both partial editions from {report['model']}.")
 
 
 if __name__ == "__main__":

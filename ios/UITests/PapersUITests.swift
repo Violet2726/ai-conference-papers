@@ -77,9 +77,12 @@ final class PapersUITests: XCTestCase {
         let app = launch()
         let field = app.searchFields.firstMatch
         capture("Catalog")
-        type("acl-2023-short.133", in: field, app: app)
+        // Correct the last digit without dismissing tab-bar search.
+        type("acl-2023-short.132", in: field, app: app)
+        app.typeText(XCUIKeyboardKey.delete.rawValue + "3")
         let row = app.descendants(matching: .any).matching(identifier: "hit-acl-2023-short.133").firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 25))
+        XCTAssertFalse(app.descendants(matching: .any)["hit-acl-2023-short.132"].exists)
         capture("Exact match")
         let menu = app.buttons["searchOptions"]
         XCTAssertTrue(menu.waitForExistence(timeout: 10))
@@ -302,12 +305,23 @@ final class PapersUITests: XCTestCase {
     }
 
     func testTranslatedEditions() throws {
+        try translatedEditions("acl-2025-long.502", range: 4...7, pages: 4)
+    }
+
+    func testFullTranslation() throws {
+        try translatedEditions("acl-2023-short.44", range: nil, pages: 12)
+    }
+
+    private func translatedEditions(_ paper: String, range: ClosedRange<Int>?, pages: Int) throws {
         let app = launch()
+        let start = range?.lowerBound ?? 1
+        let scope = range.map { " · 原文第 \($0.lowerBound)–\($0.upperBound) 页" } ?? ""
+        let name = range == nil ? "Full" : "Partial"
         func read() {
             let field = app.searchFields.firstMatch
             XCTAssertTrue(field.waitForExistence(timeout: 20))
-            type("acl-2025-long.502", in: field, app: app)
-            let hit = app.descendants(matching: .any).matching(identifier: "hit-acl-2025-long.502").firstMatch
+            type(paper, in: field, app: app)
+            let hit = app.descendants(matching: .any).matching(identifier: "hit-" + paper).firstMatch
             XCTAssertTrue(hit.waitForExistence(timeout: 25))
             hit.tap()
             let open = app.buttons["openPDF"]
@@ -331,33 +345,33 @@ final class PapersUITests: XCTestCase {
         }
         read()
         expect("原文", page: 1, source: 1)
-        choose("译文 · 跳至原文第 4 页")
-        expect("译文", page: 1, source: 4)
-        capture("Partial translation")
+        choose(range == nil ? "译文" : "译文 · 跳至原文第 \(start) 页")
+        expect("译文", page: 1, source: start)
+        capture(name + " translation")
         app.buttons["readerNext"].tap()
-        expect("译文", page: 2, source: 5)
-        choose("双语对照 · 原文第 4–7 页")
-        expect("双语对照", page: 2, source: 5)
+        expect("译文", page: 2, source: start + 1)
+        choose("双语对照" + scope)
+        expect("双语对照", page: 2, source: start + 1)
         let flip = app.buttons["readerFlip"]
         XCTAssertTrue(flip.wait(for: \.label, toEqual: "看原文", timeout: 12))
-        capture("Bilingual translation")
+        capture(name + " bilingual translation")
         flip.tap()
         XCTAssertTrue(flip.wait(for: \.label, toEqual: "看译文", timeout: 12))
-        capture("Bilingual original")
+        capture(name + " bilingual original")
         choose("原文")
-        expect("原文", page: 5, source: 5)
-        capture("Full source location")
-        choose("译文 · 原文第 4–7 页")
-        expect("译文", page: 2, source: 5)
+        expect("原文", page: start + 1, source: start + 1)
+        capture(name + " source location")
+        choose("译文" + scope)
+        expect("译文", page: 2, source: start + 1)
         app.buttons["readerClose"].tap()
         let saved = app.descendants(matching: .any).matching(identifier: "preferredPDF").firstMatch
         XCTAssertTrue(saved.waitForExistence(timeout: 12))
-        XCTAssertTrue(saved.wait(for: \.label, toEqual: "译文 · 第 2 / 4 页 · 可离线阅读", timeout: 15))
+        XCTAssertTrue(saved.wait(for: \.label, toEqual: "译文 · 第 2 / \(pages) 页 · 可离线阅读", timeout: 15))
         app.terminate()
         app.launch()
         read()
-        expect("译文", page: 2, source: 5)
-        capture("Partial translation resumed")
+        expect("译文", page: 2, source: start + 1)
+        capture(name + " translation resumed")
         app.buttons["readerClose"].tap()
         XCTAssertTrue(saved.waitForExistence(timeout: 15))
     }

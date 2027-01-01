@@ -41,6 +41,7 @@ struct SearchView: View {
 
     private var searchText: Binding<String> {
         Binding(get: { query.q }, set: { text in
+            guard text != query.q else { return }
             let link = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if SearchLink.recognizes(link) { review = .link(link) }
             else {
@@ -63,6 +64,7 @@ struct SearchView: View {
 
     var body: some View {
         @Bindable var workspace = workspace
+        let request = currentRequest
         List {
             if query == Query() {
                 directory
@@ -75,8 +77,9 @@ struct SearchView: View {
                     }
                     .accessibilityIdentifier("clearFilters")
                 }
-                if applied != currentRequest {
+                if applied != request {
                     ProgressView().frame(maxWidth: .infinity)
+                        .accessibilityLabel("正在检索论文")
                 } else if let failure {
                     ContentUnavailableView {
                         Label("暂时无法完成检索", systemImage: "magnifyingglass")
@@ -102,9 +105,9 @@ struct SearchView: View {
                 ToolbarItem(placement: .topBarLeading) { AccountButton(presented: $workspace.presentAccount) }
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
-                if applied == currentRequest, let page { PinSearch(query: page.query) }
+                if applied == request, let page { PinSearch(query: page.query) }
                 Menu("检索操作", systemImage: "ellipsis") {
-                    if applied == currentRequest, page != nil {
+                    if applied == request, page != nil {
                         Button("分享检索", systemImage: "square.and.arrow.up") { sharing = true }
                             .accessibilityIdentifier("shareSearch")
                     }
@@ -138,44 +141,55 @@ struct SearchView: View {
         .sheet(item: $review) { input in
             ReviewSheet(input: input) { entry = nil; query = $0 }
         }
-        .onChange(of: currentRequest) {
-            if submitted != currentRequest { submitted = nil }
-            if entry?.query != query { entry = nil }
+        .onChange(of: request) { _, next in
+            if submitted != next { submitted = nil }
+            if entry?.query != next.query { entry = nil }
         }
         .onSubmit(of: .search) {
             if applied == currentRequest, let page { remember(page.query) }
             else { submitted = currentRequest }
         }
-        .task(id: currentRequest) {
-            let request = currentRequest
-            guard request != applied || failure != nil else { return }
+        .task(id: request) { await load(request) }
+    }
+
+    // Use exactly the value SwiftUI associated with the task. A live binding
+    // can already contain a later keystroke while views are being reconciled.
+    // Never clear another request's results on entry to a cancelled task.
+    private func load(_ request: Request) async {
+        guard !Task.isCancelled, request != applied || failure != nil else { return }
+        if request.query == Query() {
             applied = nil
-            failure = nil
-            nextFailure = nil
             page = nil
             rows.removeAll()
             evidence.removeAll()
-            guard request.query != Query() else { return }
-            do {
-                if !request.query.q.isEmpty { try await Task.sleep(for: .milliseconds(240)) }
-                let started = ContinuousClock.now
-                let result = try await catalog.search(request.query, limit: SearchPage.firstBatch,
-                                                      explaining: true, input: request.input)
-                LocalTiming.report("First results", since: started)
-                guard !Task.isCancelled && currentRequest == request else { return }
-                evidence = result.evidence
-                rows = result.items
-                page = result
-                if submitted == request {
-                    submitted = nil
-                    remember(result.query)
-                }
-            } catch {
-                guard !Task.isCancelled && currentRequest == request else { return }
-                failure = error.localizedDescription
-            }
-            applied = request
+            failure = nil
+            nextFailure = nil
+            return
         }
+        do {
+            if !request.query.q.isEmpty { try await Task.sleep(for: .milliseconds(240)) }
+            let started = ContinuousClock.now
+            let result = try await catalog.search(request.query, limit: SearchPage.firstBatch,
+                                                  explaining: true, input: request.input)
+            try Task.checkCancellation()
+            evidence = result.evidence
+            rows = result.items
+            page = result
+            failure = nil
+            if submitted == request {
+                submitted = nil
+                remember(result.query)
+            }
+            LocalTiming.report("First results", since: started)
+        } catch {
+            guard !Task.isCancelled else { return }
+            page = nil
+            rows.removeAll()
+            evidence.removeAll()
+            failure = error.localizedDescription
+        }
+        nextFailure = nil
+        applied = request
     }
 
     private func remember(_ request: Query) {

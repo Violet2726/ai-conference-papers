@@ -47,10 +47,11 @@ case "$1" in
     data="$(xcrun simctl get_app_container "$udid" io.github.violet2726.papers data)"
     python3 Scripts/warm-simulator.py "$data"
     tests=(-parallel-testing-enabled NO)
-    if [[ -f "$out/reader/paper.json" ]]; then
+    if [[ -d "$out/reader" ]]; then
       ../.venv/bin/python Scripts/reader-editions.py "$out/reader" "$data"
     else
-      tests+=("-skip-testing:PapersUITests/PapersUITests/testTranslatedEditions")
+      tests+=("-skip-testing:PapersUITests/PapersUITests/testTranslatedEditions"
+              "-skip-testing:PapersUITests/PapersUITests/testFullTranslation")
     fi
     time xcodebuild "${common[@]}" "${destination[@]}" "$version" \
       "${tests[@]}" -resultBundlePath "$out/Tests.xcresult" \

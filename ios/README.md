@@ -51,6 +51,6 @@ ios/Scripts/test-core.sh --extended
 
 [集成工作流](../.github/workflows/ci.yml)按改动范围调用 [iPhone 构建](../.github/workflows/ios.yml)。Xcode 26.6 环境运行宿主测试后，`ios/Scripts/apple.sh device` 检查 iPhoneOS arm64 和最低系统版本并生成未签名 IPA，`ios/Scripts/apple.sh simulator` 独立编译 iOS 26.5 模拟器程序，验证 iPhone 17 上的交互和数据保留。目录更新触发宿主检索和下载验证，无需重打设备包。
 
-验收部分页译本时，先使用 `[model-check] [page-range]` 在集成分支上生成公开论文评测。随后在推送的末条提交中加入 `[reader-check 工作流运行ID]`，填写链接中 `actions/runs/` 后的数字。CI 核对同仓库、同分支的 PDF 作业、原件及译本散列和页码。原文、译文和双语版仅导入模拟器，用于检查第 4–7 页对照、离线重启与覆盖更新。
+译本联调使用[两篇已核验的公开论文](../tests/translation-papers.json)。先由集成工作流分别运行 `[model-check] [page-range]` 和 `[model-check] [statistics]`，再在推送的末条提交中加入 `[reader-check 节选运行ID 全文运行ID]`，填写链接中 `actions/runs/` 后的数字。CI 核对两次运行的仓库、分支、PDF 作业、文件散列和原文页码。原文、译文和双语版仅导入模拟器，逐篇核对切换、离线重启与覆盖更新。
 
 以对应提交的 Actions 结果和设备记录为准。绿色构建说明自动检查通过。免费签名、安装、续签和物理设备的耗时与内存需要在目标设备上另行验证。

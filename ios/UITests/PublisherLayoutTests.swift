@@ -126,6 +126,10 @@ final class PublisherLayoutTests: XCTestCase {
             let signature = try draw(index, using: file)
             XCTAssertEqual(signature, signatures[index], "Preview changed on page \(index)")
         }
-        print("Publisher thumbnails, \(count) pages: per open \(start.duration(to: middle)), shared \(middle.duration(to: .now))")
+        let elapsed = middle.duration(to: .now)
+        let report = XCTAttachment(string: "\(count) pages\nReopened: \(start.duration(to: middle))\nShared: \(elapsed)")
+        report.name = "Publisher thumbnail timings"
+        report.lifetime = .keepAlways
+        add(report)
     }
 }
