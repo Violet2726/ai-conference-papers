@@ -69,7 +69,7 @@ def validate_candidate(
     # rows never enter here; the optional-row return below
     # already rejoined line-break hyphens rather than echoing
     # the raw row.
-    source = session._restore_input_spaces(source)
+    source = session._restore_input_spaces(source, formulas)
     minimum_han_source = terminal_formula_prose_source(source)
     classification = classify_row(source, layout_label)
     if classification.allows_unchanged:

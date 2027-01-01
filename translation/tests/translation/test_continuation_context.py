@@ -417,7 +417,7 @@ def test_layout_commas_require_both_a_verified_clause_gap_and_an_index():
     verified = DocumentVocabulary.from_document_text("images Gk, zx,y gives the point")
     assert verified.separate_expressions(adjacent, forms) == "images {v7}, {v9} gives"
     assert verified.separate_expressions(adjacent, {**forms, "{v9}": "zx"}) == adjacent
-    for raw in ["Gk,zx,y", "Gk,zx,y and Gk, zx,y", "not present"]:
+    for raw in ["Gk,zx,y", "Gk,zx,y and Gk, zx,y", "not present", "Gk, zx,yz", "pGk, zx,y"]:
         assert (
             DocumentVocabulary.from_document_text(raw).separate_expressions(adjacent, forms)
             == adjacent

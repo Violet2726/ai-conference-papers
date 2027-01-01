@@ -319,7 +319,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
             render_inline_values(text, translated, context.formulas) if translated != text else text
         )
 
-    def _restore_input_spaces(self, value: str) -> str:
+    def _restore_input_spaces(self, value: str, formulas: dict[str, str] | None = None) -> str:
         # Undo line-break hyphenation and restore line-join spaces
         # before anything else reads the row: protection and the
         # model see whole words, never a bare fragment like "ev" or
@@ -327,16 +327,14 @@ class BoundedOpenAITranslator(OpenAITranslator):
         # rows never pass through here, so their byte-identical
         # return is untouched.
         value = rejoin_line_break_hyphens(value, self.document_vocabulary)
-        return self.document_vocabulary.restore_glued_spaces(value)
+        return self.document_vocabulary.restore_glued_spaces(value, formulas)
 
     def _protect_engine_input(
         self, value: str, *, start: int = 1, formulas: dict[str, str] | None = None
     ) -> tuple[str, dict[str, str]]:
-        value = reference_display(self._restore_input_spaces(value), self.display_breaks)
+        value = reference_display(self._restore_input_spaces(value, formulas), self.display_breaks)
         if formulas:
             value = self.document_vocabulary.bind_overprint(value, formulas)
-        if formulas and "},{" in value:
-            value = self.document_vocabulary.separate_expressions(value, formulas)
         # protect() owns engine placeholders as atomic spans and merges
         # notation units fragmented across them into one marker, so a
         # decimal split across font runs -- or an interval split

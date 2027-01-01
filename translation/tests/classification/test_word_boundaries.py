@@ -339,6 +339,47 @@ def test_missing_space_between_expressions_must_be_attested_by_the_source():
     )
 
 
+def test_neighboring_formula_definitions_require_the_printed_operands_and_aside():
+    raw = "Normalize at p,\nµ₁ (alternatively u) is then estimated."
+    line = "Normalize at {v1},{v2}(alternatively {v3}) is then estimated."
+    forms = {"{v1}": "p", "{v2}": "μ1", "{v3}": "u"}
+
+    def recover(pdf, values=forms, text=line):
+        return DocumentVocabulary.from_document_text(pdf).restore_glued_spaces(text, values)
+
+    spaced = recover(raw)
+    assert spaced == line.replace("},{", "}, {")
+    translator = BoundedOpenAITranslator("test", "en", "zh-CN", None)
+    translator.document_vocabulary = DocumentVocabulary.from_document_text(raw)
+    protected, markers = translator._protect_engine_input(line, formulas=forms)
+    assert list(markers.values()) == list(forms)
+    first, second, _ = markers
+    assert f"{first}, {second}" in protected
+    for other in [
+        raw.replace(",\n", ","),
+        raw + " " + raw.replace(",\n", ","),
+        raw.replace("µ₁", "µ₂"),
+        raw.replace("alternatively", "or"),
+        raw.replace(" u)", " v)"),
+        "p, µ₁",
+    ]:
+        assert recover(other) == line
+    assert recover(raw, {}) == recover(raw, {"{v1}": "p", "{v2}": "μ1"}) == line
+    wrapped = line.replace("{v1},{v2}", "({v1},{v2})")
+    assert recover(raw, text=wrapped) == wrapped
+
+
+def test_repeated_clause_shape_requires_each_distinct_pair_to_be_attested():
+    words = DocumentVocabulary.from_document_text(
+        "When larger than m, x is reset. When larger than n, y is reset."
+    )
+    raw = "When larger than {v1},{v2}is reset."
+    for a, b in [("m", "x"), ("n", "y")]:
+        assert "}, {" in words.restore_glued_spaces(raw, {"{v1}": a, "{v2}": b})
+    for values in [{"{v1}": "n", "{v2}": "x"}, {"{v2}": "x"}]:
+        assert "},{" in words.restore_glued_spaces(raw, values)
+
+
 def test_commas_do_not_break_numbers_or_hide_a_real_unspaced_identifier():
     from scisvc.classification.surface import DocumentVocabulary
 

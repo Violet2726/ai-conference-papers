@@ -199,11 +199,11 @@ _ATTACHED_ITEM = re.compile(r"(?<=[a-z]{3})([:.])(\d{1,3})\.(?=\s+[A-Z][a-z])")
 _ROW_APPARATUS = re.compile(
     rf"{ENGINE_PLACEHOLDER_PATTERN.pattern}|{MARKER_PATTERN.pattern}|(?i:{URL_PATTERN.pattern})"
 )
-_EXPRESSION_GAP = re.compile(
-    r"(?P<left>(?:[A-Za-z]{1,24} ){2,3})"
-    rf"{ENGINE_PLACEHOLDER_PATTERN.pattern},{ENGINE_PLACEHOLDER_PATTERN.pattern}"
-    r"(?P<right>(?: [A-Za-z]{1,24}){2,3})"
+_EXPRESSION_PAIR = re.compile(
+    rf"({ENGINE_PLACEHOLDER_PATTERN.pattern}),({ENGINE_PLACEHOLDER_PATTERN.pattern})"
 )
+_LEFT_PROSE = re.compile(r"(?:\b[A-Za-z]{1,24} ){2,3}$")
+_RIGHT_PROSE = re.compile(r"(?P<aside> ?\([^()\n]{1,64}\))?(?P<words>(?: [A-Za-z]{1,24}\b){2,3})")
 
 
 class DocumentVocabulary:
@@ -387,19 +387,59 @@ class DocumentVocabulary:
         return re.sub(rf"\b([a-zA-Z]+)-({slot})\s*([a-z]+(?: [a-z]+)*)\s*({slot})", bind, text)
 
     def separate_expressions(self, text: str, readings: dict[str, str]) -> str:
-        """Distinguish two clauses from the commas *within* their index lists."""
+        """Expose a clause comma only when corroborated by the PDF text layer.
 
-        def split(match):
-            a, b = readings.get(match[1], ""), readings.get(match[2], "")
-            if not a or not b or "," not in a + b:
-                return match[0]
-            joined = (a + "," + b).lower()
-            spaced = (a + ", " + b).lower()
-            if spaced in self._spaced_text and joined not in self._spaced_text:
-                return match[1] + ", " + match[2]
-            return match[0]
+        A pair of indexed readings can supply its own context. Short variables
+        need surrounding prose. Include a parenthetical in that proof verbatim,
+        with all its glyphs, so a function call cannot silently disappear.
+        """
+        if "},{" not in text or not self._spaced_text:
+            return text
 
-        return re.sub(r"(\{v\d+\}),(\{v\d+\})", split, text)
+        def expand(value: str) -> str:
+            printed = ENGINE_PLACEHOLDER_PATTERN.sub(lambda m: readings.get(m[0], m[0]), value)
+            return unicodedata.normalize("NFKC", printed).lower()
+
+        def split(pair):
+            separated = pair[1] + ", " + pair[2]
+            if readings and not (readings.get(pair[1]) and readings.get(pair[2])):
+                return pair[0]
+            witness = expand(separated) if readings else ""
+            if witness and witness not in self._spaced_text:
+                return pair[0]
+            if readings and "," in readings[pair[1]] + readings[pair[2]]:
+                if expand(pair[0]) not in self._spaced_text and re.search(
+                    r"(?<!\w)" + re.escape(witness) + r"(?!\w)", self._spaced_text
+                ):
+                    return separated
+                return pair[0]
+
+            # At most three 24-letter words and their spaces precede a pair.
+            left = _LEFT_PROSE.search(text, max(0, pair.start() - 75), pair.start())
+            right = _RIGHT_PROSE.match(text, pair.end())
+            if not left or not right:
+                return pair[0]
+            suffix = re.escape(right["words"].lower())
+            if aside := right["aside"]:
+                if not readings or any(
+                    not readings.get(m[0]) for m in ENGINE_PLACEHOLDER_PATTERN.finditer(aside)
+                ):
+                    return pair[0]
+                suffix = " ?" + re.escape(expand(aside.lstrip())) + suffix
+            spans = re.findall(
+                re.escape(left[0].lower()) + r"(.{1,40}?)" + suffix, self._spaced_text
+            )
+            # Parallel clauses can have the same prose but different
+            # operands. Require the exact known pair and consistent spacing.
+            if (
+                spans
+                and (not witness or witness in spans)
+                and all(re.fullmatch(r"[^,\s]+, [^,\s]+", span) for span in spans)
+            ):
+                return separated
+            return pair[0]
+
+        return _EXPRESSION_PAIR.sub(split, text)
 
     def register_names(self, entries: list[dict[str, str]], prose: str) -> None:
         """Recognize retained names only in a spelling attested in this paper."""
@@ -456,7 +496,7 @@ class DocumentVocabulary:
             or re.search(rf"\b{re.escape(word.lower())}\b", self._spaced_text) is not None
         )
 
-    def restore_glued_spaces(self, text: str) -> str:
+    def restore_glued_spaces(self, text: str, readings: dict[str, str] | None = None) -> str:
         pieces: list[str] = []
         cursor = 0
         for apparatus in _ROW_APPARATUS.finditer(text):
@@ -477,8 +517,8 @@ class DocumentVocabulary:
         # placeholder's value stood between words in the source.
         restored = re.sub(r"(?<=[A-Za-z])(\{[vf]\d+\})", r" \1", restored)
         restored = re.sub(r"(\{[vf]\d+\})(?=[A-Za-z])", r"\1 ", restored)
-        if "},{" in restored and self._spaced_text:
-            restored = _EXPRESSION_GAP.sub(self._expression_gap, restored)
+        if "},{" in restored:
+            restored = self.separate_expressions(restored, readings or {})
         # A style run welded to a following capital is the same
         # boundary one layer down: the section number or footnote
         # marker's run ends where the next word begins
@@ -503,18 +543,6 @@ class DocumentVocabulary:
             r"\1 ",
             restored,
         )
-
-    def _expression_gap(self, pair: re.Match[str]) -> str:
-        """Expose a clause comma only when the PDF separates both expressions.
-
-        A comma inside a subscript or a coordinate is notation. Splitting
-        every pair of placeholders would let the model move its operands.
-        """
-        left, right = pair["left"].lower(), pair["right"].lower()
-        spans = re.findall(re.escape(left) + r"(.{1,40}?)" + re.escape(right), self._spaced_text)
-        if spans and all(re.fullmatch(r"[^,\s]+, [^,\s]+", span) for span in spans):
-            return pair[0].replace(",", ", ")
-        return pair[0]
 
     def _restore_segment(self, segment: str) -> str:
         if ":1." in segment:
