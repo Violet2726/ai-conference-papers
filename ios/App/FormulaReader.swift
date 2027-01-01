@@ -9,19 +9,8 @@ struct FormulaSelection: Identifiable {
     var literal: String { document.formulas[index].literal }
 }
 
-extension FormulaLayout {
-    /// Draw from the same baseline for inline attachments and the larger
-    /// reader. Charge rounded backing pixels before allocating the image.
-    func image(format: UIGraphicsImageRendererFormat, budget: inout CGFloat) -> UIImage? {
-        let pixels = ceil(size.width * format.scale) * ceil(size.height * format.scale)
-        guard pixels <= budget else { return nil }
-        budget -= pixels
-        return UIGraphicsImageRenderer(size: size, format: format).image { context in
-            context.cgContext.translateBy(x: 0, y: size.height)
-            context.cgContext.scaleBy(x: 1, y: -1)
-            line.draw(context.cgContext)
-        }
-    }
+extension FormulaLayout.Raster {
+    var image: UIImage { UIImage(cgImage: bitmap, scale: scale, orientation: .up) }
 }
 
 /// A separate reading surface lets a wide formula scroll horizontally
@@ -40,11 +29,9 @@ struct FormulaReader: View {
     private func image(for item: MathText.Formula) -> UIImage? {
         let traits = UITraitCollection(userInterfaceStyle: scheme == .dark ? .dark : .light)
         let color = UIColor.label.resolvedColor(with: traits)
-        let format = UIGraphicsImageRendererFormat(for: traits)
-        format.scale = scale
-        var pixels: CGFloat = 3_000_000
+        var pixels = FormulaLayout.pixelBudget
         return FormulaLayout(item.latex, display: item.display, pointSize: pointSize,
-                             color: color, available: 2048)?.image(format: format, budget: &pixels)
+                             color: color, available: 2048)?.raster(scale: scale, budget: &pixels)?.image
     }
 
     var body: some View {

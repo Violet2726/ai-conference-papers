@@ -77,6 +77,9 @@ const examples = [
   'x'.repeat(100),
   'x_{',
   'x'.repeat(220),
+  String.raw`_{k+1}`,
+  String.raw`\sqrt[3]{u+v}`,
+  String.raw`\hat{f}_{\ell}`,
 ]
 const cases = [...examples.map((latex) => ({ latex, display: false, count: 0 })), ...values]
 const readers = [
@@ -191,7 +194,7 @@ for (const reader of engines.filter((entry) => entry.available !== undefined)) {
     reader.terminations ||
     reader.tooWide ||
     Object.keys(reader.status).some((s) => !['ink', 'literal'].includes(s)) ||
-    [0, 1, 8].some((i) => reader.controls[i] !== 'ink') ||
+    [0, 1, 8, 17, 18, 19].some((i) => reader.controls[i] !== 'ink') ||
     [5, 11, 12, 13, 15, 16].some((i) => reader.controls[i] !== 'literal') ||
     (reader.available === 340 && reader.controls[14] !== 'literal') ||
     (reader.available === 2048 && reader.controls[14] !== 'ink')

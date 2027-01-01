@@ -16,12 +16,16 @@ struct Sample: Decodable {
     if let flag = CommandLine.arguments.firstIndex(of: "--reader") {
         let font = CGFloat(Int(CommandLine.arguments[flag + 1])!)
         let width = CGFloat(Int(CommandLine.arguments[flag + 2])!)
+        var budget = FormulaLayout.pixelBudget
         guard let formula = FormulaLayout(item.latex, display: item.display, pointSize: font, color: .black,
                                           available: width),
-              ceil(3 * formula.size.width) * ceil(3 * formula.size.height) <= 3_000_000 else {
-            return ("literal", 0)
+              let raster = formula.raster(scale: 3, budget: &budget) else { return ("literal", 0) }
+        // Independently redraw the unbounded line against the final crop.
+        // Measuring the clipped bitmap alone cannot detect missing strokes.
+        return measure(raster.size, scale: 3, capture: capture) { context in
+            context.translateBy(x: raster.offset.x, y: raster.offset.y)
+            formula.line.draw(context)
         }
-        return measure(formula.size, scale: 3, capture: capture) { formula.line.draw($0) }
     }
     #endif
     let label = MTMathUILabel(frame: .zero)
@@ -45,7 +49,7 @@ struct Sample: Decodable {
 }
 
 // The white guard band is visible to the probe only. Any significant
-// ink there would have been cut off by UIGraphicsImageRenderer.
+// ink there would have been cut off by the attachment bounds.
 func ink(_ pixels: UnsafeRawBufferPointer, width: Int, height: Int, pad: Int) -> String {
     let row = width * 4
     let top = row * pad, bottom = row * (height - pad)

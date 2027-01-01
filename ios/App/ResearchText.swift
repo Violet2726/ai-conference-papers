@@ -318,17 +318,17 @@ private struct SelectableParagraph: UIViewRepresentable {
                          width: CGFloat, traits: UITraitCollection) -> MathText.Projection? {
         guard width > 0, let parsed, !parsed.formulas.isEmpty else { return nil }
         let color = UIColor.label.resolvedColor(with: traits)
-        let format = UIGraphicsImageRendererFormat(for: traits)
+        let scale = UIGraphicsImageRendererFormat(for: traits).scale
         var rendered = IndexSet()
         // Bound bitmap memory for very large text and model-generated input.
-        var pixels: CGFloat = 3_000_000
+        var pixels = FormulaLayout.pixelBudget
         for (index, formula) in parsed.formulas.prefix(48).enumerated().reversed() {
             guard let formulaLayout = FormulaLayout(formula.latex, display: formula.display,
                                                    pointSize: font.pointSize, color: color, available: width) else { continue }
-            guard let image = formulaLayout.image(format: format, budget: &pixels) else { continue }
+            guard let raster = formulaLayout.raster(scale: scale, budget: &pixels) else { continue }
             let attachment = NSTextAttachment()
-            attachment.image = image
-            attachment.bounds = CGRect(origin: CGPoint(x: 0, y: -formulaLayout.descent), size: formulaLayout.size)
+            attachment.image = raster.image
+            attachment.bounds = CGRect(origin: CGPoint(x: 0, y: -raster.descent), size: raster.size)
             attachment.accessibilityLabel = formula.literal
             let glyph = NSMutableAttributedString(attributedString: NSAttributedString(attachment: attachment))
             glyph.addAttributes([.font: font, .paragraphStyle: style],
