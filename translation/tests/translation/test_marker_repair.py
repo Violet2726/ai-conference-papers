@@ -613,6 +613,48 @@ def test_a_list_label_cannot_borrow_a_number_glyph_or_punctuation_boundary():
     assert bind("•P9：哪种方法？", "See " + source, markers, markers, formulas=glyphs) is None
 
 
+def test_printed_glyphs_and_names_can_be_proven_together_without_another_call(monkeypatch):
+    from scisvc.translation.markers import restore_spelled_identifiers as bind
+
+    first, method, symbol, group = ("[[V8]]", "[[V9]]", "[[V10]]", "[[V11]]")
+    source = f"{first}: How does {method} use {symbol} in {group}?"
+    markers = {
+        first: "{v1}<style id='1'>Q8</style>",
+        method: "AbCD",
+        symbol: "{v2}",
+        group: "SU(2)",
+    }
+    formulas = {"{v1}": "▪", "{v2}": "β"}
+    draft = "▪Q8：AbCD 怎样在 SU(2) 中使用β？"
+    session = _translator_with_completion(monkeypatch, lambda *a, **kw: pytest.fail("model call"))
+    text, protected = restore_model_text(session, draft, source, markers, formulas=formulas)
+    assert protected == f"{first}：{method} 怎样在 {group} 中使用{symbol}？"
+    assert text == "{v1}<style id='1'>Q8</style>：AbCD 怎样在 SU(2) 中使用{v2}？"
+    for old, new in (
+        ("▪Q8", "▪Q9"),
+        ("AbCD", "AbCD-X"),
+        ("SU(2)", "SU(3)"),
+        ("β", "ß"),
+        ("β", "ββ"),
+        ("β", "xβ"),
+        ("β", "β₁"),
+        ("β", "β 和 β"),
+    ):
+        assert bind(draft.replace(old, new), source, markers, markers, formulas=formulas) is None
+    # A printed variable cannot also be part of another expression in the source.
+    more = {**markers, "[[V12]]": "{v3}"}
+    assert (
+        bind(
+            draft + "[[V12]]",
+            source + " [[V12]]",
+            markers,
+            more,
+            formulas={**formulas, "{v3}": "1−β"},
+        )
+        is None
+    )
+
+
 def test_spelled_acronym_is_rebound_without_a_repair_or_punctuation_change(monkeypatch):
     from scisvc.translation.markers import restore_spelled_identifiers
 

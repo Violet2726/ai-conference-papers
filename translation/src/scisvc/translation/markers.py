@@ -13,6 +13,7 @@ from scisvc.quality.results import misplaced_results
 from scisvc.text_shape import (
     ENGINE_PLACEHOLDER_PATTERN,
     IDENTIFIER_WITH_DIGIT_PATTERN,
+    INTEGER_CALL,
     MARKER_PATTERN,
     RICH_TAG_PATTERN,
 )
@@ -420,20 +421,26 @@ def _space_glued_markers(candidate: str, protected_source: str, markers: dict[st
     return "".join(rebuilt)
 
 
-def _parenthesized_symbol(
+def _printed_symbol(
     candidate: str,
     source: str,
     token: str,
     markers: dict[str, str],
     formulas: dict[str, str],
 ) -> str | None:
-    """A literal variable between the same delimiters can keep its PDF glyph."""
+    """Reattach a unique printed variable to its PDF glyph."""
     slot = RICH_TAG_PATTERN.sub("", markers[token]).strip()
     glyph = formulas.get(slot, "")
     if not ENGINE_PLACEHOLDER_PATTERN.fullmatch(slot) or len(glyph) != 1 or not glyph.isalpha():
         return None
-    if not re.search(r"\(\s*" + re.escape(token) + r"\s*\)", source):
-        return None
+    enclosed = re.search(r"\(\s*" + re.escape(token) + r"\s*\)", source)
+    if not enclosed:
+        # A bare Latin letter could be ordinary prose. For a free Greek
+        # symbol require independent boundaries in both languages.
+        if not unicodedata.name(glyph, "").startswith("GREEK ") or not re.search(
+            rf"(?<!\S){re.escape(token)}(?=[.,;:?!]?(?:\s|$))", source
+        ):
+            return None
     # Never borrow a symbol from another occurrence, formula, or literal.
     if glyph in MARKER_PATTERN.sub("", source):
         return None
@@ -445,7 +452,13 @@ def _parenthesized_symbol(
     plain = MARKER_PATTERN.sub("", candidate)
     if plain.count(glyph) != 1:
         return None
-    match = re.search(r"[（(]\s*(" + re.escape(glyph) + r")\s*[）)]", candidate)
+    if enclosed:
+        match = re.search(r"[（(]\s*(" + re.escape(glyph) + r")\s*[）)]", candidate)
+    else:
+        match = re.search(
+            rf"(?:^|[\s\u3400-\u9fff，、。：；])({glyph})(?=$|[\s\u3400-\u9fff，、。：；！？])",
+            candidate,
+        )
     if not match:
         return None
     return candidate[: match.start(1)] + token + candidate[match.end(1) :]
@@ -498,12 +511,24 @@ def restore_spelled_identifiers(
                     candidate = rebound
                     missing = remaining
                     markers = {k: v for k, v in markers.items() if k != heading}
+    # A model can spell several different kinds of values in one row.
+    # Resolve independent glyphs first, keeping all original readings for
+    # ambiguity checks. Return nothing if even one slot remains unproven.
+    if formulas:
+        rest = {}
+        for token, raw in missing.items():
+            bound = None
+            if ENGINE_PLACEHOLDER_PATTERN.search(raw):
+                bound = _printed_list_label(
+                    candidate, source, token, markers, formulas
+                ) or _printed_symbol(candidate, source, token, markers, formulas)
+            if bound:
+                candidate = bound
+            else:
+                rest[token] = raw
+        missing = rest
     if len(missing) == 1:
         token, raw = next(iter(missing.items()))
-        if formulas:
-            for binding in (_printed_list_label, _parenthesized_symbol):
-                if bound := binding(candidate, source, token, markers, formulas):
-                    return bound
         if word := specimen(token[2:].partition("_")[0], raw):
             # A model may print the specimen itself. Reattach the source
             # typography only to an exact and uniquely attributable copy.
@@ -524,6 +549,7 @@ def restore_spelled_identifiers(
             ACRONYM.fullmatch(word)
             and not word.endswith("-")
             or IDENTIFIER_WITH_DIGIT_PATTERN.fullmatch(word)
+            or INTEGER_CALL.fullmatch(word)
         ):
             # A section index is anchored on the same leading edge, with
             # the same separator. Never infer the role of a prose number.
