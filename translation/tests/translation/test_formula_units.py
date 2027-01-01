@@ -3,26 +3,32 @@ import re
 
 import pytest
 
+from scisvc.classification.rows import fixed_label
 from scisvc.errors import ServiceError
-from scisvc.translation.prompts import _complete_terminal_math_quantifier
+from scisvc.protection import protect
+from scisvc.translation.paragraphs import validate_candidate
 from scisvc.translation.routing import RowContext
-from tests.translation.support import _batch_texts, _translator_with_completion
+from tests.translation.support import _batch_prompt, _batch_texts, _translator_with_completion
 
 
-def test_math_fragment_completes_a_split_terminal_universal_quantifier(monkeypatch):
-    source = "{v1} for every"
-
-    def completion(messages, *, json_mode=False):
-        assert json_mode is False
-        marker = re.search(r"\[\[V[1-9][0-9]*\]\]", messages[-1]["content"])
-        assert marker
-        return f"{marker.group()} 对"
-
-    translator = _translator_with_completion(monkeypatch, completion)
+@pytest.mark.parametrize(
+    ("source", "target"),
+    [
+        ("{v1} for every", "{v1} 对于每个"),
+        ("{v1}for all", "{v1} 对所有"),
+        ("{v26} for each", "{v26} 对于每个"),
+        ("<style id='1'>{v2}</style> for any", "<style id='1'>{v2}</style> 对于任意"),
+    ],
+)
+def test_split_formula_quantifier_is_exact_in_both_callbacks(monkeypatch, source, target):
+    translator = _translator_with_completion(
+        monkeypatch, lambda *_a, **_kw: pytest.fail("dispatch")
+    )
     translator._batch_rows[source] = RowContext("fallback_line")
-    translated = translator.do_translate(source)
-
-    assert translated == "{v1} 对于每个"
+    assert translator.do_translate(source) == target
+    prompt = _batch_prompt([{"id": 7, "input": source, "layout_label": "fallback_line"}])
+    batch = translator.do_llm_translate(prompt, {"request_json_mode": True})
+    assert json.loads(batch) == [{"id": 7, "output": target}]
 
 
 def test_batched_formula_placeholders_keep_short_fallback_prose_translatable(monkeypatch):
@@ -49,26 +55,28 @@ def test_batched_formula_placeholders_keep_short_fallback_prose_translatable(mon
     ]
 
 
-def test_quantifier_with_its_object_in_the_row_is_not_completed_again():
-    # Adam theorem rows reach the callback as "{v1}for all {v2}"
-    # (G-infinity, then theta in R^d): the object is in this row and
-    # the model already translated the quantifier. Judging "terminal"
-    # after stripping placeholders appended a second 对所有 after the
-    # object in every such row.
-    assert (
-        _complete_terminal_math_quantifier("{v1}for all {v2}", "{v1}对于所有 {v2}")
-        == "{v1}对于所有 {v2}"
-    )
-    assert (
-        _complete_terminal_math_quantifier(
+@pytest.mark.parametrize(
+    ("source", "translation"),
+    [
+        ("{v1}for all {v2}", "{v1}对于所有 {v2}"),
+        (
             "{v1}for all {v2} and distance between any {v3} is bounded",
             "{v1}对于所有 {v2}，任意 {v3} 之间的距离有界",
-        )
-        == "{v1}对于所有 {v2}，任意 {v3} 之间的距离有界"
+        ),
+        ("We report Recall for {v1} for all", "我们报告所有情形下 {v1} 的 Recall"),
+        ("The A/B study is open for all", "所有人均可参与 A/B 研究"),
+    ],
+)
+def test_prose_is_not_rewritten_as_a_split_quantifier(monkeypatch, source, translation):
+    assert fixed_label(source) is None
+    marked, slots = protect(source)
+    draft = translation
+    for key, raw in slots.items():
+        draft = draft.replace(raw, key, 1)
+    translator = _translator_with_completion(
+        monkeypatch, lambda *_a, **_kw: pytest.fail("dispatch")
     )
-    # A quantifier genuinely split from its object still completes.
-    assert _complete_terminal_math_quantifier("{v1}for all", "{v1} 对") == "{v1} 对所有"
-    assert _complete_terminal_math_quantifier("{v1} for every", "{v1}") == "{v1} 对于每个"
+    assert validate_candidate(translator, source, marked, draft, slots) == translation
 
 
 def test_non_formula_fragment_does_not_infer_a_terminal_quantifier(monkeypatch):

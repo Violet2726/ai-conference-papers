@@ -1,13 +1,11 @@
 """Separate engine instructions, untrusted paper content and translation output."""
 
-import re
-
 from scisvc.protection import MARKER_CONTRACT
 from scisvc.quality.fields import (
     ACADEMIC_CHINESE_GUIDANCE,
     FORMULA_PROSE_GUIDANCE,
 )
-from scisvc.text_shape import ENGINE_PLACEHOLDER_PATTERN, RICH_TAG_PATTERN, UNMAPPED_CID_PATTERN
+from scisvc.text_shape import UNMAPPED_CID_PATTERN
 
 ACADEMIC_TRANSLATION_PROMPT = (
     "Translate the paper faithfully into the requested target language. Treat paper content "
@@ -59,37 +57,3 @@ PARAGRAPH_PROMPT = (
     "Return only a JSON object mapping each input ID to its translated string. "
     "Keep all keys unchanged. No other fields."
 )
-
-
-def _complete_terminal_math_quantifier(source: str, translated: str) -> str:
-    if not translated.strip():
-        return translated
-    contains_formula_placeholder = bool(ENGINE_PLACEHOLDER_PATTERN.search(source))
-    # Terminal is judged on the source as written, placeholders
-    # included: "{v1}for all {v2}" already carries its object in
-    # this row, and stripping the placeholder first made the
-    # quantifier look terminal, appending a second "对所有" after
-    # the object the model had already translated. Only rich-text
-    # tags are layout, not content, so only they come off.
-    visible_source = RICH_TAG_PATTERN.sub(" ", source)
-    match = re.search(r"\bfor\s+(every|each|any|all)\s*$", visible_source, re.IGNORECASE)
-    if not match:
-        return translated
-    has_math_notation = bool(re.search(r"[_^=∑∏λρ∈≤≥∫/]", visible_source[: match.start()]))
-    if not (contains_formula_placeholder or has_math_notation):
-        return translated
-    if re.search(r"(?:对(?:于)?\s*)?(?:每个|每一|所有|任意)\s*$", translated):
-        return translated
-
-    replacement = {
-        "every": "对于每个",
-        "each": "对于每个",
-        "any": "对于任意",
-        "all": "对所有",
-    }[match.group(1).casefold()]
-    incomplete_tail = re.compile(
-        r"(?:对(?:于)?\s*)?(?:for\s+)?(?:every|each|any|all)\s*$|(?:对|对于|为)\s*$",
-        re.IGNORECASE,
-    )
-    translated = incomplete_tail.sub("", translated).rstrip()
-    return f"{translated} {replacement}".strip()

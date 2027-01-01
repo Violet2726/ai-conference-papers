@@ -168,6 +168,12 @@ _STEPS = {
     "else": "否则",
     "end": "结束",
 }
+_QUANTIFIERS = {
+    "for every": "对于每个",
+    "for each": "对于每个",
+    "for any": "对于任意",
+    "for all": "对所有",
+}
 
 # Keep section numbers, punctuation, styles and formula slots in their
 # printed positions. Only the matched words belong to the replacement.
@@ -194,7 +200,17 @@ def fixed_label(text: str, layout_label: str = "") -> str | None:
             + _STRUCTURAL_LABELS[heading[1].casefold()]
             + text[start + heading.end(1) :]
         )
-    if proof := _PROOF.fullmatch(plain):
+    # Only an isolated formula followed by a complete quantifier is
+    # deterministic. Keep a second slot or any surrounding prose intact
+    # for translation, including when Chinese moves the quantifier.
+    if (slot := ENGINE_PLACEHOLDER_PATTERN.match(plain)) and (
+        target := _QUANTIFIERS.get(normalize_text(plain[slot.end() :]))
+    ):
+        end = start + len(plain)
+        start = end - len(plain[slot.end() :].lstrip())
+        if text[start - 1] == "}":
+            target = " " + target
+    elif proof := _PROOF.fullmatch(plain):
         target = f"{_STRUCTURAL_LABELS[proof[2].casefold()]} {proof[3]} 的证明"
         end = start + proof.end(1)
         start += proof.start(1)

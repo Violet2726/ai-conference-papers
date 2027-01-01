@@ -29,9 +29,6 @@ from scisvc.translation.markers import (
 from scisvc.translation.pieces import (
     _split_pieces,
 )
-from scisvc.translation.prompts import (
-    _complete_terminal_math_quantifier,
-)
 from scisvc.translation.source import _restore_source_surface
 
 if TYPE_CHECKING:
@@ -99,10 +96,9 @@ def validate_candidate(
 
     def checked(text: str) -> str:
         text = fit_formula_styles(source, text)
-        text = _complete_terminal_math_quantifier(source, text.strip())
         # Only exposed prose can justify removing a gloss. A quoted
         # literal or an attribution behind a marker is never evidence.
-        text = session.terminology.collapse_glosses(protected_source, text)
+        text = session.terminology.collapse_glosses(protected_source, text.strip())
         validate_paragraph(
             source,
             text,

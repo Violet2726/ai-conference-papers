@@ -21,7 +21,6 @@ from scisvc.translation.pieces import (
 from scisvc.translation.prompts import (
     _MARKER_CONTRACT,
     ACADEMIC_TRANSLATION_PROMPT,
-    _complete_terminal_math_quantifier,
 )
 
 if TYPE_CHECKING:
@@ -88,7 +87,6 @@ def repair_short_line(
             session, prose.wrap(draft), protected_source, markers
         )
         translated = fit_formula_styles(source, translated.strip())
-        translated = _complete_terminal_math_quantifier(source, translated)
         validate_paragraph(
             source,
             translated,
@@ -316,7 +314,7 @@ def translate_by_sentence(
         ):
             translated += " "
         translated += piece_translation
-    translated = _complete_terminal_math_quantifier(source, translated.strip())
+    translated = translated.strip()
     try:
         validate_paragraph(
             source,
