@@ -904,7 +904,10 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
     await field.evaluate((el) => el.clientWidth / parseFloat(getComputedStyle(el).fontSize)),
   ).toBeGreaterThanOrEqual(4)
   await page.keyboard.press('Escape')
-  await largeType.evaluate((style) => style.remove())
+  await largeType.evaluate((style) => {
+    style.parentNode?.removeChild(style)
+  })
+  expect(await largeType.evaluate((style) => style.isConnected)).toBe(false)
   await field.fill('missing anchor')
   await expect(counter).toHaveText('无匹配')
   expect(await page.evaluate(() => CSS.highlights.has('paper-active'))).toBe(false)
