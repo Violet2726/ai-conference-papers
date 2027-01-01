@@ -159,14 +159,15 @@ actor PDFLibrary {
         return try save(temp, origin: .init(title: paper.title, paper: paper.id), grant: nil)
     }
 
-    func download(_ grant: FileGrant, origin: PDFFile.Origin, expectedPages: Int? = nil) async throws -> PDFFile {
+    func download(_ grant: FileGrant, origin: PDFFile.Origin,
+                  matches: @Sendable (PDFFile) -> Bool) async throws -> PDFFile {
         guard let url = PDFGrant.download(grant.url, owner: owner),
               grant.sha256.isDigest, (1...Self.maxBytes).contains(grant.bytes) else { throw CloudError.invalidFile }
         let delegate = FileTransfer(publisher: nil, limit: grant.bytes)
         let (temp, response) = try await session.download(for: URLRequest(url: url), delegate: delegate)
         defer { try? files.removeItem(at: temp) }
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw CloudError.service("ARTIFACT_UNAVAILABLE") }
-        return try save(temp, origin: origin, grant: grant, expectedPages: expectedPages)
+        return try save(temp, origin: origin, grant: grant, matches: matches)
     }
 
     func transfer(_ file: PDFFile, to raw: String, reservation: String) async throws {
@@ -223,7 +224,7 @@ actor PDFLibrary {
         let info = try child.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
         guard info.isRegularFile == true, info.isSymbolicLink != true,
               info.fileSize == file.bytes else { throw PDFError.unreadable }
-        _ = try save(child, origin: file.origin, grant: nil, expectedPages: file.pages, restoring: file)
+        _ = try save(child, origin: file.origin, grant: nil, restoring: file)
         return true
     }
 
@@ -234,8 +235,8 @@ actor PDFLibrary {
     }
 
     // Stage once under file protection. Hash and bound the byte stream before parsing it.
-    private func save(_ path: URL, origin: PDFFile.Origin, grant: FileGrant?, expectedPages: Int? = nil,
-                      restoring restored: PDFFile? = nil) throws -> PDFFile {
+    private func save(_ path: URL, origin: PDFFile.Origin, grant: FileGrant?,
+                      restoring restored: PDFFile? = nil, matches: (PDFFile) -> Bool = { _ in true }) throws -> PDFFile {
         var rows = try list()
         let staging = directory.appending(path: UUID().uuidString + ".part")
         defer { try? files.removeItem(at: staging) }
@@ -247,11 +248,13 @@ actor PDFLibrary {
         guard pdf.isUnlocked else { throw PDFError.locked }
         let count = pdf.numberOfPages
         guard count > 0, pdf.page(at: 1) != nil else { throw PDFError.unreadable }
-        if let expectedPages, expectedPages != count { throw PDFError.mapping }
+        if let restored, restored.pages != count { throw PDFError.mapping }
         if let first = origin.first, let last = origin.last, last - first + 1 != count { throw PDFError.mapping }
         var file = restored ?? PDFFile(origin: origin, digest: digest, pages: count, bytes: bytes, added: Date())
         try PDFBackup.validate([file])
         if let saved = rows.first(where: { $0.id == file.id }) { file = try saved.refreshed(by: file) }
+        // Check the actual PDF against the job before replacing a local copy or its manifest.
+        guard matches(file) else { throw PDFError.mapping }
         let target = url(file)
         if files.fileExists(atPath: target.path) {
             _ = try files.replaceItemAt(target, withItemAt: staging)

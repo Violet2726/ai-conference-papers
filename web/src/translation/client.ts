@@ -14,6 +14,7 @@ import { checkedPdfPosition } from '../../../contracts/position.ts'
 import { availablePdfs } from '../../../contracts/editions.ts'
 import {
   recentJobCount,
+  paperOf,
   capabilities,
   session,
   history,
@@ -71,9 +72,7 @@ function announceChange() {
     invalidate()
   }
 }
-export function paperOf(t: Task) {
-  return t.source.paper_id ?? t.source.reader_paper_id
-}
+export { paperOf }
 function rememberJobs(items: Task[]) {
   if (!connection.value?.cloud) return
   const known = new Map(cloudJobs.value.map((j) => [j.id, j]))

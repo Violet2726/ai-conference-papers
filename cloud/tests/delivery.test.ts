@@ -56,7 +56,7 @@ test(
     const { default: delivery } = await import('../../api/delivery.ts')
     const { database } = await import('../db.ts')
     const { advance } = await import('../runner.ts')
-    const { artifact, taskFor, removeJob, cancel, keep } = await import('../jobs.ts')
+    const { artifact, taskFor, removeJob, cancel, keep, submit } = await import('../jobs.ts')
     const { jobPath } = await import('../storage.ts')
     const { importUrl } = await import('../uploads.ts')
     const { expireOriginals } = await import('../originals.ts')
@@ -128,7 +128,7 @@ test(
           : { monolingual: sample(data) },
         ...(summary ? {} : { original: sample(original) }),
       }
-      return { id, attempt, send, record }
+      return { id, attempt, send, record, order }
     }
     async function donor() {
       const job = await running()
@@ -327,6 +327,51 @@ test(
           assert.equal(removed.filter((p) => p === parent.path).length, 1)
         },
       )
+      await t.test('a matching file alone cannot confirm a paper or recover its bookmark', async () => {
+        const parent = await donor()
+        const pdfPosition = { sha256: hash(original), page: 3, at: 12345 }
+        await sql`insert into library(owner,collection,key,value,revision,mutation)
+          values(${owner},'papers',${paper},${sql.json({ pdfPosition })},1,${randomUUID()})`
+        async function grantPosition() {
+          const result = await artifact(owner, parent.id, 'monolingual')
+          assert('url' in result && 'sha256' in result)
+          assert.equal(result.sha256, parent.record.files.monolingual!.sha256)
+          return 'position' in result ? result.position : undefined
+        }
+        assert.deepEqual(await grantPosition(), pdfPosition)
+        await sql`update jobs set task=jsonb_set(task,'{source,paper_id}','"icml-2025-other"') where id=${parent.id}`
+        assert.equal(await grantPosition(), undefined)
+        const prior = {
+          ...(await taskFor(owner, parent.id)),
+          source: parent.record.task.source,
+          source_match: 'unconfirmed',
+        }
+        await sql`update jobs set task=${sql.json(prior)} where id=${parent.id}`
+        assert.equal(await grantPosition(), undefined)
+        const { updateModel } = await import('../models.ts')
+        await updateModel(owner, {
+          action: 'save',
+          id: profile.id,
+          version: 0,
+          label: 'demo',
+          profile,
+          store: true,
+          key: randomBytes(26).toString('base64url'),
+        })
+        const child = await submit(
+          owner,
+          randomUUID(),
+          {
+            order: { ...parent.order, pages: { first: 3, last: 3 } },
+            model_id: profile.id,
+            version: 1,
+            repair_from: parent.id,
+          },
+          async () => {},
+        )
+        assert.equal(child.source_sha256, pdfPosition.sha256)
+        assert.equal(child.source_match, 'unconfirmed')
+      })
     } finally {
       await sql`delete from accounts where id in (${owner},${other})`
       await sql.end()

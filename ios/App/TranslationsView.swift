@@ -156,8 +156,10 @@ private struct JobRow: View {
         }
         .padding(.vertical, 5)
         .task(id: item.paper) {
-            guard let id = item.paper, item.source_match != "unconfirmed" else { return }
-            title = try? await workspace.catalog.paper(id: id).title
+            title = nil
+            guard let id = item.paper else { return }
+            let name = try? await workspace.catalog.paper(id: id).title
+            if !Task.isCancelled { title = name }
         }
     }
 }

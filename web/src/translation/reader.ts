@@ -13,7 +13,7 @@ import {
 } from '../../../contracts/position.ts'
 import type { Card } from '../../../contracts/catalog.ts'
 import { info } from '../workspace.ts'
-import type { Task } from '../../../contracts/translation.ts'
+import { paperOf, type Task } from '../../../contracts/translation.ts'
 import { outputName } from './status.ts'
 
 export type DocumentView = {
@@ -35,9 +35,6 @@ export function prepareReader() {
   })
 }
 export const documentView = shallowRef<DocumentView>()
-function paper(task: Task) {
-  return task.source.paper_id ?? task.source.reader_paper_id
-}
 export function openDocument(
   { file, position: remote }: { file: Blob; position?: PdfPosition | undefined },
   task: Task,
@@ -46,13 +43,13 @@ export function openDocument(
   card?: Card,
   trigger: EventTarget | null = document.activeElement,
 ) {
-  const id = paper(task)
+  const id = paperOf(task)
   const entry = id && recordVisits.value === 'enabled' ? items.get(id) : undefined
   const position =
-    remote && recordVisits.value === 'enabled'
+    id && remote && recordVisits.value === 'enabled'
       ? mergePdfPositions(entry?.pdfPosition, remote)
       : entry?.pdfPosition
-  const related = id && card?.id === id && task.source_match !== 'unconfirmed' ? card : undefined
+  const related = id && card?.id === id ? card : undefined
   if (related && info.value) void visit(related, info.value.snapshot)
   documentView.value = {
     file,
@@ -66,7 +63,7 @@ export function openDocument(
   }
 }
 export function recordPage(task: Task, kind: DocumentView['kind'], index: number, point?: PdfPoint) {
-  const id = paper(task)
+  const id = paperOf(task)
   if (!id || recordVisits.value !== 'enabled') return
   const at = Date.now()
   void change<Entry>('papers', id, (row) => {

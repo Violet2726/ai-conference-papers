@@ -94,8 +94,8 @@ function observed(job: Job, item: Task): Task {
     before.preprint_id = item.source.arxiv_id
     before.source_version = 'preprint'
   }
-  if (before.source_match !== 'verified' && item.source.title_checked === 'true')
-    before.source_match = 'title'
+  if (item.source_match === 'unconfirmed') before.source_match = 'unconfirmed'
+  else if (!before.source_match && item.source.title_checked === 'true') before.source_match = 'title'
   const usage = totalUsage(item.usage, job.previous_usage)
   const state = usage.unreported_requests
     ? usage.model_requests > usage.unreported_requests
@@ -106,6 +106,7 @@ function observed(job: Job, item: Task): Task {
     ...before,
     ...item,
     source: before.source,
+    ...(before.source_match ? { source_match: before.source_match } : {}),
     ...(before.file_label ? { file_label: before.file_label } : {}),
     pages: before.pages,
     limits: before.limits,

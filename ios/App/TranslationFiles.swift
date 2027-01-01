@@ -76,7 +76,7 @@ extension TranslationCenter {
         let spec: FileGrant = try await cloud.request(.translation, "uploads/" + upload.id)
         guard spec.sha256 == upload.sha256, spec.bytes == upload.bytes else { throw TranslationError.source }
         let name = upload.label ?? upload.origin ?? "PDF · \(upload.sha256.prefix(12))"
-        let result = try await workspace.pdfs.download(spec, origin: .init(title: name))
+        let result = try await workspace.pdfs.download(spec, origin: .init(title: name)) { $0.pages == upload.pages }
         try await workspace.refreshFiles()
         return result
     }
@@ -89,7 +89,7 @@ extension TranslationCenter {
         let spec: FileGrant = try await cloud.request(.translation, "translations/\(job.id)/artifacts/" + kind.rawValue)
         guard job.source_sha256.isDigest, job.source_sha256 != String(repeating: "0", count: 64),
               !original || spec.sha256 == job.source_sha256 else { throw TranslationError.source }
-        let link = job.source_match == "unconfirmed" ? nil : job.paper
+        let link = job.paper
         let name: String
         if let link, let paper = try? await workspace.catalog.paper(id: link) { name = paper.title }
         else { name = job.file_label ?? "PDF · " + String(job.source_sha256.prefix(12)) }
@@ -97,11 +97,9 @@ extension TranslationCenter {
         let origin = PDFFile.Origin(title: name, paper: link, kind: kind, task: original ? nil : job.id,
                                     hash: job.source_sha256, first: ranged ? job.start : nil, last: ranged ? job.end : nil,
                                     review: original ? nil : job.quality)
-        let count = original ? job.source_pages : job.end.map { $0 - job.start + 1 }
-        let result = try await workspace.pdfs.download(spec, origin: origin, expectedPages: count)
-        guard job.matchesPDF(result) else { throw PDFError.mapping }
+        let result = try await workspace.pdfs.download(spec, origin: origin) { job.matchesPDF($0) }
         // The per-file grant can carry a more recent desktop position than the last sync.
-        if let position = spec.position, position.sha256 == result.source, position.at > result.visited,
+        if link != nil, let position = spec.position, position.sha256 == result.source, position.at > result.visited,
            let location = result.position(for: position), workspace.tracking {
             try await workspace.pdfs.progress(result, viewport: location, at: position.at)
         }

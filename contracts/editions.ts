@@ -1,4 +1,4 @@
-import type { Task, Output, Range, Reason, Upload } from './translation.ts'
+import { paperOf, type Task, type Output, type Range, type Reason, type Upload } from './translation.ts'
 
 // reviewSignals accepts either side of the verified, contiguous page map.
 // Keep the original receipt intact. Both the reader and the report need
@@ -49,7 +49,7 @@ export function readablePdf(j: Task, now = Date.now()) {
 }
 export function availablePdfs(jobs: Task[], paper: string, now = Date.now()) {
   return jobs
-    .filter((j) => (j.source.paper_id ?? j.source.reader_paper_id) === paper && readablePdf(j, now))
+    .filter((j) => paperOf(j) === paper && readablePdf(j, now))
     .sort((a, b) => {
       const x = order(a),
         y = order(b)
@@ -82,7 +82,7 @@ export type Selection = {
 // offer the last verified copy from that snapshot, with its digest visible.
 // The user can always request a fresh fetch.
 export function existingResult(jobs: Task[], q: Selection, now = Date.now()) {
-  if (!q.engine || !q.outputs.length) return
+  if (!q.engine || !q.outputs.length || (q.source !== 'upload' && !q.paper)) return
   const digest =
     q.source === 'upload'
       ? q.upload?.sha256
@@ -92,7 +92,7 @@ export function existingResult(jobs: Task[], q: Selection, now = Date.now()) {
             (j) =>
               j.kind === 'pdf' &&
               j.source.type === 'paper' &&
-              j.source.paper_id === q.paper &&
+              paperOf(j) === q.paper &&
               j.source.snapshot === q.snapshot &&
               j.source_pages &&
               j.source_sha256 !== '0'.repeat(64),
@@ -115,7 +115,7 @@ export function existingResult(jobs: Task[], q: Selection, now = Date.now()) {
       !q.outputs.every((k) => j.available_outputs.includes(k))
     )
       return false
-    if ((j.source.paper_id ?? j.source.reader_paper_id) !== q.paper) return false
+    if (j.source_match === 'unconfirmed' || paperOf(j) !== q.paper) return false
     if (q.source === 'text') return j.pages === null
     if (
       q.source === 'paper' &&

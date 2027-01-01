@@ -1,4 +1,4 @@
-import { isTaskId, type Task, type Output } from './translation.ts'
+import { isTaskId, paperOf, type Task, type Output } from './translation.ts'
 import { readablePdf } from './editions.ts'
 import { fail, isObject, isPin } from './catalog.ts'
 
@@ -94,8 +94,7 @@ export function lastCopy(jobs: Task[], paper: string, position?: PdfPosition) {
       task &&
       readablePdf(task) &&
       task.available_outputs.includes(copy.kind) &&
-      (task.source.paper_id ?? task.source.reader_paper_id) === paper &&
-      task.source_match !== 'unconfirmed' &&
+      paperOf(task) === paper &&
       key(scope(task)) === key(place) &&
       page <= (task.source_pages ?? Infinity)
     )

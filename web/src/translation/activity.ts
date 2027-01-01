@@ -73,10 +73,7 @@ export function activityFor(id?: string) {
 // Selections are local to this connection and cleared on account change.
 export { openedPdfs }
 export function pdfPaperId(task: Task) {
-  if (task.kind !== 'pdf') return
-  const { source } = task
-  const id = source.type === 'paper' ? source.paper_id : source.reader_paper_id
-  if (isId(id)) return id
+  if (task.kind === 'pdf') return paperOf(task)
 }
 export function forgetPdf(item: Task) {
   const paper = pdfPaperId(item)

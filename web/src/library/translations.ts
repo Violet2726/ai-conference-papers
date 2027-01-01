@@ -3,7 +3,7 @@ import { digest } from '../../../contracts/bytes.ts'
 import { translationKey } from '../../../contracts/backup.ts'
 import { change, byPaper, get, subscribe } from './database.ts'
 import type { Translation } from '../../../contracts/library.ts'
-import type { Task, TextArtifact } from '../../../contracts/translation.ts'
+import { paperOf, type Task, type TextArtifact } from '../../../contracts/translation.ts'
 import type { Paper } from '../../../contracts/catalog.ts'
 import { fail } from '../../../contracts/catalog.ts'
 export const translationRevision = shallowRef(0)
@@ -18,7 +18,8 @@ export function sourceHash(p: Paper) {
 export async function storeTranslation(paper: Paper, task: Task, text: TextArtifact) {
   if (
     task.kind !== 'summary' ||
-    task.source.reader_paper_id !== paper.id ||
+    task.source.type !== 'text' ||
+    paperOf(task) !== paper.id ||
     task.source_sha256 !== (await sourceHash(paper))
   )
     fail('INTEGRITY_FAILED')

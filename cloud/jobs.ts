@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { del } from '@vercel/blob'
 import type { CloudModel } from '../contracts/model.ts'
 import type { Order, Task } from '../contracts/translation.ts'
-import { ongoing } from '../contracts/translation.ts'
+import { ongoing, paperOf } from '../contracts/translation.ts'
 import { isId } from '../contracts/catalog.ts'
 import { readingPlace, type PdfPosition } from '../contracts/position.ts'
 import { database, lockAccount, retryDatabase, type Tx } from './db.ts'
@@ -278,7 +278,9 @@ export async function submit(
         if (prior.source_version) task.source_version = prior.source_version
         if (prior.source_origin) task.source_origin = prior.source_origin
         if (prior.preprint_id) task.preprint_id = prior.preprint_id
-        task.source_match = 'verified'
+        // Matching a prior digest proves file continuity, not that a previously
+        // unconfirmed file belongs to the catalog paper.
+        task.source_match = prior.source_match === 'unconfirmed' ? 'unconfirmed' : 'verified'
       }
       if (order.kind === 'pdf' && !resume && !repair) {
         const chosen = tx.json({
@@ -371,8 +373,8 @@ export async function artifact(owner: string, id: string, kind: string) {
     // bookmark in the same query that authorizes this specific copy.
     const translated = kind === 'monolingual' || kind === 'bilingual'
     const [row] = await tx<
-      { task: Task; position: PdfPosition | null }[]
-    >`select j.task,l.value->'pdfPosition' as position
+      { task: Task; paper: string | null; position: PdfPosition | null }[]
+    >`select j.task,j.paper,l.value->'pdfPosition' as position
       from jobs j left join library l on l.owner=j.owner and l.collection='papers' and l.key=j.paper and ${translated}
       where j.owner=${owner} and j.id=${id}`
     requireThat(row, 'NOT_FOUND', 404)
@@ -388,7 +390,7 @@ export async function artifact(owner: string, id: string, kind: string) {
     requireThat(file, 'ARTIFACT_UNAVAILABLE', 410)
     if (file.kind === 'text') return textResponse(tx, owner, file)
     const position =
-      row.position && task.source_match !== 'unconfirmed' ? readingPlace(task, row.position) : undefined
+      row.position && paperOf(task) === row.paper ? readingPlace(task, row.position) : undefined
     return { ...(await signedFile(file)), position }
   })
 }

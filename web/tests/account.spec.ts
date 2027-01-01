@@ -1423,10 +1423,10 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
 
 test('the PDF library reads across the recent window, requires a fresh grant, and drops removed files', async ({
   page,
+  person,
 }) => {
   const file = paperPdf(true)
   const hash = createHash('sha256').update(file).digest('hex')
-  const person = { id: randomUUID(), email: 'shelf@example.org', name: '' }
   const make = (at: number) => ({
     ...initial(
       randomUUID(),
@@ -1458,6 +1458,7 @@ test('the PDF library reads across the recent window, requires a fresh grant, an
     expires_at: new Date(Date.now() + 86400000).toISOString(),
   }
   const newer = make(205)
+  const separate = { ...make(210), model: 'unlinked-model', source_match: 'unconfirmed' }
   const expired = Array.from({ length: 39 }, (_, i) => ({
     ...make(300 + i),
     artifact_state: 'expired',
@@ -1485,19 +1486,8 @@ test('the PDF library reads across the recent window, requires a fresh grant, an
       path = u.searchParams.get('path')
     if (u.pathname === '/api/account') {
       if (path !== 'library') return r.fulfill({ json: person })
-      const body = req.postDataJSON()
-      return r.fulfill({
-        json: {
-          accepted: body.edits.map((e: { mutation: string }, i: number) => ({
-            mutation: e.mutation,
-            revision: body.cursor + i + 1,
-          })),
-          cursor: body.cursor + body.edits.length,
-          changes: [],
-          conflicts: [],
-          more: false,
-        },
-      })
+      expect(req.headers()['x-acp-account']).toBe(person.id)
+      return r.fulfill({ json: await sync(person.id, req.postDataJSON()) })
     }
     if (path === 'session')
       return r.fulfill({
@@ -1514,8 +1504,22 @@ test('the PDF library reads across the recent window, requires a fresh grant, an
     if (path === 'translations') {
       if (u.searchParams.get('paper_id') === old.source.paper_id) histories++
       filtered = u.searchParams.get('ready') === 'pdf'
-      return r.fulfill({ json: { items: [newer, old], next_cursor: null } })
+      return r.fulfill({ json: { items: [separate, newer, old], next_cursor: null } })
     }
+    if (path === 'translations/' + separate.id + '/artifacts/monolingual')
+      return r.fulfill({
+        json: {
+          url,
+          bytes: file.length,
+          sha256: hash,
+          position: {
+            sha256: hash,
+            page: 2,
+            at: Date.now(),
+            copy: { id: separate.id, kind: 'monolingual' },
+          },
+        },
+      })
     if (path === 'translations/' + old.id + '/artifacts/monolingual') {
       grants++
       return denied
@@ -1550,7 +1554,7 @@ test('the PDF library reads across the recent window, requires a fresh grant, an
   await page.goto('/#/library')
   await button(page, '译稿').click()
   const entries = page.locator('.pdf-entry')
-  await expect(entries).toHaveCount(2)
+  await expect(entries).toHaveCount(3)
   await expect(entries.first().locator('.pdf-stamp time').first()).toHaveText(/\d{2}:\d{2}/)
   expect(filtered).toBe(true)
   await page.getByLabel('查找 PDF 译稿').fill('reference-model')
@@ -1597,6 +1601,16 @@ test('the PDF library reads across the recent window, requires a fresh grant, an
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
   await expect(entries).toHaveCount(0)
   await expect(page.getByText('没有匹配的译稿')).toBeVisible()
+  // The job is readable on its own, even if an old grant erroneously
+  // supplies a bookmark. It must not inherit the catalog card or its page.
+  await page.getByLabel('查找 PDF 译稿').fill('unlinked-model')
+  await expect(entries).toHaveCount(1)
+  await expect(entries).toContainText('论文关联未确认')
+  await expect(entries.locator('.pdf-details b')).toHaveCount(0)
+  await open.click()
+  await expect(page.locator('.pdf-reader canvas[aria-label]')).toBeVisible()
+  await expect(page.getByLabel('PDF 页码')).toHaveValue('1')
+  await button(page, '关闭译稿').click()
 })
 
 test('retention shows the pending choice and restores the last confirmed setting on failure', async ({

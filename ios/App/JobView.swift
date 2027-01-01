@@ -64,9 +64,10 @@ struct JobView: View {
         .overlay { if busy { ProgressView().padding().background(.regularMaterial, in: Circle()) } }
         .refreshable { do { try await center.load(id) } catch { message = error.localizedDescription } }
         .task(id: item?.paper) {
-            if let paperID = item?.paper, item?.source_match != "unconfirmed" {
-                paper = try? await workspace.catalog.paper(id: paperID)
-            }
+            paper = nil
+            guard let id = item?.paper else { return }
+            let card = try? await workspace.catalog.paper(id: id)
+            if !Task.isCancelled { paper = card }
         }
         .task(id: phase == .active && item?.readable == true) {
             guard phase == .active, workspace.online, let item, item.readable, item.summary, text == nil else { return }

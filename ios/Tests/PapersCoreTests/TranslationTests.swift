@@ -156,7 +156,7 @@ import Testing
     let task = UUID().uuidString.lowercased()
     let paper = "acl-2023-short.133"
     let source = String(repeating: "b", count: 64)
-    func job(_ state: String, match: String = "confirmed") throws -> TranslationJob {
+    func job(_ state: String, match: String = "verified") throws -> TranslationJob {
         let json = #"""
         {"id":"\#(task)","provider_id":"cloud","model":"test","kind":"pdf","target_language":"zh-CN",
          "status":"succeeded","artifact_state":"\#(state)","source_sha256":"\#(source)",
@@ -180,6 +180,7 @@ import Testing
     }
     let expired = try job("expired")
     let cloud = try job("available")
+    #expect(throws: TranslationError.self) { try job("available", match: "unrecognized") }
     let original = PDFFile(origin: .init(title: "A", paper: paper), digest: source, pages: 12, bytes: 720, added: .now)
     let local = copy(.monolingual)
     let other = copy(.bilingual, "c")
@@ -198,5 +199,12 @@ import Testing
                      copy(.bilingual, fingerprint: String(repeating: "d", count: 64))]
     #expect(expired.pdfEditions(in: unrelated).kinds.isEmpty)
     let unconfirmed = try job("expired", match: "unconfirmed")
+    #expect(unconfirmed.paper == nil)
+    #expect(unconfirmed.source.paper_id == paper)
     #expect(unconfirmed.pdfEditions(in: [original, local, other]).kinds.isEmpty)
+    let standalone = PDFFile(origin: .init(title: "Separate PDF", kind: .monolingual, task: task,
+                                           hash: source, first: 4, last: 5),
+                             digest: local.digest, pages: 2, bytes: local.bytes, added: .now)
+    #expect(unconfirmed.matchesPDF(standalone))
+    #expect(unconfirmed.pdfEditions(in: [local, standalone]).local[.monolingual] == standalone)
 }

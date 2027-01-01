@@ -135,7 +135,13 @@ public struct TranslationJob: Decodable, Identifiable, Sendable {
     public let outputs, available_outputs: [String]
 
     public var active: Bool { [.queued, .running, .cancelling].contains(status) }
-    public var paper: String? { source.paper_id ?? source.reader_paper_id }
+    /// The request retains the submitted ID even when the file cannot be linked.
+    public var paper: String? {
+        guard source_match != "unconfirmed",
+              let id = source.type == "paper" ? source.paper_id : source.reader_paper_id,
+              isPaperID(id) else { return nil }
+        return id
+    }
     public var summary: Bool { kind == "summary" }
     public var readable: Bool { status == .succeeded && artifact_state == .available }
     public var start: Int { if case .pages(let first, _) = pages { return first }; return 1 }
@@ -186,7 +192,7 @@ public struct TranslationJob: Decodable, Identifiable, Sendable {
     public func matchesPDF(_ file: PDFFile) -> Bool {
         guard !summary, file.source == source_sha256, !source_sha256.allSatisfy({ $0 == "0" }),
               file.pages > 0 else { return false }
-        if let id = file.origin.paper, source_match == "unconfirmed" || id != paper { return false }
+        if let id = file.origin.paper, id != paper { return false }
         if file.origin.kind == .original {
             return file.digest == source_sha256 && file.origin.task == nil && file.start == 1 &&
                 (source_pages == nil || file.pages == source_pages)
@@ -203,8 +209,13 @@ public struct TranslationJob: Decodable, Identifiable, Sendable {
               ["paper", "upload", "text"].contains(source.type),
               !model.isEmpty, !provider_id.isEmpty, (0...100).contains(progress.percent),
               usage.model_requests >= 0, usage.unreported_requests >= 0, !created_at.isEmpty, !updated_at.isEmpty,
-              (outputs + available_outputs).allSatisfy({ ["text", "monolingual", "bilingual"].contains($0) })
+              Set(outputs).count == outputs.count, Set(available_outputs).count == available_outputs.count,
+              outputs.allSatisfy({ ["text", "monolingual", "bilingual"].contains($0) }),
+              available_outputs.allSatisfy(outputs.contains)
         else { throw TranslationError.invalid }
+        if let source_match, !["title", "verified", "unconfirmed"].contains(source_match) {
+            throw TranslationError.invalid
+        }
         guard ["known", "partial", "unknown"].contains(usage_state),
               [usage.total_tokens, usage.prompt_tokens, usage.completion_tokens, usage.retries, usage.reused]
                 .compactMap({ $0 }).allSatisfy({ $0 >= 0 }),
@@ -228,7 +239,8 @@ public struct TextArtifact: Codable, Sendable {
 
     public func libraryRecord(for paper: Paper, job: TranslationJob, sourceHash: String, key: String,
                               created: Int) throws -> Translation {
-        guard job.readable, job.summary, job.source.reader_paper_id == paper.id, sourceHash == job.source_sha256,
+        guard job.readable, job.summary, job.source.type == "text", job.paper == paper.id,
+              sourceHash == job.source_sha256,
               target_language == "zh-CN", !title.isEmpty, title.utf16.count <= 4096, abstract.utf16.count <= 150000,
               key.matches("^[0-9a-f]{64}$") else { throw TranslationError.source }
         return Translation(key: key, paperId: paper.id, sourceHash: sourceHash, title: title, abstract: abstract,

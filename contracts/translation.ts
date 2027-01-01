@@ -1,4 +1,4 @@
-import { isObject, isPin, fail } from './catalog.ts'
+import { isId, isObject, isPin, fail } from './catalog.ts'
 export const recentJobCount = 40
 export type ModelLimits = {
   requests: number
@@ -161,6 +161,16 @@ export type Task = {
 export type History = { items: Task[]; next_cursor: string | null }
 export type TextArtifact = { title: string; abstract: string; target_language: string }
 export const ongoing = (t: Task) => ['queued', 'running', 'cancelling'].includes(t.status)
+
+// The submitted ID stays on the task for provenance. A rejected association
+// cannot select an edition, read a bookmark or attach a result to that paper.
+export function paperOf(task: Task) {
+  if (task.source_match === 'unconfirmed') return
+  const { source } = task
+  const id = source.type === 'paper' ? source.paper_id : source.reader_paper_id
+  if (isId(id)) return id
+}
+
 const uuid = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i
 const string = (s: unknown): s is string => typeof s === 'string' && s.length > 0 && s.length <= 4096
 const number = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0
@@ -243,8 +253,11 @@ export function upload(x: unknown) {
   uuidOf(x.upload_id)
   return x as Upload
 }
-const outputs = (x: unknown) =>
-  Array.isArray(x) && x.every((v) => ['text', 'bilingual', 'monolingual'].includes(v))
+const outputs = (
+  x: unknown,
+  allowed: readonly string[] = ['text', 'bilingual', 'monolingual'],
+): x is Output[] =>
+  Array.isArray(x) && new Set(x).size === x.length && x.every((v) => allowed.includes(v))
 const nonnegativeInteger = (x: unknown): x is number => number(x) && Number.isSafeInteger(x)
 const positiveInteger = (x: unknown): x is number => nonnegativeInteger(x) && x > 0
 const pageNumbers = (x: unknown): x is number[] | undefined =>
@@ -341,7 +354,7 @@ export function task(x: unknown) {
       (x.source_pages == null || positiveInteger(x.source_pages)) &&
       limits(x.limits) &&
       outputs(x.outputs) &&
-      outputs(x.available_outputs) &&
+      outputs(x.available_outputs, x.outputs) &&
       isObject(x.progress) &&
       (x.progress.stage == null || string(x.progress.stage)) &&
       number(x.progress.percent) &&
@@ -392,6 +405,10 @@ export function task(x: unknown) {
     ['text', 'paper', 'upload'].includes(String(x.source.type)) && Object.values(x.source).every(string),
   )
   check(x.file_label === undefined || string(x.file_label))
+  check(
+    x.source_match === undefined ||
+      (string(x.source_match) && ['title', 'verified', 'unconfirmed'].includes(x.source_match)),
+  )
   check(
     x.source_version === undefined ||
       (string(x.source_version) &&

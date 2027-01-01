@@ -1,4 +1,4 @@
-import { connection } from './client.ts'
+import { connection, paperOf } from './client.ts'
 import { editionOf } from '../../../contracts/editions.ts'
 
 import { t, language } from '../ui/preferences.ts'
@@ -14,7 +14,7 @@ function sourceName(task: Task, file: ReceiptFile) {
       return file.name
     return
   }
-  return task.source.paper_id ?? task.source.reader_paper_id
+  return paperOf(task)
 }
 export function documentName(task: Task, file: ReceiptFile, paper?: Card) {
   const name = sourceName(task, file)
@@ -201,6 +201,7 @@ export function evidenceLabel(x: Reason) {
   return t('可能的问题', 'Possible issue')
 }
 export function editionLabel(item: Task) {
+  if (item.source_match === 'unconfirmed') return t('论文关联未确认', 'Paper link unconfirmed')
   const edition = editionOf(item)
   switch (edition) {
     case 'preprint': {

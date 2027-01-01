@@ -178,6 +178,7 @@ test('ready versions prefer complete proceedings over a new excerpt, revision or
   }
   const alternatives = availablePdfs([copies[1]!, uploaded], id)
   assert.deepEqual(alternatives, [uploaded, copies[1]])
+  assert.deepEqual(availablePdfs([{ ...uploaded, source_match: 'unconfirmed' }, full], id), [full])
   assert.equal(editionOf(alternatives[0]!), 'uploaded')
   const updated = { ...translated(801), model: 'new', profile_version: 3, pages: { first: 1, last: 22 } }
   assert.equal(availablePdfs([...copies, updated], id)[0], updated)

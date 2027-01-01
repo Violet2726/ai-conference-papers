@@ -96,6 +96,9 @@ test('public projection has no provider URL, source content or expiration on the
     hash(JSON.stringify({ abstract: example.source.abstract, title: example.source.title })),
   )
   assert.equal(t.expires_at, null)
+  assert.throws(() => task({ ...t, source_match: 'unrecognized' }), /INVALID_SERVICE_RESPONSE/)
+  assert.throws(() => task({ ...t, available_outputs: ['monolingual'] }), /INVALID_SERVICE_RESPONSE/)
+  assert.throws(() => task({ ...t, outputs: ['text', 'text'] }), /INVALID_SERVICE_RESPONSE/)
   for (const value of [example.source.title, example.source.abstract, p.base_url])
     assert(!JSON.stringify(t).includes(value))
 })
@@ -441,6 +444,13 @@ test('stored translations match only verified source bytes, the current engine, 
     outputs: ['monolingual'],
   }
   assert.equal(existingResult([file], pdf)?.id, result.id)
+  const unconfirmed = { ...file, source_match: 'unconfirmed' as const }
+  assert.equal(existingResult([unconfirmed], pdf), undefined)
+  // An unrelated file cannot override the digest of the last known catalog copy.
+  assert.equal(
+    existingResult([{ ...unconfirmed, source_sha256: hash('other') }, file], pdf)?.id,
+    result.id,
+  )
   assert.equal(existingResult([file], { ...pdf, outputs: ['bilingual', 'monolingual'] }), undefined)
   assert.equal(existingResult([file], { ...pdf, pages: 'all' }), undefined)
   assert.equal(existingResult([file], { ...pdf, snapshot: hash('other') }), undefined)

@@ -46,7 +46,6 @@ import {
   forgetPdf,
 } from './activity.ts'
 import { catalog } from '../data/client.ts'
-import { isId } from '../../../contracts/catalog.ts'
 import type { Task, TextArtifact, Output } from '../../../contracts/translation.ts'
 import {
   statusOf,
@@ -152,10 +151,10 @@ async function originalPaper() {
   const { source, source_sha256 } = task.value
   // An upload identifies a file. Reusing its settings must not associate
   // a new file with whichever paper happened to open the job history.
-  if (source.type === 'upload' && (!connection.value?.cloud || !source.reader_paper_id))
-    return source.reader_paper_id === props.paper?.id ? props.paper : undefined
-  const id = source.type === 'paper' ? source.paper_id : source.reader_paper_id
-  if (!isId(id)) {
+  const id = paperOf(task.value)
+  if (source.type === 'upload' && (!connection.value?.cloud || !id))
+    return id && id === props.paper?.id ? props.paper : undefined
+  if (!id) {
     lookupProblem.value = t('任务没有可核对的论文标识。', 'This job has no verifiable paper ID.')
     return
   }
@@ -164,7 +163,11 @@ async function originalPaper() {
       props.paper?.id === id
         ? props.paper
         : (await catalog.call('detail', { id }, { signal: life.signal })).paper
-    if (paper.id === id && (source.type !== 'text' || source_sha256 === (await sourceHash(paper))))
+    if (
+      paper.id === id &&
+      (source.type !== 'text' || source_sha256 === (await sourceHash(paper))) &&
+      paperOf(task.value) === id
+    )
       return paper
     lookupProblem.value = t(
       '原文版本与当前目录不同，译文未关联到论文。',
@@ -218,6 +221,10 @@ async function getSummary() {
 watch(
   task,
   (item) => {
+    if (attached.value && attached.value.id !== paperOf(item)) {
+      attached.value = undefined
+      summaryStored.value = false
+    }
     if (
       ready.value &&
       (item.artifact_state !== 'available' || !item.available_outputs.includes(ready.value.kind))
@@ -533,7 +540,9 @@ function downloadText() {
       </p>
       <div v-if="acceptsUpload(task)" class="row">
         <a
-          v-if="(attached ?? paper)?.id === task.source.paper_id && (attached ?? paper)?.pdf_url"
+          v-if="
+            related && (attached ?? paper)?.id === task.source.paper_id && (attached ?? paper)?.pdf_url
+          "
           class="button"
           target="_blank"
           rel="noopener noreferrer"
