@@ -2,6 +2,7 @@
 
 import re
 from bisect import bisect_left
+from collections.abc import Iterator
 
 from scisvc.quality.english_tokens import (
     glued_words,
@@ -39,6 +40,15 @@ from scisvc.text_shape import (
 from scisvc.vocabulary import FUNCTION_WORDS, RESIDUAL_ENGLISH_WORDS
 
 
+def _prose_windows(words: list[str]) -> Iterator[tuple[str, ...]]:
+    for start in range(len(words)):
+        for end in range(start + 4, min(len(words), start + 12) + 1):
+            window = tuple(words[start:end])
+            if "" in window:  # Protected values and retained names break a phrase.
+                break
+            yield window
+
+
 def _untranslated_english_fragments(
     source: str, translated: str, literal_values: list[str] | None = None
 ) -> list[str]:
@@ -47,6 +57,8 @@ def _untranslated_english_fragments(
     # detached or hid behind a placeholder is one title-case word,
     # not the lowercase prose fragments its pieces resemble.
     translated = comparison_surface(without_retained_labels(source, translated))
+    if not re.search(r"[A-Za-z]", translated):
+        return []
     source = comparison_surface(source)
     translated = _without_literal_source_values(source, translated, literal_values)
     translated = _without_valid_parenthetical_glosses(source, translated)
@@ -78,7 +90,11 @@ def _untranslated_english_fragments(
         source_title_text.rsplit("//", 1)[-1] if "//" in source_title_text else source_title_text
     )
     source_pair_text = re.sub(r"\b[A-Za-z_]\w*\s*\([^)]*\)", " ", source_pair_text)
-    source_pair_runs = lowercase_runs(source_pair_text)
+    source_pair_runs = (
+        source_lower_runs
+        if source_pair_text == source_title_text
+        else lowercase_runs(source_pair_text)
+    )
     source_titlecase_prose_runs = (
         titlecase_runs(source_pair_text) if source_is_natural_title_case_prose else []
     )
@@ -154,12 +170,10 @@ def _untranslated_english_fragments(
         for start in range(len(source_run)):
             for end in range(start + 3, min(len(source_run), start + 12) + 1):
                 phrase = source_run[start:end]
+                if phrase not in output_title_phrases:
+                    continue
                 content_words = [word for word in phrase if word not in FUNCTION_WORDS]
-                if (
-                    phrase in output_title_phrases
-                    and len(content_words) >= 2
-                    and sum(len(word) for word in content_words) >= 8
-                ):
+                if len(content_words) >= 2 and sum(len(word) for word in content_words) >= 8:
                     fragments.add(" ".join(phrase))
     # A name can be capitalized in prose and lowercased as a literal
     # command or environment name. Its neighbour alone cannot prove that
@@ -244,37 +258,27 @@ def _untranslated_english_fragments(
     # extracted token ("Toderiveaboundoftheobjectivegap"). Match only a
     # contiguous source phrase with several words, ordinary function words,
     # and enough content to distinguish it from names or identifiers.
-    source_prose_windows: dict[tuple[str, ...], str] = {}
-    joined_source_prose: dict[str, str] = {}
-    for start in range(len(source_words)):
-        for end in range(start + 4, min(len(source_words), start + 12) + 1):
-            window = tuple(source_words[start:end])
-            if "" in window:
+    run_ons = {token for token in output_set - source_set if 8 <= len(token) <= 128}
+    output_phrases = set(_prose_windows(output_words))
+    if not source_is_all_title_case and (run_ons or output_phrases):
+        matched = set()
+        joined: dict[str, str] = {}
+        for window in _prose_windows(source_words):
+            if not run_ons and window not in output_phrases:
                 continue
-            joined = "".join(window)
-            if (
-                len(joined) < 8
-                or not any(word in FUNCTION_WORDS for word in window)
-                or sum(len(word) >= 4 and word not in FUNCTION_WORDS for word in window) < 2
-            ):
+            if not any(word in FUNCTION_WORDS for word in window):
+                continue
+            if sum(len(word) >= 4 and word not in FUNCTION_WORDS for word in window) < 2:
                 continue
             phrase = " ".join(window)
-            source_prose_windows[window] = phrase
-            joined_source_prose[joined] = phrase
-    if source_prose_windows and not source_is_all_title_case:
-        matched_source_phrases = set()
-        for start in range(len(output_words)):
-            for end in range(start + 4, min(len(output_words), start + 12) + 1):
-                window = tuple(output_words[start:end])
-                if phrase := source_prose_windows.get(window):
-                    matched_source_phrases.add(phrase)
-        for token in output_set - source_set:
-            if len(token) > 128:
-                continue
-            if phrase := _best_joined_source_phrase(token, joined_source_prose):
-                matched_source_phrases.add(phrase)
-
-        fragments.update(_maximal_source_phrase_leaves(matched_source_phrases))
+            if window in output_phrases:
+                matched.add(phrase)
+            if run_ons:
+                joined["".join(window)] = phrase
+        for token in run_ons:
+            if joined and (phrase := _best_joined_source_phrase(token, joined)):
+                matched.add(phrase)
+        fragments.update(_maximal_source_phrase_leaves(matched))
 
     split_source_words = visible_words(source)
     if (

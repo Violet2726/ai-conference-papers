@@ -12,23 +12,20 @@ import re
 from scisvc.classification.annotations import inline_annotation_parts
 from scisvc.classification.decision import _is_section_heading, classify_row
 from scisvc.classification.people import is_author_line
-from scisvc.classification.rows import fixed_label
 from scisvc.classification.surface import KEYWORD_LIST_LABEL, plain_text
 from scisvc.errors import ServiceError
-from scisvc.protection import protect
 from scisvc.quality.fields import (
     _is_refusal,
+    _validate_han_coverage,
     _validate_sentence_completeness,
     has_unwanted_translation_prefix,
     validate_text_integrity,
 )
 from scisvc.quality.language import (
-    _han_count,
     _has_han,
     _is_identifier_word,
     _looks_like_repeated_placeholder,
     required_han_count,
-    retained_name_credit,
     source_was_echoed,
 )
 from scisvc.quality.residual import (
@@ -38,7 +35,6 @@ from scisvc.quality.residual import (
 from scisvc.text_shape import (
     ENGINE_PLACEHOLDER_PATTERN,
     LAYOUT_TOKEN_PATTERN,
-    MARKER_PATTERN,
     is_uppercase_heading,
     uppercase_styled_ranges,
 )
@@ -316,7 +312,6 @@ def validate_paragraph(
             422,
             details={"untranslated_english_fragments": residual_english},
         )
-    han_count = _han_count(translated)
     minimum_han = required_han_count(
         source if minimum_han_source is None else minimum_han_source,
         layout_label=layout_label,
@@ -329,31 +324,6 @@ def validate_paragraph(
             # is normally computed from the prose-only slice, where the
             # formula marker that identifies this case was removed.
             minimum_han = min(minimum_han, 1)
-    plain_source, _ = protect(source)
-    plain_source = MARKER_PATTERN.sub(" ", plain_source)
-    # Rows with no Han requirement (identifier-only headings, citation
-    # fragments) may faithfully stay in the source language; demanding
-    # Han here would contradict the completeness gate below.
-    if minimum_han and re.search(r"[A-Za-z]{2,}", plain_source) and not _has_han(translated):
-        raise ServiceError(
-            "MODEL_LANGUAGE_MISMATCH",
-            "The model did not translate the paragraph into Simplified Chinese.",
-            422,
-            details={"language_mismatch": True},
-        )
-    credit = retained_name_credit(source, translated, minimum_han)
-    # A complete structural label can be just one Han character. Require
-    # the exact rendering and still enforce all integrity checks above.
-    if han_count + credit < minimum_han and translated != fixed_label(source.strip(), layout_label):
-        raise ServiceError(
-            "MODEL_OUTPUT_INCOMPLETE",
-            "The translated paragraph appears incomplete.",
-            422,
-            details={
-                "han_characters": han_count,
-                "required_han_characters": minimum_han,
-                "retained_name_credit": credit,
-            },
-        )
+    _validate_han_coverage(source, translated, minimum_han, "paragraph", layout_label=layout_label)
     if layout_label not in {"title", "fallback_line", KEYWORD_LIST_LABEL}:
         _validate_sentence_completeness(source, translated, "paragraph")

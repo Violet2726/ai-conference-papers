@@ -2,11 +2,11 @@
 
 import re
 
+from scisvc.classification.rows import fixed_label
 from scisvc.errors import ServiceError
 from scisvc.protection import protect
 from scisvc.quality.language import (
     _han_count,
-    _has_han,
     _looks_like_repeated_placeholder,
     required_han_count,
     retained_name_credit,
@@ -176,6 +176,43 @@ def validate_text_integrity(source: str, translated: str) -> None:
     _validate_rich_tags(source, translated)
 
 
+def _validate_han_coverage(
+    source: str, translated: str, minimum_han: int, field: str, *, layout_label: str | None = None
+) -> None:
+    # Only inspect the source again if the plain count is insufficient.
+    # In particular an identifier-only heading can have a zero minimum.
+    han_count = _han_count(translated)
+    if han_count >= minimum_han:
+        return
+    if not han_count:
+        plain, _ = protect(source)
+        if re.search(r"[A-Za-z]{2,}", MARKER_PATTERN.sub(" ", plain)):
+            raise ServiceError(
+                "MODEL_LANGUAGE_MISMATCH",
+                f"The {field} is not in Simplified Chinese."
+                if layout_label is None
+                else "The model did not translate the paragraph into Simplified Chinese.",
+                422,
+                details={"language_mismatch": True} if layout_label is not None else None,
+            )
+    credit = retained_name_credit(source, translated, minimum_han)
+    if han_count + credit >= minimum_han:
+        return
+    # A complete structural label in a PDF may be a single Han character.
+    if layout_label is not None and translated == fixed_label(source.strip(), layout_label):
+        return
+    raise ServiceError(
+        "MODEL_OUTPUT_INCOMPLETE",
+        f"The translated {field} appears incomplete.",
+        422,
+        details={
+            "han_characters": han_count,
+            "required_han_characters": minimum_han,
+            "retained_name_credit": credit,
+        },
+    )
+
+
 def _validate_translation_field(source: str, translated: str, field: str) -> None:
     if not source:
         if translated:
@@ -225,24 +262,6 @@ def _validate_translation_field(source: str, translated: str, field: str) -> Non
             "MODEL_LANGUAGE_MISMATCH", f"The model returned the {field} mostly unchanged.", 422
         )
     minimum_han = required_han_count(source, field=field)
-    unprotected, _ = protect(source)
-    source_words = re.findall(r"[A-Za-z]{2,}", MARKER_PATTERN.sub(" ", unprotected))
-    if minimum_han and source_words and not _has_han(translated):
-        raise ServiceError(
-            "MODEL_LANGUAGE_MISMATCH", f"The {field} is not in Simplified Chinese.", 422
-        )
-    han_count = _han_count(translated)
-    credit = retained_name_credit(source, translated, minimum_han)
-    if han_count + credit < minimum_han:
-        raise ServiceError(
-            "MODEL_OUTPUT_INCOMPLETE",
-            f"The translated {field} appears incomplete.",
-            422,
-            details={
-                "han_characters": han_count,
-                "required_han_characters": minimum_han,
-                "retained_name_credit": credit,
-            },
-        )
+    _validate_han_coverage(source, translated, minimum_han, field)
     if field in {"paragraph", "abstract"}:
         _validate_sentence_completeness(source, translated, field)

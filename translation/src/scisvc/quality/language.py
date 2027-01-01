@@ -72,9 +72,14 @@ def unfinished_link(source: str, translated: str) -> bool:
 
 
 def source_was_echoed(source: str, translated: str) -> bool:
-    source = comparison_surface(source)
     translated = comparison_surface(translated)
-    protected, _ = protect(source)
+    plain_translated = re.sub(r"<code\b[^>]*>[\s\S]*?</code\s*>", " ", translated, flags=re.I)
+    plain_translated = LAYOUT_TOKEN_PATTERN.sub(" ", plain_translated)
+    output_words = re.findall(r"[A-Za-z]{3,}", plain_translated.casefold())
+    # An echo requires at least 70% of at least three words.
+    if len(output_words) < 3:
+        return False
+    protected, _ = protect(comparison_surface(source))
     plain_source = MARKER_PATTERN.sub(" ", protected)
     plain_source = re.sub(r"<code\b[^>]*>[\s\S]*?</code\s*>", " ", plain_source, flags=re.I)
     plain_source = LAYOUT_TOKEN_PATTERN.sub(" ", plain_source)
@@ -90,9 +95,6 @@ def source_was_echoed(source: str, translated: str) -> bool:
         source_words = [word.casefold() for word in re.findall(r"[A-Za-z]{3,}", plain_source)]
     if len(source_words) < 3:
         return False
-    plain_translated = re.sub(r"<code\b[^>]*>[\s\S]*?</code\s*>", " ", translated, flags=re.I)
-    plain_translated = LAYOUT_TOKEN_PATTERN.sub(" ", plain_translated)
-    output_words = re.findall(r"[A-Za-z]{3,}", plain_translated.casefold())
     overlap = sum((Counter(source_words) & Counter(output_words)).values())
     return overlap / len(source_words) >= 0.7
 

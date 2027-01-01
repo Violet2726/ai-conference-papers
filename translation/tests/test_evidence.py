@@ -243,6 +243,8 @@ def test_long_titlecase_run_generates_only_bounded_source_phrases(monkeypatch):
     source = f"We evaluate The {title_run} Corpus carefully."
 
     assert _untranslated_english_fragments(source, "我们评估了相关语料库。") == []
+    assert not inspected_runs
+    assert _untranslated_english_fragments(source, "我们评估了 Terma Termb 语料库。") == []
     assert inspected_runs
     assert all(phrase_count <= run_length * 11 for run_length, phrase_count in inspected_runs)
 
