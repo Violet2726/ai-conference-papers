@@ -334,7 +334,7 @@ class DocumentContext:
         layouts = []
         prefixes = set()
         parameter_counts = Counter()
-        name = ""
+        project = ""
         for number, page in enumerate(document, 1):
             # Extract one text layer without image buffers. PyMuPDF block
             # coordinates refer to the unrotated crop box.
@@ -377,7 +377,7 @@ class DocumentContext:
                     for span in line["spans"]
                     if span["flags"] & pymupdf.TEXT_FONT_MONOSPACED and not unpainted(span)
                 )
-                name = introduced_name(front, front, monospace=literals) or section_model_name(
+                project = introduced_name(front, front, monospace=literals) or section_model_name(
                     front
                 )
             for marker, body in printed_prefixes(text_blocks):
@@ -466,5 +466,5 @@ class DocumentContext:
             references_only=bool(reference_prefix and all(regions)),
             starts_in_references=bool(reference_prefix and regions[0]),
             figures=_document_figure_rows(lines, len(layouts)),
-            name=name,
+            name=project,
         )

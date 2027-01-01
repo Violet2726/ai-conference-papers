@@ -187,6 +187,7 @@ def test_real_underscore_strokes_are_claimed_only_by_a_complete_verified_name():
         assert not list(printed_parameters(page))
         page.draw_line((x, 86.8), (x + 3, 86.8), width=0.4)
         ctx = DocumentContext.read(doc)
+        assert not ctx.name
         value = "<style id='1'> learn rate</style>"
         text = ctx.vocabulary.restore_glued_spaces(value)
         assert text == "<style id='1'> learn_rate</style>"
@@ -204,3 +205,10 @@ def test_real_underscore_strokes_are_claimed_only_by_a_complete_verified_name():
         ambiguous = DocumentContext.read(doc)
         assert ambiguous.vocabulary.restore_glued_spaces(value) == value
         assert not ambiguous.source.parameters[1]
+
+        # An unrelated command on a later page must never take the
+        # place of the name introduced in the paper's title and abstract.
+        front = doc.new_page(pno=0)
+        front.insert_text((32, 50), "Example Toolkit: a shared implementation")
+        front.insert_text((32, 75), "We present Example Toolkit, a library for research.")
+        assert DocumentContext.read(doc).name == "Example Toolkit"
