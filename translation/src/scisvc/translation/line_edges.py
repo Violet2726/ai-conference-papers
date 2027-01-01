@@ -7,6 +7,7 @@ from itertools import groupby, pairwise
 
 import pymupdf
 
+from scisvc.text_shape import LIST_GLYPHS
 from scisvc.vocabulary import REFERENCE_LABEL_WORDS, REFERENCE_NAMES
 
 _HYPHENS = str.maketrans("", "", "-‐‑–")
@@ -30,11 +31,21 @@ def raised_label(span, previous, *, leading=False):
             return number
 
 
-def raised_note_starts(blocks):
-    """Identify a leading superscript by its own baseline and the text it introduces."""
+def margin_bullet(text, left, edge):
+    return text[:1] in LIST_GLYPHS and left <= edge + 3
+
+
+def printed_prefixes(blocks):
+    """Identify a raised note or repeated list margin with the text it introduces."""
     for block in blocks:
+        bullets = []
         for line in block.get("lines", ()):
             spans = [s for s in line["spans"] if s["text"].strip()]
+            if spans and spans[0]["text"].lstrip()[:1] in LIST_GLYPHS:
+                text = "".join(span["text"] for span in line["spans"]).strip()
+                if margin_bullet(text, line["bbox"][0], block["bbox"][0]) and text[1:2].isspace():
+                    bullets.append((text[0], text[1:].strip()))
+                continue
             if len(spans) < 2 or len(spans[0]["text"].strip()) > 3:
                 continue
             marker, body = spans[:2]
@@ -42,6 +53,8 @@ def raised_note_starts(blocks):
                 0
             ] - marker["origin"][0] < 3 * body["size"]:
                 yield number, "".join(span["text"] for span in spans[1:])
+        if len(bullets) >= 2:
+            yield from bullets
 
 
 def prose_lines(words):

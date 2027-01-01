@@ -156,7 +156,7 @@ Before seeing translations, record the evidence to inspect in both files. Keep t
 | --- | --- | --- |
 | Segmented regression | 1 | Three breakpoints in simulated data, test for at least one breakpoint, and the strict inequality for the p-value. Check the separate license column. |
 | Segmented regression | 2 | First slope and change of slope, noise and step function, nonlinear problem and linear approximation. Check both equations, the plot and its caption. |
-| Segmented regression | 3–4 | Bootstrap restarts to escape local optima, minimization of the information criterion with a complexity penalty, and intact links and references. |
+| Segmented regression | 3–4 | Check every item in Features against its own printed bullet, especially the first two. Verify bootstrap restarts to escape local optima, minimization of the information criterion with a complexity penalty, and intact links and references. |
 | Model ensembles | 1–2 | Which model assigns low perplexity to which data, normalization, sign of the combination, and the distinction between parameters and tokens. |
 | Model ensembles | 3 | Match both recall improvements to their respective cutoffs, comparator and table rows. |
 | Model ensembles | 4–6 | Processing times, total and additional costs, recall, example text, stated limitations and citations. |

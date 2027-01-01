@@ -12,6 +12,8 @@ from scisvc.vocabulary import (
     REFERENCE_LABEL_WORDS,
 )
 
+LIST_GLYPHS = frozenset("•◦▪‣●")
+
 # Count and repair the same source sentences. Equations often define
 # several symbols inside one sentence using parenthetical abbreviations.
 _ABBREVIATIONS = REFERENCE_ABBREVIATIONS | {

@@ -11,6 +11,7 @@ from scisvc.classification.annotations import (
     _is_pseudocode_instruction_line,
 )
 from scisvc.text_shape import ENUMERATED_ROW
+from scisvc.translation.line_edges import margin_bullet
 
 
 def _math_letter(c: str) -> bool:
@@ -170,9 +171,7 @@ def structured_row_bands(bounds, lines, fills=()):
 
     # A separate paragraph per leading bullet keeps wrapped lines
     # with their own item. A bullet inside an equation is not a margin.
-    bullets = [
-        i for i, row in enumerate(rows) if row["text"].startswith("•") and row["left"] <= x0 + 3
-    ]
+    bullets = [i for i, row in enumerate(rows) if margin_bullet(row["text"], row["left"], x0)]
     if not bullets and not markers:
         bullets = _drawn_bullets(rows, fills, x0, y0, y1)
     if len(bullets) >= 2:

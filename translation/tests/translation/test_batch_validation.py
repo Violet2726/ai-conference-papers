@@ -279,8 +279,72 @@ def test_only_standalone_retained_headings_can_leave_the_translation():
         assert not literal_heading(heading + body, label)
 
 
+def test_printed_list_markers_are_not_part_of_the_translation(monkeypatch):
+    from scisvc.translation.line_edges import printed_prefixes
+    from scisvc.translation.routing import plan_batch
+
+    body = "Compare results across both datasets."
+    bullet = "{v1}"
+    source = bullet + body
+    rows = [
+        {
+            "id": 1,
+            "input": source,
+            "layout_label": "plain text",
+            "formula_placeholders_hint": "{'{v1}': '•'}",
+        }
+    ]
+    blocks = [
+        {
+            "bbox": (32, 250, 230, 390),
+            "lines": [
+                {"bbox": (32, 260, 230, 272), "spans": [{"text": "• " + body}]},
+                {"bbox": (41, 280, 230, 292), "spans": [{"text": "• This is indented."}]},
+                {
+                    "bbox": (33, 300, 230, 312),
+                    "spans": [{"text": "•"}, {"text": " Check variance."}],
+                },
+            ],
+        }
+    ]
+    evidence = list(printed_prefixes(blocks))
+    assert evidence == [("•", body), ("•", "Check variance.")]
+    assert not list(printed_prefixes([{**blocks[0], "lines": blocks[0]["lines"][:2]}]))
+    answer = "对比两个数据集的结果。"
+    seen = []
+
+    def complete(messages, **options):
+        prompt = messages[-1]["content"]
+        assert "•" not in prompt
+        if options["request_kind"] == "paragraph_batch":
+            seen.append(_batch_texts(prompt)[1])
+            return json.dumps({1: answer})
+        seen.append(prompt.split("Now translate the following text:")[-1].strip())
+        return answer
+
+    session = _translator_with_completion(monkeypatch, complete)
+    vocabulary = session.document_vocabulary
+    vocabulary.prefixes = {vocabulary.prefix_key(n, s) for n, s in evidence}
+    value = session.do_llm_translate(_batch_prompt(rows), {"request_json_mode": True})
+    assert json.loads(value)[0]["output"] == bullet + answer
+    single = _translator_with_completion(monkeypatch, complete)
+    single.document_vocabulary = vocabulary
+    plan_batch(single, rows)
+    assert single.do_translate(source) == bullet + answer
+    assert seen == [body, body]
+    for text, label, glyph in [
+        (source, "table_cell", "•"),
+        (source, "plain text", "●"),
+        (source, "plain text", "∗"),
+        ("We also " + source, "plain text", "•"),
+        (source + bullet, "plain text", "•"),
+        ("{v1}Check unrelated terms.", "list_item", "•"),
+    ]:
+        assert not vocabulary.layout_prefix(text, label, {bullet: glyph})
+
+
 def test_printed_footnote_is_never_offered_as_an_experimental_count(monkeypatch):
-    from scisvc.translation.line_edges import raised_note_starts
+    from scisvc.translation.line_edges import printed_prefixes
     from scisvc.translation.routing import plan_batch
 
     caption = "We sampled the posterior with 1,200 iterations."
@@ -290,7 +354,7 @@ def test_printed_footnote_is_never_offered_as_an_experimental_count(monkeypatch)
         {"origin": (33, 703), "size": 9, "text": caption},
     ]
     blocks = [{"lines": [{"spans": spans}]}]
-    assert list(raised_note_starts(blocks)) == [("8", caption)]
+    assert list(printed_prefixes(blocks)) == [("8", caption)]
     seen = []
 
     def completion(messages, **kwargs):
@@ -315,7 +379,7 @@ def test_printed_footnote_is_never_offered_as_an_experimental_count(monkeypatch)
     ]
     translator = _translator_with_completion(monkeypatch, completion)
     vocabulary = translator.document_vocabulary
-    vocabulary.notes = {vocabulary.note_key(n, body) for n, body in raised_note_starts(blocks)}
+    vocabulary.prefixes = {vocabulary.prefix_key(n, body) for n, body in printed_prefixes(blocks)}
     answer = translator.do_llm_translate(_batch_prompt(rows), {"request_json_mode": True})
     value = json.loads(answer)[0]["output"]
     assert value.startswith("{v1}我们")
@@ -330,11 +394,11 @@ def test_printed_footnote_is_never_offered_as_an_experimental_count(monkeypatch)
     # The same number on the baseline, in a different sentence or a
     # different row class has no printed footnote evidence.
     spans[0]["origin"] = (29, 703)
-    assert not list(raised_note_starts(blocks))
+    assert not list(printed_prefixes(blocks))
     for text, label, digit in (
         (source, "plain text", "8"),
         (source, "abandon", "6"),
         ("{v1} samples were collected", "abandon", "8"),
         (source + " {v1}", "abandon", "8"),
     ):
-        assert not vocabulary.note_prefix(text, label, {"{v1}": digit})
+        assert not vocabulary.layout_prefix(text, label, {"{v1}": digit})

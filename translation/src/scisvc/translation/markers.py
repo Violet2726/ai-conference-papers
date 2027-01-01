@@ -16,6 +16,7 @@ from scisvc.text_shape import (
     ENGINE_PLACEHOLDER_PATTERN,
     IDENTIFIER_WITH_DIGIT_PATTERN,
     INTEGER_CALL,
+    LIST_GLYPHS,
     MARKER_PATTERN,
     RICH_TAG_PATTERN,
     UNCLOSED_MARKER,
@@ -515,7 +516,9 @@ def _printed_list_label(candidate, source, token, markers, formulas):
     # Use the very same printed cue as the prompt, including any styled
     # identifier. Never infer a number from item order or from prose.
     label = readings({token: markers[token]}, formulas).get(token, "")
-    if not re.fullmatch(r"[•◦▪‣●](?:[A-Za-z0-9][A-Za-z0-9.-]{0,31})?", label):
+    if label[:1] not in LIST_GLYPHS or not re.fullmatch(
+        r"(?:[A-Za-z0-9][A-Za-z0-9.-]{0,31})?", label[1:]
+    ):
         return None
     if not candidate.startswith(label) or candidate.count(label) != 1:
         return None

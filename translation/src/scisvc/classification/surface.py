@@ -12,6 +12,7 @@ from scisvc.text_shape import (
     BRACKET_PIECES,
     ENGINE_PLACEHOLDER_PATTERN,
     LAYOUT_TOKEN_PATTERN,
+    LIST_GLYPHS,
     MARKER_PATTERN,
     RICH_TAG_PATTERN,
     URL_PATTERN,
@@ -247,7 +248,7 @@ class DocumentVocabulary:
         # Match a complete printed block and its position in intermediate
         # parts, where link annotations and page numbers may have changed.
         self.fixed_layout: set[tuple[float, float, float, float, str]] = set()
-        self.notes: set[tuple[str, str]] = set()
+        self.prefixes: set[tuple[str, str]] = set()
         self.parameters: dict[str, str] = {}
         # A tall matrix can separate the two prose halves of one printed
         # sentence. Record both neighbours without flattening any entry.
@@ -267,22 +268,28 @@ class DocumentVocabulary:
         self._name_pattern: re.Pattern[str] | None = None
 
     @staticmethod
-    def note_key(marker: str, prose: str) -> tuple[str, str] | None:
+    def prefix_key(marker: str, prose: str) -> tuple[str, str] | None:
         prefix = "".join(unicodedata.normalize("NFKC", prose).split())[:12]
-        return (marker, prefix) if len(prefix) == 12 else None
+        minimum = 3 if marker in LIST_GLYPHS else 12
+        return (marker, prefix) if len(prefix) >= minimum else None
 
-    def note_prefix(self, text: str, label: str, formulas: dict[str, str]) -> str:
-        """Hold a proven footnote number outside the translation. A numeric
-        slot alone can also be a count, dimension or mathematical variable."""
-        if not self.notes or label not in {"abandon", "table_footnote"}:
+    def layout_prefix(self, text: str, label: str, formulas: dict[str, str]) -> str:
+        """Leave a proven margin label outside both translation and repair."""
+        if not self.prefixes:
             return ""
         slot = ENGINE_PLACEHOLDER_PATTERN.match(text)
         if not slot or text.count(slot[0]) != 1 or slot[0] not in formulas:
             return ""
+        marker = formulas[slot[0]].strip()
+        labels = (
+            {"plain text", "list_item"} if marker in LIST_GLYPHS else {"abandon", "table_footnote"}
+        )
+        if label not in labels:
+            return ""
         body = RICH_TAG_PATTERN.sub("", text[slot.end() :])
         body = ENGINE_PLACEHOLDER_PATTERN.sub(lambda m: formulas.get(m[0], m[0]), body)
-        key = self.note_key(formulas[slot[0]].strip(), body)
-        return slot[0] if key and key in self.notes else ""
+        key = self.prefix_key(marker, body)
+        return slot[0] if key and key in self.prefixes else ""
 
     @classmethod
     def from_document_text(cls, raw_text: str) -> "DocumentVocabulary":

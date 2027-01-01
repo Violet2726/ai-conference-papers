@@ -44,7 +44,7 @@ from scisvc.translation.callouts import marked_examples
 from scisvc.translation.geometry import horizontal_rules, opening_abstract
 from scisvc.translation.graphics import labels, printed_caption, unpainted
 from scisvc.translation.grids import captioned_grids
-from scisvc.translation.line_edges import raised_note_starts
+from scisvc.translation.line_edges import printed_prefixes
 from scisvc.translation.source import punctuation_text
 from scisvc.translation.structure import documented_templates, listing_rows, printed_parameters
 
@@ -328,7 +328,7 @@ class DocumentContext:
         block_ids: list[tuple[int, int]] = []
         layouts = []
         fixed_layout = set()
-        notes = set()
+        prefixes = set()
         parameter_counts = Counter()
         name = ""
         for number, page in enumerate(document, 1):
@@ -377,9 +377,9 @@ class DocumentContext:
                 name = introduced_name(front, front, monospace=literals) or section_model_name(
                     front
                 )
-            for marker, body in raised_note_starts(text_blocks):
-                if key := DocumentVocabulary.note_key(marker, body):
-                    notes.add(key)
+            for marker, body in printed_prefixes(text_blocks):
+                if key := DocumentVocabulary.prefix_key(marker, body):
+                    prefixes.add(key)
             if (invisible := dict(hidden_blocks(text_blocks))) and printed_caption(text_blocks):
                 pages.overlays[number] = {
                     i: invisible[b[5]] for i, b in enumerate(blocks) if b[5] in invisible
@@ -437,7 +437,7 @@ class DocumentContext:
         vocabulary = DocumentVocabulary.from_document_text(full_text)
         vocabulary.register_column_breaks(layouts)
         vocabulary.fixed_layout = fixed_layout
-        vocabulary.notes = notes
+        vocabulary.prefixes = prefixes
         # Do not conflate a matching prose phrase with a command.
         for name, count in parameter_counts.items():
             surface = name.replace("_", " ")

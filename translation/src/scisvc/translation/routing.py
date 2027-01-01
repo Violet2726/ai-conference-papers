@@ -253,7 +253,7 @@ def plan_batch(session: BoundedOpenAITranslator, source_rows: list[dict]) -> Bat
         else:
             context.fixed_prefix = literal_heading(
                 source, label
-            ) or session.document_vocabulary.note_prefix(source, label, formulas)
+            ) or session.document_vocabulary.layout_prefix(source, label, formulas)
             source = source.removeprefix(context.fixed_prefix)
         protected, markers = protect_row(source, formulas)
         if not parts and markers and not MARKER_PATTERN.sub("", protected).strip():
