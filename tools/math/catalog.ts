@@ -2,7 +2,7 @@
 // Process one published block at a time. Only aggregate counts enter reports.
 import { readFileSync } from 'node:fs'
 import { gunzipSync } from 'node:zlib'
-import { collect } from '../../paperdata/publish.ts'
+import { collect, hash } from '../../paperdata/publish.ts'
 import { prepareLocal } from '../../web/src/data/local.ts'
 import { type Formula, mathSpans, readingSpans } from '../../web/src/data/math.ts'
 
@@ -56,4 +56,15 @@ export async function scanMathFields(
   }
   if (records !== corpus.manifest.records || !total) throw Error('Incomplete catalog')
   return { ...corpus.id, records, papers, total, readerFormulas, styledGroups, maxPerField }
+}
+
+// Offline input to the translation check. Preserve the reader's raw UTF-16
+// offsets, including repeated expressions and styled text, without exporting
+// paper text or transforming it to the typesetter's presentation spelling.
+if (import.meta.main) {
+  const fields: Record<string, [number, number][]> = {}
+  const { snapshot, total } = await scanMathFields((text, spans) => {
+    fields[hash(Buffer.from(text))] = spans.map(({ index, end }) => [index, end])
+  })
+  process.stdout.write(JSON.stringify({ snapshot, total, fields }))
 }

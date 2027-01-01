@@ -8,6 +8,7 @@ import gzip
 import hashlib
 import json
 import os
+import re
 import threading
 from collections import Counter
 from pathlib import Path
@@ -50,6 +51,21 @@ def test_literal_probe_checks_the_actual_summary_fields_and_repeated_values(monk
     monkeypatch.setattr(catalog_acceptance, "prepare_summary", lambda *_: fields)
     with pytest.raises(ValueError, match=r"^Literal protection failed in fixture abstract$"):
         catalog_acceptance.check_literals(row, Counter())
+
+
+def test_reader_match_uses_raw_utf16_ranges_even_for_repeated_identical_text(monkeypatch):
+    title = "𝕽 $ y $ or $ y $"
+    row = dict(id="fixture", title=title)
+    fields = {hashlib.sha256(title.encode()).hexdigest(): [[3, 8], [12, 17]]}
+    counts = Counter()
+    catalog_acceptance.check_literals(row, counts, fields)
+    assert counts["reader_spans"] == counts["formula"] == 2
+    with pytest.raises(ValueError, match="Missing reader field"):
+        catalog_acceptance.check_literals(row, Counter(), {})
+    # A check based solely on the engine's matches would miss this omission.
+    monkeypatch.setattr(catalog_acceptance, "FORMULA_PATTERN", re.compile(r"\$ y \$$"))
+    with pytest.raises(ValueError, match="Reader formula mismatch in fixture title"):
+        catalog_acceptance.check_literals(row, Counter(), fields)
 
 
 def test_project_name_does_not_absorb_the_subtitle_in_the_catalog_request(monkeypatch):

@@ -67,6 +67,16 @@ For titles and abstracts containing a recognized formula, code span, URL, DOI li
 .venv/bin/python -m scripts.catalog_acceptance --catalog "$CATALOG" --snapshot "$SNAPSHOT"
 ~~~
 
+In the monorepo, build the locked WebAssembly core and use Node 24 to supply an independent set of ranges from the shared reader. Both commands must use the same pinned catalog. From `translation/` run
+
+~~~bash
+set -o pipefail
+node ../tools/math/catalog.ts | .venv/bin/python -m scripts.catalog_acceptance \
+  --reader-math --catalog ../paperdata/release --snapshot "$SNAPSHOT"
+~~~
+
+`reader_spans` includes inline style groups. Each raw UTF-16 range must also occur among the engine's protected expressions before presentation changes. The reader can leave extra notation such as display environments literal. Only field fingerprints and ranges travel through the pipe. The installed translation service needs neither the reader nor a catalog for text requests.
+
 ## Reproducible page layouts
 
 Use the PDF environment with the fixtures group. Set OUT to a private working directory and create it first. The following commands generate their own English test documents without a provider key or network access outside loopback. Use a fresh output path. The driver deletes its test-service uploads and results but retains a separate copy of the synthetic outputs for inspection.

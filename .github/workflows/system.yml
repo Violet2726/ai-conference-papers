@@ -56,9 +56,10 @@ jobs:
         run: .venv/bin/babeldoc --warmup
       - name: Check published locators and protected summary text against the pinned catalog
         working-directory: translation
+        shell: bash
         run: |
-          .venv/bin/python -m scripts.catalog_acceptance --catalog ../paperdata/release \
-            --snapshot "$(jq -er .snapshot ../paperdata/pin.json)"
+          node ../tools/math/catalog.ts | .venv/bin/python -m scripts.catalog_acceptance \
+            --reader-math --catalog ../paperdata/release --snapshot "$(jq -er .snapshot ../paperdata/pin.json)"
       - name: Validate the isolated runtime and the published locators without cloud credentials
         run: |
           dir="$RUNNER_TEMP/translator"

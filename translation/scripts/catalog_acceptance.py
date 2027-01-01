@@ -6,6 +6,7 @@ import argparse
 import gzip
 import hashlib
 import json
+import sys
 import time
 from collections import Counter
 from pathlib import Path
@@ -22,7 +23,7 @@ from scisvc.provider.summary import prepare_summary
 from scisvc.text_shape import CODE_PATTERN, EMAIL_PATTERN, FORMULA_PATTERN, URL_PATTERN
 
 
-def check_literals(row: dict, counts: Counter) -> None:
+def check_literals(row: dict, counts: Counter, reader_fields: dict | None = None) -> None:
     """Read source spellings before any TeX or whitespace normalization."""
     fields = None
     title, abstract = row["title"], row.get("abstract") or ""
@@ -44,10 +45,24 @@ def check_literals(row: dict, counts: Counter) -> None:
             ("email", EMAIL_PATTERN, "@"),
             ("code", CODE_PATTERN, "`<"),
         ):
-            if any(c in text for c in leads):
-                for match in pattern.finditer(text):
-                    expected[match[0]] += 1
-                    counts[kind] += 1
+            if not any(c in text for c in leads):
+                continue
+            matches = list(pattern.finditer(text))
+            if kind == "formula" and reader_fields is not None:
+                # Compare raw boundaries, even for repeated expressions.
+                # Display environments can remain literal in the reader.
+                bounds = reader_fields.get(hashlib.sha256(text.encode()).hexdigest())
+                if bounds is None:
+                    raise ValueError(f"Missing reader field in {row['id']} {name}")
+                protected = {
+                    tuple(len(text[:i].encode("utf-16-le")) // 2 for i in m.span()) for m in matches
+                }
+                if any(tuple(pair) not in protected for pair in bounds):
+                    raise ValueError(f"Reader formula mismatch in {row['id']} {name}")
+                counts["reader_spans"] += len(bounds)
+            for match in matches:
+                expected[match[0]] += 1
+                counts[kind] += 1
         if not expected:
             continue
         counts["fields_with_literals"] += 1
@@ -64,11 +79,13 @@ def check_literals(row: dict, counts: Counter) -> None:
                 raise ValueError(f"Literal protection failed in {row['id']} {name}")
 
 
-def check(root: Path, pin: str) -> dict:
+def check(root: Path, pin: str, reader_math: dict | None = None) -> dict:
     started = time.perf_counter()
     raw = (root / "manifest.json").read_bytes()
     if hashlib.sha256(raw).hexdigest() != pin:
         raise ValueError("Catalog fingerprint does not match")
+    if reader_math is not None and reader_math["snapshot"] != pin:
+        raise ValueError("Reader fingerprint does not match")
     manifest = json.loads(raw)
     expected = manifest["records"]
 
@@ -99,12 +116,15 @@ def check(root: Path, pin: str) -> dict:
     files = read(directory)
     eligible = {"accepted", "published"}
     literals = Counter()
+    fields = reader_math["fields"] if reader_math is not None else None
 
     for item in files:
         for row in read(item):
-            check_literals(row, literals)
+            check_literals(row, literals, fields)
             if row["pdf_url"] and row["status"] in eligible:
                 hosts[urlsplit(row["pdf_url"]).hostname] += 1
+    if reader_math is not None and not literals["reader_spans"] == reader_math["total"] > 0:
+        raise ValueError("Incomplete reader formula scan")
     settings = Settings(
         _env_file=None,
         catalog_dir=root,
@@ -165,5 +185,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--catalog", required=True, type=Path)
     parser.add_argument("--snapshot", required=True)
+    parser.add_argument("--reader-math", action="store_true", help="Read WASM spans from stdin")
     args = parser.parse_args()
-    print(json.dumps(check(args.catalog, args.snapshot), indent=2))
+    math = json.load(sys.stdin) if args.reader_math else None
+    print(json.dumps(check(args.catalog, args.snapshot, math), indent=2))

@@ -192,12 +192,14 @@ def test_manual_runs_do_not_depend_on_a_previous_commit_message():
     assert dispatch("reader", "123 456").jobs(["core/src/lib.rs"]) == {"iphone"}
     assert dispatch("model").jobs(["ios/App/Reader.swift"]) == {"pdf", "wasm"}
     assert dispatch("math").jobs([]) == plan(["tools/math/main.swift"]) == {"math", "wasm"}
-    assert plan(["tools/math/catalog.ts"]) == {"math", "interop", "accounts", "wasm"}
+    assert plan(["tools/math/catalog.ts"]) == {"math", "interop", "accounts", "wasm", "pdf"}
+    for path in ("paperdata/publish.ts", "paperdata/reader/core.ts", "paperdata/reader/snapshot.ts"):
+        assert "pdf" in plan([path])
     for path in ("ios/App/FormulaLayout.swift", "ios/Scripts/math_package.py"):
         assert plan([path]) == {"iphone", "math", "wasm"}
     assert plan(["core/src/math.rs"]) == plan(["core/src/api.rs"]) | {"math"}
     assert plan(["core/src/math/prose.rs"]) == plan(["core/src/math.rs"])
-    assert plan(["web/src/data/math.ts"]) == plan(["web/src/data/client.ts"]) | {"math"}
+    assert plan(["web/src/data/math.ts"]) == plan(["web/src/data/client.ts"]) | {"math", "pdf"}
     assert plan(["web/src/data/local.ts"]) == plan(["web/src/data/math.ts"])
     full = dispatch("full", "123 456")
     assert full == push("[full-check] [reader-check 123 456] [model-check] [gemma4]")
