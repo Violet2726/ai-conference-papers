@@ -1,5 +1,6 @@
 """Plan independent builds from a complete Git diff, including both sides of moves."""
 
+import argparse
 import json
 import os
 import re
@@ -9,6 +10,7 @@ from pathlib import Path
 
 # First match wins. The outputs are consumers, not folders to build recursively.
 ALL = "rust python wheels data web accounts interop translation pdf swift iphone".split()
+CORE_CONSUMERS = "rust wheels data web interop iphone pdf"
 RULES = [
     ((".github/workflows/ios.",), "iphone"),
     ((".github/workflows/python.",), "wheels data"),
@@ -25,10 +27,10 @@ RULES = [
     (("ios/README", "ios/INSTALL"), ""),
     (("ios/",), "iphone"),
     (("core/tests/", "core/notices."), "rust"),
-    (("core/src/math.", "core/src/math/"), "rust wheels data web interop iphone math"),
+    (("core/src/math.", "core/src/math/"), CORE_CONSUMERS + " math"),
     (("LICENSE", "core/NOTICES.txt"), "rust wheels web iphone"),
-    (("core/build-wasm.",), "rust web interop"),
-    (("core/", "rust-toolchain.toml"), "rust wheels data web interop iphone"),
+    (("core/build-wasm.",), "rust web interop pdf"),
+    (("core/", "rust-toolchain.toml"), CORE_CONSUMERS),
     (("paperdata/pipeline/compile.",), "data web swift"),
     (("paperdata/pipeline/", "paperdata/schema/", "paperdata/sources/"), "data"),
     # Existing installations select a new publication without recompiling the app.
@@ -198,6 +200,10 @@ def acceptance(event: str, payload: dict) -> Acceptance:
     live = "model-check" in tags
     if len(papers) > 1 or len(models) > 1 or ((papers or models) and not live):
         raise ValueError("Select one set and one model with [model-check]")
+    if "full-check" in tags and (not reader or not live):
+        raise ValueError(
+            "[full-check] requires [reader-check RANGE_RUN STATISTICS_RUN] and [model-check]"
+        )
     return Acceptance(
         "full" if "full-check" in tags else "changed",
         reader,
@@ -206,13 +212,46 @@ def acceptance(event: str, payload: dict) -> Acceptance:
     )
 
 
-if __name__ == "__main__":
-    event = os.getenv("GITHUB_EVENT_NAME", "")
-    payload = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes()) if event else {}
-    checks = acceptance(event, payload)
-    paths = changes(os.getenv("BASE", "")) if checks.suite == "changed" or event == "push" else []
+def preview_push() -> tuple[Acceptance, list[str]]:
+    """Use the last commit for selectors, but every outgoing commit for the diff."""
+
+    def git(*args: str) -> str:
+        return subprocess.check_output(["git", *args], encoding="utf-8").strip()
+
+    payload = {
+        "ref": git("symbolic-ref", "HEAD"),
+        "head_commit": {"message": git("log", "-1", "--format=%B")},
+    }
+    checks = acceptance("push", payload)
+    return checks, changes(git("rev-parse", "--verify", "refs/remotes/origin/dev/monorepo^{commit}"))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--push",
+        action="store_true",
+        help="Preview commits since the last fetch of origin/dev/monorepo",
+    )
+    local = parser.parse_args().push
+    if local:
+        try:
+            checks, paths = preview_push()
+        except ValueError as error:
+            parser.error(str(error))
+    else:
+        event = os.getenv("GITHUB_EVENT_NAME", "")
+        payload = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes()) if event else {}
+        checks = acceptance(event, payload)
+        paths = changes(os.getenv("BASE", "")) if checks.suite == "changed" or event == "push" else []
     jobs = checks.jobs(paths)
     print("Changed paths:", len(paths), "Consumers:", " ".join(sorted(jobs)))
+    print(
+        "Live inference:", " ".join([checks.model, checks.paper]) if checks.model else "not requested"
+    )
+    print("Reader runs:", checks.reader or "not requested")
+    if local:
+        return
     if out := os.getenv("GITHUB_OUTPUT"):
         with Path(out).open("a") as f:
             for job in [*ALL, "wasm", "math"]:
@@ -228,3 +267,7 @@ if __name__ == "__main__":
             print("\nReader editions —", checks.reader or "not requested", file=f)
             if "iphone" in jobs and not checks.reader:
                 print("\nOriginal PDF only. No translated reader or verified IPA delivery.", file=f)
+
+
+if __name__ == "__main__":
+    main()

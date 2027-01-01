@@ -80,7 +80,9 @@ gh workflow run ci.yml --ref dev/monorepo -f suite=reader -f reader_runs="$RANGE
 gh workflow run ci.yml --ref dev/monorepo -f suite=full -f reader_runs="$RANGE_RUN $STATISTICS_RUN" -f paper=article -f model=qwen3
 ~~~
 
-推送时也可在同一末条提交上组合 `[full-check]`、`[reader-check 节选ID 全文ID]`、`[model-check]` 与所选模型、论文标记。缺少样本、重复或冲突的选择会中止验收。普通改动按差异选取作业，查看 `scope` 摘要确认实际范围。模型和模拟器附件保留 7 天。自动核验不评定语义，必须另外复核译稿及与原文的对应关系。
+推送时，全量验收必须在末条提交中同时写入 `[full-check] [reader-check 节选ID 全文ID] [model-check]`，可再指定模型与论文。仅联读可单用 `[reader-check 节选ID 全文ID]`。普通改动按差异选取作业。缺少样本、重复或冲突的选择会中止验收。
+
+推送前先 `git fetch origin dev/monorepo`，在集成分支执行 `python3 tools/impact.py --push`。这会用工作区中的脚本读取已提交的末条消息与相对 `origin/dev/monorepo` 的完整差异，列出将运行的作业、推理和联读选择。预检不访问 GitHub，译稿是否有效由远端 `scope` 和联读作业确认。自动核验不评定语义，必须另外复核译稿及与原文的对应关系。
 
 共享命令 `math_spans` 接收原文 `text`，不需打开目录。返回顺序互不重叠的左闭右开范围 `start_utf16`、`end_utf16`，含定界符，与 TextKit 及 DOM 的 UTF-16 单位一致。检索仍用原文 Unicode 标量偏移，先换算再映射到显示位置。`latex` 只供排版，`display` 区分行内与行间。导入时的双重转义及明确的数字百分号仅作显示修正。复制、摘录、指纹和来源核对始终读取原文。输入超过 100,000 个 UTF-16 单位、超过扫描预算或语法不支持时保留原文。Web 主线程复用 Worker 已校验的编译模块，另建无目录的实例，不传送工作内存。
 

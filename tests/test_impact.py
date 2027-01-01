@@ -21,7 +21,7 @@ from ios.Scripts.verify_captures import (
     verify_formula_note,
     verify_upgrade,
 )
-from tools.impact import ALL, Acceptance, acceptance, plan
+from tools.impact import ALL, Acceptance, acceptance, plan, preview_push
 
 
 def test_release_can_ship_without_rebuilding_an_installed_client():
@@ -43,7 +43,10 @@ def test_changes_follow_implementations_and_consumers():
     assert plan([], reader=True) == {"iphone"}
     assert {"translation", "pdf", "interop", "iphone"} <= plan(["tests/translation-papers.json"])
     assert {"web", "accounts", "interop", "pdf"} <= plan(["contracts/position.ts"])
-    assert {"iphone", "web", "interop", "wheels", "python", "data", "rust"} <= plan(["core/src/api.rs"])
+    assert {"iphone", "web", "interop", "wheels", "python", "data", "rust", "pdf"} <= plan(
+        ["core/src/api.rs"]
+    )
+    assert {"web", "pdf", "accounts", "wasm"} <= plan(["core/build-wasm.sh"])
     assert plan(["translation/src/scisvc/worker.py"]) == {"translation", "accounts", "pdf", "wasm"}
     assert "translation" not in plan(["cloud/db/schema.sql"])
     assert "iphone" not in plan(["web/src/views/Reader.vue"])
@@ -82,6 +85,35 @@ BRANCH = "refs/heads/dev/monorepo"
 
 def push(message):
     return acceptance("push", {"ref": BRANCH, "head_commit": {"message": message}})
+
+
+def test_push_preview_checks_the_tip_and_the_complete_outgoing_diff(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+    def git(*args):
+        subprocess.run(["git", *args], check=True)
+
+    git("init", "-b", "dev/monorepo")
+    git("config", "user.name", "Test")
+    git("config", "user.email", "test@example.invalid")
+    git("config", "commit.gpgSign", "false")
+    Path("README.md").touch()
+    git("add", ".")
+    git("commit", "-m", "base")
+    git("update-ref", "refs/remotes/origin/dev/monorepo", "HEAD")
+    Path("core/src").mkdir(parents=True)
+    Path("core/src/api.rs").touch()
+    git("add", ".")
+    git("commit", "-m", "[full-check] [reader-check 12 34]")
+    with pytest.raises(ValueError, match="model-check"):
+        preview_push()
+    Path("README.md").unlink()
+    git("commit", "-am", "readers", "-m", "[reader-check 12 34]")
+    Path("core/src/api.rs").unlink()  # Uncommitted changes cannot affect CI.
+    checks, paths = preview_push()
+    assert checks == Acceptance(reader="12 34")
+    assert set(paths) == {"README.md", "core/src/api.rs"}
+    assert {"iphone", "web", "pdf", "wheels"} <= checks.jobs(paths)
 
 
 def test_end_to_end_selection_is_explicit_and_bound_to_the_integration_branch():
