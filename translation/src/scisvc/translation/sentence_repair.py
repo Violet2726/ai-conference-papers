@@ -99,6 +99,7 @@ def repair_short_line(
             minimum_han_source=minimum_han_source,
         )
     except ServiceError as error:
+        session.check_repairable(error)
         session._record_repair_diagnostic(
             {
                 "stage": "short_line_repair_failed",
@@ -215,6 +216,7 @@ def translate_piece(
             session.translations.remember_piece(key, piece_translation)
             return piece_translation
         except ServiceError as piece_error:
+            session.check_repairable(piece_error)
             session._record_repair_diagnostic(
                 {
                     "stage": "sentence_piece_failed",

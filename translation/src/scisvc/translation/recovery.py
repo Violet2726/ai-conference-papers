@@ -58,8 +58,7 @@ def restore_model_text(
                     normalize_marker_context(revised, source_request, markers), markers
                 ), revised
         except ServiceError as error:
-            if error.code not in {"MODEL_OUTPUT_INVALID", "PROTECTED_CONTENT_MISMATCH"}:
-                raise
+            session.check_repairable(error, {"MODEL_OUTPUT_INVALID", "PROTECTED_CONTENT_MISMATCH"})
             # The structurally valid draft still receives a quality warning.
     return translated, candidate
 

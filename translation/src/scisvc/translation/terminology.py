@@ -245,8 +245,9 @@ class DocumentGlossary:
             except ServiceError as error:
                 # Malformed optional terminology cannot replace prior terms.
                 # Provider, cancellation and budget errors belong to the job.
-                if not error.code.startswith("MODEL_OUTPUT_"):
-                    raise
+                self.session.check_repairable(
+                    error, {"MODEL_OUTPUT_INVALID", "MODEL_OUTPUT_TRUNCATED"}
+                )
                 self.status = "incomplete"
                 return existing
             # A broken entry cannot supply guidance, nor should it discard

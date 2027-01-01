@@ -172,12 +172,17 @@ def translate_batch(session: BoundedOpenAITranslator, prefix: str, source_rows: 
     source_rows_by_id = {row["id"]: row for row in source_rows}
 
     plan = plan_batch(session, source_rows)
-    # A failing title context or row must not discard the
-    # rest of the batch: every other row is still translated
-    # and cached, so BabelDOC's per-row fallback retry only
-    # redoes the row that actually failed. The first error
-    # is raised after the whole batch has been processed.
+    # Preserve valid rows after a local content failure so that fallback
+    # only translates the failed rows. Stop immediately on a broker error,
+    # even if an earlier row already failed a content check.
     first_error: ServiceError | None = None
+
+    def remember_failure(error: ServiceError):
+        nonlocal first_error
+        session.check_repairable(error)
+        if first_error is None:
+            first_error = error
+
     title_translations: dict[int, str] = {}
     for context in plan.title_contexts:
         ids = context["ids_in_reading_order"]
@@ -207,8 +212,7 @@ def translate_batch(session: BoundedOpenAITranslator, prefix: str, source_rows: 
                 )
             )
         except ServiceError as error:
-            if first_error is None:
-                first_error = error
+            remember_failure(error)
 
     model_translations: dict[int, str] = dict(plan.cached_translations)
     for group in plan.continuation_groups:
@@ -217,8 +221,7 @@ def translate_batch(session: BoundedOpenAITranslator, prefix: str, source_rows: 
             try:
                 parts = translate_continuation(session, group)
             except ServiceError as error:
-                if first_error is None:
-                    first_error = error
+                remember_failure(error)
                 continue
             session.translations.remember_continuation(group, parts)
         model_translations.update(parts)
@@ -258,8 +261,7 @@ def translate_batch(session: BoundedOpenAITranslator, prefix: str, source_rows: 
                         formulas=context.formulas,
                     )
             except ServiceError as error:
-                if first_error is None:
-                    first_error = error
+                remember_failure(error)
                 continue
             model_translations[row_id] = translated
             session.translations.remember(source, label, translated, context.formulas)
@@ -284,8 +286,7 @@ def translate_batch(session: BoundedOpenAITranslator, prefix: str, source_rows: 
                     minimum_han_source=terminal_formula_prose_source(restored_duplicate),
                 )
             except ServiceError as error:
-                if first_error is None:
-                    first_error = error
+                remember_failure(error)
                 continue
         model_translations[row_id] = model_translations[representative_id]
     if first_error is not None:

@@ -63,6 +63,17 @@ from scisvc.translation.source import (
 )
 from scisvc.translation.terminology import DocumentGlossary
 
+# Local checks of a completed reply. A failed dispatch, cancellation,
+# refusal or exhausted budget cannot authorize another completion.
+_REPAIRABLE_TEXT_ERRORS = frozenset(
+    {
+        "MODEL_OUTPUT_INVALID",
+        "MODEL_OUTPUT_INCOMPLETE",
+        "MODEL_LANGUAGE_MISMATCH",
+        "PROTECTED_CONTENT_MISMATCH",
+    }
+)
+
 
 class BoundedOpenAITranslator(OpenAITranslator):
     """The BabelDOC callback adapter, with bounded OpenAI-compatible calls."""
@@ -175,6 +186,18 @@ class BoundedOpenAITranslator(OpenAITranslator):
         # row path restores must not re-enter through the context.
         return plain_text(self._restore_input_spaces(previous))
 
+    def check_repairable(self, error: ServiceError, allowed=_REPAIRABLE_TEXT_ERRORS) -> None:
+        """Only local content failures can authorize fallback.
+
+        The broker and the local JSON parser can both report invalid
+        output. The origin of a failed dispatch takes priority over a
+        matching code or an earlier row's local validation error.
+        """
+        if self.fatal_provider_error is not None:
+            raise self.fatal_provider_error
+        if error.code not in allowed:
+            raise error
+
     def _completion(
         self, messages, *, json_mode: bool = False, request_kind: str = "paragraph_batch"
     ):
@@ -185,11 +208,11 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 messages, request_kind=request_kind, json_mode=json_mode
             )
         except ServiceError as error:
-            # The broker owns retries. A transport failure may already be billable.
-            if error.code.startswith(
-                ("PROVIDER_", "MODEL_BUDGET", "MODEL_COST", "MODEL_CHANNEL")
-            ) or error.code in {"EGRESS_DENIED", "TASK_CANCELLED"}:
-                self.fatal_provider_error = error
+            # The broker owns dispatch retries. Even an unfamiliar failure
+            # can already be billable. Only an explicit length stop on the
+            # optional glossary is a settled, recoverable dispatch result.
+            if not (request_kind == "glossary" and error.code == "MODEL_OUTPUT_TRUNCATED"):
+                self.fatal_provider_error = self.fatal_provider_error or error
             raise
         if usage.total_tokens:
             self.token_count.inc(usage.total_tokens)

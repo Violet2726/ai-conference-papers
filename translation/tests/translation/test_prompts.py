@@ -96,6 +96,101 @@ def test_babeldoc_counters_add_each_request_once():
     assert translator.token_count.value == 35
 
 
+@pytest.mark.parametrize("short_line", [True, False])
+@pytest.mark.parametrize(
+    "code",
+    [
+        "PROVIDER_TIMEOUT",
+        "TASK_TIMEOUT",
+        "TASK_CANCELLED",
+        "MODEL_COST_BUDGET_EXCEEDED",
+        "MODEL_REFUSED",
+        "MODEL_OUTPUT_TOO_LARGE",
+        "MODEL_OUTPUT_INVALID",
+        "MODEL_OUTPUT_TRUNCATED",
+        "UNFAMILIAR_GATEWAY_ERROR",
+    ],
+)
+def test_a_failed_nested_dispatch_cannot_become_a_new_piece_or_row(short_line, code):
+    from scisvc.translation.sentence_repair import repair_short_line, translate_piece
+
+    gateway = Mock(spec=Completions)
+    stopped = ServiceError(code, "Stopped", 502)
+    gateway.complete.side_effect = [
+        (json.dumps({"translation": "我们评估该方法。"}), Counters(17, 6)),
+        stopped,
+    ]
+    session = BoundedOpenAITranslator("test", "en", "zh-CN", gateway)
+    prompt, markers = "We evaluate [[V1]].", {"[[V1]]": "ABC"}
+    with pytest.raises(ServiceError) as raised:
+        if short_line:
+            repair_short_line(session, "We evaluate ABC.", prompt, markers)
+        else:
+            translate_piece(
+                session,
+                prompt,
+                markers,
+                neighbours={},
+                opening="",
+                closing="",
+                layout_label="",
+                piece_index=1,
+                piece_count=2,
+            )
+    assert raised.value is stopped
+    # A later PDF callback must see the same failure before reaching the gateway.
+    with pytest.raises(ServiceError) as later:
+        session._completion([], request_kind="paragraph_fallback")
+    assert later.value is stopped
+    assert [call.kwargs["request_kind"] for call in gateway.complete.call_args_list] == [
+        "paragraph_short_line_repair" if short_line else "paragraph_sentence_repair",
+        "marker_repair",
+    ]
+    assert session.token_count.value == 23
+
+
+def test_a_later_dispatch_failure_outranks_the_first_rows_content_error(monkeypatch):
+    from scisvc.translation import batch
+
+    seen = []
+    stopped = ServiceError("PROVIDER_TIMEOUT", "Stopped", 504)
+
+    def validate(_session, source, *args, **kwargs):
+        seen.append(source)
+        if len(seen) == 1:
+            raise ServiceError("MODEL_OUTPUT_INCOMPLETE", "Local error", 422)
+        raise stopped
+
+    monkeypatch.setattr(batch, "validate_candidate", validate)
+    session = _translator_with_completion(
+        monkeypatch, lambda *a, **kw: json.dumps({"0": "译文甲", "1": "译文乙", "2": "译文丙"})
+    )
+    sources = [
+        "The model predicts the next item.",
+        "We evaluate different loss functions.",
+        "The test set contains independent observations.",
+    ]
+    rows = [{"id": i, "input": src, "layout_label": "plain text"} for i, src in enumerate(sources)]
+    with pytest.raises(ServiceError) as raised:
+        batch.translate_batch(session, "", rows)
+    assert raised.value is stopped
+    assert seen == sources[:2]
+
+
+def test_only_a_settled_optional_glossary_length_stop_permits_later_dispatches():
+    gateway = Mock(spec=Completions)
+    gateway.complete.side_effect = [
+        ServiceError("MODEL_OUTPUT_TRUNCATED", "Too long", 422),
+        ("completed", Counters(21, 7)),
+    ]
+    session = BoundedOpenAITranslator("test", "en", "zh-CN", gateway)
+    session.terminology.collect("We evaluate the sampling method.")
+    assert session.terminology.build() == []
+    assert session.terminology.status == "incomplete"
+    assert session._completion([], request_kind="paragraph_batch") == "completed"
+    assert gateway.complete.call_count == 2
+
+
 def test_babeldoc_never_resends_an_ambiguous_provider_failure(monkeypatch):
     translator = BoundedOpenAITranslator("test", "en", "zh-CN", Mock(spec=Completions))
     calls = 0

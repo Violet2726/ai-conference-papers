@@ -109,8 +109,7 @@ def validate_candidate(
             session, candidate, protected_source, markers, formulas=formulas
         )
     except ServiceError as error:
-        if error.code not in {"MODEL_OUTPUT_INVALID", "PROTECTED_CONTENT_MISMATCH"}:
-            raise
+        session.check_repairable(error, {"MODEL_OUTPUT_INVALID", "PROTECTED_CONTENT_MISMATCH"})
         validation_details = error.details
         translated = ""
 
@@ -168,13 +167,7 @@ def validate_candidate(
             )
             translated = checked(translated)
         except ServiceError as repair_error:
-            if repair_error.code not in {
-                "MODEL_OUTPUT_INVALID",
-                "MODEL_OUTPUT_INCOMPLETE",
-                "MODEL_LANGUAGE_MISMATCH",
-                "PROTECTED_CONTENT_MISMATCH",
-            }:
-                raise
+            session.check_repairable(repair_error)
             # A whole-paragraph repair can fail deterministically on a
             # dense paragraph (many protected values in one request)
             # while each sentence translates cleanly on its own. One
@@ -307,13 +300,7 @@ def validate_candidate(
             ):
                 translated = revised
         except ServiceError as error:
-            if error.code not in {
-                "MODEL_OUTPUT_INVALID",
-                "MODEL_OUTPUT_INCOMPLETE",
-                "MODEL_LANGUAGE_MISMATCH",
-                "PROTECTED_CONTENT_MISMATCH",
-            }:
-                raise
+            session.check_repairable(error)
     return _restore_source_surface(
         source,
         _render_dotted_leaders(source, space_rich_boundaries(translated)),

@@ -177,7 +177,11 @@ Compare `usage` and elapsed seconds in each receipt, together with completed cal
 
 `max_request_tokens` is the largest sum of prompt and completion tokens reported together for one dispatch in that group. Incomplete pairs never contribute to that peak. Use the measured peak as a lower bound when sizing the context. Leave room for longer inputs, different tokenizers and longer completions.
 
-Terminology requests at most 60 pairs per part, limited by the remaining space and the count of recurring expressions and table labels. Even a sparse part has room for up to 12 terms from the excerpts. An unmapped glyph or formula slot marks a gap in this evidence. It cannot supply a term or join the words on either side. The original glyphs remain in the PDF translation path.
+Terminology requests at most 60 pairs per part, limited by the remaining space and the count of recurring expressions and table labels. Even a sparse part has room for up to 12 terms from the excerpts. Complete author–year attributions, unmapped glyphs and unreadable formula slots mark gaps in the evidence. They cannot supply terms or join the words on either side. The original values remain in the PDF translation path.
+
+Guidance and post-translation review match whole expressions, including attested regular plurals. Check a term both on its own and inside a longer phrase. A consistent rendering can still be factually wrong. For high-frequency concepts, read the original in context and check occurrences in both rendered editions. Independent reverse translations can suggest examples to inspect. Synonyms and broader terms make a string comparison insufficient.
+
+When testing recovery, inject an error at a nested dispatch such as a marker repair. Assert that the short-line or sentence callback, the enclosing batch and any subsequent callback propagate the broker failure without issuing another request. Check the original token counters. The same error code can arise locally while validating a completed reply, where a bounded correction may still be appropriate.
 
 The output ceiling is 4,096 tokens or the lower applicable limit. A provider length stop consumes the request and any reported usage. The checkpoint records a `MODEL_OUTPUT_TRUNCATED` error for that glossary instead of partial terms. Replay keeps earlier terms, raises `terminology_incomplete` for review and skips a second call. Timeouts, refusals, transport failures and budget errors still stop the job. A length stop on prose can only use the separate metered retry rule.
 
