@@ -248,9 +248,9 @@ def translate_batch(session: BoundedOpenAITranslator, prefix: str, source_rows: 
                         annotation, translated_annotation, label
                     )
                 else:
-                    translated = context.note + validate_candidate(
+                    translated = context.fixed_prefix + validate_candidate(
                         session,
-                        source.removeprefix(context.note),
+                        source.removeprefix(context.fixed_prefix),
                         plan.protected_inputs[row_id],
                         candidate,
                         plan.marker_maps[row_id],

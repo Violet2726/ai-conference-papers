@@ -136,6 +136,60 @@ def test_batch_rejects_ambiguous_or_incomplete_id_bindings(monkeypatch, reply):
     assert not translator.translations.pairs()
 
 
+@pytest.mark.parametrize("mode", ["batch", "recovery", "single"])
+def test_styled_identifier_heading_cannot_take_credit_for_the_body(monkeypatch, mode):
+    from scisvc.translation.routing import plan_batch
+
+    heading = '<style id="1">VQ-VAE. </style>'
+    source = heading + "<style id='3'>Researchers introduced a new training method.</style>"
+    rows = [{"id": 5, "input": source, "layout_label": "plain text"}]
+    seen = []
+
+    def completion(messages, **kwargs):
+        data = messages[-1]["content"]
+        batch = kwargs["request_kind"] == "paragraph_batch"
+        row = (
+            _batch_texts(data)[5]
+            if batch
+            else data.split("Now translate the following text:")[-1].strip()
+        )
+        seen.append(row)
+        answer = "研究人员提出了一种新的训练方法。"
+        return json.dumps({5: answer}) if batch else answer
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    if mode == "batch":
+        result = translator.do_llm_translate(_batch_prompt(rows), {"request_json_mode": True})
+        result = json.loads(result)[0]["output"]
+    else:
+        if mode == "recovery":
+            plan_batch(translator, rows)
+        result = translator.do_translate(source)
+    assert seen == ["Researchers introduced a new training method."]
+    assert result == heading + "<style id='3'>研究人员提出了一种新的训练方法。</style>"
+
+
+def test_only_standalone_retained_headings_can_leave_the_translation():
+    from scisvc.translation.headings import literal_heading
+
+    heading = "<style id='1'>CNN: </style>"
+    body = "Researchers compared the predictions on held-out data."
+    assert literal_heading(heading + body, "plain text") == heading
+    for text in (
+        "CNN. " + body,
+        "<style id='1'>CNN</style> achieved higher accuracy.",
+        "<style id='1'>RESULTS. </style>" + body,
+        "<style id='1'>Training time. </style>" + body,
+        "<style id='1'>Li. </style>" + body,
+        heading + "the new model.",
+        heading + "The authors used a total of",
+        heading + "{v1}",
+    ):
+        assert not literal_heading(text, "plain text")
+    for label in ("title", "table_cell", "figure_caption"):
+        assert not literal_heading(heading + body, label)
+
+
 def test_printed_footnote_is_never_offered_as_an_experimental_count(monkeypatch):
     from scisvc.translation.line_edges import raised_note_starts
     from scisvc.translation.routing import plan_batch

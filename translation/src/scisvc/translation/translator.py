@@ -41,6 +41,7 @@ from scisvc.translation.continuations import (
     _is_continuation_slice,
     reference_display,
 )
+from scisvc.translation.headings import literal_heading
 from scisvc.translation.markers import model_prose
 from scisvc.translation.paragraphs import validate_candidate
 from scisvc.translation.prompts import (
@@ -289,7 +290,8 @@ class BoundedOpenAITranslator(OpenAITranslator):
             if parts := context.annotation or inline_annotation_parts(text):
                 translated = self._translate_inline_annotation(parts, label)
             else:
-                body = text.removeprefix(context.note)
+                prefix = context.fixed_prefix or literal_heading(text, label)
+                body = text.removeprefix(prefix)
                 protected, markers = self._protect_engine_input(body, formulas=context.formulas)
                 prose = model_prose(protected, markers)
                 messages = self.prompt(
@@ -302,7 +304,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 if label == KEYWORD_LIST_LABEL:
                     messages[0]["content"] += _KEYWORD_LIST_GUIDANCE
                 candidate = prose.wrap(self._completion_with_empty_retry(messages))
-                translated = context.note + validate_candidate(
+                translated = prefix + validate_candidate(
                     self,
                     body,
                     protected,

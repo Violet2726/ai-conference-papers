@@ -25,6 +25,7 @@ from scisvc.translation.continuations import (
     _continuation_shape,
     joined_source,
 )
+from scisvc.translation.headings import literal_heading
 from scisvc.translation.references import is_reference_row, reference_ids
 from scisvc.translation.reuse import RowKey, row_key
 from scisvc.translation.roles import formula_values
@@ -42,7 +43,7 @@ class RowContext:
     preceding: str | None = None
     annotation: tuple[str, str, str, str] | None = None
     formulas: dict[str, str] | None = None
-    note: str = ""
+    fixed_prefix: str = ""
 
 
 @dataclass(slots=True)
@@ -247,8 +248,10 @@ def plan_batch(session: BoundedOpenAITranslator, source_rows: list[dict]) -> Bat
             context.annotation = parts
             source = parts[2]
         else:
-            context.note = session.document_vocabulary.note_prefix(source, label, formulas)
-            source = source.removeprefix(context.note)
+            context.fixed_prefix = literal_heading(
+                source, label
+            ) or session.document_vocabulary.note_prefix(source, label, formulas)
+            source = source.removeprefix(context.fixed_prefix)
         protected, markers = protect_row(source, formulas)
         if not parts and markers and not MARKER_PATTERN.sub("", protected).strip():
             # This row contains only protected values. An individual
@@ -274,7 +277,9 @@ def plan_batch(session: BoundedOpenAITranslator, source_rows: list[dict]) -> Bat
         context = contexts[row["id"]]
         prior = session._batch_rows.get(source)
         if prior is not None and prior.formulas != context.formulas:
-            context = replace(context, formulas=None, note="")
+            context = replace(
+                context, formulas=None, fixed_prefix=literal_heading(source, context.label)
+            )
         if prior is not None or len(session._batch_rows) < 20_000:
             session._batch_rows[source] = context
 
@@ -283,7 +288,7 @@ def plan_batch(session: BoundedOpenAITranslator, source_rows: list[dict]) -> Bat
         source_rows,
         model_rows,
         duplicate_of,
-        {key for key, row in contexts.items() if row.annotation or row.note},
+        {key for key, row in contexts.items() if row.annotation or row.fixed_prefix},
     )
     if continuation_groups:
         paired_ids = {row["id"] for group in continuation_groups for row in group}
