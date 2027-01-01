@@ -413,6 +413,33 @@ def _atomic_value_spans(
 _TRAILING_STOP = re.compile(r"[。！？.!?][”’」』】）)]*\s*$")
 
 
+def _body_before_plain_tail(a: str, b: str) -> re.Match[str] | None:
+    if RICH_TAG_PATTERN.search(b) or not re.match(r"[a-zA-Z]", b):
+        return None
+    return re.search(r"(<style id=['\"]?\d+['\"]?>)[^<>]*[a-zA-Z]-?(</style>)$", a)
+
+
+def close_layout_seam(rows: list[dict], draft: str, markers: dict[str, str]) -> str:
+    """Recover a dropped font boundary between a body run and its plain continuation.
+
+    It has no semantic position in Chinese. Close the run on the joined
+    paragraph and let the normal layout cut return it to its owning row.
+    Never supply a missing reading, a style switch or a second row's tags.
+    """
+    if len(rows) != 2:
+        return draft
+    a, b = (row["input"].strip() for row in rows)
+    if not _body_before_plain_tail(a, b) or ENGINE_PLACEHOLDER_PATTERN.search(b):
+        return draft
+    styles = [key for key, value in markers.items() if RICH_TAG_PATTERN.search(value)]
+    if not styles or markers[styles[-1]] != "</style>" or RICH_TAG_PATTERN.search(draft):
+        return draft
+    present = [key for key in MARKER_PATTERN.findall(draft) if key in styles]
+    if present and present == styles[:-1]:
+        return draft.rstrip() + styles[-1]
+    return draft
+
+
 def _folded_run(translated: str, rows: list[dict], target: int, widths: list[float]):
     """Find a body run which absorbed text across the physical boundary.
 
@@ -428,10 +455,7 @@ def _folded_run(translated: str, rows: list[dict], target: int, widths: list[flo
     if not right:
         # A long terminal run sent to a short, unstyled row can trigger
         # independent retranslation of just that row, losing its prefix.
-        if RICH_TAG_PATTERN.search(b) or not re.match(r"[a-zA-Z]", b):
-            return None
-        trailing = re.search(r"(<style id=['\"]?\d+['\"]?>)[^<>]*[a-zA-Z]-?(</style>)$", a)
-        if trailing:
+        if trailing := _body_before_plain_tail(a, b):
             # The model can put the last full stop outside the body style.
             # A stop alone would trigger a second independent translation
             # of the following row and duplicate the end of the sentence.

@@ -762,6 +762,26 @@ def test_piece_retry_contains_evidence_for_repeated_subjects_without_relaxing_co
     assert translated == "我们使用 ABC，该方法仅有两个步骤。"
 
 
+def test_compound_names_leave_no_ambiguous_standalone_copies():
+    from scisvc.translation.markers import restore_spelled_identifiers as bind
+
+    names = {"[[V1]]": "QA", "[[V2]]": "QA-NET", "[[V3]]": "NET", "[[V4]]": "QA"}
+    source = "[[V1]] and [[V2]] use [[V3]] for [[V4]]."
+    draft = "QA-NET 和 QA 都使用 NET 完成 QA。"
+    expected = "[[V2]] 和 [[V1]] 都使用 [[V3]] 完成 [[V4]]。"
+    assert bind(draft, source, names, names) == expected
+    missing = {key: value for key, value in names.items() if key != "[[V2]]"}
+    assert bind(draft.replace("QA-NET", "[[V2]]"), source, missing, names) == expected
+    for bad in ("QA-NET-XL", "QA-Net", "QA-NET NET", "[[V1]]-NET", "QA 和 NET"):
+        assert bind(draft.replace("QA-NET", bad), source, names, names) is None
+    for bad in ("QA-NET 和 QA 完成 QA。", "QA-NET 和 NET 完成 QA。"):
+        assert bind(bad, source, names, names) is None
+    styled = {**names, "[[V2]]": "<style id='1'>QA-NET</style>"}
+    assert bind(draft.replace("QA-NET", "[[V2]]"), source, missing, styled) is None
+    short = {"[[V1]]": "QA"}
+    assert bind("QA-Ben。", "[[V1]]-Bench.", short, short) is None
+
+
 def test_piece_retry_reports_the_slots_missing_before_a_failed_marker_edit(monkeypatch):
     from scisvc.translation.sentence_repair import translate_piece
 

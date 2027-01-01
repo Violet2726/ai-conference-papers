@@ -442,6 +442,58 @@ def test_folded_body_style_returns_to_both_columns_without_moving_math():
     assert strip("".join(parts)) == strip(text)
 
 
+def test_dropped_font_seam_preserves_the_joint_draft_and_all_names(monkeypatch):
+    from scisvc.translation.fragments import translate_continuation
+
+    rows = [
+        {
+            "id": 17,
+            "input": (
+                "<style id='2'>We compare QA with QA-NET. We use the results of QA "
+                "to select useful examples for</style>"
+            ),
+        },
+        {"id": 32, "input": "learning better representations in the next phase."},
+    ]
+    draft = (
+        "我们将 QA 与 QA-NET 进行比较。"
+        "我们利用 QA 的结果选择有用的示例，以便在下一阶段学习更好的表示。"
+    )
+    calls = []
+
+    def complete(messages, **kwargs):
+        calls.append(kwargs["request_kind"])
+        return "[[V1]]" + draft
+
+    result = translate_continuation(_translator_with_completion(monkeypatch, complete), rows)
+    assert calls == ["paragraph_continuation"]
+    assert result[17].startswith("<style id='2'>") and result[17].endswith("</style>")
+    assert result[32].endswith("更好的表示。") and "<" not in result[32]
+    assert re.sub(r"<[^<>]+>", "", "".join(result.values())) == draft
+
+
+def test_font_seam_requires_one_owner_and_exactly_one_missing_pure_close():
+    from scisvc.translation.continuations import close_layout_seam
+
+    first = {"input": "<style id='3'>The method learns</style>"}
+    last = {"input": "the distance."}
+    markers = {"[[V1]]": "<style id='3'>", "[[V2]]": "</style>"}
+    draft = "[[V1]]该方法学习距离。"
+    assert close_layout_seam([first, last], draft, markers) == draft + "[[V2]]"
+    for rows in (
+        [first],
+        [first, last, last],
+        [first, {"input": "<style id='3'>the distance.</style>"}],
+        [first, {"input": "the distance {v1}."}],
+        [last, first],
+    ):
+        assert close_layout_seam(rows, draft, markers) == draft
+    for bad in (draft + "[[V2]]", draft + "[[V1]]", draft + "</style>", "该方法学习距离。"):
+        assert close_layout_seam([first, last], bad, markers) == bad
+    mixed = {**markers, "[[V2]]": "10</style>"}
+    assert close_layout_seam([first, last], draft, mixed) == draft
+
+
 def test_closing_stop_is_not_stranded_at_the_top_of_the_next_column():
     from scisvc.translation.continuations import layout_slices
 

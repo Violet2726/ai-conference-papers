@@ -26,6 +26,7 @@ from scisvc.translation.continuations import (
     _literal_seams,
     _split_continuation_translation,
     _split_title_translation,
+    close_layout_seam,
     joined_source,
     layout_slices,
 )
@@ -307,7 +308,7 @@ def translate_continuation(
         session,
         joined_raw,
         joined_protected,
-        candidate,
+        close_layout_seam(prepared, candidate, combined_markers),
         combined_markers,
         formulas=formulas,
         layout_label="plain text",

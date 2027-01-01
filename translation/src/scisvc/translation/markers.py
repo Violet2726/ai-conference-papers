@@ -484,6 +484,15 @@ def _printed_list_label(candidate, source, token, markers, formulas):
     return token + tail
 
 
+def _plain_identifier(word: str) -> bool:
+    return bool(
+        ACRONYM.fullmatch(word)
+        and not word.endswith("-")
+        or IDENTIFIER_WITH_DIGIT_PATTERN.fullmatch(word)
+        or INTEGER_CALL.fullmatch(word)
+    )
+
+
 def restore_spelled_identifiers(
     candidate: str,
     source: str,
@@ -542,15 +551,12 @@ def restore_spelled_identifiers(
             if len(spans) != 1:
                 return None
             return candidate[: spans[0].start()] + token + candidate[spans[0].end() :]
-    for word in dict.fromkeys(missing.values()):
+    # Resolve a complete compound before looking for its stand-alone
+    # components. Each shorter name must still have its own exact copies.
+    for word in sorted(dict.fromkeys(missing.values()), key=len, reverse=True):
         if word in source:
             return None
-        if not (
-            ACRONYM.fullmatch(word)
-            and not word.endswith("-")
-            or IDENTIFIER_WITH_DIGIT_PATTERN.fullmatch(word)
-            or INTEGER_CALL.fullmatch(word)
-        ):
+        if not _plain_identifier(word):
             # A section index is anchored on the same leading edge, with
             # the same separator. Never infer the role of a prose number.
             if len(missing) != 1 or not re.fullmatch(r"\d+(?:\.\d+)+", word):
@@ -563,7 +569,10 @@ def restore_spelled_identifiers(
         # acronym embedded inside a different value is not. Restore only
         # an exact bijection, keeping the positions of existing markers.
         tokens = [token for token, value in missing.items() if value == word]
-        if any(word in v and v != word for v in markers.values()):
+        if any(
+            word in v and v != word and not (_plain_identifier(v) and token in candidate)
+            for token, v in markers.items()
+        ):
             return None
         if any(t not in missing and t not in candidate for t, v in markers.items() if v == word):
             return None
@@ -575,7 +584,7 @@ def restore_spelled_identifiers(
         # the suffix printed in this position in the source.
         for hit, token in zip(found, tokens, strict=True):
             tail = re.match(r"-[\w-]+", candidate[hit.end() :])
-            if tail and token + tail[0] not in source:
+            if tail and not re.search(re.escape(token + tail[0]) + r"(?![\w-])", source):
                 return None
         sequence = iter(tokens)
         candidate = re.sub(pattern, lambda _, sequence=sequence: next(sequence), candidate)
