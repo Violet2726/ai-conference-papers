@@ -31,6 +31,8 @@ import {
   split,
   sheet,
   libraryOrder,
+  catalogListIds,
+  fromOtherCatalog,
   libraryTerm as term,
   localFilter,
   libraryUnread,
@@ -188,7 +190,6 @@ const heads = computed<Hit[]>(() =>
     return { card: c, hasAbstract: false, ...listMarks(c, localFilter.value) }
   }),
 )
-const old = (id: string) => !reviewing.value && items.get(id)?.snapshot !== info.value?.snapshot
 watch(
   [records, readerId, group, term, unread],
   ([list, id, section, text, filter], previous) => {
@@ -203,8 +204,7 @@ watch(
     }
     // Reading and note edits can reorder items. Freeze only until the user
     // changes the list or filter, or returns from the reader.
-    if (reset || !keepOrder.value || !libraryOrder.value.length)
-      libraryOrder.value = list.filter((c) => !old(c.id))
+    if (reset || !keepOrder.value || !libraryOrder.value.length) libraryOrder.value = list
     const i = id ? shown.value.findIndex((x) => x.id === id) : -1
     if (i >= limit.value) limit.value = i + 30
   },
@@ -408,7 +408,7 @@ const issues = computed(() =>
                 {{ t('只看未读', 'Unread only') }}
               </button>
               <button
-                v-if="heads.length"
+                v-if="catalogListIds.length"
                 class="text export-list"
                 @click="sheet = 'export'"
                 :aria-label="t('导出文献', 'Export papers')"
@@ -468,7 +468,7 @@ const issues = computed(() =>
               :key="h.card.id"
               :hit="h"
               :q="reviewing ? route.q : undefined"
-              :unavailable="old(h.card.id)"
+              :unavailable="fromOtherCatalog(h.card.id)"
               :annotation="group === 'notes' ? items.get(h.card.id)?.note || '' : ''"
               :opened="group === 'recent' ? items.get(h.card.id)?.opened : undefined"
             />

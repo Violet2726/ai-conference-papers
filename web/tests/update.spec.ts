@@ -1,16 +1,20 @@
 import { test, expect, type Page } from '@playwright/test'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
+import { full } from './production.ts'
 
 test.use({ trace: 'off' })
 
-test('repair and upgrade a real conference to the full catalog without discarding an open tab or notes', async ({
-  page,
-  context,
-}) => {
-  test.skip(!existsSync('.playwright/previous/offline.json'), 'requires a second verified release')
+const scenario = full
+  ? 'repair and upgrade a real conference to the full catalog without discarding an open tab or notes'
+  : 'edit and export a local note offline while its paper is missing, then restore the catalog'
+test(scenario, async ({ page, context }) => {
+  test.skip(
+    process.env.ACP_OFFLINE_ALL !== '1' && !existsSync('.playwright/previous/offline.json'),
+    'requires a second verified release',
+  )
   test.setTimeout(480000)
   const server = spawn(
     process.platform === 'win32' ? 'python' : 'python3',
@@ -54,9 +58,12 @@ test('repair and upgrade a real conference to the full catalog without discardin
     const {
       url,
       older,
+      snapshot,
       current,
       changed,
-    }: { url: string; older: string; current: string; changed: string[] } = JSON.parse(await next())
+    }: { url: string; older: string; snapshot: string; current: string; changed: string[] } = JSON.parse(
+      await next(),
+    )
     const packs = new Set<string>()
     page.on('request', (request) => {
       const path = new URL(request.url())
@@ -68,10 +75,14 @@ test('repair and upgrade a real conference to the full catalog without discardin
     const id = await hit.getAttribute('data-open')
     expect(id).toBeTruthy()
     await hit.click()
-    await page.locator('#paper-notes').fill('Check the aggregation step')
-    await page.locator('#paper-notes').blur()
-    await expect(page.locator('.notes-area small')).toHaveText('已保存在本机')
-    await page.locator('.reader-top').getByRole('button', { name: '返回列表', exact: true }).click()
+    const editor = page.locator('#paper-notes')
+    const annotate = async (text: string) => {
+      await editor.fill(text)
+      await editor.blur()
+      await expect(page.locator('.notes-area small')).toHaveText('已保存在本机')
+      await page.locator('.reader-top').getByRole('button', { name: '返回列表', exact: true }).click()
+    }
+    await annotate('Check the aggregation step')
     await open()
     const dialog = page.getByRole('dialog')
     const verified = dialog.getByText('文件和检索已通过核验', { exact: true })
@@ -98,6 +109,68 @@ test('repair and upgrade a real conference to the full catalog without discardin
     await expect(verified).toBeVisible({ timeout: 60000 })
     expect([...packs]).toEqual([damaged])
     packs.clear()
+    if (!full) {
+      const replace = async (action: 'recover' | 'restore', expected: string) => {
+        await context.setOffline(false)
+        await publish(action)
+        await btn('核对站点版本').click()
+        await btn('更新离线目录').click()
+        await expect(btn('重新载入')).toBeVisible({ timeout: 90000 })
+        await expect.poll(active).toBe(expected)
+        await context.setOffline(true)
+        await btn('重新载入').click()
+        await expect(dialog).toHaveCount(0)
+      }
+      await replace('recover', current)
+      expect([...packs].sort()).toEqual(changed)
+      const demo = await search(page, 'C++')
+      await expect(demo).toHaveAttribute('data-open', 'iclr-2025-a')
+      await demo.click()
+      await annotate('Private reading list')
+      await page
+        .getByRole('navigation', { name: '主导航' })
+        .getByRole('link', { name: /阅读清单/ })
+        .click()
+      await btn('有笔记').click()
+      await page.getByLabel('清单内查找').fill('aggregation')
+      await expect(page.locator('.row-note mark')).toHaveText('aggregation')
+      await page.locator('.row-note').click()
+      await expect(editor).toBeFocused()
+      await expect(editor).toHaveValue('Check the aggregation step')
+      await expect(page.getByText('当前目录未收录此论文。仍可编辑和导出笔记。')).toBeVisible()
+      await expect(page.locator('.paper-actions, .abstract-block')).toHaveCount(0)
+      const amended = 'Check the aggregation step\n离线修订'
+      await annotate(amended)
+      await expect(page.locator('.export-list')).toHaveCount(0)
+      const [file] = await Promise.all([
+        page.waitForEvent('download'),
+        page.locator('.download-notes').click(),
+      ])
+      const markdown = readFileSync(await file.path(), 'utf8')
+      for (const value of [snapshot, id!, '离线修订']) expect(markdown).toContain(value)
+      expect(markdown).not.toContain('Private reading list')
+      await page.getByLabel('清单内查找').clear()
+      await page.locator('.export-list').click()
+      await expect(dialog.getByText(/另有 1 篇题录/)).toBeVisible()
+      const [review] = await Promise.all([
+        page.waitForEvent('download'),
+        btn('下载这些论文的复核文件').click(),
+      ])
+      const published = readFileSync(await review.path(), 'utf8')
+      expect(JSON.parse(published).ids).toEqual(['iclr-2025-a'])
+      expect(published).not.toMatch(/aggregation|离线修订|Private reading list/)
+      await page.keyboard.press('Escape')
+      await open()
+      await replace('restore', older)
+      await page.goto(
+        url + '#/search?q=' + encodeURIComponent(id!) + '&paper=' + encodeURIComponent(id!),
+      )
+      await expect(page.locator('.paper-actions')).toBeVisible()
+      await expect(editor).toHaveValue(amended)
+      expect(errors).toEqual([])
+      return
+    }
+
     // The new origin serves a wrong byte at the end of the install.
     await publish('damage')
     await btn('核对站点版本').click()
@@ -143,6 +216,21 @@ test('repair and upgrade a real conference to the full catalog without discardin
       'fetched to resume',
       packs.size,
     )
+
+    // Losing a registration leaves live tabs controlled but no offline
+    // navigation. A stale script must only reclaim its own verified copy.
+    const removed = await olderTab.evaluate(async () =>
+      (await navigator.serviceWorker.getRegistration())?.unregister(),
+    )
+    expect(removed).toBe(true)
+    await expect.poll(active).toBeUndefined()
+    packs.clear()
+    await btn('继续更新').click()
+    await expect.poll(active, { timeout: 90000 }).toBe(older)
+    await expect(dialog.getByRole('alert')).toBeVisible()
+    await expect(btn('继续更新')).toBeVisible()
+    expect(await copies()).toBe(2)
+    expect(packs.size).toBe(0)
 
     await publish('recover')
     packs.clear()

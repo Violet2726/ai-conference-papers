@@ -27,7 +27,6 @@ import {
   selected,
   route,
   localFilter,
-  search,
 } from '../workspace.ts'
 import { toggleSave, items, comparing, toggleCompare } from '../library/library.ts'
 import { density, issue, notify, t, small, shortcuts, language } from '../ui/preferences.ts'
@@ -264,10 +263,6 @@ function follow(e: MouseEvent) {
   if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return
   e.preventDefault()
   if (e.detail && window.getSelection()?.toString()) return
-  if (props.unavailable) {
-    void search({ q: card.value.id })
-    return
-  }
   openPaper(card.value.id)
 }
 function save() {
@@ -311,9 +306,12 @@ async function toggleAbstract() {
         </span>
         <span v-if="entry?.read && !split" class="read-tag">{{ t('已读', 'Read') }}</span>
         <span
-          v-if="entry?.note && !annotation && !unavailable && route.view !== 'review'"
-          class="has-note"
+          v-if="unavailable"
+          :title="t('打开可核对题录或编辑笔记', 'Open to check the record or edit your notes')"
         >
+          {{ t('其他目录版本', 'Earlier catalog') }}
+        </span>
+        <span v-if="entry?.note && !annotation && route.view !== 'review'" class="has-note">
           <button
             :aria-label="
               (noteMatch
@@ -377,9 +375,8 @@ async function toggleAbstract() {
     <div v-if="entry?.tags?.length && route.view === 'library'" class="list-tags">
       {{ entry.tags.map((tag) => '#' + tag).join('  ') }}
     </div>
-    <p v-if="annotation && unavailable" class="row-note">{{ annotation }}</p>
     <button
-      v-else-if="annotation"
+      v-if="annotation"
       class="row-note"
       dir="auto"
       :title="t('编辑笔记 ', 'Edit note for ') + card.title"
@@ -467,14 +464,6 @@ async function toggleAbstract() {
           </button>
         </template>
       </div>
-      <p v-else class="hint">
-        {{
-          t(
-            '来自其他目录版本。点题名可在当前目录核对。',
-            'From another catalog version. Select the title to check the current catalog.',
-          )
-        }}
-      </p>
       <div v-if="ready" class="row ready-translations">
         <PdfEditions :card="card" :recent-pdf="ready" />
       </div>

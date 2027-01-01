@@ -87,6 +87,7 @@ import {
   storeTranslation,
 } from '../library/translations.ts'
 import type { Translation } from '../../../contracts/library.ts'
+import { CatalogFailure } from '../../../contracts/catalog.ts'
 import { texSelection } from '../ui/snippet.ts'
 import { listMarks, localMarks } from '../ui/search.ts'
 import AuthorNames from './AuthorNames.vue'
@@ -226,12 +227,18 @@ const hit = computed(() => {
 const card = computed(() => p.value ?? hit.value?.card ?? listedCard(readerId.value))
 // A saved card and its notes live together on this device. Opening them
 // does not require downloading an abstract or resolving an external URL.
-const noteCard = computed(() => {
-  if (p.value) return p.value
-  const row = card.value
-  return route.value.view === 'library' && row && items.get(row.id)?.snapshot === info.value?.snapshot
-    ? row
-    : undefined
+const noteRecord = computed(() => {
+  if (p.value) return { card: p.value, snapshot: info.value!.snapshot }
+  if (route.value.view === 'library' && card.value) return items.get(card.value.id)
+})
+const missingRecord = computed(() => {
+  const failure = readerProblem.value?.cause
+  return (
+    noteRecord.value &&
+    noteRecord.value.snapshot !== info.value?.snapshot &&
+    failure instanceof CatalogFailure &&
+    failure.code === 'NOT_FOUND'
+  )
 })
 const marks = computed(() =>
   card.value && localFilter.value ? listMarks(card.value, localFilter.value) : hit.value,
@@ -439,7 +446,7 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
         </button>
       </div>
     </header>
-    <div v-if="readerProblem" class="reader-error notice">
+    <div v-if="readerProblem && !missingRecord" class="reader-error notice">
       <span role="alert">{{ issue(readerProblem.cause) }}</span>
       <button class="link" @click="readerProblem.retry()">{{ t('重试', 'Retry') }}</button>
       <button
@@ -518,7 +525,15 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
               </a>
             </div>
           </template>
-          <div v-if="!p && !readerProblem" class="reader-feedback" role="status">
+          <p v-if="missingRecord" class="reader-feedback" role="status">
+            {{
+              t(
+                '当前目录未收录此论文。仍可编辑和导出笔记。',
+                'This paper is absent from the current catalog. You can still edit and export your notes.',
+              )
+            }}
+          </p>
+          <div v-else-if="!p && !readerProblem" class="reader-feedback" role="status">
             <LoaderCircle class="activity-indicator" aria-hidden="true" />
             {{ t('正在加载论文详情…', 'Loading paper details…') }}
           </div>
@@ -792,7 +807,13 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
             </details>
           </template>
         </div>
-        <NotePad v-if="noteCard" ref="notes" :card="noteCard" :source="p" :snapshot="info!.snapshot" />
+        <NotePad
+          v-if="noteRecord"
+          ref="notes"
+          :card="noteRecord.card"
+          :source="p"
+          :snapshot="noteRecord.snapshot"
+        />
         <footer v-if="p" class="reader-end">
           <button class="text" @click="markRead(p, info!.snapshot)">
             {{ entry?.read ? t('标为未读', 'Mark unread') : t('标为已读', 'Mark read') }}

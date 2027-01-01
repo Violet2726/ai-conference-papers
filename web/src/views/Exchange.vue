@@ -19,6 +19,7 @@ import {
   sheet,
   selected,
   libraryOrder,
+  catalogListIds,
   search,
   onlyUnread,
   readerId,
@@ -100,7 +101,7 @@ const range = ref<'page' | 'all' | 'library' | 'compare'>(
 )
 const ids = computed(() =>
   range.value === 'library'
-    ? libraryOrder.value.map((c) => c.id)
+    ? catalogListIds.value
     : range.value === 'compare'
       ? comparing.value
       : range.value === 'page'
@@ -355,6 +356,16 @@ function resetFeedback() {
             t(
               '仅导出当前目录的公开论文资料，保留原始作者顺序。文件不含私人笔记或译文。',
               'Public catalog data only, in the original author order. Notes and translations stay private.',
+            )
+          }}
+        </p>
+        <p class="hint" v-if="range === 'library' && libraryOrder.length > total">
+          {{
+            t(
+              '另有 ' + count(libraryOrder.length - total) + ' 篇题录来自其他目录版本，未列入此次导出。',
+              'Excluded records from other catalog versions (' +
+                count(libraryOrder.length - total) +
+                ').',
             )
           }}
         </p>

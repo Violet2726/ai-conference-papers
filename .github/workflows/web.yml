@@ -82,8 +82,7 @@ jobs:
       - name: Build the workspace
         working-directory: web
         run: ../node_modules/.bin/vite build --mode ${{ matrix.mode }}
-      - name: Exercise a real two-edition to complete catalog upgrade
-        if: matrix.mode == 'production'
+      - name: Build a two-edition source for incremental and disjoint catalog upgrades
         run: |
           cd web
           ACP_DATA=../.checks/previous ACP_PIN=../.checks/previous.json ../node_modules/.bin/vite build --outDir .playwright/previous

@@ -37,7 +37,7 @@ python3 -B web/tools/serve.py --open
 
 ## 个人资料和离线使用
 
-个人清单可以查找题名、署名、会议年份与笔记。点“查看笔记中的匹配”会直接选中原句。“有笔记”页显示片段。点命中片段继续编辑，下载当前筛选的 Markdown 笔记会附上标题、作者、论文 ID 和来自目录的出处。公开导出和复核文件不包含个人笔记。清除历史会删除访问记录和阅读位置，保留手动已读标记。
+个人清单可以查找题名、署名、会议年份与笔记。点“查看笔记中的匹配”会直接选中原句。“有笔记”页显示片段。点命中片段继续编辑，下载当前筛选的 Markdown 笔记会附上标题、作者、论文 ID 和可用的出处。更新后未收录的论文仍可从原清单编辑和下载笔记，文件保留原目录指纹。公开导出和复核文件只使用当前目录的题录，不包含个人笔记。清除历史会删除访问记录和阅读位置，保留手动已读标记。
 
 **匿名使用**　公开检索、筛选、详情、比较、离线目录和本地书库都可直接使用。匿名资料保存在此浏览器、此站点的 IndexedDB 中。添加标签时会同时收藏该论文。可在清单中搜索标签。
 
@@ -141,6 +141,7 @@ npm run preview -w web
 ```
 
 - 用 `npx playwright install --with-deps chromium firefox webkit` 安装浏览器。执行 `npm run test:e2e -- --workers 1` 检查已构建站点。CI 对正式和演示目录分别测试离线安装、阅读与检索。共用测试材料从同一源码树生成。
+- 复现升级验收时，先用 `npm run cases` 生成快照，在 `web/` 下执行 `ACP_DATA=../.checks/previous ACP_PIN=../.checks/previous.json ../node_modules/.bin/vite build --outDir .playwright/previous`，再用 `ACP_OFFLINE_ALL=1 npm run test:e2e -- --workers 1`。正式目录验证增量复用、损坏恢复和旧标签页。演示目录验证更换全部论文后离线编辑、导出笔记和切回原目录。
 - 账号与同步在隔离数据库中验收。[翻译联合验收](../.github/workflows/system.yml) 将 `ACP_DATA` 指向 `paperdata/release`，将 `ACP_TEST_SERVICE` 指向配置好独立 Python 环境的 `translation` 目录。PDF 渲染还需 `ACP_TEST_ASSETS` 和 `ACP_TEST_BWRAP`。固定应答只检查业务流程，译文质量另用真实论文和模型评估。
 - 纯静态部署使用 `web/dist/`，支持检索、离线阅读与自托管翻译。账号与云端任务需一并部署 `api/` 和 `cloud/`，配置见[运行手册](../cloud/README.md)。保留相对路径，按 `application/gzip` 传输 `.json.gz`，按 `application/octet-stream` 传输 `.bin` 并支持字节范围。两者都不能再次编码。在线按块读取和离线续传共用一套文件。入口、`catalog.json`、`offline.json` 和 `offline.js` 需重新验证，带内容指纹的资源可长期缓存。
 - 应用代码以 [MIT](LICENSE) 开源。作者、出版物、论文摘要与外部链接各有其来源和使用条件，见[第三方声明](docs/third-party-notices.md) · [署名与来源](../docs/data-disclaimer.md)和记录中的证据。

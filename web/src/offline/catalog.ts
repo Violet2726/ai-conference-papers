@@ -33,14 +33,16 @@ if (controller && executable(controller.scriptURL)) {
 async function localCaches() {
   return (await caches.keys()).filter((k) => k.startsWith(prefix) && isPin(k.slice(prefix.length)))
 }
-async function activeCopy() {
-  const registration = await navigator.serviceWorker.getRegistration(base)
-  const active = registration?.active?.scriptURL
-  if (registration?.scope !== base || !active || !executable(active)) return
-  const params = new URL(active).searchParams
+function releaseOf(script?: string) {
+  if (!script || !executable(script)) return
+  const params = new URL(script).searchParams
   const version = params.get('release')
   const prior = params.get('previous')
   if (isPin(version)) return { version, prior: isPin(prior) ? prior : undefined }
+}
+async function activeCopy() {
+  const registration = await navigator.serviceWorker.getRegistration(base)
+  return registration?.scope === base ? releaseOf(registration.active?.scriptURL) : undefined
 }
 async function local(version: string): Promise<Existing> {
   ensure(await caches.has(prefix + version), 'missing installation')
@@ -126,8 +128,8 @@ async function exclusive(fn: () => Promise<void>) {
   })
 }
 async function activate(version: string, previous?: string) {
-  if (version === previous) return
-  const url = worker + '?release=' + version + (previous ? '&previous=' + previous : '')
+  const url =
+    worker + '?release=' + version + (previous && previous !== version ? '&previous=' + previous : '')
   const sw = await navigator.serviceWorker.register(url, {
     scope: base,
     type: 'module',
@@ -174,14 +176,21 @@ async function run(checkOnly: boolean) {
   try {
     await exclusive(async () => {
       const active = await activeCopy()
-      const old = active ? await local(active.version).catch(() => undefined) : undefined
+      // A tab can still have a controller after its registration disappears.
+      // Its verified inventory can supply the user's explicit update, but
+      // cannot prove that a future navigation will work offline.
+      const tab = navigator.serviceWorker.controller
+      const previous =
+        active ?? (!checkOnly && tab?.state === 'activated' ? releaseOf(tab.scriptURL) : undefined)
+      const old = previous ? await local(previous.version).catch(() => undefined) : undefined
       if (checkOnly) {
         if (old && !matchesApp(old.index, __CATALOG__)) fail('SNAPSHOT_MISMATCH')
         checkingVersion = active?.version
         ensure(old, 'offline inventory')
       }
       const index = checkOnly ? old!.index : await siteInventory(signal)
-      if (!active && !matchesApp(index, __CATALOG__)) fail('SNAPSHOT_MISMATCH')
+      if (!active && !matchesApp(index, __CATALOG__) && !(old && matchesApp(old.index, __CATALOG__)))
+        fail('SNAPSHOT_MISMATCH')
       const { version } = index
       const cache = await caches.open(prefix + version)
       if (!checkOnly) {
@@ -189,8 +198,8 @@ async function run(checkOnly: boolean) {
         for (const name of await localCaches())
           if (
             name !== prefix + version &&
-            name !== prefix + active?.version &&
-            name !== prefix + active?.prior
+            name !== prefix + previous?.version &&
+            name !== prefix + previous?.prior
           )
             await caches.delete(name)
       }
@@ -217,7 +226,21 @@ async function run(checkOnly: boolean) {
       } else {
         await remember(cache, index)
         signal.throwIfAborted()
-        await activate(version, active?.version)
+        try {
+          await activate(version, active?.version ?? old?.index.version)
+        } catch (error) {
+          // A rolling release can still serve the previous script. If
+          // registration was lost, let that script validate and reclaim
+          // its own copy. Never count this as a successful update.
+          if (
+            !active &&
+            old &&
+            old.index.version !== version &&
+            !(await navigator.serviceWorker.getRegistration(base))
+          )
+            await activate(old.index.version, previous?.prior)
+          throw error
+        }
       }
       checked = version
       damaged = undefined
