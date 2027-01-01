@@ -16,8 +16,8 @@ on:
         type: string
       paper:
         type: choice
-        description: Public paper for live inference (full or model)
-        options: [article, statistics, range]
+        description: Public paper or independent pair for live inference (full or model)
+        options: [article, statistics, range, holdout]
         default: article
       model:
         type: choice

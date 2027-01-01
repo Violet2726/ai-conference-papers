@@ -76,6 +76,7 @@ def test_end_to_end_selection_is_explicit_and_bound_to_the_integration_branch():
     assert push("[model-check]") == Acceptance(paper="article", model="qwen3")
     assert push("[model-check] [statistics] [gemma4]") == Acceptance(paper="statistics", model="gemma4")
     assert push("[page-range] [model-check] [qwen35]") == Acceptance(paper="range", model="qwen35")
+    assert push("[model-check] [gemma4] [holdout]") == Acceptance(paper="holdout", model="gemma4")
     assert push("[reader-check 123 456]").jobs([]) == {"iphone"}
     assert acceptance("pull_request", {"head_commit": {"message": "[model-check]"}}) == Acceptance()
     with pytest.raises(ValueError):
@@ -94,6 +95,9 @@ def test_end_to_end_selection_is_explicit_and_bound_to_the_integration_branch():
         "[full-check] [model-check]",
         "[full-check] [reader-check 123 456]",
         "[model-check] [page-range] [statistics]",
+        "[model-check] [holdout] [statistics]",
+        "[holdout]",
+        "[model-check] [holdout unexpected]",
         "[model-check] [gemma4] [qwen35]",
         "[model-check invalid]",
         "[qwen35]",

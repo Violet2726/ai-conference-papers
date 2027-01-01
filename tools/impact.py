@@ -120,8 +120,8 @@ class Acceptance:
             if len(set(self.reader.split())) != 2:
                 raise ValueError("Two different translation runs are required")
         if self.paper or self.model or self.suite in {"full", "model"}:
-            if self.paper not in {"article", "range", "statistics"}:
-                raise ValueError("Choose one public evaluation paper")
+            if self.paper not in {"article", "range", "statistics", "holdout"}:
+                raise ValueError("Choose one public evaluation set")
             if self.model not in {"qwen3", "qwen35", "gemma4"}:
                 raise ValueError("Choose one evaluation model")
 
@@ -156,7 +156,8 @@ def acceptance(event: str, payload: dict) -> Acceptance:
 
     message = (payload.get("head_commit") or {}).get("message", "").lower()
     selectors = re.findall(
-        r"\[(reader-check|model-check|full-check|page-range|statistics|gemma4|qwen35)\b", message
+        r"\[(reader-check|model-check|full-check|page-range|statistics|holdout|gemma4|qwen35)\b",
+        message,
     )
     tags = re.findall(r"\[([^\[\]\r\n]+)\]", message)
     if len(selectors) != len(set(selectors)):
@@ -171,11 +172,15 @@ def acceptance(event: str, payload: dict) -> Acceptance:
         )
         if not reader:
             raise ValueError("Expected [reader-check RANGE_RUN STATISTICS_RUN]")
-    papers = [p for tag, p in (("page-range", "range"), ("statistics", "statistics")) if tag in tags]
+    papers = [
+        "range" if tag == "page-range" else tag
+        for tag in ("page-range", "statistics", "holdout")
+        if tag in tags
+    ]
     models = [tag for tag in ("gemma4", "qwen35") if tag in tags]
     live = "model-check" in tags
     if len(papers) > 1 or len(models) > 1 or ((papers or models) and not live):
-        raise ValueError("Select one paper and one model with [model-check]")
+        raise ValueError("Select one set and one model with [model-check]")
     return Acceptance(
         "full" if "full-check" in tags else "changed",
         reader,

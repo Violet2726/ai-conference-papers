@@ -56,6 +56,8 @@ Web Worker、命令行与 iPhone 都从 `core/` 选择实现，项目只保留�
 
 集成分支末条提交带 `[model-check]` 时，PDF 作业对[固定来源的公开论文](../tests/translation-papers.json)运行真实模型。默认用 Qwen3 处理论文全文，`[page-range]` 选择另一篇论文的第 4–7 页，`[statistics]` 选择统计学论文。模型可独立切换为 `[qwen35]` 或 `[gemma4]`。参数只作用于验收作业。产物包含原作者署名、文件摘要、页码映射、模型回答与质量提醒，需结合原文检查。用[模拟器联调步骤](../ios/README.md)检查阅读和覆盖安装。
 
+用 `[model-check] [holdout]` 验证[独立样本组](../translation/docs/verification.md#evaluating-unfamiliar-layouts)。同一模型依次处理两篇全文，各自生成一份报告和两种译稿。产物下按样本名分目录，不能用作阅读器联调输入。比较模型时固定引擎版本，核对请求分类、用量、耗时、双语版两侧与各自原件的差异。参与过调优的样本转作回归用例。
+
 ## 手动验收
 
 默认分支仍为 `sdk`，发起验收时必须明确选择 `dev/monorepo`。下列命令在已有权限的 GitHub CLI 执行。只验证一种模型与论文组合时用 `model`，只做原生联读、覆盖升级和下载验证时用 `reader`。已有有效译稿时直接复用。样本过期或需更换引擎版本时，分别生成节选与全文译稿。
