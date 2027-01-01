@@ -4,7 +4,7 @@ import re
 from collections import Counter
 
 from scisvc.quality.results import COST_METRICS, measured_value
-from scisvc.text_shape import ENGINE_PLACEHOLDER_PATTERN, MARKER_PATTERN, RICH_TAG_PATTERN
+from scisvc.text_shape import MARKER_PATTERN, PERCENT_AMOUNT, RICH_TAG_PATTERN
 from scisvc.vocabulary import FUNCTION_WORDS
 
 SENTENCE = re.compile(r"[。!?！？]+|(?<!\d)\.|\.(?!\d)|[\n\r]{2,}")
@@ -34,11 +34,7 @@ _BY = re.compile(
     rf"\bby\s+(?:(?P<bound>{'|'.join(_BOUND_EN)})\s+)?(?P<approx>[~≈∼]?)\s*",
     re.I,
 )
-_DECIMAL = r"\d{1,6}(?:\.\d{1,6})?"
-_PERCENT = re.compile(
-    rf"(?:{_DECIMAL}(?:(?:\s*[%％])?\s*[-–−]\s*{_DECIMAL})?|"
-    rf"{ENGINE_PLACEHOLDER_PATTERN.pattern})\s*[%％]"
-)
+_PRINTED_SIGNS = str.maketrans("–—−％", "---%")
 _GAIN = r"(?:高出|领先|提高|提升|增加|增长|超出)了?"
 _IMPROVE = re.compile(r"\b(?:improv(?:e[ds]?|ing)|boost(?:s|ed|ing)?)\b")
 _RELATION = re.compile(rf"{_BY.pattern}|\bto\s+(?:(?P<near>about|approximately|around)\s+)?", re.I)
@@ -135,7 +131,7 @@ def _role(lead: str, to: bool, markers: dict[str, str] | None = None) -> str | N
 
 def _amount(text: str, pos: int, markers: dict[str, str] | None):
     if markers is None:
-        m = _PERCENT.match(text, pos)
+        m = PERCENT_AMOUNT.match(text, pos)
         return (_margin_key(m[0]), m.end()) if m else None
     if not (slot := MARKER_PATTERN.match(text, pos)):
         return None
@@ -144,7 +140,7 @@ def _amount(text: str, pos: int, markers: dict[str, str] | None):
     if suffix := _SUFFIX.match(text, end):
         value += "%"
         end = suffix.end()
-    if _PERCENT.fullmatch(measured_value(value.lstrip("~≈∼"))):
+    if PERCENT_AMOUNT.fullmatch(measured_value(value.lstrip("~≈∼"))):
         return slot[0][2:-2], end
     return None
 
@@ -256,7 +252,7 @@ def shared_gain_clauses(source: str, target: str, markers: dict[str, str]) -> li
 
 
 def _margin_key(value: str) -> str:
-    return re.sub(r"\s", "", value).replace("–", "-").replace("−", "-").replace("％", "%")
+    return re.sub(r"\s", "", value).translate(_PRINTED_SIGNS)
 
 
 _RISE_NOUN = r"增幅|涨幅|优势|(?:提升|提高|改善|增长|上升)的?(?:幅度|量)"
@@ -289,7 +285,7 @@ _ZH_ROLES = {
 
 def _readings(text: str):
     previous, kind = 0, None
-    for amount in _PERCENT.finditer(text):
+    for amount in PERCENT_AMOUNT.finditer(text):
         lead = text[max(previous, amount.start() - 36) : amount.start()]
         limits = set()
         if cue := _ZH_ROLE.search(lead):

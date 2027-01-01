@@ -17,12 +17,15 @@ from scisvc.text_shape import (
     INTEGER_CALL,
     MARKER_PATTERN,
     NUMBERED_NAME,
+    PERCENT_PAIR,
     RICH_TAG_PATTERN,
     URL_PATTERN,
 )
 from scisvc.vocabulary import FUNCTION_WORDS, REFERENCE_LABEL_WORDS
 
-_YEAR = re.compile(r"(?:19|20)\d{2}[a-z]?")
+_FOUR_DIGIT_YEAR = r"(?:19|20)\d{2}"
+_YEAR = re.compile(rf"{_FOUR_DIGIT_YEAR}[a-z]?")
+_YEAR_PAIR = re.compile(rf"({_FOUR_DIGIT_YEAR})\s*[-–—]\s*({_FOUR_DIGIT_YEAR})")
 _PERCENT = re.compile(r"[+−-]?\d+(?:\.\d+)?[%‰]")
 _RATIO = re.compile(r"\d{1,3}/\d{1,3}")
 
@@ -176,6 +179,11 @@ def marker_guidance(groups: Iterable[dict[str, str]]) -> str:
                 ].append(token)
             elif _YEAR.fullmatch(plain):
                 kinds["year-shaped value (an event year after its name, not a count)"].append(token)
+            elif (years := _YEAR_PAIR.fullmatch(plain)) and years[1] < years[2]:
+                kinds[
+                    "four-digit pairs (both endpoints in one marker; if dates, keep the "
+                    "whole time period with the observations it qualifies)"
+                ].append(token)
             elif any(pattern.fullmatch(plain) for pattern in AUTHOR_CITATIONS):
                 kinds[
                     "author-year citations (preserve attribution, never a count or frequency)"
@@ -195,6 +203,11 @@ def marker_guidance(groups: Iterable[dict[str, str]]) -> str:
                 )
             elif _PERCENT.fullmatch(plain):
                 kinds["percentage or rate, including its unit"].append(token)
+            elif PERCENT_PAIR.fullmatch(plain):
+                kinds[
+                    "paired percentages (one marker includes both values, operator and unit; "
+                    "preserve the scope of the range or difference)"
+                ].append(token)
             elif METRIC_RUN.fullmatch(plain):
                 kinds["evaluation metrics with cutoffs, distinct from the measured scores"].append(
                     token

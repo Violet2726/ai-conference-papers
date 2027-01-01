@@ -275,3 +275,55 @@ def test_comparisons_keep_event_and_context_roles_inside_the_bound_markers():
     phrase = "A [[V1]] given [[V2]]"
     styles = {"[[V1]]": "<style id='1'>", "[[V2]]": "</style>"}
     assert label_expressions(phrase, styles) == (phrase, styles)
+
+
+@pytest.mark.parametrize(
+    "span",
+    [
+        "3.2–6.8%",
+        "7%-10%",
+        "6% − 4%",
+        "5 — 8 %",
+        "13 – 20％",
+        "3.4% – 7.7%",
+        "+2.1%–4.7%",
+        "+2% – +4%",
+        "4\u2009–\u200910%",
+    ],
+)
+def test_paired_rates_are_one_value_with_the_same_role_before_and_after_masking(span):
+    from scisvc.quality.changes import change_roles, margins_confirmed, misplaced_margin
+
+    source = f"Accuracy increased by {span}."
+    protected, slots = protect(source)
+    assert protected == "Accuracy increased by [[V1]]."
+    assert restore(protected, slots) == source
+    guide = marker_guidance([slots])
+    assert "paired percentages" in guide and "[[V1]]" in guide
+    assert span not in guide
+    assert change_roles(protected, slots) == {"increase_by": ["V1"]}
+    assert margins_confirmed(source, f"准确率提高了 {span}。")
+    assert misplaced_margin(source, f"准确率提高至 {span}。")
+
+
+def test_year_shaped_pairs_preserve_both_endpoints_without_assigning_an_event():
+    spans = ["2003-2017", "1900–2023", "2009 — 2018", "1998<style id='3'>–</style>2005"]
+    for period in spans:
+        source = f"We sampled data from {period}."
+        protected, slots = protect(source)
+        assert restore(protected, slots) == source
+        assert len(slots) == 1
+        hint = marker_guidance([slots])
+        assert "both endpoints" in hint and "[[V1]]" in hint
+        assert "event year" not in hint and period[:4] not in hint
+    for value in [
+        "[1984–2021]",
+        "1879-12",
+        "2019 − 2001",
+        "2007-1994",
+        "2014-2014",
+        "1995–2012%",
+        "https://example.test/2001-2022",
+        "page 2000–2002",
+    ]:
+        assert "both endpoints" not in marker_guidance([{"[[V1]]": value}])

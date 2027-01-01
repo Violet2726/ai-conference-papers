@@ -133,6 +133,18 @@ PAIRED_TAG_PATTERN = re.compile(
 # Engine placeholders hide a formula -- or, routinely, a single
 # accented glyph the layout engine could not typeset as text.
 ENGINE_PLACEHOLDER_PATTERN = re.compile(r"\{[vf]\d+\}", re.IGNORECASE)
+
+# A shared percent sign may follow both operands, or each can have
+# its own sign. Keep the printed operator without assuming that the
+# expression denotes a range rather than a difference.
+_DECIMAL = r"\d{1,6}(?:\.\d{1,6})?"
+PERCENT_PAIR = re.compile(
+    rf"(?<![A-Za-z0-9_])(?<!\d\.)[+−-]?{_DECIMAL}(?:[^\S\r\n]*[%％])?[^\S\r\n]*[-–—−]"
+    rf"[^\S\r\n]*[+−-]?{_DECIMAL}[^\S\r\n]*[%％]"
+)
+PERCENT_AMOUNT = re.compile(
+    rf"{PERCENT_PAIR.pattern}|(?:{_DECIMAL}|{ENGINE_PLACEHOLDER_PATTERN.pattern})\s*[%％]"
+)
 # PDFMiner's textual stand-in for a glyph with no Unicode mapping.
 UNMAPPED_CID_PATTERN = re.compile(r"\(\s*cid:\s*\d+\s*\)", re.IGNORECASE)
 # Only recognised layout tokens separate prose. In particular, two
