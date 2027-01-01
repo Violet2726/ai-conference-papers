@@ -201,6 +201,14 @@ test(scenario, async ({ page, context }) => {
     packs.clear()
     await btn('继续更新').click()
     await expect(dialog.getByRole('alert')).toBeVisible({ timeout: 180000 })
+    // The commit record is written only after all bytes have passed
+    // verification. Distinguish a transfer failure from a stale worker.
+    expect(
+      await page.evaluate(async (version) => {
+        const key = (await caches.keys()).find((k) => k.endsWith('#' + version))
+        return !!key && !!(await caches.match('/offline.json', { cacheName: key }))
+      }, current),
+    ).toBe(true)
     await expect(dialog.getByRole('alert')).toContainText('新版本未能启用')
     await expect(btn('继续更新')).toBeVisible()
     expect(await active()).toBe(older)
@@ -218,41 +226,52 @@ test(scenario, async ({ page, context }) => {
       packs.size,
     )
 
-    // Losing a registration leaves live tabs controlled but no offline
-    // navigation. A stale script must only reclaim its own verified copy.
-    for (const delayed of [false, true]) {
-      await test.step(delayed ? 'delayed scope lookup' : 'native re-registration', async () => {
-        const removed = await olderTab.evaluate(async () =>
-          (await navigator.serviceWorker.getRegistration())?.unregister(),
-        )
-        expect(removed).toBe(true)
-        await expect.poll(active).toBeUndefined()
-        // First exercise the unmodified browser. Then let the tab's scope
-        // lookup lag behind worker events. Registration, installation, the
-        // unscoped active() probe and offline navigation stay native.
-        const reset = delayed
-          ? await page.evaluateHandle(() => {
-              const sw = navigator.serviceWorker
-              const get = sw.getRegistration.bind(sw)
-              const register = sw.register.bind(sw)
-              let failed: ServiceWorkerRegistration | undefined
-              sw.register = async (...args) => {
-                const reg = await register(...args)
-                failed ??= reg
-                return reg
-              }
-              sw.getRegistration = async (url) => {
-                const reg = await get(url)
-                if (!url || !failed) return reg
-                if (!reg && !failed.active && !failed.installing && !failed.waiting) return failed
-                return reg?.active?.state === 'activated' ? undefined : reg
-              }
-              return () => {
-                sw.register = register
-                sw.getRegistration = get
-              }
-            })
-          : undefined
+    // A registration can disappear or its scope lookup can lag behind
+    // worker events. The tab still knows which release it is upgrading.
+    for (const phase of ['native re-registration', 'delayed recovery', 'delayed start'] as const) {
+      await test.step(phase, async () => {
+        if (phase !== 'delayed start') {
+          const removed = await olderTab.evaluate(async () =>
+            (await navigator.serviceWorker.getRegistration())?.unregister(),
+          )
+          expect(removed).toBe(true)
+          await expect.poll(active).toBeUndefined()
+        }
+        // Registration, installation, the unscoped active() probe and
+        // offline navigation stay native, including in the delayed cases.
+        const reset =
+          phase !== 'native re-registration'
+            ? await page.evaluateHandle((phase) => {
+                const sw = navigator.serviceWorker
+                const get = sw.getRegistration.bind(sw)
+                const register = sw.register.bind(sw)
+                let failed: ServiceWorkerRegistration | undefined
+                let delayed = false
+                sw.register = async (...args) => {
+                  const reg = await register(...args)
+                  failed ??= reg
+                  return reg
+                }
+                sw.getRegistration = async (url) => {
+                  const reg = await get(url)
+                  if (!url) return reg
+                  if (phase === 'delayed start') {
+                    if (failed || !reg) return reg
+                    delayed = true
+                    return undefined
+                  }
+                  if (!failed) return reg
+                  delayed = true
+                  if (!reg && !failed.active && !failed.installing && !failed.waiting) return failed
+                  return reg?.active?.state === 'activated' ? undefined : reg
+                }
+                return () => {
+                  sw.register = register
+                  sw.getRegistration = get
+                  return delayed && !!failed
+                }
+              }, phase)
+            : undefined
         packs.clear()
         await btn('继续更新').click()
         await expect.poll(active, { timeout: 90000 }).toBe(older)
@@ -261,7 +280,7 @@ test(scenario, async ({ page, context }) => {
         await expect(btn('继续更新')).toBeVisible()
         expect(await copies()).toBe(2)
         expect(packs.size).toBe(0)
-        await reset?.evaluate((restore) => restore())
+        if (reset) expect(await reset.evaluate((restore) => restore())).toBe(true)
         await reset?.dispose()
         await context.setOffline(true)
         const fresh = await context.newPage()

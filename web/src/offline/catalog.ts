@@ -244,18 +244,17 @@ async function run(checkOnly: boolean) {
         try {
           activated = await activate(version, active?.version ?? old?.index.version)
         } catch (error) {
+          // An activated tab or a registration identified the installed
+          // release before transfer. A second scope lookup may now see a
+          // different registration, and reading its inventory can fail
+          // independently. Neither changes which operation just failed.
+          if (!previous || previous.version === version) throw error
           // A rolling release can still serve the previous script. If
           // registration was lost, let that script validate and reclaim
           // its own copy. Never count this as a successful update.
-          if (
-            !active &&
-            old &&
-            old.index.version !== version &&
-            !occupant(await navigator.serviceWorker.getRegistration(base))
-          )
-            activated = await activate(old.index.version, previous?.prior)
-          if ((active || activated) && old && old.index.version !== version) fail('UPDATE_NOT_ACTIVE')
-          throw error
+          if (!active && old && !occupant(await navigator.serviceWorker.getRegistration(base)))
+            activated = await activate(old.index.version, previous.prior)
+          fail('UPDATE_NOT_ACTIVE')
         }
       }
       checked = version
