@@ -386,6 +386,57 @@ def test_margin_bullets_keep_wrapped_prose_attached():
     assert structured_row_bands(bounds, lines) is None
 
 
+def test_drawn_bullets_anchor_complete_wrapped_items_without_text_markers():
+    from scisvc.translation.callouts import compact_fills
+    from scisvc.translation.structure import split_structured_rows
+
+    with pymupdf.open() as doc:
+        p = doc.new_page()
+        for y, text in [
+            (110, "Report the confidence interval"),
+            (123, "and the sample size."),
+            (137, "Describe limitations."),
+            (151, "State the assumptions"),
+            (164, "for each model."),
+        ]:
+            p.insert_text((100, y), text, fontsize=10)
+        for y in [110, 137, 151]:
+            p.draw_rect((89, y - 5, 94, y - 2), color=None, fill=(0.25,))
+        blocks, words = p.get_text("blocks"), p.get_text("words")
+        fills = compact_fills(p.get_bboxlog())
+        assert len(fills) == 3
+        result = SimpleNamespace(
+            names={0: "plain text"}, boxes=[SimpleNamespace(cls=0, xyxy=[99, 98, 280, 168])]
+        )
+        split_structured_rows(result, p, blocks, words, [], fills)
+        a, b, c = [box.xyxy for box in result.boxes]
+        assert a[1] == 98 and c[3] == 168
+        assert 123 < a[3] == b[1] < 134
+        assert 137 < b[3] == c[1] < 148
+        assert all(box.xyxy[0] == 99 and box.xyxy[2] == 280 for box in result.boxes)
+
+
+def test_margin_artwork_needs_repeated_shape_and_distinct_text_baselines():
+    bounds = [100, 100, 300, 144]
+    lines = [
+        (100, y, 270, y + 10, text)
+        for y, text in [(100, "A result"), (114, "with details."), (128, "Its implications.")]
+    ]
+    first = (88, 103, 92, 107)
+    second = (88, 131, 92, 135)
+    assert len(structured_row_bands(bounds, lines, [first, second])) == 2
+    for mark in [
+        first,  # layered ink
+        (88, 115, 92, 117),  # wrong height and vertical position
+        (86, 131, 90, 135),  # adjacent panel
+        (105, 131, 109, 135),  # inline symbol
+        (88, 124, 92, 128),  # between rows
+    ]:
+        assert structured_row_bands(bounds, lines, [first, mark]) is None
+    numbers = [(100, y, 200, y + 10, "x = 1") for y in [100, 128]]
+    assert structured_row_bands(bounds, numbers, [first, second]) is None
+
+
 def test_separate_consecutive_raised_notes_only_in_a_footnote_box():
     from scisvc.translation.formula_boxes import glyph_lines
     from scisvc.translation.layout import split_footnotes

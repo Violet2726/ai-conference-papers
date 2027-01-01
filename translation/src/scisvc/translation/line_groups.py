@@ -17,7 +17,42 @@ def _math_letter(c: str) -> bool:
     return c.isalpha() and unicodedata.name(c, "").startswith(("MATHEMATICAL ", "GREEK "))
 
 
-def structured_row_bands(bounds, lines):
+def _drawn_bullets(rows, fills, left, top, bottom):
+    """A repeated mark in the gutter stays put when its paragraph reflows."""
+    if len(fills) < 2:
+        return []
+    gutter = [
+        (x, y, r, b)
+        for x, y, r, b in fills
+        if left - 24 <= x < r <= left + 2 and top < (y + b) / 2 < bottom
+    ]
+    # A dense plot at the margin cannot identify a single mark per line.
+    if not 2 <= len(gutter) <= len(rows):
+        return []
+    starts = []
+    shape = None
+    for i, row in enumerate(rows):
+        height = row["bottom"] - row["top"]
+        if abs(row["left"] - left) > 3 or not re.search(r"[A-Za-z]{3}", row["text"]):
+            continue
+        for x, y, r, b in gutter:
+            center = (y + b) / 2
+            if not (
+                row["top"] + 0.25 * height <= center <= row["top"] + 0.75 * height
+                and 0.16 * height <= b - y <= 0.7 * height
+                and 0.15 * height <= row["left"] - r <= 1.5 * height
+            ):
+                continue
+            mark = x, r, b - y, row["left"]
+            if shape is None:
+                shape = mark
+            elif starts[-1] == i or any(abs(a - b) > 1 for a, b in zip(shape, mark, strict=True)):
+                return []
+            starts.append(i)
+    return starts
+
+
+def structured_row_bands(bounds, lines, fills=()):
     """Split a line-structured text box into per-row bands.
 
     Enumerated rows (pseudocode steps, numbered items) and
@@ -138,6 +173,8 @@ def structured_row_bands(bounds, lines):
     bullets = [
         i for i, row in enumerate(rows) if row["text"].startswith("•") and row["left"] <= x0 + 3
     ]
+    if not bullets and not markers:
+        bullets = _drawn_bullets(rows, fills, x0, y0, y1)
     if len(bullets) >= 2:
         edges = sorted({0, *bullets, len(rows)})
         return bands_for([rows[a:b] for a, b in pairwise(edges)])

@@ -19,6 +19,7 @@ from scisvc.classification.rows import normalize_text
 from scisvc.text_shape import URL_PATTERN
 from scisvc.translation.accents import floating_marks
 from scisvc.translation.callouts import (
+    compact_fills,
     framed_labels,
     marked_examples,
     reserve_legends,
@@ -674,7 +675,8 @@ class TextBoxLayoutModel:
                     result.boxes.append(number)
             if page_number == 0:
                 keep_byline(result, source_blocks)
-            split_structured_rows(result, source_page, source_blocks, source_words, rules)
+            fills = compact_fills(drawings)
+            split_structured_rows(result, source_page, source_blocks, source_words, rules, fills)
             if lines:
                 split_caption_numbers(result, lines)
                 reserve_inline_images(
@@ -682,7 +684,7 @@ class TextBoxLayoutModel:
                     source_words,
                     [box for op, box in drawings if op == "fill-image"],
                 )
-                reserve_legends(result, source_blocks, source_words, drawings)
+                reserve_legends(result, source_blocks, source_words, fills)
                 split_footnotes(result, lines)
                 tokens = (
                     framed_labels(source_page.get_drawings(), lines)

@@ -154,7 +154,7 @@ def _enumerations(blocks, words):
         yield from group
 
 
-def split_structured_rows(result, source_page, source_blocks, words, rules) -> None:
+def split_structured_rows(result, source_page, source_blocks, words, rules, fills=()) -> None:
     # Enumerated steps and algorithms lose their row boundaries
     # when treated as prose. Reflow can overprint retained glyphs.
     # Formula wraps can also collapse into one placeholder.
@@ -188,6 +188,7 @@ def split_structured_rows(result, source_page, source_blocks, words, rules) -> N
             marker_lines >= 3
             or math_lines >= 2
             or tall_plain_box
+            or len(fills) >= 2
             or any(word[4] == "•" for word in words)
         ):
             # Baseline = origin of the largest spans; line
@@ -231,7 +232,7 @@ def split_structured_rows(result, source_page, source_blocks, words, rules) -> N
             for box in result.boxes:
                 bands = None
                 if result.names.get(int(box.cls), "") == "plain text":
-                    bands = structured_row_bands(box.xyxy[:4], source_lines)
+                    bands = structured_row_bands(box.xyxy[:4], source_lines, fills)
                 if not bands:
                     split_boxes.append(box)
                     continue

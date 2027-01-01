@@ -88,17 +88,22 @@ def frames(paths, dx=0):
             yield rect, tuple(round(v * 255) for v in ink)
 
 
-def reserve_legends(result, blocks, words, drawings):
+def compact_fills(drawings):
+    """Small filled paths can anchor text without any corresponding glyph."""
+    return [
+        (x, y, r, b)
+        for op, (x, y, r, b) in drawings
+        if op == "fill-path" and 1.5 < b - y < 16 and 0.7 * (b - y) < r - x < 3 * (b - y)
+    ]
+
+
+def reserve_legends(result, blocks, words, fills):
     """Keep a single row of repeated chart keys with its printed labels.
 
     Swatches must sit in actual gaps, directly before different text runs
     from one compact block. A box behind prose is not a chart key.
     """
-    swatches = [
-        (x, y, r, b)
-        for op, (x, y, r, b) in drawings
-        if op == "fill-path" and 3 < b - y < 16 and 0.7 * (b - y) < r - x < 3 * (b - y)
-    ]
+    swatches = [mark for mark in fills if mark[3] - mark[1] > 3]
     if not result.boxes or len(swatches) < 3:
         return
     for x, y, r, b, text, index, *_ in blocks:

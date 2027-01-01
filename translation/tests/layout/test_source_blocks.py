@@ -308,7 +308,7 @@ def test_only_a_title_inside_a_confirmed_byline_is_preserved():
 
 
 def test_only_repeated_swatch_label_pairs_lock_one_chart_row():
-    from scisvc.translation.callouts import reserve_legends
+    from scisvc.translation.callouts import compact_fills, reserve_legends
 
     blocks = [(12, 10, 160, 20, "type\nFirst\nSecond\nThird\n", 4)]
     words = [
@@ -321,7 +321,7 @@ def test_only_repeated_swatch_label_pairs_lock_one_chart_row():
         layout = SimpleNamespace(
             names={0: "plain text"}, boxes=[SimpleNamespace(cls=0, xyxy=[11, 9, 161, 21])]
         )
-        reserve_legends(layout, blocks, words, signs)
+        reserve_legends(layout, blocks, words, compact_fills(signs))
         return [layout.names[b.cls] for b in layout.boxes]
 
     assert detected(marks) == [GRID_LAYOUT]
