@@ -147,13 +147,13 @@ def test_cache_resumes_an_interrupted_download_and_checks_even_a_cache_hit(tmp_p
     part = final.with_suffix(".part")
     offsets = []
 
-    def transfer(command):
+    def transfer(command, **options):
         assert command[-1] == spec.url and command[-2] == part
         assert command[command.index("--continue-at") + 1] == "-"
         offsets.append(part.stat().st_size if part.exists() else 0)
         if len(offsets) == 1:
             part.write_bytes(content[:5])
-            return subprocess.CompletedProcess(command, 18)
+            return subprocess.CompletedProcess(command, 23)
         with part.open("ab") as stream:
             stream.write(content[offsets[-1] :])
         return subprocess.CompletedProcess(command, 0)
@@ -170,6 +170,51 @@ def test_cache_resumes_an_interrupted_download_and_checks_even_a_cache_hit(tmp_p
     assert offsets == [0, 5, 3, 0]
 
 
+def test_each_transfer_reopens_the_last_prefix_after_transport_failure(tmp_path, monkeypatch):
+    content = b"an interrupted file"
+    spec = Download(
+        "fixture", "https://example.test/file", hashlib.sha256(content).hexdigest(), len(content)
+    )
+    offsets, waits = [], []
+    failures = iter([(92, "200", 6), (18, "206", 10), (22, "503", 10), (0, "206", len(content))])
+
+    def transfer(command, *, stdout, text):
+        assert "--retry" not in command and "--retry-all-errors" not in command
+        assert command[command.index("--continue-at") + 1] == "-"
+        assert stdout == subprocess.PIPE and text
+        file = command[-2]
+        start = file.stat().st_size if file.exists() else 0
+        offsets.append(start)
+        error, status, end = next(failures)
+        with file.open("ab") as stream:
+            stream.write(content[start:end])
+        return subprocess.CompletedProcess(command, error, status)
+
+    monkeypatch.setattr(subprocess, "run", transfer)
+    monkeypatch.setattr("scripts.inference.time.sleep", waits.append)
+    assert spec.fetch(tmp_path).read_bytes() == content
+    assert offsets == [0, 6, 10, 10] and waits == [1, 2, 4]
+
+
+@pytest.mark.parametrize("code, status, attempts", [(22, "403", 1), (28, "000", 4)])
+def test_transfer_fails_with_a_bounded_attempt_count(tmp_path, monkeypatch, code, status, attempts):
+    spec = Download("fixture", "https://example.test/file", "a" * 64, 100)
+    part = (tmp_path / spec.digest).with_suffix(".part")
+    part.write_bytes(b"prefix")
+    calls = []
+
+    def transfer(command, **options):
+        calls.append(command)
+        return subprocess.CompletedProcess(command, code, status)
+
+    monkeypatch.setattr(subprocess, "run", transfer)
+    monkeypatch.setattr("scripts.inference.time.sleep", lambda *_: None)
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        spec.fetch(tmp_path)
+    assert len(calls) == attempts and error.value.returncode == code
+    assert part.read_bytes() == b"prefix"
+
+
 def test_reject_wrong_download_and_do_not_follow_a_partial_symlink(tmp_path, monkeypatch):
     valid = b"data"
     spec = Download(
@@ -180,7 +225,7 @@ def test_reject_wrong_download_and_do_not_follow_a_partial_symlink(tmp_path, mon
     final = tmp_path / spec.digest
     final.with_suffix(".part").symlink_to(private)
 
-    def transfer(command):
+    def transfer(command, **options):
         command[-2].write_bytes(b"oops")
         return subprocess.CompletedProcess(command, 0)
 

@@ -4,6 +4,7 @@ import hashlib
 import os
 import shutil
 import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -41,31 +42,48 @@ class Download:
             part.exists() and (not part.is_file() or part.stat().st_size > self.size)
         ):
             part.unlink()
-        for attempt in range(2):
+        restarted = False
+        for attempt in range(4):
             offset = part.stat().st_size if part.exists() else 0
             if shutil.disk_usage(cache).free < self.size - offset + (512 << 20):
                 raise OSError(f"Insufficient free space to cache {self.name}")
             if offset < self.size:
                 print(f"Downloading {self.name} from byte {offset}", flush=True)
+                # curl --retry rewinds the output to the start of the
+                # *invocation* after a stream reset. Reopen the file on
+                # each attempt so -C - sees all bytes already on disk.
                 command = (
                     "curl --disable --silent --show-error --fail --location "
-                    "--proto =https --proto-redir =https --retry 3 --retry-all-errors "
-                    "--retry-max-time 1800 --connect-timeout 20 --max-time 7200 "
-                    "--speed-limit 4096 --speed-time 120 --continue-at -"
+                    "--proto =https --proto-redir =https --connect-timeout 20 --max-time 7200 "
+                    "--speed-limit 4096 --speed-time 120 --continue-at - "
+                    "--write-out %{response_code}"
                 ).split()
                 result = subprocess.run(
-                    [*command, "--max-filesize", str(self.size), "--output", part, self.url]
+                    [*command, "--max-filesize", str(self.size), "--output", part, self.url],
+                    stdout=subprocess.PIPE,
+                    text=True,
                 )
-                if offset and not attempt and result.returncode == 33:  # No range support.
+                if offset and not restarted and result.returncode == 33:  # No range support.
                     part.unlink()
+                    restarted = True
+                    continue
+                # Retry connection failures, partial files and stream
+                # resets, never a local write error or denied access.
+                transient = result.returncode in {5, 6, 7, 16, 18, 28, 52, 55, 56, 92} or (
+                    result.returncode == 22
+                    and result.stdout in {"408", "429", "500", "502", "503", "504"}
+                )
+                if transient and attempt < 3:
+                    time.sleep(2**attempt)
                     continue
                 result.check_returncode()
             if self.verified(part):
                 part.replace(path)
                 return path
             part.unlink(missing_ok=True)
-            if not offset:
+            if not offset or restarted:
                 break
+            restarted = True
         raise ValueError(f"Wrong size or digest for {self.name}")
 
 
