@@ -1,6 +1,36 @@
 import SwiftUI
 import PapersCore
 
+@MainActor
+private func excerptAction(for paper: Paper, in workspace: Workspace, translated: Bool,
+                           added: Binding<Bool>) -> @MainActor (String) -> Void {
+    { text in
+        Task {
+            do {
+                try await workspace.appendExcerpt(text, page: nil, to: paper, translated: translated)
+                added.wrappedValue = true
+            } catch { workspace.handle(error) }
+        }
+    }
+}
+
+extension View {
+    func excerptFeedback(_ added: Binding<Bool>) -> some View {
+        sensoryFeedback(.success, trigger: added.wrappedValue) { _, new in new }
+            .overlay(alignment: .bottom) {
+                if added.wrappedValue {
+                    Label("已添加到笔记", systemImage: "checkmark")
+                        .font(.callout.weight(.medium)).padding(.horizontal, 16).padding(.vertical, 10)
+                        .background(.regularMaterial, in: .capsule).allowsHitTesting(false)
+                        .task {
+                            try? await Task.sleep(for: .seconds(1.5))
+                            if !Task.isCancelled { added.wrappedValue = false }
+                        }
+                }
+            }
+    }
+}
+
 struct AbstractView: View {
     private enum Mode: String, CaseIterable { case original = "原文", translation = "译文", compare = "对照" }
     @Environment(Workspace.self) private var workspace
@@ -10,15 +40,6 @@ struct AbstractView: View {
     @State private var selected = ""
     @State private var digest = ""
     @Binding var added: Bool
-
-    private func excerpt(_ text: String, translated: Bool) {
-        Task {
-            do {
-                try await workspace.appendExcerpt(text, page: nil, to: paper, translated: translated)
-                added = true
-            } catch { workspace.handle(error) }
-        }
-    }
 
     private var records: [Translation] {
         workspace.data.translations.filter { $0.paperId == paper.id && $0.sourceHash == digest }.sorted {
@@ -55,14 +76,16 @@ struct AbstractView: View {
             }
             if mode != .translation || active == nil {
                 if let abstract = paper.abstract, !abstract.isEmpty {
-                    ResearchText(text: abstract, matches: matches?.matches ?? []) { excerpt($0, translated: false) }
+                    ResearchText(text: abstract, matches: matches?.matches ?? [],
+                                 annotate: excerptAction(for: paper, in: workspace, translated: false, added: $added))
                 } else {
                     Text("此版本没有可核实的摘要。").foregroundStyle(.secondary)
                 }
             }
             if mode != .original, let active {
                 if mode == .compare { Divider() }
-                TranslatedAbstract(item: active, annotate: { excerpt($0, translated: true) })
+                TranslatedAbstract(item: active,
+                                   annotate: excerptAction(for: paper, in: workspace, translated: true, added: $added))
             }
         }
         .task(id: paper.id) {
@@ -74,7 +97,6 @@ struct AbstractView: View {
 private struct TranslatedAbstract: View {
     let item: Translation
     var annotate: (@MainActor (String) -> Void)? = nil
-    @ScaledMetric(relativeTo: .body) private var leading = 6
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -84,11 +106,7 @@ private struct TranslatedAbstract: View {
                     .font(.callout).foregroundStyle(.orange)
             }
             if !item.abstract.isEmpty {
-                if let annotate {
-                    ResearchText(text: item.abstract, translated: true, annotate: annotate)
-                } else {
-                    Text(verbatim: item.abstract).lineSpacing(leading).textSelection(.enabled)
-                }
+                ResearchText(text: item.abstract, translated: true, annotate: annotate)
             }
             ForEach(Array(item.signals.enumerated()), id: \.offset) { _, reason in
                 Label(reviewLabel(reason.code), systemImage: "info.circle").font(.callout)
@@ -106,11 +124,19 @@ struct StoredTranslationView: View {
     @State private var paper: Paper?
     @State private var same = false
     @State private var removing = false
+    @State private var added = false
+
+    private func annotation(translated: Bool) -> (@MainActor (String) -> Void)? {
+        // An older edition remains readable and copyable. Never attach its
+        // words to the current paper without verifying the original bytes.
+        guard same, let paper else { return nil }
+        return excerptAction(for: paper, in: workspace, translated: translated, added: $added)
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                TranslatedAbstract(item: item)
+                TranslatedAbstract(item: item, annotate: annotation(translated: true))
                 if let paper {
                     Divider()
                     if !same { Label("此译文所用原文已与当前目录不同。", systemImage: "exclamationmark.circle") }
@@ -118,17 +144,23 @@ struct StoredTranslationView: View {
                         Label("查看当前论文", systemImage: "doc.text")
                     }
                     if same, let abstract = paper.abstract {
-                        Text(verbatim: abstract).font(.system(.body, design: .serif)).lineSpacing(5).textSelection(.enabled)
+                        ResearchText(text: abstract, annotate: annotation(translated: false))
                     }
                 }
             }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
         }
+        .excerptFeedback($added)
         .navigationTitle("摘要译文").navigationBarTitleDisplayMode(.inline)
-        .task {
-            paper = try? await workspace.catalog.paper(id: item.paperId)
-            if let bytes = try? paper?.summarySourceBytes() { same = fingerprint(bytes) == item.sourceHash }
+        .task(id: item.id) {
+            same = false
+            paper = nil
+            let current = try? await workspace.catalog.paper(id: item.paperId)
+            guard !Task.isCancelled else { return }
+            paper = current
+            if let bytes = try? current?.summarySourceBytes() { same = fingerprint(bytes) == item.sourceHash }
         }
         .toolbar {
+            ArticleDisplayMenu()
             ShareLink(item: item.title + "\n\n" + item.abstract)
             Menu("更多操作", systemImage: "ellipsis") {
                 Button("从书库移除译文", role: .destructive) { removing = true }

@@ -27,6 +27,32 @@ import Testing
     }
 }
 
+@Test func formulaInspectionDistinguishesRepeatedSourceAndUnrenderableSelections() throws {
+    let source = #"👋🏾 $x$ and $\\alpha + y$ then $\unknown{z}$ and $x$"#
+    let raw = source as NSString
+    let math = try MathText(source)
+    try #require(math.formulas.count == 4)
+    #expect(math.formulas[1].latex == #"\alpha + y"#)
+    #expect(math.formulas[1].literal == #"$\\alpha + y$"#)
+    #expect(math.formulaIndex(intersecting: raw.range(of: "alpha")) == 1)
+    #expect(math.formulaIndex(intersecting: raw.range(of: "unknown")) == 2)
+    #expect(math.formulaIndex(intersecting: raw.range(of: "$x$", options: .backwards)) == 3)
+    let phrase = raw.range(of: #"y$ then $\unknown"#)
+    #expect(math.formulaIndex(intersecting: phrase) == nil)
+    for range in [raw.range(of: " then "), NSRange(location: 0, length: 0),
+                  NSRange(location: -1, length: 7), NSRange(location: NSNotFound, length: 1),
+                  NSRange(location: 1, length: .max)] {
+        #expect(math.formulaIndex(intersecting: range) == nil)
+    }
+    let projection = math.projection(attachments: [0, 1, 3])
+    for (index, formula) in math.formulas.enumerated() {
+        let visible = try #require(projection.visibleRange(formula.range))
+        let recovered = try #require(projection.originalRange(visible))
+        #expect(math.formulaIndex(intersecting: recovered) == index)
+        #expect(projection.quote(visible)?.utf8.elementsEqual(formula.literal.utf8) == true)
+    }
+}
+
 @Test func formulaActionsUseLiteralDelimitersAndOnlyTheChosenAttachment() throws {
     let raw = #"a\#u{fffc} $11.25%$\(x_i\) then $\unknown$."#
     let math = try MathText(raw)

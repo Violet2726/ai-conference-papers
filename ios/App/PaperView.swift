@@ -78,18 +78,7 @@ struct PaperView: View {
                 }
             }
         }
-        .sensoryFeedback(.success, trigger: added) { _, new in new }
-        .overlay(alignment: .bottom) {
-            if added {
-                Label("已添加到笔记", systemImage: "checkmark")
-                    .font(.callout.weight(.medium)).padding(.horizontal, 16).padding(.vertical, 10)
-                    .background(.regularMaterial, in: .capsule).allowsHitTesting(false)
-                    .task {
-                        try? await Task.sleep(for: .seconds(1.5))
-                        if !Task.isCancelled { added = false }
-                    }
-            }
-        }
+        .excerptFeedback($added)
         .scrollPosition($scroll)
         .onScrollGeometryChange(for: CGFloat.self) { geometry in
             max(0, geometry.contentOffset.y + geometry.contentInsets.top)

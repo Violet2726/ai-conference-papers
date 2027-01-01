@@ -36,7 +36,9 @@ EXTRA = {
     "PapersUITests/testTranslatedEditions()": ("Partial offline review",),
     "PapersUITests/testNativeMathAndLiteralSource()": (
         "Inline notation",
+        "Formula detail",
         "Formula actions",
+        "Pasted formula",
         "Formula excerpt",
         "Literal abstract",
         "Restored notation",

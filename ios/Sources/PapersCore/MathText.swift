@@ -5,6 +5,8 @@ import Foundation
 public struct MathText: Sendable {
     public struct Formula: Sendable {
         public let range: NSRange
+        /// Exact source, including delimiters and any escaped notation.
+        public let literal: String
         public let latex: String
         public let display: Bool
     }
@@ -51,9 +53,25 @@ public struct MathText: Sendable {
                   row.end_utf16 <= length, !row.latex.isEmpty else { throw CatalogError.integrity }
             next = row.end_utf16
             let range = NSRange(location: row.start_utf16, length: row.end_utf16 - row.start_utf16)
-            guard Self.indices(range, in: text, length: length) != nil else { return nil }
-            return Formula(range: range, latex: row.latex, display: row.display)
+            guard let indices = Self.indices(range, in: text, length: length) else { return nil }
+            return Formula(range: range, literal: String(text[indices]), latex: row.latex, display: row.display)
         }
+    }
+
+    /// Allow inspecting a selected subexpression without guessing between
+    /// formulas or expanding the selection for copy and excerpt.
+    public func formulaIndex(intersecting selection: NSRange) -> Int? {
+        let length = source.utf16.count
+        guard selection.location >= 0, selection.location < length, selection.length > 0,
+              selection.length <= length - selection.location else { return nil }
+        var found: Int?
+        for (index, formula) in formulas.enumerated() {
+            if formula.range.location >= selection.upperBound { break }
+            if formula.range.upperBound <= selection.location { continue }
+            guard found == nil else { return nil }
+            found = index
+        }
+        return found
     }
 
     /// Move in the literal text, including expressions that cannot be drawn.

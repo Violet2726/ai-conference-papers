@@ -26,11 +26,28 @@ struct ArticleDisplayMenu: View {
 
 /// Keep TextKit selection and system actions. Each successfully laid-out
 /// formula occupies one attachment. Copy and excerpts recover its exact source.
-struct ResearchText: UIViewRepresentable {
+struct ResearchText: View {
     let text: String
     var translated = false
     var matches: [SearchMatch] = []
-    let annotate: @MainActor (String) -> Void
+    var annotate: (@MainActor (String) -> Void)? = nil
+    @State private var formula: FormulaSelection?
+
+    var body: some View {
+        SelectableParagraph(text: text, translated: translated, matches: matches, annotate: annotate) {
+            formula = $0
+        }
+        .sheet(item: $formula) { FormulaReader(start: $0, annotate: annotate) }
+        .onChange(of: text) { formula = nil }
+    }
+}
+
+private struct SelectableParagraph: UIViewRepresentable {
+    let text: String
+    let translated: Bool
+    let matches: [SearchMatch]
+    let annotate: (@MainActor (String) -> Void)?
+    let inspect: @MainActor (FormulaSelection) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
@@ -41,6 +58,8 @@ struct ResearchText: UIViewRepresentable {
 
     @MainActor final class TextView: UITextView {
         var projection: MathText.Projection?
+        var document: MathText?
+        var allowsFormulaTap = false
 
         private func textRange(for span: NSRange) -> UITextRange? {
             guard let start = position(from: beginningOfDocument, offset: span.location),
@@ -70,17 +89,28 @@ struct ResearchText: UIViewRepresentable {
 
         /// A nearest insertion point can belong to either side of a large
         /// attachment. Ask TextKit for the actual printed bounds instead.
-        func formula(at point: CGPoint) -> (source: String, rect: CGRect)? {
-            guard let projection, bounds.contains(point), let body = attributedText else { return nil }
-            var hit: (String, CGRect)?
-            body.enumerateAttribute(.attachment, in: NSRange(location: 0, length: body.length)) { item, range, stop in
-                guard item is NSTextAttachment, range.length == 1, let glyph = textRange(for: range) else { return }
-                let rect = firstRect(for: glyph)
-                guard rect.contains(point), let source = projection.formulaSource(at: range) else { return }
-                hit = (source, rect)
-                stop.pointee = true
+        func formula(at point: CGPoint) -> (selection: FormulaSelection, rect: CGRect)? {
+            guard let document, bounds.contains(point) else { return nil }
+            // Include literal expressions that wrapped because they did
+            // not fit inline. Never make a rectangle across multiple lines.
+            for (index, item) in document.formulas.prefix(48).enumerated() {
+                let visible = projection?.visibleRange(item.range) ?? item.range
+                guard let glyph = textRange(for: visible) else { continue }
+                if visible.length == 1 {
+                    let rect = firstRect(for: glyph)
+                    if rect.contains(point) { return (FormulaSelection(document: document, index: index), rect) }
+                } else if let hit = selectionRects(for: glyph).first(where: { $0.rect.contains(point) }) {
+                    return (FormulaSelection(document: document, index: index), hit.rect)
+                }
             }
-            return hit
+            return nil
+        }
+
+        func formula(in range: NSRange) -> FormulaSelection? {
+            guard let document else { return nil }
+            let raw = projection?.originalRange(range) ?? range
+            guard let index = document.formulaIndex(intersecting: raw) else { return nil }
+            return FormulaSelection(document: document, index: index)
         }
 
         func passage(_ ranges: [NSRange]) -> String? {
@@ -106,11 +136,15 @@ struct ResearchText: UIViewRepresentable {
 
     @MainActor final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate,
                                         @MainActor UIEditMenuInteractionDelegate {
-        var annotate: @MainActor (String) -> Void
+        var annotate: (@MainActor (String) -> Void)?
+        var inspect: @MainActor (FormulaSelection) -> Void
         var last: Layout?
         private lazy var formulaMenu = UIEditMenuInteraction(delegate: self)
 
-        init(_ annotate: @escaping @MainActor (String) -> Void) { self.annotate = annotate }
+        init(_ paragraph: SelectableParagraph) {
+            annotate = paragraph.annotate
+            inspect = paragraph.inspect
+        }
 
         func install(on view: TextView) {
             view.delegate = self
@@ -126,7 +160,7 @@ struct ResearchText: UIViewRepresentable {
         }
 
         func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            guard let view = gesture.view as? TextView, view.projection != nil else { return false }
+            guard let view = gesture.view as? TextView, view.allowsFormulaTap else { return false }
             return !view.selectedRanges.contains { $0.length > 0 }
         }
 
@@ -147,26 +181,40 @@ struct ResearchText: UIViewRepresentable {
 
         private func excerpt(_ quote: String, in textView: UITextView) -> UIAction {
             UIAction(title: "摘录到笔记", image: UIImage(systemName: "text.quote")) { [weak self, weak textView] _ in
-                self?.annotate(quote)
+                self?.annotate?(quote)
                 textView?.selectedTextRange = nil
+            }
+        }
+
+        private func inspectAction(_ selection: FormulaSelection) -> UIAction {
+            UIAction(title: "查看公式", image: UIImage(systemName: "plus.magnifyingglass")) { [weak self] _ in
+                self?.inspect(selection)
             }
         }
 
         func editMenuInteraction(_ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration,
                                  suggestedActions: [UIMenuElement]) -> UIMenu? {
             guard let textView = interaction.view as? TextView,
-                  let source = textView.formula(at: configuration.sourcePoint)?.source else { return nil }
+                  let selection = textView.formula(at: configuration.sourcePoint)?.selection else { return nil }
             let copy = UIAction(title: "复制公式原文", image: UIImage(systemName: "doc.on.doc")) { _ in
-                UIPasteboard.general.string = source
+                UIPasteboard.general.string = selection.literal
             }
-            return UIMenu(children: [copy, excerpt(source, in: textView)])
+            var actions: [UIMenuElement] = [inspectAction(selection), copy]
+            if annotate != nil { actions.append(excerpt(selection.literal, in: textView)) }
+            return UIMenu(children: actions)
         }
 
         func textView(_ textView: UITextView, editMenuForTextInRanges ranges: [NSValue],
                       suggestedActions: [UIMenuElement]) -> UIMenu? {
-            guard let quote = (textView as? TextView)?.passage(ranges.map(\.rangeValue)),
+            guard let paragraph = textView as? TextView,
+                  let quote = paragraph.passage(ranges.map(\.rangeValue)),
                   !quote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-            return UIMenu(children: [excerpt(quote, in: textView)] + suggestedActions)
+            var actions: [UIMenuElement] = []
+            if annotate != nil { actions.append(excerpt(quote, in: textView)) }
+            if ranges.count == 1, let formula = paragraph.formula(in: ranges[0].rangeValue) {
+                actions.append(inspectAction(formula))
+            }
+            return UIMenu(children: actions + suggestedActions)
         }
     }
 
@@ -180,7 +228,7 @@ struct ResearchText: UIViewRepresentable {
         let scheme: ColorScheme
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(annotate) }
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> TextView {
         let view = TextView(usingTextLayoutManager: true)
         view.backgroundColor = .clear
@@ -203,6 +251,7 @@ struct ResearchText: UIViewRepresentable {
 
     func updateUIView(_ view: TextView, context: Context) {
         context.coordinator.annotate = annotate
+        context.coordinator.inspect = inspect
         render(view, width: view.bounds.width, coordinator: context.coordinator)
     }
 
@@ -223,7 +272,7 @@ struct ResearchText: UIViewRepresentable {
         let value = NSMutableAttributedString(string: text, attributes: [
             .font: font, .foregroundColor: UIColor.label, .paragraphStyle: style
         ])
-        let parsed = (available > 0 || voiceOver) ? try? MathText(text) : nil
+        let parsed = view.document?.source.utf8.elementsEqual(text.utf8) == true ? view.document : try? MathText(text)
         if voiceOver, let parsed {
             // Operators and delimiters are significant in LaTeX. Leave
             // punctuation settings untouched for the surrounding prose.
@@ -246,8 +295,18 @@ struct ResearchText: UIViewRepresentable {
         let selected = coordinator.last?.text.utf8.elementsEqual(text.utf8) == true
             ? view.selectedRanges.filter { $0.length > 0 }.map { view.projection?.originalRange($0) ?? $0 } : []
         view.projection = projection
+        view.document = parsed
+        view.allowsFormulaTap = available > 0 && parsed?.formulas.isEmpty == false
         view.attributedText = value
         view.installFormulaRotor(voiceOver ? parsed : nil)
+        view.accessibilityCustomActions = nil
+        if let parsed, !parsed.formulas.isEmpty {
+            view.accessibilityCustomActions = [UIAccessibilityCustomAction(name: "浏览公式") { [weak coordinator] _ in
+                guard let coordinator else { return false }
+                coordinator.inspect(FormulaSelection(document: parsed, index: 0))
+                return true
+            }]
+        }
         if !selected.isEmpty {
             view.selectedRanges = selected.map { projection?.visibleRange($0) ?? $0 }
         }
@@ -266,22 +325,15 @@ struct ResearchText: UIViewRepresentable {
         for (index, formula) in parsed.formulas.prefix(48).enumerated().reversed() {
             guard let formulaLayout = FormulaLayout(formula.latex, display: formula.display,
                                                    pointSize: font.pointSize, color: color, available: width) else { continue }
-            let size = formulaLayout.size
-            let area = size.width * size.height * format.scale * format.scale
-            guard area <= pixels else { continue }
+            guard let image = formulaLayout.image(format: format, budget: &pixels) else { continue }
             let attachment = NSTextAttachment()
-            attachment.image = UIGraphicsImageRenderer(size: size, format: format).image { context in
-                context.cgContext.translateBy(x: 0, y: size.height)
-                context.cgContext.scaleBy(x: 1, y: -1)
-                formulaLayout.line.draw(context.cgContext)
-            }
-            attachment.bounds = CGRect(origin: CGPoint(x: 0, y: -formulaLayout.descent), size: size)
-            attachment.accessibilityLabel = (text as NSString).substring(with: formula.range)
+            attachment.image = image
+            attachment.bounds = CGRect(origin: CGPoint(x: 0, y: -formulaLayout.descent), size: formulaLayout.size)
+            attachment.accessibilityLabel = formula.literal
             let glyph = NSMutableAttributedString(attributedString: NSAttributedString(attachment: attachment))
             glyph.addAttributes([.font: font, .paragraphStyle: style],
                                 range: NSRange(location: 0, length: glyph.length))
             value.replaceCharacters(in: formula.range, with: glyph)
-            pixels -= area
             rendered.insert(index)
         }
         return rendered.isEmpty ? nil : parsed.projection(attachments: rendered)

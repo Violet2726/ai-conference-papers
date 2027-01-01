@@ -103,10 +103,48 @@ final class PapersUITests: XCTestCase {
             item.tap()
             XCTAssertTrue(item.waitForNonExistence(timeout: 10))
         }
+        let first = #"$\{(x_1, y_1), \ldots, (x_n, y_n)\}$"#
+        func literal(_ expected: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(
+                NSPredicate(format: "identifier == 'formulaSource' AND label == %@", expected)
+            ).firstMatch
+        }
+        formulaAction("查看公式")
+        XCTAssertTrue(literal(first).waitForExistence(timeout: 10))
+        let previous = app.buttons["previousFormula"]
+        XCTAssertFalse(previous.isEnabled)
+        capture("Formula detail")
+        app.buttons["nextFormula"].tap()
+        XCTAssertTrue(literal(#"$y_{n+1}$"#).waitForExistence(timeout: 10))
+        previous.tap()
+        XCTAssertTrue(literal(first).waitForExistence(timeout: 10))
+        app.buttons["closeFormula"].tap()
+        XCTAssertTrue(literal(first).waitForNonExistence(timeout: 10))
+
+        // Paste inside the app through UIKit's edit menu. A copy action
+        // disappearing doesn't prove what landed on the pasteboard.
         formulaAction("复制公式原文")
+        app.buttons["notes"].tap()
+        let note = app.textViews["note"]
+        XCTAssertTrue(note.waitForExistence(timeout: 10))
+        note.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        let paste = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label == %@ OR label == %@", "粘贴", "Paste")
+        ).firstMatch
+        if !paste.exists { note.press(forDuration: 0.7) }
+        XCTAssertTrue(paste.waitForExistence(timeout: 10))
+        paste.tap()
+        let pasted = app.textViews.matching(NSPredicate(format: "identifier == 'note' AND value == %@", first)).firstMatch
+        XCTAssertTrue(pasted.waitForExistence(timeout: 10))
+        capture("Pasted formula")
+        let done = app.buttons["finishNote"]
+        XCTAssertTrue(done.wait(for: \.isEnabled, toEqual: true, timeout: 12))
+        done.tap()
+        XCTAssertTrue(note.waitForNonExistence(timeout: 10))
         formulaAction("摘录到笔记")
         app.buttons["notes"].tap()
-        let expected = "〔原文摘要〕\n" + #"$\{(x_1, y_1), \ldots, (x_n, y_n)\}$"#
+        let expected = first + "\n\n〔原文摘要〕\n" + first
         let excerpt = app.textViews.matching(NSPredicate(format: "identifier == 'note' AND value == %@", expected)).firstMatch
         XCTAssertTrue(excerpt.waitForExistence(timeout: 12))
         capture("Formula excerpt")
