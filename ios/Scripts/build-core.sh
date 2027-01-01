@@ -25,6 +25,6 @@ cargo rustc --manifest-path core/Cargo.toml --locked --release --lib --target "$
   --crate-type staticlib --target-dir "$PWD/core/target"
 cp "core/target/$target/release/libconfpapers_core.a" "$out/"
 if [[ "$1" != host ]]; then
-  cp core/NOTICES.txt "$root/App/"
+  python3 "$root/Scripts/math_package.py"
   cp paperdata/release/manifest.json "$root/App/CatalogSeed.json"
 fi

@@ -6,12 +6,12 @@ import { join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import katex from 'katex'
 import { collect } from '../../paperdata/publish.ts'
-import { mathSpans } from '../../web/src/ui/snippet.ts'
-import { presentation } from '../../web/src/ui/typeset.ts'
+import { mathSpans, prepareMath } from '../../web/src/data/math.ts'
 
 const output = process.argv[2]!
 mkdirSync(output, { recursive: true })
 const corpus = await collect()
+await prepareMath()
 const formulas = new Map<string, { latex: string; display: boolean; count: number }>()
 let papers = 0,
   records = 0,
@@ -28,8 +28,7 @@ for (const entries of corpus.packs.values()) {
       const before = total
       for (const field of [paper.title, paper.abstract ?? '']) {
         let count = 0
-        for (const { body, display } of mathSpans(field)) {
-          const latex = presentation(body, display)
+        for (const { latex, display } of mathSpans(field)) {
           const key = JSON.stringify([latex, display])
           const row = formulas.get(key) ?? { latex, display, count: 0 }
           row.count++
@@ -74,10 +73,13 @@ const examples = [
   '∑ αᵢ',
   String.raw`\frac{missing}`,
   String.raw`\unknown{word}`,
+  '20% hidden',
+  'x'.repeat(100),
+  'x_{',
 ]
 const cases = [...examples.map((latex) => ({ latex, display: false, count: 0 })), ...values]
-function benchmark(folder: string) {
-  const engine = folder.split('/').at(-1)!
+function benchmark(folder: string, reader = false) {
+  const engine = reader ? 'Reader' : folder.split('/').at(-1)!
   const binary = join(folder, 'Probe/.build/release/Probe')
   const target = join(output, engine)
   mkdirSync(target, { recursive: true })
@@ -103,7 +105,9 @@ function benchmark(folder: string) {
   // as a parse rejection, and do not run that expression a second time.
   while (i < cases.length) {
     const input = openSync(stream, 'r')
-    const run = spawnSync(binary, [target, String(i), String(examples.length)], {
+    const args = [target, String(i), String(examples.length)]
+    if (reader) args.push('--reader')
+    const run = spawnSync(binary, args, {
       stdio: [input, 'pipe', 'pipe'],
       encoding: 'utf8',
       timeout: 180000,
@@ -149,7 +153,9 @@ const stream = join(output, 'cases.jsonl')
 writeFileSync(stream, cases.map((row) => JSON.stringify(row)).join('\n') + '\n', { flag: 'wx' })
 let engines
 try {
-  engines = process.argv.slice(3).map(benchmark)
+  const folders = process.argv.slice(3)
+  engines = folders.map((folder) => benchmark(folder))
+  if (folders.length) engines.push(benchmark(folders[0]!, true))
 } finally {
   unlinkSync(stream)
 }
@@ -166,3 +172,14 @@ const report = {
 }
 writeFileSync(join(output, 'coverage.json'), JSON.stringify(report, null, 2))
 console.log(report)
+
+const reader = engines.find((entry) => entry.engine === 'Reader')
+if (
+  reader &&
+  (reader.terminations ||
+    reader.tooWide ||
+    Object.keys(reader.status).some((s) => !['ink', 'literal'].includes(s)) ||
+    [0, 1, 8].some((i) => reader.controls[i] !== 'ink') ||
+    [5, 11, 12, 13, 14, 15].some((i) => reader.controls[i] !== 'literal'))
+)
+  throw Error('Reader rendering or literal fallback failed')

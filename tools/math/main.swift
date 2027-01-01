@@ -12,6 +12,13 @@ struct Sample: Decodable {
 }
 
 @MainActor func inspect(_ item: Sample, capture: URL?) -> (String, Int) {
+    #if canImport(SwiftMath)
+    if CommandLine.arguments.contains("--reader") {
+        guard let formula = FormulaLayout(item.latex, display: item.display, pointSize: 17, color: .black,
+                                          available: 340) else { return ("literal", 0) }
+        return measure(formula.size, capture: capture) { formula.line.draw($0) }
+    }
+    #endif
     let label = MTMathUILabel(frame: .zero)
     label.fontSize = 17
     label.displayErrorInline = false
@@ -29,6 +36,10 @@ struct Sample: Decodable {
     }
     label.frame = CGRect(origin: .zero, size: size)
     label.layoutSubtreeIfNeeded()
+    return measure(size, capture: capture) { _ in label.draw(label.bounds) }
+}
+
+@MainActor func measure(_ size: CGSize, capture: URL?, draw: (CGContext) -> Void) -> (String, Int) {
     let width = Int(ceil(size.width * 2)) + 12, height = Int(ceil(size.height * 2)) + 12
     guard let bitmap = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
                                  bytesPerRow: 4 * width, space: CGColorSpaceCreateDeviceRGB(),
@@ -40,7 +51,7 @@ struct Sample: Decodable {
     bitmap.scaleBy(x: 2, y: 2)
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(cgContext: bitmap, flipped: false)
-    label.draw(label.bounds)
+    draw(bitmap)
     NSGraphicsContext.restoreGraphicsState()
     bitmap.flush()
     if let capture, let image = bitmap.makeImage() {

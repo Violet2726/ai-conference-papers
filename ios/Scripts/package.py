@@ -8,6 +8,8 @@ import tomllib
 import zipfile
 from pathlib import Path
 
+from math_package import DIGEST, FONT, METRICS, PACKAGE, RESOURCES, REVISION, notices
+
 app, out = map(Path, sys.argv[1:3])
 commit, build = sys.argv[3:5]
 info = plistlib.loads((app / "Info.plist").read_bytes())
@@ -36,8 +38,13 @@ if hashlib.sha256(manifest).hexdigest() != pin["snapshot"]:
 meta = json.loads(manifest)
 if meta["release"] != pin["release"] or meta["synthetic"] or meta["contract"] != 5:
     raise ValueError("unexpected catalog")
-if (app / "NOTICES.txt").read_bytes() != Path("../core/NOTICES.txt").read_bytes():
-    raise ValueError("wrong core notices")
+if (app / "NOTICES.txt").read_bytes() != notices():
+    raise ValueError("wrong dependency notices")
+fonts = list(app.rglob("*.otf"))
+if len(fonts) != 1 or fonts[0].name != FONT or hashlib.sha256(fonts[0].read_bytes()).hexdigest() != DIGEST:
+    raise ValueError("missing, modified or unused math font")
+if plistlib.loads(fonts[0].with_name(METRICS).read_bytes()) != plistlib.loads((PACKAGE / RESOURCES / METRICS).read_bytes()):
+    raise ValueError("wrong math metrics")
 for file in app.rglob("*"):
     if file.suffix.lower() in {".sqlite", ".pdf", ".gz", ".wasm", ".gguf", ".zip", ".a"}:
         raise ValueError(f"unexpected bundled data: {file.name}")
@@ -59,6 +66,7 @@ receipt = dict(file=ipa.name, sha256=sha, bytes=ipa.stat().st_size, commit=commi
                version=version, bundle=info["CFBundleIdentifier"], platform="iphoneos", arch="arm64",
                minimumOS=info["MinimumOSVersion"], sdk=info["DTSDKName"], signed=False,
                snapshot=pin["snapshot"], papers=meta["records"], catalogBundled=False,
+               swiftMath=REVISION, mathFontSha256=DIGEST,
                coreVersion=tomllib.loads(Path("../core/Cargo.toml").read_text())["package"]["version"], seedBytes=len(manifest))
 (out / "manifest.json").write_text(json.dumps(receipt, indent=2) + "\n")
 print(json.dumps(receipt))

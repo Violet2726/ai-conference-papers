@@ -42,6 +42,20 @@ function Test-PapersDeviceBinary {
                 throw 'Catalog seed checksum mismatch.'
             }
         } finally { $stream.Dispose(); $digest.Dispose() }
+        $fonts = @($zip.Entries | Where-Object { $_.FullName -match '\.otf$' })
+        if ($fonts.Count -gt 0 -or $meta.PSObject.Properties['mathFontSha256']) {
+            if ($fonts.Count -ne 1 -or $fonts[0].Name -cne 'latinmodern-math.otf' -or $fonts[0].Length -gt 2097152 -or
+                $meta.swiftMath -cnotmatch '^[a-f0-9]{40}$' -or $meta.mathFontSha256 -cnotmatch '^[a-f0-9]{64}$') {
+                throw 'Unexpected math font or missing release metadata.'
+            }
+            $digest = [Security.Cryptography.SHA256]::Create()
+            $stream = $fonts[0].Open()
+            try {
+                if ([BitConverter]::ToString($digest.ComputeHash($stream)).Replace('-', '') -ne $meta.mathFontSha256) {
+                    throw 'Math font checksum mismatch.'
+                }
+            } finally { $stream.Dispose(); $digest.Dispose() }
+        }
         $reader = New-Object IO.BinaryReader($app.Open())
         try {
             if ($reader.ReadUInt32() -ne 4277009103 -or $reader.ReadUInt32() -ne 16777228) {

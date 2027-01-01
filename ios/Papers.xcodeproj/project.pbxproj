@@ -24,7 +24,7 @@
 			hasScannedForEncodings = 0;
 			knownRegions = ("zh-Hans", en, Base, );
 			mainGroup = 000000000000000000000002;
-			packageReferences = (000000000000000000000006, );
+			packageReferences = (000000000000000000000006, 000000000000000000000041, );
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 000000000000000000000003;
 			projectDirPath = "";
@@ -60,6 +60,22 @@
 		000000000000000000000006 = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = .;
+		};
+
+		000000000000000000000041 = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ".builds/SwiftMath";
+		};
+
+		000000000000000000000042 = {
+			isa = XCSwiftPackageProductDependency;
+			package = 000000000000000000000041;
+			productName = SwiftMath;
+		};
+
+		000000000000000000000043 = {
+			isa = PBXBuildFile;
+			productRef = 000000000000000000000042;
 		};
 
 		000000000000000000000007 = {
@@ -144,7 +160,7 @@
 			dependencies = ();
 			fileSystemSynchronizedGroups = (000000000000000000000004, );
 			name = Papers;
-			packageProductDependencies = (000000000000000000000007, );
+			packageProductDependencies = (000000000000000000000007, 000000000000000000000042, );
 			productName = Papers;
 			productReference = 000000000000000000000015;
 			productType = "com.apple.product-type.application";
@@ -168,7 +184,7 @@
 		000000000000000000000017 = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
-			files = (000000000000000000000008, );
+			files = (000000000000000000000008, 000000000000000000000043, );
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 

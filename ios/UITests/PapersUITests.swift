@@ -58,6 +58,36 @@ final class PapersUITests: XCTestCase {
         capture("Offline catalog")
     }
 
+    func testNativeMathAndLiteralSource() throws {
+        let app = launch()
+        type("icml-2023-23694", in: app.searchFields.firstMatch, app: app)
+        let row = app.descendants(matching: .any).matching(identifier: "hit-icml-2023-23694").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 25))
+        row.tap()
+        let typeset = app.descendants(matching: .any).matching(identifier: "typesetAbstract").firstMatch
+        let source = app.descendants(matching: .any).matching(identifier: "abstract").firstMatch
+        let display = app.buttons["articleDisplay"]
+        func toggle() {
+            XCTAssertTrue(display.waitForExistence(timeout: 10))
+            display.tap()
+            let item = app.descendants(matching: .any).matching(
+                NSPredicate(format: "identifier == %@ OR label == %@", "typesetMath", "数学排版")
+            ).firstMatch
+            XCTAssertTrue(item.waitForExistence(timeout: 10))
+            item.tap()
+        }
+        XCTAssertTrue(typeset.waitForExistence(timeout: 15))
+        capture("Inline notation")
+        toggle()
+        XCTAssertTrue(source.waitForExistence(timeout: 10))
+        XCTAssertTrue((source.value as? String ?? source.label).contains(#"$y_{n+1}$"#))
+        capture("Literal abstract")
+        toggle()
+        XCTAssertTrue(typeset.waitForExistence(timeout: 10))
+        XCTAssertFalse(source.exists)
+        capture("Restored notation")
+    }
+
     func testPrintedNameAndLiteralSearch() throws {
         let app = launch()
         type("K2VAE", in: app.searchFields.firstMatch, app: app)

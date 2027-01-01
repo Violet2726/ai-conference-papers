@@ -11,15 +11,21 @@ node_modules/.bin/tsc --ignoreConfig --module ESNext --target ES2023 --moduleRes
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 build() {
-  local repo="$1" rev="$2" name="${1##*/}"
+  local repo="$1" rev="${2:-}" name="${1##*/}"
   # SwiftPM uses the directory basename as the package identity. Keep the
   # probe distinct from its dependency even with identical product names.
   local pkg="$work/$name/Probe" source="$work/vendor/$name"
-  mkdir -p "$pkg/Sources/Probe" "$source"
-  git -C "$source" init -q
-  git -C "$source" fetch -q --depth=1 "https://github.com/$repo.git" "$rev"
-  git -C "$source" checkout -q --detach "$rev"
-  test "$(git -C "$source" rev-parse HEAD)" = "$rev"
+  mkdir -p "$pkg/Sources/Probe"
+  if [[ "$name" == SwiftMath ]]; then
+    python3 ios/Scripts/math_package.py "$source"
+    rev=$(cat "$source/.papers-managed")
+    cp ios/App/FormulaLayout.swift "$pkg/Sources/Probe/"
+  else
+    git init -q "$source"
+    git -C "$source" fetch -q --depth=1 "https://github.com/$repo.git" "$rev"
+    git -C "$source" checkout -q --detach "$rev"
+    test "$(git -C "$source" rev-parse HEAD)" = "$rev"
+  fi
   printf '%s %s\n' "$repo" "$rev" >> "$out/revisions.txt"
   cp tools/math/main.swift "$pkg/Sources/Probe/Runner.swift"
   cat >"$pkg/Package.swift" <<SWIFT
@@ -35,6 +41,6 @@ SWIFT
   swift build -c release --package-path "$pkg"
   du -sk "$pkg"/.build/release/*.bundle "$pkg/.build/release/Probe" | sed "s|$work/||g" >> "$out/sizes.tsv"
 }
-build mgriebling/SwiftMath c4e9bd8c572266dfde749673e0119548ff25face
+build mgriebling/SwiftMath
 build kostub/iosMath b2b19a892c54c5fd2b6cd87ee60d3339d5587550
 node tools/math/study.ts "$out" "$work/SwiftMath" "$work/iosMath"
