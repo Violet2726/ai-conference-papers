@@ -105,18 +105,35 @@ def validate_candidate(
             raise
         translated = ""
 
-    translated = fit_formula_styles(source, translated)
-    translated = _complete_terminal_math_quantifier(source, translated.strip())
-    validation_details: dict[str, object] | None = None
-    if translated:
-        try:
+    def checked(text: str) -> str:
+        text = fit_formula_styles(source, text)
+        text = _complete_terminal_math_quantifier(source, text.strip())
+
+        def check(value: str):
             validate_paragraph(
                 source,
-                translated,
+                value,
                 layout_label=layout_label,
                 required=classification.should_translate,
                 minimum_han_source=minimum_han_source,
             )
+
+        try:
+            check(text)
+        except ServiceError as error:
+            if not (error.details or {}).get("untranslated_english_fragments"):
+                raise
+            reduced = session.terminology.collapse_glosses(source, text)
+            if reduced == text:
+                raise
+            check(reduced)
+            return reduced
+        return text
+
+    validation_details: dict[str, object] | None = None
+    if translated:
+        try:
+            translated = checked(translated)
         except ServiceError as error:
             if error.code not in {
                 "MODEL_LANGUAGE_MISMATCH",
@@ -141,15 +158,7 @@ def validate_candidate(
             translated, candidate = restore_model_text(
                 session, repaired, protected_source, markers, formulas=formulas
             )
-            translated = fit_formula_styles(source, translated)
-            translated = _complete_terminal_math_quantifier(source, translated.strip())
-            validate_paragraph(
-                source,
-                translated,
-                layout_label=layout_label,
-                required=classification.should_translate,
-                minimum_han_source=minimum_han_source,
-            )
+            translated = checked(translated)
         except ServiceError as repair_error:
             if repair_error.code not in {
                 "MODEL_OUTPUT_INVALID",

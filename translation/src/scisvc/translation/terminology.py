@@ -35,6 +35,9 @@ if TYPE_CHECKING:
     from scisvc.translation.translator import BoundedOpenAITranslator
 
 
+_GLOSS = re.compile(r"([（(])([a-z]{2,32}(?: [a-z]{2,32}){1,4})([）)])")
+
+
 class DocumentGlossary:
     """Collect one document's term chunks, build once per part and measure adherence."""
 
@@ -54,6 +57,39 @@ class DocumentGlossary:
 
     def adherence(self) -> dict[str, object] | None:
         return _glossary_adherence(self._terms, self.session.translations.pairs())
+
+    def collapse_glosses(self, source: str, draft: str) -> str:
+        """Remove a redundant English gloss introduced by the translator.
+
+        A retained phrase alone is never proof of translation. Require the
+        complete dictionary rendering immediately before the same source
+        words. Quoted examples, original parentheses, notation and identifiers
+        remain subject to all the usual checks.
+        """
+        if not self._terms or not _GLOSS.search(draft):
+            return draft
+        terms = {entry["src"]: entry["tgt"] for entry in self._terms}
+        balanced = {a + b for a, b in ("()", "（）") if draft.count(a) == draft.count(b)}
+        supported = {}
+
+        def collapse(match: re.Match[str]) -> str:
+            opening, term, closing = match.groups()
+            rendering = terms.get(term, "")
+            if (
+                opening + closing not in balanced
+                or not re.fullmatch(r"[\u3400-\u9fff]{2,32}", rendering)
+                or not draft.endswith(rendering, 0, match.start())
+            ):
+                return match[0]
+            if term not in supported:
+                word = re.escape(term)
+                supported[term] = bool(
+                    re.search(rf"(?<![\w-]){word}(?![\w-])", source)
+                    and not re.search(rf"""[("“‘'（\[]\s*{word}""", source)
+                )
+            return "" if supported[term] else match[0]
+
+        return _GLOSS.sub(collapse, draft)
 
     def collect(self, source_text: str) -> None:
         source_text = self.session._restore_input_spaces(source_text)

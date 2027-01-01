@@ -94,6 +94,8 @@ def _weighted_cut(
     atomic_spans: list[tuple[int, int]],
     widths: list[float] | None = None,
     term_interiors: frozenset[int] = frozenset(),
+    *,
+    prefer_clause: bool = False,
 ) -> int | None:
     """Choose a cut near the rendered target outside words, values and paired tags."""
     spans = iter(sorted(atomic_spans))
@@ -127,7 +129,7 @@ def _weighted_cut(
             if left != "，" or not re.search(
                 r"[。！？][\u3400-\u9fff]{1,4}，$", translated[max(0, boundary - 6) : boundary]
             ):
-                penalty -= 3
+                penalty -= 8 if prefer_clause else 3
         distance = abs(offset - target) + penalty + (4 if boundary in term_interiors else 0)
         if distance < best_distance:
             best, best_distance = boundary, distance
@@ -408,6 +410,9 @@ def _atomic_value_spans(
     return spans
 
 
+_TRAILING_STOP = re.compile(r"[。！？.!?][”’」』】）)]*\s*$")
+
+
 def _folded_run(translated: str, rows: list[dict], target: int, widths: list[float]):
     """Find a body run which absorbed text across the physical boundary.
 
@@ -427,7 +432,12 @@ def _folded_run(translated: str, rows: list[dict], target: int, widths: list[flo
             return None
         trailing = re.search(r"(<style id=['\"]?\d+['\"]?>)[^<>]*[a-zA-Z]-?(</style>)$", a)
         if trailing:
-            run = re.search(re.escape(trailing[1]) + r"([^<>]+)</style>$", translated)
+            # The model can put the last full stop outside the body style.
+            # A stop alone would trigger a second independent translation
+            # of the following row and duplicate the end of the sentence.
+            stop = _TRAILING_STOP.search(translated)
+            body = translated[: stop.start()].rstrip() if stop else translated
+            run = re.search(re.escape(trailing[1]) + r"([^<>]+)</style>$", body)
             if run and widths[run.start(1)] < target < widths[run.end(1)]:
                 return run, trailing[2], ""
         return None
@@ -444,7 +454,13 @@ def _folded_run(translated: str, rows: list[dict], target: int, widths: list[flo
 
 def _close_run(text, run, closing, opening, cut):
     # Without a second font, move the closing tag instead of duplicating it.
-    tail = text[cut:] if opening else text[cut : run.end(1)] + text[run.end() :]
+    tail = text[cut:]
+    if not opening:
+        moved, suffix = text[cut : run.end(1)], text[run.end() :]
+        if _TRAILING_STOP.fullmatch(suffix.lstrip()):
+            # The former style boundary no longer separates two runs.
+            moved, suffix = moved.rstrip(), suffix.lstrip()
+        tail = moved + suffix
     return [text[:cut] + closing, opening + tail]
 
 
@@ -588,24 +604,34 @@ def _split_continuation_translation(
             )
             and re.match(r"\s*[（(]?[A-Z0-9]", RICH_TAG_PATTERN.sub("", translated[cut:]))
         )
-        if rows and (cut is None or abs(widths[cut] - target) > 8 or split_ref):
+        stranded_stop = cut is not None and _TRAILING_STOP.fullmatch(translated[cut:].lstrip())
+        if rows and (cut is None or abs(widths[cut] - target) > 8 or split_ref or stranded_stop):
             folded = _folded_run(translated, rows, target, widths)
             if folded:
                 run, closing, opening = folded
                 spans = list(atomic_spans)
                 if run.span() in spans and (closing or cut == run.start()):
                     spans.remove(run.span())
+                    end = run.end(1) - 1
+                    if stranded_stop and not opening:
+                        # Keep the final word together when the second row
+                        # would otherwise hold one ideograph and punctuation.
+                        if word := re.search(r"[\u3400-\u9fff]{2}\s*$", run[1]):
+                            end = run.start(1) + word.start()
                     split = _weighted_cut(
                         translated,
                         target,
                         max(lower, run.start(1) + 1),
-                        min(upper, run.end(1) - 1),
+                        min(upper, end),
                         spans,
                         widths,
                         term_interiors,
+                        prefer_clause=bool(stranded_stop),
                     )
                     if split and (
-                        cut is None or abs(widths[split] - target) < abs(widths[cut] - target)
+                        cut is None
+                        or stranded_stop
+                        or abs(widths[split] - target) < abs(widths[cut] - target)
                     ):
                         if closing:
                             return _close_run(translated, run, closing, opening, split)

@@ -692,3 +692,26 @@ def test_quoted_feature_sequence_can_return_to_its_exact_row_boundary():
     ):
         with pytest.raises(ServiceError):
             split(target.replace(marker, changed), changed, seams)
+
+
+@pytest.mark.parametrize("stop", ["。", "？", "！”", "."])
+@pytest.mark.parametrize("weights", [[100, 45], [145, 11]])
+def test_final_stop_after_run_cannot_take_the_whole_continuation(stop, weights):
+    rows = [
+        {"input": "We obtain {v2}<style id='4'>% accuracy and our approach proves</style>"},
+        {"input": "useful in practice."},
+    ]
+    text = (
+        "达到{v2}<style id='4'>% 的准确率。我们的实验表明，这一方法在各种训练环境下"
+        "均能提高性能，并在实践中得到验证</style>" + stop
+    )
+    left, right = _split_continuation_translation(
+        text,
+        weights,
+        _atomic_value_spans(text, {"formula": "{v2}"}),
+        [Counter({"{v2}": 1}), Counter()],
+        rows=rows,
+    )
+    assert left.endswith("</style>") and left.startswith("达到{v2}")
+    assert "<" not in right and right.endswith(stop) and re.search("[一-龥]{2}", right)
+    assert left.removesuffix("</style>") + right == text.replace("</style>", "")

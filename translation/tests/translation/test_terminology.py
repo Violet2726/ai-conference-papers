@@ -474,3 +474,45 @@ def test_factor_context_keeps_relative_values_distinct_from_a_decay_coefficient(
     assert not note("Costs fall by a factor of 2.")
     assert "原值" in note("It is non-decreasing and increases by at most a factor of 5.")["V1"]
     assert not note("The cost can increase or decrease by a factor of 2.")
+
+
+def test_confirmed_chinese_term_with_model_added_english_needs_no_new_request(monkeypatch):
+    from scisvc.translation.paragraphs import validate_candidate
+
+    source = "We evaluate the signal generator on the training split."
+    english = "我们在训练集上评估信号生成器（signal generator）。"
+    translator = _translator_with_completion(
+        monkeypatch, lambda *a, **kw: pytest.fail("model call")
+    )
+    translator.terminology._terms = [{"src": "signal generator", "tgt": "信号生成器"}]
+    # A raw English phrase still fails the ordinary translation gate.
+    with pytest.raises(ServiceError, match="untranslated English"):
+        validate_paragraph(source, english, required=True)
+    translated = validate_candidate(translator, source, source, english, {})
+    assert translated == "我们在训练集上评估信号生成器。"
+
+
+@pytest.mark.parametrize(
+    ("source", "target", "expected"),
+    [
+        ("Test the control module.", "测试控制模块(control module)。", "测试控制模块。"),
+        ("Test another module.", "测试控制模块（control module）。", None),
+        ("Test the control modules.", "测试控制模块（control module）。", None),
+        ("Remove the control module.", "删除控制模块（control module failed）。", None),
+        ("Replace control module.", "替换其他部件（control module）。", None),
+        ("Replace control module.", "替换控制模块（control module)。", None),
+        ("We read (control module).", "我们阅读控制模块（control module）。", None),
+        ('We read "control module".', "我们阅读控制模块（control module）。", None),
+        ("We report 2 units.", "我们报告两件（2 units）。", None),
+        ("The label is ABC.", "标签是标记（ABC）。", None),
+        ("Run control module.", "控制模块的输出为 control module。", None),
+    ],
+)
+def test_only_an_added_exact_gloss_can_be_reduced(monkeypatch, source, target, expected):
+    t = _translator_with_completion(monkeypatch, lambda *a, **kw: pytest.fail("model call"))
+    t.terminology._terms = [
+        {"src": "control module", "tgt": "控制模块"},
+        {"src": "2 units", "tgt": "两件"},
+        {"src": "ABC", "tgt": "标记"},
+    ]
+    assert t.terminology.collapse_glosses(source, target) == (expected or target)
