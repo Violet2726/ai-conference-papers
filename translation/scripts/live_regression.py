@@ -14,6 +14,7 @@ import subprocess
 import tarfile
 import tempfile
 import time
+from collections import Counter
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -21,6 +22,9 @@ import httpx
 
 from scripts import benchmark_checkpoint, public_benchmark
 from scripts.inference import BUILD, SERVER, WEIGHTS, cache_root, cpu_threads
+
+SLOTS = 2
+SLOT_CONTEXT = 16384
 
 
 def freeze(target: Path):
@@ -61,20 +65,59 @@ def continuation(directory: Path, sample: dict, profile: dict, scratch: Path) ->
 def timings(log: Path) -> dict:
     """Compute per-slot rates, not a wall-clock throughput with overlapping requests."""
     totals = {}
+    lines = log.read_text(errors="ignore")
     for stage, ms, count in re.findall(
         r"\|\s+(prompt eval|eval) time =\s*([\d.]+) ms /\s*(\d+) tokens",
-        log.read_text(errors="ignore"),
+        lines,
     ):
         samples = totals.setdefault(stage, [0, 0.0])
         samples[0] += int(count)
         samples[1] += float(ms)
-    return {
+    result = {
         stage.replace(" ", "_"): dict(
             tokens=count, tokens_per_slot_second=round(1000 * count / ms, 2)
         )
         for stage, (count, ms) in totals.items()
         if ms > 0
     }
+    # These are measurements at slot release. They include reused prefixes
+    # and can exclude the final sampled token. Provider usage stays separate.
+    startup = re.search(
+        r"(?m)^[\d.]+ I srv\s+load_model: initializing, n_slots = (\d+), n_ctx_slot = (\d+),",
+        lines,
+    )
+    releases = re.findall(
+        r"(?m)^[\d.]+ I slot\s+release: id\s+(\d+ \| task \d+) \| stop processing: "
+        r"n_tokens = (\d+), truncated = ([01])$",
+        lines,
+    )
+    if startup or releases:
+        generations = re.findall(
+            r"(?m)^[\d.]+ I slot\s+print_timing: id\s+(\d+ \| task \d+) \|\s+eval time =",
+            lines,
+        )
+        missing = Counter(generations) - Counter(key for key, _, _ in releases)
+        result["context"] = {
+            "slots": int(startup[1]) if startup else None,
+            "tokens_per_slot": int(startup[2]) if startup else None,
+            "releases": len(releases),
+            "missing_releases": missing.total(),
+            "max_tokens_at_release": max((int(count) for _, count, _ in releases), default=None),
+            "truncated": sum(int(flag) for _, _, flag in releases),
+        }
+    return result
+
+
+def check_context(metrics: dict) -> None:
+    context = metrics.get("context", {})
+    if context.get("slots") != SLOTS or context.get("tokens_per_slot") != SLOT_CONTEXT:
+        raise ValueError("Could not verify the requested llama.cpp context")
+    if context["truncated"] or (context["max_tokens_at_release"] or 0) > SLOT_CONTEXT:
+        raise ValueError("Model context truncated during the study")
+    if context["missing_releases"] or (
+        not context["releases"] and ("eval" in metrics or "prompt_eval" in metrics)
+    ):
+        raise ValueError("Missing slot release measurements")
 
 
 def wait_ready(proc, port, token, model):
@@ -114,7 +157,8 @@ def serve(root, archive, model, name, threads):
     log = root / "inference.log"
     options = (
         "--offline --host 127.0.0.1 --cors-origins localhost --no-ui --poll 0 "
-        "--parallel 2 --ctx-size 32768 --cache-ram 384 --ctx-checkpoints 4 "
+        f"--parallel {SLOTS} --ctx-size {SLOTS * SLOT_CONTEXT} --no-context-shift "
+        "--cache-ram 384 --ctx-checkpoints 4 "
         "--temp 0 --seed 405 --reasoning off"
     ).split()
     command = [
@@ -210,6 +254,8 @@ def main():
             binary_sha256=SERVER.digest,
             study_sha256=source,
             threads=args.threads,
+            slots=SLOTS,
+            tokens_per_slot=SLOT_CONTEXT,
         )
         previous = None
         if args.resume_from:
@@ -221,6 +267,7 @@ def main():
         args.model = spec.name
         args.sample, *also = args.sample
         start = time.monotonic()
+        metrics = {}
         try:
             with serve(root, archive, model, spec.name, args.threads) as (port, key, seconds):
                 args.port = port
@@ -242,6 +289,9 @@ def main():
                 ).ru_maxrss
                 (args.output / "timings.json").write_text(json.dumps(metrics, indent=2))
                 print(metrics, flush=True)
+        # Keep the diagnostics and the original failure on an interrupted
+        # study. A successful run must also prove the intended context.
+        check_context(metrics)
 
 
 if __name__ == "__main__":

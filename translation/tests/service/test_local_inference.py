@@ -128,9 +128,12 @@ async def test_dispatch_report_matches_overlapping_calls_and_excludes_replay(tmp
     assert all(word not in raw for word in ("private", "draft", "sensitive", "unknown", "owner"))
     rows = json.loads(raw)["purposes"]
     assert rows["glossary"]["length_stops"] == rows["glossary"]["model_requests"] == 1
+    assert rows["glossary"]["max_request_tokens"] == 1043
     assert rows["marker_repair"]["prompt_tokens"] is None
+    assert rows["marker_repair"]["max_request_tokens"] is None
     assert rows["paragraph_batch"]["completion_tokens"] == 43
     assert rows["paragraph_batch"]["prompt_tokens"] == 47
+    assert rows["paragraph_batch"]["max_request_tokens"] == 68
     assert rows["paragraph_batch"]["dispatch_ms"] >= rows["paragraph_batch"]["longest_ms"] >= 0
     with pytest.raises(ValueError, match="disagrees"):
         benchmark_checkpoint.check_usage(tmp_path, checksum, usage | {"prompt_tokens": 100})
@@ -252,6 +255,47 @@ def test_cpu_affinity_quota_and_report_are_independent_of_overlapping_slots(tmp_
         "prompt_eval": {"tokens": 100, "tokens_per_slot_second": 100},
         "eval": {"tokens": 16, "tokens_per_slot_second": 8},
     }
+
+
+def test_slot_measurements_distinguish_context_from_metered_tokens(tmp_path):
+    log = tmp_path / "log"
+    start = (
+        "0.15.071.007 I srv   load_model: initializing, n_slots = 2, "
+        "n_ctx_slot = 16384, kv_unified = 'false'\n"
+    )
+    end = "2.21.949.607 I slot      release: id  0 | task 0 | stop processing: n_tokens = "
+    first = end + "3541, truncated = 0\n"
+    second = end.replace("id  0", "id  1").replace("task 0", "task 59") + "1025, truncated = 0\n"
+    timed = "2.21.949.606 I slot print_timing: id  1 | task 59 | eval time = 80.00 ms / 4 tokens\n"
+    log.write_text(start + timed + first + second + "private " + end + "9812, truncated = 1\n")
+    metrics = live_regression.timings(log)
+    assert metrics == {
+        "eval": {"tokens": 4, "tokens_per_slot_second": 50},
+        "context": {
+            "slots": 2,
+            "tokens_per_slot": 16384,
+            "releases": 2,
+            "missing_releases": 0,
+            "max_tokens_at_release": 3541,
+            "truncated": 0,
+        },
+    }
+    live_regression.check_context(metrics)
+    for damaged in (
+        first,
+        start.replace("16384", "2048") + first,
+        start + first + second.replace("truncated = 0", "truncated = 1"),
+        start + first.replace("3541", "16385"),
+        start + timed + first + first,
+        start + timed + timed + second,
+        start + "slot | eval time = 80.00 ms / 3 tokens\n",
+    ):
+        log.write_text(damaged)
+        with pytest.raises(ValueError):
+            live_regression.check_context(live_regression.timings(log))
+    # A complete replay has no inference dispatches.
+    log.write_text(start)
+    live_regression.check_context(live_regression.timings(log))
 
 
 async def test_continue_only_an_interrupted_matching_study_and_keep_both_request_counts(tmp_path):

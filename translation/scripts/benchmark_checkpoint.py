@@ -34,6 +34,7 @@ def _measure(checksum: str, output: Path):
                 unreported_requests=0,
                 prompt_tokens=None,
                 completion_tokens=None,
+                max_request_tokens=None,
                 length_stops=0,
                 dispatch_ms=0,
                 longest_ms=0,
@@ -46,6 +47,10 @@ def _measure(checksum: str, output: Path):
         row["length_stops"] += int(length_stop)
         row["unreported_requests"] += int(usage is None or usage.total_tokens is None)
         if usage:
+            # Peak of *paired* counters. Maxima from two different
+            # requests would overstate the context actually needed.
+            if usage.total_tokens is not None:
+                row["max_request_tokens"] = max(row["max_request_tokens"] or 0, usage.total_tokens)
             for key in ("prompt_tokens", "completion_tokens"):
                 if (value := getattr(usage, key)) is not None:
                     row[key] = (row[key] or 0) + value
