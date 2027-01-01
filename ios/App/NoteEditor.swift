@@ -11,6 +11,7 @@ struct NoteEditor: View {
     var reader: ReadingSession?
     @State private var note = ""
     @State private var editingSource = false
+    @State private var notation: MathText?
     @State private var tag = ""
     @State private var version = 0
     @State private var saved = ""
@@ -35,10 +36,14 @@ struct NoteEditor: View {
                 Section {
                     Text(verbatim: card.title).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                     if let names = entry?.tags, !names.isEmpty { tags(names) }
-                    if !editingSource && !dirty && reading != note {
-                        Text(verbatim: reading)
-                            .font(.body).textSelection(.enabled)
-                            .accessibilityIdentifier("notePreview")
+                    if !editingSource && !dirty && (reading != note || notation != nil) {
+                        if let notation, notation.source.utf8.elementsEqual(reading.utf8) {
+                            ResearchText(note: notation)
+                        } else {
+                            Text(verbatim: reading)
+                                .font(.body).textSelection(.enabled)
+                                .accessibilityIdentifier("notePreview")
+                        }
                         Button("编辑笔记", systemImage: "square.and.pencil") {
                             editingSource = true
                         }
@@ -189,6 +194,12 @@ struct NoteEditor: View {
     private func acceptCurrent() {
         note = entry?.note ?? ""
         saved = note
+        // Parse the saved reading once. Typing and automatic saves stay
+        // in the literal editor, including any private passage locators.
+        if !editingSource {
+            let parsed = try? MathText(PDFExcerpt.preview(note))
+            notation = parsed?.formulas.isEmpty == false ? parsed : nil
+        }
         version = entry?.version ?? 0
         message = nil
     }

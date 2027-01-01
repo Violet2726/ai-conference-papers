@@ -11,7 +11,7 @@ struct ArticleDisplayMenu: View {
 
     var body: some View {
         Menu("阅读外观", systemImage: "textformat.size") {
-            Picker("摘要字号", selection: $size) {
+            Picker("阅读字号", selection: $size) {
                 Text("系统字号").tag(0)
                 Text("稍大").tag(1)
                 Text("大号").tag(2)
@@ -32,10 +32,25 @@ struct ResearchText: View {
     var translated = false
     var matches: [SearchMatch] = []
     var annotate: (@MainActor (String) -> Void)? = nil
+    private let note: MathText?
     @State private var formula: FormulaSelection?
 
+    init(text: String, translated: Bool = false, matches: [SearchMatch] = [],
+         annotate: (@MainActor (String) -> Void)? = nil) {
+        self.text = text
+        self.translated = translated
+        self.matches = matches
+        self.annotate = annotate
+        note = nil
+    }
+
+    init(note: MathText) {
+        text = note.source
+        self.note = note
+    }
+
     var body: some View {
-        SelectableParagraph(text: text, translated: translated, matches: matches, annotate: annotate) {
+        SelectableParagraph(text: text, translated: translated, matches: matches, annotate: annotate, note: note) {
             formula = $0
         }
         .sheet(item: $formula) { FormulaReader(start: $0, annotate: annotate) }
@@ -48,6 +63,7 @@ private struct SelectableParagraph: UIViewRepresentable {
     let translated: Bool
     let matches: [SearchMatch]
     let annotate: (@MainActor (String) -> Void)?
+    let note: MathText?
     let inspect: @MainActor (FormulaSelection) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorScheme) private var scheme
@@ -289,7 +305,7 @@ private struct SelectableParagraph: UIViewRepresentable {
             .font: font, .foregroundColor: UIColor.label, .paragraphStyle: style
         ])
         let sameSource = coordinator.last?.text.utf8.elementsEqual(text.utf8) == true
-        let parsed = sameSource ? view.document : try? MathText(text)
+        let parsed = sameSource ? view.document : note ?? (try? MathText(text))
         let selected: [NSRange] = sameSource ? view.selectedRanges.compactMap { range in
             guard range.length > 0 else { return nil }
             if let previous = view.projection { return previous.originalRange(range) }
@@ -338,7 +354,11 @@ private struct SelectableParagraph: UIViewRepresentable {
         if !selected.isEmpty {
             view.selectedRanges = selected.map { projection?.visibleRange($0) ?? $0 }
         }
-        view.accessibilityIdentifier = translated ? "translatedAbstract" : projection == nil ? "abstract" : "typesetAbstract"
+        if note != nil {
+            view.accessibilityIdentifier = projection == nil ? "notePreview" : "typesetNote"
+        } else {
+            view.accessibilityIdentifier = translated ? "translatedAbstract" : projection == nil ? "abstract" : "typesetAbstract"
+        }
         coordinator.last = layout
     }
 

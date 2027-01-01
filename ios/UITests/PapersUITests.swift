@@ -101,9 +101,9 @@ final class PapersUITests: XCTestCase {
         // On a default-size iPhone 17 the first attachment starts the
         // second line. Tap the ink, not the view's (off-screen) centre.
         let font = UIFont.preferredFont(forTextStyle: .body)
-        func formulaAction(_ name: String) {
-            let point = typeset.coordinate(withNormalizedOffset: .zero).withOffset(
-                CGVector(dx: font.pointSize * 3, dy: font.lineHeight * 1.75)
+        func formulaAction(_ name: String, in view: XCUIElement, line: CGFloat = 1.75) {
+            let point = view.coordinate(withNormalizedOffset: .zero).withOffset(
+                CGVector(dx: font.pointSize * 3, dy: font.lineHeight * line)
             )
             XCTAssertTrue(app.frame.contains(point.screenPoint))
             point.tap()
@@ -121,7 +121,7 @@ final class PapersUITests: XCTestCase {
                 NSPredicate(format: "identifier == 'formulaSource' AND label == %@", expected)
             ).firstMatch
         }
-        formulaAction("查看公式")
+        formulaAction("查看公式", in: typeset)
         XCTAssertTrue(literal(first).waitForExistence(timeout: 10))
         let previous = app.buttons["previousFormula"]
         XCTAssertFalse(previous.isEnabled)
@@ -135,7 +135,7 @@ final class PapersUITests: XCTestCase {
 
         // Paste inside the app through UIKit's edit menu. A copy action
         // disappearing doesn't prove what landed on the pasteboard.
-        formulaAction("复制公式原文")
+        formulaAction("复制公式原文", in: typeset)
         app.buttons["notes"].tap()
         let note = app.textViews["note"]
         XCTAssertTrue(note.waitForExistence(timeout: 10))
@@ -152,9 +152,27 @@ final class PapersUITests: XCTestCase {
         XCTAssertTrue(done.wait(for: \.isEnabled, toEqual: true, timeout: 12))
         done.tap()
         XCTAssertTrue(note.waitForNonExistence(timeout: 10))
-        formulaAction("摘录到笔记")
+        formulaAction("摘录到笔记", in: typeset)
         app.buttons["notes"].tap()
         let expected = first + "\n\n〔原文摘要〕\n" + first
+        let reading = app.descendants(matching: .any).matching(identifier: "typesetNote").firstMatch
+        XCTAssertTrue(reading.waitForExistence(timeout: 12))
+        XCTAssertFalse(note.exists)
+        capture("Typeset note")
+        // The first line is the pasted expression. The second occurrence
+        // is the independent, attributed excerpt in the same saved note.
+        formulaAction("查看公式", in: reading, line: 0.6)
+        XCTAssertTrue(literal(first).waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["excerptFormula"].exists)
+        let next = app.buttons["nextFormula"]
+        XCTAssertTrue(next.isEnabled)
+        next.tap()
+        XCTAssertTrue(next.wait(for: \.isEnabled, toEqual: false, timeout: 10))
+        XCTAssertTrue(previous.isEnabled)
+        XCTAssertTrue(literal(first).exists)
+        app.buttons["closeFormula"].tap()
+        XCTAssertTrue(literal(first).waitForNonExistence(timeout: 10))
+        app.buttons["编辑笔记"].tap()
         let excerpt = app.textViews.matching(NSPredicate(format: "identifier == 'note' AND value == %@", expected)).firstMatch
         XCTAssertTrue(excerpt.waitForExistence(timeout: 12))
         capture("Formula excerpt")

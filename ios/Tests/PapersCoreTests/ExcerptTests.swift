@@ -33,6 +33,22 @@ private func file(_ kind: PDFKind, _ range: ClosedRange<Int>, task: String = "ed
     #expect(try anchors[0].uniqueMatch([.init(x: 0.1, y: 0.2), .init(x: 0.8, y: 0.5)]) == nil)
 }
 
+@Test func formulaNotesKeepSelectionsSeparateFromTheStoredLocator() throws {
+    let source = file(.original, 1...8)
+    let expression = #"$\sum_{i=1}^{n} x_i$"#
+    let passage = "Cafe\u{301} " + expression
+    let stamped = try PDFExcerpt.passage(passage, in: source, page: 3, translated: false, point: nil)
+    let saved = "📐 " + expression + "\n\n" + stamped
+    let reading = try MathText(PDFExcerpt.preview(saved))
+    #expect(reading.formulas.map(\.literal) == [expression, expression])
+    let layout = reading.projection(attachments: [0, 1])
+    let quote = try #require(layout.quote(NSRange(location: 0, length: layout.length)))
+    let expected = "📐 " + expression + "\n\n【原文第 3 页】\n“" + passage + "”"
+    #expect(quote.utf8.elementsEqual(expected.utf8))
+    let links = try PDFExcerpt.read(saved, in: [source])
+    #expect(links.map(\.text) == [passage])
+}
+
 @Test func stampedPassagesRoundTripAcrossLanguagesAndDisambiguateRepeatedWords() throws {
     let mono = file(.monolingual, 12...16)
     let pair = file(.bilingual, 12...16)

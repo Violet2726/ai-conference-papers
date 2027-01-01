@@ -44,6 +44,7 @@ EXTRA = {
         "Formula detail",
         "Formula actions",
         "Pasted formula_" + hashlib.sha256(FORMULA.encode()).hexdigest(),
+        "Typeset note",
         "Formula excerpt",
         "Literal abstract",
         "Restored notation",
