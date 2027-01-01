@@ -382,6 +382,15 @@ final class PapersUITests: XCTestCase {
                       file: file, line: line)
     }
 
+    private func panAcrossPage(in app: XCUIApplication, toRight: Bool) {
+        // Drag the paper horizontally, stopping on the page before lifting
+        // the finger. This exercises PDFKit, not a navigation button.
+        let a = app.coordinate(withNormalizedOffset: CGVector(dx: 0.09, dy: 0.46))
+        let b = app.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.46))
+        (toRight ? b : a).press(forDuration: 0.06, thenDragTo: toRight ? a : b,
+                                withVelocity: .slow, thenHoldForDuration: 0.15)
+    }
+
     func testPublishedPDFAndOfflineResume() throws {
         let app = launch()
         let field = app.searchFields.firstMatch
@@ -404,12 +413,19 @@ final class PapersUITests: XCTestCase {
         let focus = app.buttons["readerColumn"]
         focus.tap()
         let column = app.buttons.matching(NSPredicate(format: "identifier == 'readerColumn' AND value == '左栏'")).firstMatch
+        let rightColumn = app.buttons.matching(NSPredicate(format: "identifier == 'readerColumn' AND value == '右栏'")).firstMatch
         XCTAssertTrue(column.waitForExistence(timeout: 15))
         capture("Left column")
         app.buttons["readerNext"].tap()
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier == 'readerColumn' AND value == '右栏'"))
-            .firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(rightColumn.waitForExistence(timeout: 8))
         capture("Right column")
+        panAcrossPage(in: app, toRight: false)
+        XCTAssertTrue(column.waitForExistence(timeout: 8))
+        expectVisiblePage(2, in: app)
+        capture("Panned left column")
+        app.buttons["readerNext"].tap()
+        XCTAssertTrue(rightColumn.waitForExistence(timeout: 8))
+        expectVisiblePage(2, in: app)
         app.buttons["readerFind"].tap()
         let find = app.searchFields.firstMatch
         XCTAssertTrue(find.waitForExistence(timeout: 10))
@@ -441,8 +457,7 @@ final class PapersUITests: XCTestCase {
         XCTAssertTrue(back.waitForExistence(timeout: 10))
         back.tap()
         XCTAssertTrue(page.wait(for: \.label, toEqual: "跳至页码，当前第 2 页", timeout: 12))
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier == 'readerColumn' AND value == '右栏'"))
-            .firstMatch.waitForExistence(timeout: 12))
+        XCTAssertTrue(rightColumn.waitForExistence(timeout: 12))
         focus.tap()
         page.tap()
         let third = app.buttons["page-3"]
@@ -590,6 +605,16 @@ final class PapersUITests: XCTestCase {
         flip.tap()
         XCTAssertTrue(flip.wait(for: \.label, toEqual: "看译文", timeout: 12))
         capture(name + " bilingual original")
+        if range == nil {
+            XCTAssertEqual(app.buttons["readerColumn"].label, "分栏阅读")
+            panAcrossPage(in: app, toRight: true)
+            XCTAssertTrue(flip.wait(for: \.label, toEqual: "看原文", timeout: 12))
+            expect("双语对照", page: 2, source: start + 1)
+            capture("Panned bilingual translation")
+            flip.tap()
+            XCTAssertTrue(flip.wait(for: \.label, toEqual: "看译文", timeout: 12))
+            expect("双语对照", page: 2, source: start + 1)
+        }
         if range != nil {
             app.buttons["readerFind"].tap()
             let find = app.searchFields.firstMatch

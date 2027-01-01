@@ -177,6 +177,7 @@ private struct ReadingControls: View {
                 }
             }
             .disabled(session.analyzing)
+            .accessibilityLabel(session.focusing ? "退出分栏阅读" : "分栏阅读")
             .accessibilityValue(session.label)
             .accessibilityIdentifier("readerColumn")
             .accessibilityHint(session.focusing ? "返回整页" : "按页面内容顺序放大")

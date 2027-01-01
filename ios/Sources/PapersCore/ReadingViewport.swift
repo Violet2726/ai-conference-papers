@@ -22,6 +22,19 @@ public struct ReadingViewport: Sendable, Equatable {
         return abs(lhs.x - rhs.x) < 0.003 && abs(lhs.y - rhs.y) < 0.003
     }
 
+    /// On a spread, the viewport centre identifies the side after a pan.
+    /// A fitted sheet or a centre on the fold leaves the last choice intact.
+    public var translatedHalf: Bool? {
+        guard let point, let widthRatio, widthRatio > 1, point.x != 0.5 else { return nil }
+        return point.x > 0.5
+    }
+
+    public func centeredRegion(in regions: [ReadingRegion]) -> Int? {
+        guard let point else { return nil }
+        if let region, regions.indices.contains(region), regions[region].contains(point) { return region }
+        return regions.firstIndex { $0.contains(point) }
+    }
+
     /// Keep the same area on the matching source page. Original pages occupy
     /// the left half of a bilingual sheet and translations occupy the right.
     public func mapped(to page: Int, fromSpread: Bool, toSpread: Bool, translated: Bool) -> Self {

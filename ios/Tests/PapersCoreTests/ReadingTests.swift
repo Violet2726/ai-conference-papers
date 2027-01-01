@@ -84,6 +84,30 @@ import Testing
     #expect(ReadingViewport(page: 1, widthRatio: 19).widthRatio == 12)
 }
 
+@Test func draggingAcrossAColumnOrSpreadTracksTheVisibleText() {
+    let columns = [
+        ReadingRegion(part: .left, x: 0.05, y: 0.1, right: 0.51, bottom: 0.9),
+        ReadingRegion(part: .right, x: 0.49, y: 0.1, right: 0.95, bottom: 0.9),
+    ]
+    let original = columns.map { $0.inSpread(translated: false) }
+    let translated = columns.map { $0.inSpread(translated: true) }
+    func view(_ x: Double, _ y: Double = 0.4, zoom: Double = 4, index: Int = 0) -> ReadingViewport {
+        ReadingViewport(page: 2, point: PDFPoint(x: x, y: y), widthRatio: zoom, region: index)
+    }
+    #expect(view(0.38).translatedHalf == false)
+    #expect(view(0.38).centeredRegion(in: original) == 1)
+    #expect(view(0.65).translatedHalf == true)
+    #expect(view(0.65).centeredRegion(in: original) == nil)
+    #expect(view(0.65).centeredRegion(in: translated) == 0)
+    #expect(view(0.88).centeredRegion(in: translated) == 1)
+    #expect(view(0.88, 0.98).centeredRegion(in: translated) == nil)
+    // Do not switch reading order over the padding shared by two columns.
+    #expect(view(0.5, index: 1).centeredRegion(in: columns) == 1)
+    #expect(view(0.5).translatedHalf == nil)
+    #expect(view(0.49, zoom: 0.98).translatedHalf == nil)
+    #expect(ReadingViewport(page: 3).translatedHalf == nil)
+}
+
 @Test func pdfMatchesUseOriginalUTF16OffsetsAcrossLineBreaksAndLigatures() throws {
     // Strings split across real lines on ACL 2023 short.133.
     let page = "🧠 Open-\ndomain re-\ntriever, signiﬁcant and typi-\ncally.\n检索\n增强。"

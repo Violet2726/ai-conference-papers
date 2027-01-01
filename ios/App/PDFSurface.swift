@@ -110,7 +110,7 @@ struct PDFSurface: UIViewControllerRepresentable {
         }
 
         @objc func scrolled(_ pan: UIPanGestureRecognizer) {
-            if pan.state == .ended || pan.state == .cancelled { session.scheduleSave() }
+            if pan.state == .ended || pan.state == .cancelled { session.scheduleSave(afterPan: true) }
         }
 
         @objc func tapped() {

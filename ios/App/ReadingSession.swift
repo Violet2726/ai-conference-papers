@@ -50,10 +50,10 @@ final class ReadingSession {
             case .left: return "左栏"
             case .right: return "右栏"
             case .span: return "跨栏"
-            case .page: return spread ? (translated ? "译文" : "原文") : "整页"
+            case .page: return "整页"
             }
         }
-        return spread ? (translated ? "译文" : "原文") : "分栏"
+        return "分栏"
     }
     var canGoBack: Bool { page > 1 || (focusing && area > 0) }
     var canGoForward: Bool { page < file.pages || (focusing && area + 1 < areas.count) }
@@ -454,11 +454,30 @@ final class ReadingSession {
         }
     }
 
-    func scheduleSave() {
+    /// A horizontal drag can change the visible column or language without
+    /// changing PDFKit's current page. Never snap a manual pan back into place.
+    private func followPan() {
+        guard spread || focusing, !restoring, !positioning, !analyzing, let here = viewport() else { return }
+        if spread, let side = here.translatedHalf, side != translated {
+            translated = side
+            if focusing {
+                area = 0
+                areas = [base]
+                inspect(page, navigate: false, point: here.point)
+            }
+        } else if focusing, let next = here.centeredRegion(in: areas), next != area {
+            area = next
+        }
+    }
+
+    func scheduleSave(afterPan: Bool = false) {
         guard !closed else { return }
         saveTask?.cancel()
+        if afterPan { followPan() }
         saveTask = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(750)) } catch { return }
+            // Account for deceleration, even if history is disabled.
+            if afterPan { self?.followPan() }
             self?.save()
         }
     }
