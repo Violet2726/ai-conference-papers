@@ -98,6 +98,8 @@ nice -n 5 .venv/bin/python -m scripts.live_regression "$HOME/papers-study/run1" 
 
 Use one fresh output directory per run. `--sample` accepts one or more distinct cases. Grouped runs fetch and verify all public inputs first, keep one authenticated loopback server in memory and start a fresh isolated application session per paper. The reader summary checks run once per group. Use `--threads` to reduce CPU use below the detected affinity and cgroup quota. Keep memory for the renderer. Two inference slots share the CPU. A second server using the same cache is refused.
 
+In a Linux container, check that PID 1 reaps exited children. A long-lived container running a placeholder command as PID 1 can accumulate defunct sandbox workers. Use the container's init option or prefix the study and isolated test commands with `tini -s --` in that environment. Keep sandbox isolation enabled. Interrupt the launcher with SIGTERM for orderly shutdown. Check that the server has exited before resuming from a new directory.
+
 The cache is `${XDG_CACHE_HOME:-$HOME/.cache}/ai-conference-papers/inference` (mode 0700). Files are named by SHA-256. The launcher verifies size and hash at each use, resumes partial transfers and extracts the verified runtime in a temporary directory. Stop with Ctrl-C or SIGTERM. The launcher releases the process and discards the session key and server log. Delete unneeded digests or partials when the cache is idle. Keep weights, credentials, raw logs and private inputs out of the checkout and artifacts. Actions runs the same entry point with an empty model cache. Only the separate layout assets use the shared Actions cache.
 
 `inference.json` identifies the model and executable archive, worker source, scripts, lock, fixtures and paper. Each study snapshots the worker before loading the model. Keep its virtual environment unchanged during the run. `timings.json` reports end-to-end study time after cache verification, peak child RSS and rates per active slot. Processed prompt tokens can differ from usage after prefix caching. Use task receipts for actual requests, tokens and elapsed time.
@@ -110,6 +112,8 @@ To continue an interrupted local PDF, point to its individual directory. This re
 ~~~
 
 This explicit action reuses recorded replies, runs PDF checks again and may issue new requests to the local model. It skips summaries and counts new usage separately from reused responses. Keep the original receipts. No hosted or potentially billed request is resumed by this tool.
+
+During the public PDF run, `last-observation.json` records progress and usage from the most recent sampled task update. It can lag a dispatch or a checkpoint. An interruption can leave unreported requests even if the previous sample was complete. Only the verified checkpoint can supply replies for a continuation. A terminal `paper.json` replaces the sample as the record of that attempt.
 
 ### Evaluating unfamiliar layouts
 

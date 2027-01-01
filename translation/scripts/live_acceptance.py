@@ -113,7 +113,21 @@ def evaluate_pdf(data, quality, requested, kind):
         return counts
 
 
-def translate(client, order, output, prefix, model_key=None, *, resume=False):
+def observe(output, task, seconds):
+    """A nonterminal sample from the public study. Never copy submission or session data."""
+    from scisvc.models import TaskProgress, Usage
+
+    record = {
+        "observed_seconds": round(seconds, 2),
+        "progress": TaskProgress.model_validate(task["progress"]).model_dump(exclude_none=True),
+        "usage": Usage.model_validate(task["usage"]).model_dump(),
+    }
+    tmp = output / "last-observation.tmp"
+    tmp.write_text(json.dumps(record, indent=2))
+    tmp.replace(output / "last-observation.json")
+
+
+def translate(client, order, output, prefix, model_key=None, *, resume=False, monitor=False):
     key = str(uuid4())
     start = time.monotonic()
     headers = {"Idempotency-Key": key}
@@ -124,19 +138,25 @@ def translate(client, order, output, prefix, model_key=None, *, resume=False):
     path = f"/v1/translations/{task['id']}"
     assert client.get(f"/v1/operations/{key}").raise_for_status().json()["task"]["id"] == task["id"]
     stage = None
+    observed = None
     prior = 0
     while task["status"] in {"queued", "running"}:
         progress = task["progress"]
         assert progress["percent"] >= prior
         prior = progress["percent"]
-        current = progress["stage"], int(prior // 5)
+        elapsed = time.monotonic() - start
+        current = progress["stage"], int(prior // 5), int(elapsed // 60)
+        snapshot = current, task["usage"]
+        if monitor and snapshot != observed:
+            observe(output, task, elapsed)
+            observed = snapshot
         if current != stage:
             print(
                 prefix,
                 progress["stage"],
                 prior,
                 task["usage"]["model_requests"],
-                round(time.monotonic() - start, 2),
+                round(elapsed, 2),
                 flush=True,
             )
             stage = current
@@ -161,6 +181,8 @@ def translate(client, order, output, prefix, model_key=None, *, resume=False):
     if task["status"] != "succeeded":
         report["error"] = task["error"]["code"]
         receipt.write_text(json.dumps(report, ensure_ascii=False, indent=2))
+        if monitor:
+            (output / "last-observation.json").unlink(missing_ok=True)
         print(prefix, report["error"], report["seconds"], flush=True)
         return False
     assert task["artifact_state"] == "available"
@@ -195,6 +217,8 @@ def translate(client, order, output, prefix, model_key=None, *, resume=False):
             info["pages"] = evaluate_pdf(data, task["quality"], requested, kind)
         report["files"][kind] = info
     receipt.write_text(json.dumps(report, ensure_ascii=False, indent=2))
+    if monitor:
+        (output / "last-observation.json").unlink(missing_ok=True)
     print(
         prefix,
         task["status"],
@@ -260,6 +284,7 @@ def run(args) -> bool:
                     "paper",
                     model_key,
                     resume=bool(getattr(args, "previous", None)),
+                    monitor=args.record_benchmark,
                 )
             )
             client.delete("/v1/uploads/" + upload["upload_id"]).raise_for_status()

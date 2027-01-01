@@ -12,6 +12,29 @@ from scripts import benchmark_checkpoint, live_regression, public_benchmark
 from scripts.inference import BUILD, Download, cpu_threads
 
 
+def test_nonterminal_usage_is_a_separate_snapshot_with_no_identifiers(tmp_path):
+    from scripts.live_acceptance import observe
+
+    task = dict(
+        id="not-public",
+        source={"upload_id": "not-public"},
+        progress={"stage": "translate", "percent": 16.3},
+        usage={"status": "partial", "model_requests": 2, "unreported_requests": 1},
+    )
+    observe(tmp_path, task, 15.554)
+    path = tmp_path / "last-observation.json"
+    sample = json.loads(path.read_text())
+    assert "not-public" not in path.read_text()
+    assert sample["observed_seconds"] == 15.55
+    assert sample["usage"]["unreported_requests"] == 1
+    assert sample["usage"]["total_tokens"] is None
+    assert not (tmp_path / "paper.json").exists()
+    task["usage"]["reused"] = 3
+    observe(tmp_path, task, 23)
+    assert json.loads(path.read_text())["usage"]["reused"] == 3
+    assert list(tmp_path.iterdir()) == [path]
+
+
 def test_cache_resumes_an_interrupted_download_and_checks_even_a_cache_hit(tmp_path, monkeypatch):
     content = b"some test data"
     spec = Download(
