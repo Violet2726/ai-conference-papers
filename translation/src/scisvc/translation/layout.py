@@ -20,7 +20,7 @@ from scisvc.classification.people import (
 )
 from scisvc.classification.provenance import BibliographyProvenance, bibliography_row_key
 from scisvc.classification.rows import normalize_text
-from scisvc.text_shape import URL_PATTERN
+from scisvc.text_shape import CAPTION_LAYOUTS, URL_PATTERN
 from scisvc.translation.accents import floating_marks
 from scisvc.translation.callouts import (
     compact_fills,
@@ -572,7 +572,7 @@ class TextBoxLayoutModel:
             text_label_ids = {
                 int(class_id)
                 for class_id, label in result.names.items()
-                if label in {"plain text", "title", "figure_caption", "table_caption"}
+                if label in {"plain text", "title"} or label in CAPTION_LAYOUTS
             }
             # DocLayoutModel's point boxes and PyMuPDF text blocks both use
             # the unrotated, top-left page frame. Keep them in that shared

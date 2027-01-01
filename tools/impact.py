@@ -131,6 +131,8 @@ _SAMPLES = {
             "umap",
             "bitnet",
             "wefe",
+            "ultra",
+            "efficient",
         )
     },
 }

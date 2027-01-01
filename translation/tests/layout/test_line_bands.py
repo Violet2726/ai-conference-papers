@@ -669,6 +669,38 @@ def test_a_footnote_cut_midword_keeps_both_ends_of_the_marked_line():
     assert box.xyxy[0] <= 30 and 160 < box.xyxy[2] < 300
 
 
+def test_unmarked_table_note_recovers_the_missing_subject_without_crossing_a_gutter():
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=610, height=210)
+        page.insert_text(
+            (30, 105),
+            "We exclude runs with missing measurements before averaging scores in each group.",
+            fontsize=9,
+        )
+        page.insert_text((420, 105), "Group sizes differ.", fontsize=9)
+        words = page.get_text("words")
+        end = next(w[2] for w in words if w[4] == "group.")
+        # Three complete words are outside the box, so snapping the edge
+        # to the nearest partial word cannot restore the exclusion.
+        left = words[3][0] - 0.5
+        first = SimpleNamespace(cls=0, xyxy=[left, 95, end - 3, 108])
+        other = SimpleNamespace(cls=0, xyxy=[419, 95, 525, 108])
+        result = SimpleNamespace(names={0: "table_footnote"}, boxes=[first, other])
+        model = SimpleNamespace(
+            handle_document=lambda *_: iter([(SimpleNamespace(page_number=0), result)])
+        )
+        _, actual = next(TextBoxLayoutModel(model).handle_document([], doc, None, False))
+        assert actual.boxes == [first, other]
+        assert first.xyxy[0] <= 30 and end <= first.xyxy[2] < 419
+        assert other.xyxy[0] == 419
+
+        # If a separate region owns the prefix, leave it there.
+        first.xyxy[0] = left
+        actual.boxes.append(SimpleNamespace(cls=0, xyxy=[29, 95, words[2][2], 108]))
+        next(TextBoxLayoutModel(model).handle_document([], doc, None, False))
+        assert first.xyxy[0] >= words[2][2]
+
+
 def test_wrapped_operator_recognizes_a_roman_letter_with_a_subscript():
     from scisvc.translation.formula_boxes import glyph_lines, protect_variable_groups
 

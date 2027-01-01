@@ -125,5 +125,31 @@
     "source_bytes": 200655,
     "source_pages": 6,
     "pages": {"first": 3, "last": 4}
+  },
+  "ultra": {
+    "paper": "acl-2024-short.10",
+    "title": "UltraSparseBERT: 99% Conditionally Sparse Language Modelling",
+    "authors": "Peter Belcak and Roger Wattenhofer",
+    "url": "https://aclanthology.org/2024.acl-short.10/",
+    "copyright": "© 2024 Association for Computational Linguistics",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "sha256": "5d4d6ec6d6b85ce4d73ffb6d2c194abb94c6a145045832d57794c17aa1e04a4e",
+    "source_bytes": 190960,
+    "source_pages": 5,
+    "pages": {"first": 4, "last": 4}
+  },
+  "efficient": {
+    "paper": "pmlr-v97-tan19a",
+    "title": "EfficientNet: Rethinking Model Scaling for Convolutional Neural Networks",
+    "authors": "Mingxing Tan and Quoc V. Le",
+    "url": "https://proceedings.mlr.press/v97/tan19a.html",
+    "pdf_url": "https://proceedings.mlr.press/v97/tan19a/tan19a.pdf",
+    "copyright": "© 2019 Mingxing Tan and Quoc V. Le",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "license_notice": "Mingxing Tan and Quoc V. Le (2019). EfficientNet: Rethinking Model Scaling for Convolutional Neural Networks. Proceedings of the 36th International Conference on Machine Learning. PMLR 97:6105–6114. https://proceedings.mlr.press/v97/tan19a.html. PMLR publication agreement (2017), sections 2–3, https://proceedings.mlr.press/pmlr-license-agreement.pdf",
+    "sha256": "f82da3f7dfb827fe701fae2088f3653e17cb3216ef61111be1167f01dcc92137",
+    "source_bytes": 770292,
+    "source_pages": 10,
+    "pages": {"first": 6, "last": 7}
   }
 }
