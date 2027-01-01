@@ -1,6 +1,9 @@
 import json
 import re
 
+import pytest
+
+from scisvc.errors import ServiceError
 from scisvc.translation.prompts import _complete_terminal_math_quantifier
 from scisvc.translation.routing import RowContext
 from tests.translation.support import _batch_texts, _translator_with_completion
@@ -140,6 +143,32 @@ def test_function_names_and_styled_symbolic_arguments_keep_their_spelling():
         assert masked == "Apply [[V1]] to the signal."
         assert restore(masked, tokens) == source
     assert protect("as shown({v2}).", formulas={"{v2}": "2024"})[0] == "as shown([[V1]])."
+
+
+def test_compact_symbols_keep_their_own_integer_even_when_prose_reorders():
+    from scisvc.protection import protect, restore
+    from scisvc.quality.fields import validate_text_integrity
+    from scisvc.translation.roles import readings
+
+    source = "We compare SE(3) with SO(2) and O(1)."
+    masked, tokens = protect(source, translate_counts=True)
+    assert masked == "We compare [[V1]] with [[V2]] and [[V3]]."
+    assert readings(tokens, {}) == tokens
+    assert restore(masked, tokens) == source
+    validate_text_integrity(source, "我们将 O(1) 和 SO(2) 与 SE(3) 比较。")
+    for changed in ("SE(2) 与 SO(3)", "SE(3) 与 SE(2)", "SO(3) 与 SE(2)"):
+        with pytest.raises(ServiceError, match="identifier"):
+            validate_text_integrity(source, f"我们比较 {changed} 与 O(1)。")
+
+    styled = "SL(<style id='2'>4</style>)"
+    text = f"Apply {styled}-equivariant maps."
+    masked, tokens = protect(text)
+    assert masked == "Apply [[V1]]-equivariant maps."
+    assert restore(masked, tokens) == text
+    assert readings(tokens, {}) == {"[[V1]]": "SL(4)"}
+    # Neither the start of a list nor a year or a suffix of a word.
+    for prose in ("ABC (1) tests (2) compares", "ABC(2020)", "shown(2)", "mixedABC(2)"):
+        assert not any("(" in v and v.endswith(")") for v in protect(prose)[1].values())
 
 
 def test_symbolic_label_is_not_retranslated_without_its_glyphs(monkeypatch):

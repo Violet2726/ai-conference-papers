@@ -133,6 +133,10 @@ TEMPLATE_FIELD_PATTERN = re.compile(rf"\{{(?![vf]\d+\}}){_FIELD_NAME}\}}|</?{_FI
 OPTIMIZER_PATTERN = re.compile(r"(?<![A-Za-z])arg\s*(?:min|max)(?![A-Za-z])", re.I)
 
 
+# Compact group names, orders of growth and indexed methods are single
+# expressions. A space before the number may instead start an enumerated
+# claim, and four digits may be a citation year.
+INTEGER_CALL = re.compile(r"(?<![A-Za-z0-9_])[A-Z]+\([0-9]{1,3}\)(?![A-Za-z0-9_])")
 _ARG = rf"(?:{ENGINE_PLACEHOLDER_PATTERN.pattern}|[·⋅])"
 _APPLICATION = re.compile(
     rf"({ENGINE_PLACEHOLDER_PATTERN.pattern}|(?<![a-z0-9_])[a-z][a-z0-9_]*)"
@@ -145,6 +149,8 @@ def formula_calls(text: str, formulas: dict[str, str] | None = None):
     """Preserve the written name and arguments of an inline function together."""
     if "(" not in text:
         return
+    for match in INTEGER_CALL.finditer(text):
+        yield match.span()
     readings = formulas or {}
     for match in _APPLICATION.finditer(text):
         name, args = match.groups()

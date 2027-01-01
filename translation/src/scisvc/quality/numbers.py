@@ -9,6 +9,7 @@ from scisvc.quality.rich_text import flatten_rich_text
 from scisvc.text_shape import (
     DOTTED_LEADERS_PATTERN,
     IDENTIFIER_WITH_DIGIT_PATTERN,
+    INTEGER_CALL,
     MARKER_PATTERN,
     METRIC_AT,
     NUMBER_PATTERN,
@@ -468,10 +469,14 @@ def _validate_preserved_numbers(source: str, translated: str) -> None:
         # Only reunite splits recognized by the same grammar as protection.
         # A formula slot between an identifier and a verb leaves a boundary.
         joined = SPLIT_IDENTIFIER.sub(lambda m: re.sub(r"-\s+", "", m[0]), text)
-        return Counter(
+        result = Counter(
             identifier.replace("-", "")
             for identifier in IDENTIFIER_WITH_DIGIT_PATTERN.findall(joined)
         )
+        # Counting arguments alone would accept swapped dimensions or
+        # even two occurrences of the same group instead of two groups.
+        result.update(INTEGER_CALL.findall(joined))
+        return result
 
     source_identifiers = identifiers(source_text)
     translated_identifiers = identifiers(translated_text)
