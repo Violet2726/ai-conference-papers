@@ -312,6 +312,7 @@ def evaluate_coverage(
     unsearchable = sorted({i for doc in outputs.values() for i in doc.unsearchable})
     collisions = sorted({i for doc in outputs.values() for i in doc.collisions})
     accents = sorted({i for doc in outputs.values() for i in doc.unverified_accents})
+    missing_symbols = sorted({i for doc in outputs.values() for i in doc.missing_symbols})
     identifier_pages = set(tracking.get("identifier_fidelity_pages", ()))
     identifier_pages.update(row["output_page"] for row in ids)
     for present, flag in (
@@ -325,6 +326,7 @@ def evaluate_coverage(
         (unsearchable, "pdf_text_not_fully_searchable"),
         (collisions, "pdf_rule_collision"),
         (accents, "pdf_variable_accents"),
+        (missing_symbols, "pdf_math_symbols"),
         (delimiters, "pdf_math_delimiters"),
         (listings, "pdf_listing_fidelity"),
     ):
@@ -348,6 +350,7 @@ def evaluate_coverage(
         "pdf_unsearchable_pages": unsearchable,
         "pdf_rule_collision_pages": collisions,
         "pdf_variable_accent_pages": accents,
+        "pdf_math_symbol_pages": missing_symbols,
         "pdf_math_delimiter_pages": delimiters,
         "pdf_listing_pages": listings,
         "pdf_template_pages": sorted(source.templates.difference(listings)) if translator else [],

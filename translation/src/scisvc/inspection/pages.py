@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
 from itertools import groupby
@@ -184,6 +185,7 @@ class PageText:
     widths: list[float] = field(default_factory=list)
 
     script_names: dict[int, Counter[str]] = field(default_factory=dict)
+    math_symbols: dict[int, Counter[str]] = field(default_factory=dict)
 
     def read_marks(
         self,
@@ -191,6 +193,7 @@ class PageText:
         left: float = 0.0,
         *,
         comma_faces: dict[str, bool] | None = None,
+        symbol_faces: dict[str, set[str]] | None = None,
         original_scripts: Counter[str] | None = None,
     ) -> Counter[tuple[str, str]]:
         """Index attached marks and spelled-out subscripts from the same printed lines."""
@@ -200,6 +203,26 @@ class PageText:
         for line in glyph_lines(page):
             marks.update(pair for pair, _ in accent_groups(line, left))
             chars.extend(line)
+        # Compare painted math, counting every repetition. Greek prose,
+        # punctuation and ASCII operators also used as hyphens in body text
+        # are not reliable witnesses. The target font may have changed.
+        from babeldoc.format.pdf.document_il.utils.formular_helper import is_formulas_font
+
+        symbols = Counter()
+        for glyph, style in chars:
+            c = glyph["c"]
+            if len(c) != 1 or c.isascii() or glyph["origin"][0] < left:
+                continue
+            if not ((0x370 <= ord(c) <= 0x3FF and c.isalpha()) or unicodedata.category(c) == "Sm"):
+                continue
+            if symbol_faces is not None:
+                face = style["font"]
+                if not is_formulas_font(face, None):
+                    continue
+                symbol_faces.setdefault(face, set()).add(c)
+            symbols[c] += 1
+        if symbols:
+            self.math_symbols[len(self.texts)] = symbols
         # A PDF can put a raised and a lowered index into separate extraction
         # lines. Use the same physical script groups as the layout pass.
         indices = []
@@ -245,6 +268,7 @@ class PageText:
 @dataclass(slots=True)
 class SourcePages(PageText):
     comma_faces: dict[str, bool] = field(default_factory=dict)
+    symbol_faces: dict[str, set[str]] = field(default_factory=dict)
     overlays: dict[int, dict[int, str]] = field(default_factory=dict)
     references: list[set[int]] = field(default_factory=list)
     listings: dict[int, list[tuple[str, ...]]] = field(default_factory=dict)
@@ -268,6 +292,7 @@ class OutputPages(PageText):
     unsearchable: list[int] = field(default_factory=list)
     collisions: list[int] = field(default_factory=list)
     unverified_accents: list[int] = field(default_factory=list)
+    missing_symbols: list[int] = field(default_factory=list)
 
     def _bilingual(self, source: SourcePages, page, index: int) -> None:
         width = _unrotated_page_width(page)
@@ -311,19 +336,26 @@ class OutputPages(PageText):
                         pages._bilingual(source, page, index)
                     else:
                         pages.add(page, page.get_text("text"), page.get_text("blocks"))
-                    # Count attached pairs, not isolated characters. The original
-                    # half of a bilingual PDF cannot prove the translation intact.
+                    # The source half cannot compensate for missing marks or
+                    # symbols in the translation.
+                    number = index + 1
                     if not parse_only and (
-                        index + 1 in source.accents or index + 1 in source.script_names
+                        number in source.accents
+                        or number in source.script_names
+                        or number in source.math_symbols
                     ):
                         rendered = pages.read_marks(
                             page,
                             clip.x0 if clip is not None else 0.0,
-                            original_scripts=source.script_names.get(index + 1),
+                            original_scripts=source.script_names.get(number),
                         )
-                        if (expected := source.accents.get(index + 1)) and expected - rendered:
-                            pages.unverified_accents.append(index + 1)
-                    number = index + 1
+                        if (expected := source.accents.get(number)) and expected - rendered:
+                            pages.unverified_accents.append(number)
+                        expected_symbols = source.math_symbols.get(number)
+                        if expected_symbols and expected_symbols - pages.math_symbols.get(
+                            number, Counter()
+                        ):
+                            pages.missing_symbols.append(number)
                     if not parse_only and (number in source.oblique or number in source.overlays):
                         blocks = page.get_text("dict", flags=pymupdf.TEXTFLAGS_TEXT, clip=clip)[
                             "blocks"

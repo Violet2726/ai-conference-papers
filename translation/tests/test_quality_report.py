@@ -27,6 +27,7 @@ def test_quality_review_names_every_reason_with_source_pages():
             "pdf_unsearchable_pages": [2],
             "pdf_rule_collision_pages": [2],
             "pdf_variable_accent_pages": [2],
+            "pdf_math_symbol_pages": [1],
             "translated_fallback_pages": [1],
             "incomplete_link_pages": [1, 2],
             "page_mapping": [
@@ -43,6 +44,7 @@ def test_quality_review_names_every_reason_with_source_pages():
         ("pdf_text_not_fully_searchable", [20], [2]),
         ("pdf_rule_collision", [20], [2]),
         ("pdf_variable_accents", [20], [2]),
+        ("pdf_math_symbols", [19], [1]),
         ("upstream_fallback_used", [19], [1]),
         ("pdf_links_not_fully_preserved", [19, 20], [1, 2]),
     ]

@@ -265,7 +265,9 @@ class DocumentContext:
                 listings.append(sample)
             if listings:
                 pages.listings[number] = listings
-            if marks := pages.read_marks(page, comma_faces=pages.comma_faces):
+            if marks := pages.read_marks(
+                page, comma_faces=pages.comma_faces, symbol_faces=pages.symbol_faces
+            ):
                 pages.accents[number] = marks
             layouts.append((float(page.cropbox.height), blocks))
             text_blocks = layer.extractDICT()["blocks"]

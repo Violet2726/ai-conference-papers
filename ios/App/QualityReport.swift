@@ -97,6 +97,7 @@ func reviewLabel(_ code: String) -> String {
     case "pdf_links_not_fully_preserved": "部分链接未保留"
     case "pdf_text_not_fully_searchable": "部分文字无法查找"
     case "pdf_variable_accents": "核对变量上方的附加符号"
+    case "pdf_math_symbols": "数学符号可能缺失，请对照原文"
     case "pdf_template_preserved": "模板或标注示例保留原文"
     case "pdf_figure_overlay": "图内文字沿用原文"
     case "pdf_listing_fidelity": "检查代码与示例是否完整"

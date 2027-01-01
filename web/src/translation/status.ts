@@ -190,6 +190,7 @@ export function evidenceLabel(x: Reason) {
       'no_translatable_content',
       'pdf_text_not_fully_searchable',
       'pdf_math_delimiters',
+      'pdf_math_symbols',
     ].includes(x.code)
   )
     return t('已检测', 'Detected')
@@ -302,6 +303,10 @@ export function reasonText(x: Reason) {
     pdf_links_not_fully_preserved: t('部分原文链接未完整保留', 'Some source links were not preserved'),
     pdf_text_not_fully_searchable: t('部分文字无法检索', 'Some text may not be searchable'),
     pdf_variable_accents: t('核对变量上方的符号', 'Check marks above variables'),
+    pdf_math_symbols: t(
+      '数学符号可能缺失，请对照原文',
+      'Some mathematical symbols may be missing. Compare with the original.',
+    ),
     pdf_template_preserved: t(
       '实验模板或标注示例保留原文，便于核对。',
       'Experimental templates or marked examples remain in the source language.',

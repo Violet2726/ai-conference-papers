@@ -8,7 +8,7 @@ import pytest
 from scisvc.errors import ServiceError
 from scisvc.inspection.fidelity import script_delimiters
 from scisvc.translation.document import DocumentContext
-from scisvc.translation.indices import _variant, prepare_indices, restore_indices
+from scisvc.translation.font_maps import _variant, prepare_font_maps, restore_font_maps
 
 
 def _sample(file, ordinary=False):
@@ -41,18 +41,18 @@ def test_index_comma_projection_preserves_ink_and_restores_the_original_mapping(
         cmap = document.xref_stream(ref)
         assert "xj,i" in document[0].get_text()
     projection = tmp_path / "render.pdf"
-    maps = prepare_indices(src, projection, faces)
+    maps = prepare_font_maps(src, projection, faces)
     assert len(maps) == 1 and src.read_bytes() == original
     with pdf.open(projection) as pdf_in:
         assert "xj，i" in pdf_in[0].get_text()
         assert pdf_in[0].get_pixmap().samples == ink
     with pdf.open(projection) as pdf_in:
-        assert restore_indices(pdf_in, maps) == 1
+        assert restore_font_maps(pdf_in, maps) == 1
         assert pdf_in.xref_stream(ref) == cmap
         assert "xj,i" in pdf_in[0].get_text()
         assert pdf_in[0].get_pixmap().samples == ink
     with pdf.open(src) as pdf_in, pytest.raises(ServiceError, match=".+") as exc:
-        restore_indices(pdf_in, maps)
+        restore_font_maps(pdf_in, maps)
     assert exc.value.code == "OUTPUT_INVALID"
 
 
@@ -62,7 +62,7 @@ def test_prose_sharing_the_font_and_ambiguous_maps_stay_literal(tmp_path):
     with pdf.open(src) as doc:
         faces = DocumentContext.read(doc).source.comma_faces
     assert faces == {"Helvetica": False}
-    assert not prepare_indices(src, tmp_path / "copy.pdf", faces)
+    assert not prepare_font_maps(src, tmp_path / "copy.pdf", faces)
     assert not (tmp_path / "copy.pdf").exists()
     record = b"1 beginbfchar\n<02> <002C>\nendbfchar\n"
     for ambiguous in (
@@ -84,11 +84,11 @@ def test_alarm_requires_the_same_subscripts_with_a_lost_separator():
 
 
 def test_index_restoration_covers_every_copy_and_rejects_a_different_font(tmp_path):
-    from scisvc.translation.indices import restore_index_files
+    from scisvc.translation.font_maps import restore_font_files
 
     src, projected, dual = [tmp_path / f"{name}.pdf" for name in ("source", "temporary", "dual")]
     _sample(src)
-    maps = prepare_indices(src, projected, {"Helvetica": True})
+    maps = prepare_font_maps(src, projected, {"Helvetica": True})
     assert maps
     with pdf.open(projected) as first, pdf.open(projected) as second, pdf.open() as doc:
         doc.insert_pdf(first)
@@ -97,8 +97,8 @@ def test_index_restoration_covers_every_copy_and_rejects_a_different_font(tmp_pa
     with pdf.open(projected) as doc:
         other = {("Other", kind, data): original for (_, kind, data), original in maps.items()}
         with pytest.raises(ServiceError):
-            restore_indices(doc, other)
-    restore_index_files([projected, dual], maps)
+            restore_font_maps(doc, other)
+    restore_font_files([projected, dual], maps)
     for path in (projected, dual):
         with pdf.open(path) as doc:
             assert all(page.get_text().strip() == "xj,i" for page in doc)
@@ -148,7 +148,7 @@ def test_tight_index_in_a_math_font_can_share_an_affiliation_separator(monkeypat
 
 @pytest.mark.parametrize("differences", ["44 /comma", "44 /comma 91 /comma", "44 /comma 44 /comma"])
 def test_explicit_type1_comma_projection_is_sparse_and_reversible(tmp_path, differences):
-    from scisvc.translation.indices import restore_index_files
+    from scisvc.translation.font_maps import restore_font_files
 
     src, projected = tmp_path / "source.pdf", tmp_path / "projected.pdf"
     with pdf.open() as doc:
@@ -168,7 +168,7 @@ def test_explicit_type1_comma_projection_is_sparse_and_reversible(tmp_path, diff
         assert faces == {"Helvetica": True}
         text = doc[0].get_text()
         ink = doc[0].get_pixmap().samples
-    maps = prepare_indices(src, projected, faces)
+    maps = prepare_font_maps(src, projected, faces)
     if differences.count("/comma") > 1:
         assert not maps and not projected.exists()
         return
@@ -176,7 +176,7 @@ def test_explicit_type1_comma_projection_is_sparse_and_reversible(tmp_path, diff
     with pdf.open(projected) as doc:
         assert "xj，i" in doc[0].get_text()
         assert doc[0].get_pixmap().samples == ink
-    restore_index_files([projected], maps)
+    restore_font_files([projected], maps)
     with pdf.open(projected) as doc:
         assert doc.xref_get_key(font, "ToUnicode")[0] == "null"
         assert doc[0].get_text() == text

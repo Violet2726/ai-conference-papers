@@ -70,6 +70,7 @@ class QualityReviewReason(ApiModel):
         "pdf_text_not_fully_searchable",
         "pdf_rule_collision",
         "pdf_variable_accents",
+        "pdf_math_symbols",
         "pdf_math_delimiters",
         "pdf_listing_fidelity",
         "pdf_figure_overlay",
