@@ -1,4 +1,7 @@
+import pytest
+
 from paperdata.pipeline.acquire import aaai, acl, proceedings, virtual
+from paperdata.pipeline.acquire.http import FetchError
 from paperdata.pipeline.acquire.text import clean, title_key
 from paperdata.pipeline.schema import check_record
 
@@ -229,6 +232,126 @@ def _event(
     return event
 
 
+def test_publisher_identity_uses_authoritative_links_and_rejects_conflicts():
+    forum = "https://openreview.net/forum?id=AbCdEfGhIj"
+    paper = "https://proceedings.mlr.press/v235/turing24a.html"
+    assert proceedings.openreview_id([forum + "&noteId=abcdefghij", forum]) == "AbCdEfGhIj"
+    assert proceedings.openreview_id([forum + "&id=abcdefghij"]) is None
+    assert proceedings.openreview_id(["https://notopenreview.net/forum?id=AbCdEfGhIj"]) is None
+    assert proceedings.openreview_id(["https://example.org/?next=" + forum]) is None
+    assert proceedings.pmlr_link(["https://example.org/?next=" + paper]) is None
+    assert proceedings.pmlr_link([paper[:-5] + "/other.pdf"]) is None
+    assert proceedings.pmlr_link([paper, paper[:-5] + "/turing24a.pdf"]) == ("v235", "turing24a")
+    with pytest.raises(FetchError, match="OpenReview"):
+        proceedings.openreview_id([forum, "https://openreview.net/pdf?id=abcdefghij"])
+    with pytest.raises(FetchError, match="PMLR"):
+        proceedings.pmlr_link([paper, "https://proceedings.mlr.press/v235/another.html"])
+
+
+def test_pmlr_pdf_belongs_to_the_published_record():
+    pdf = "https://raw.githubusercontent.com/mlresearch/v235/main/assets/turing24a/turing24a.pdf"
+    url = "https://proceedings.mlr.press/v235/turing24a.html"
+    entry = f"""
+    <div class="paper">
+      <p class="title">A paper</p>
+      <a href="https://example.org/supplement.pdf">supplement</a>
+      <a href="{url}">abs</a>
+      <a href="{pdf}">Download PDF</a>
+      <a href="https://openreview.net/forum?id=AbCdEfGhIj&amp;noteId=abcdefghij">discussion</a>
+    </div>"""
+    item = proceedings.parse_pmlr_index(entry, 2024)[url]
+    assert item["pdf_url"] == pdf and item["openreview_id"] == "AbCdEfGhIj"
+    mismatched = entry.replace(pdf, pdf.replace("turing24a", "other24"))
+    assert proceedings.parse_pmlr_index(mismatched, 2024)[url]["pdf_url"] is None
+    with pytest.raises(FetchError, match="duplicate"):
+        proceedings.parse_pmlr_index(entry + entry, 2024)
+
+
+def test_programme_follows_renamed_presentations_in_any_order():
+    poster = _event(1, "New title", paper_pdf_url="https://proceedings.mlr.press/v235/turing24a.html")
+    oral = _event(2, "Different talk title", kind="Oral", related_events_ids=[1])
+    spotlight = _event(3, "Earlier title", kind="Spotlight", related_events_ids=[2])
+    other = _event(4, "New title", paper_pdf_url="https://proceedings.mlr.press/v235/other24a.html")
+    for events in ([poster, oral, spotlight, other], [other, spotlight, oral, poster]):
+        groups = virtual.group_events(events)
+        assert sorted(sorted(x["id"] for x in g) for g in groups) == [[1, 2, 3], [4]]
+
+
+def test_programme_never_resolves_a_conflict_by_arrival_order():
+    first = _event(1, "Same paper title", paper_url="https://openreview.net/forum?id=abcdefgh")
+    second = _event(2, "Same paper title", paper_url="https://openreview.net/forum?id=ABCDEFGH")
+    talk = _event(3, "Same paper title", kind="Oral")
+    with pytest.raises(FetchError, match="ambiguous"):
+        virtual.group_events([first, second, talk])
+    with pytest.raises(FetchError, match="conflicting"):
+        virtual.group_events([first, second, dict(talk, related_events_ids=[1, 2])])
+    with pytest.raises(FetchError, match="duplicate"):
+        virtual.group_events([first, dict(second, id=1)])
+    with pytest.raises(FetchError, match="conflicting bylines"):
+        virtual.group_events([first, dict(talk, authors=["Different Person"])])
+    with pytest.raises(FetchError, match="ambiguous posters"):
+        virtual.group_events([first, dict(talk, eventtype="Poster")])
+    linked = dict(talk, related_events_ids=[2])
+    groups = virtual.group_events([linked, first, second])
+    assert sorted(sorted(x["id"] for x in g) for g in groups) == [[1], [2, 3]]
+
+
+def test_published_title_cannot_override_conflicting_forum_identity():
+    event = _event(1, "Same paper title", paper_url="https://openreview.net/forum?id=abcdefgh")
+    programme = virtual.build_records("neurips", 2025, [event], {}, log=lambda *_: None)
+    fields = dict(
+        title=event["name"],
+        authors=["Ada Lovelace"],
+        openreview_id="ABCDEFGH",
+        track="Main",
+        pdf_url=None,
+    )
+    papers = {"https://proceedings.neurips.cc/paper_files/paper/2025/hash/abc.html": fields}
+    with pytest.raises(FetchError, match="conflicting"):
+        virtual.reconcile_proceedings("neurips", 2025, programme, papers)
+
+
+def test_renamed_paper_needs_unique_abstract_and_byline_without_overwriting_publication():
+    class Detail:
+        def fetch(self, *_):
+            return b'<p class="paper-abstract">The result was -0.75.</section>'
+
+    paper = {
+        "id": "published",
+        "url": "https://proceedings.neurips.cc/article.html",
+        "openreview_id": None,
+        "authors": ["A. Smith", "B. Chen"],
+        "abstract": None,
+        "doi": None,
+    }
+    event = {
+        "id": "programme",
+        "authors": ["B. Chen", "A. Smith"],
+        "openreview_id": "abcdefghij",
+        "abstract": "The result was -0.75.",
+        "topic": "Statistics",
+        "presentation": "Poster",
+    }
+
+    def fill(rows, events):
+        proceedings.fill_published_metadata("neurips", 2025, rows, events, Detail())
+        return [r["id"] for r in rows]
+
+    row = paper.copy()
+    assert fill([row], [event]) == ["programme"]
+    assert row["authors"] == paper["authors"] and row["openreview_id"] == event["openreview_id"]
+    for candidate in (
+        dict(event, abstract="The result was 0.75."),
+        dict(event, authors=["Another Researcher"]),
+    ):
+        assert fill([paper.copy()], [candidate]) == ["published"]
+    assert fill([dict(paper, openreview_id="0123456789")], [event]) == ["published"]
+    assert fill([paper.copy()], [event, dict(event, id="other")]) == ["published"]
+    assert fill([paper.copy(), dict(paper, id="another")], [event]) == ["published", "another"]
+    existing = dict(paper, id="matched", abstract=event["abstract"])
+    assert fill([existing], [dict(event, id="matched"), event]) == ["matched"]
+
+
 def test_virtual_program_merging_and_filtering():
     program = {
         "results": [
@@ -344,6 +467,7 @@ def test_icml_pmlr_links_and_published_title():
     }
     for event in program["results"]:
         event["sourceurl"] = "https://openreview.net/group?id=ICML.cc/2024/Conference"
+        event["virtualsite_url"] = f"/virtual/2024/poster/{event['id']}"
     programme = virtual.build_records("icml", 2024, program, {}, log=lambda *_: None)
     records = virtual.reconcile_proceedings("icml", 2024, programme, pmlr, log=lambda *_: None)
     by_id = {r["id"]: r for r in records}
@@ -381,6 +505,12 @@ def test_neurips_proceedings_track_and_pdf():
     assert record["pdf_url"] == (
         "https://proceedings.neurips.cc/paper_files/paper/2023/file/abc-Paper-Datasets_and_Benchmarks.pdf"
     )
+    for link in ("https://elsewhere.example/hash/", "/paper_files/paper/2024/hash/"):
+        with pytest.raises(FetchError, match="invalid article link"):
+            proceedings.parse_book(
+                html.replace("/paper_files/paper/2023/hash/", link),
+                proceedings.BOOK.format(slug="neurips", year=2023),
+            )
 
 
 def test_neurips_dois_page_past_ambiguous_titles():

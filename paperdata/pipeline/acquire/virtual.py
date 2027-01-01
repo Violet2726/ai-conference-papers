@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 
 from . import byline, proceedings
 from .http import Fetcher, FetchError
@@ -60,9 +60,13 @@ def event_track(event: dict, venue: str, year: int) -> str | None:
     return None
 
 
+def _kind(event: dict) -> str:
+    return str(event.get("eventtype") or event.get("event_type") or "").lower()
+
+
 def presentation(event: dict) -> str:
     decision = str(event.get("decision") or "").lower()
-    kind = str(event.get("eventtype") or event.get("event_type") or "").lower()
+    kind = _kind(event)
     if (
         kind == "oral"
         or "oral" in decision
@@ -94,55 +98,96 @@ def paper_links(event: dict) -> list[str]:
 
 
 def _primary(events: list[dict]) -> dict:
-    posters = [
-        e for e in events if str(e.get("eventtype") or e.get("event_type") or "").lower() == "poster"
-    ]
+    posters = [e for e in events if _kind(e) == "poster"]
     return min(posters or events, key=lambda e: int(e.get("id") or 0))
 
 
-def group_events(events: list[dict]) -> list[list[dict]]:
-    """Merge the events of one paper.
+def _authors(event: dict) -> list[str]:
+    names = (a.get("fullname") if isinstance(a, dict) else a for a in event.get("authors") or [])
+    return [value for name in names if (value := clean(name))]
 
-    Events sharing an OpenReview id belong together. An event without an id
-    (orals with placeholder links, ICML 2023-2024) joins the paper named in its
-    ``related_events_ids`` (an oral points to its poster, even when the paper
-    was renamed in between), otherwise the paper with the same title.
-    """
-    by_id: dict[str, list[dict]] = {}
-    without: list[dict] = []
-    for event in events:
-        oid = proceedings.openreview_id(paper_links(event))
-        (by_id.setdefault(oid, []) if oid else without).append(event)
-    groups = list(by_id.values())
-    by_event: dict[object, list[dict]] = {}
-    by_title: dict[str, list[dict]] = {}
-    for group in groups:
-        by_title.setdefault(title_key(clean(group[0].get("name"))), group)
-        for event in group:
-            by_event[event.get("id")] = group
-    for event in without:
-        key = title_key(clean(event.get("name")))
-        related = next(
-            (by_event[r] for r in event.get("related_events_ids") or [] if r in by_event), None
+
+def _title(event: dict) -> tuple[str | None, str]:
+    return event.get("_track"), title_key(clean(event.get("name")))
+
+
+def group_events(events: list[dict]) -> list[list[dict]]:
+    """Resolve explicit paper links and programme relations before considering titles."""
+    by_id = {e.get("id"): e for e in events}
+    if None in by_id or len(by_id) != len(events):
+        raise FetchError("missing or duplicate programme event ID")
+    # A renamed talk can precede its poster. Either side can be the only
+    # one naming the other. Ignore pointers outside the selected tracks.
+    adjacent = {i: set() for i in by_id}
+    anchors = {}
+    first = {}
+    for i, event in by_id.items():
+        links = paper_links(event)
+        anchors[i] = (
+            proceedings.openreview_id(links),
+            proceedings.pmlr_link(links),
+            event.get("_book"),
         )
-        group = related if related is not None else by_title.get(key)
-        if group is None:
-            group = []
-            groups.append(group)
-            by_title[key] = group
-        group.append(event)
-        by_event[event.get("id")] = group
+        related = [r for r in event.get("related_events_ids") or [] if r in by_id]
+        for key in anchors[i]:
+            if key:
+                related.append(first.setdefault(key, i))
+        for other in related:
+            adjacent[i].add(other)
+            adjacent[other].add(i)
+
+    groups = []
+    candidates = defaultdict(set)
+    unlinked = defaultdict(list)
+    for i in by_id:
+        if i not in adjacent:
+            continue
+        component = set()
+        pending = [i]
+        while pending:
+            current = pending.pop()
+            if current in adjacent:
+                component.add(current)
+                pending.extend(adjacent.pop(current))
+        if any(
+            len(set(keys) - {None}) > 1 for keys in zip(*(anchors[j] for j in component), strict=True)
+        ):
+            raise FetchError(f"conflicting paper identifiers for events {sorted(component)}")
+        group = [by_id[j] for j in sorted(component)]
+        if len(group) == 1 and not any(anchors[i]) and _title(group[0])[1]:
+            unlinked[_title(group[0])].append(group[0])
+            continue
+        for event in group:
+            candidates[_title(event)].add(len(groups))
+        groups.append(group)
+
+    for key, entries in unlinked.items():
+        choices = candidates[key]
+        if len(choices) > 1:
+            raise FetchError(f"ambiguous title for programme event {entries[0]['id']}")
+        target = groups[next(iter(choices))] if choices else []
+        # Title alone cannot collapse two independently listed posters.
+        possible = [*target, *entries]
+        if sum(_kind(e) == "poster" for e in possible) > 1:
+            raise FetchError(f"ambiguous posters for programme event {entries[0]['id']}")
+        names = {tuple(map(title_key, authors)) for e in possible if (authors := _authors(e))}
+        if len(names) > 1:
+            raise FetchError(f"conflicting bylines for programme event {entries[0]['id']}")
+        target.extend(sorted(entries, key=lambda e: e["id"]))
+        if not choices:
+            groups.append(target)
     return groups
 
 
 def build_records(slug: str, year: int, program: dict, abstracts: dict, log=print) -> list[dict]:
     venue, site = SITES[slug]
+    volume_url = proceedings.BOOK.format(slug=slug, year=year)
     events = []
     skipped = 0
     for event in program.get("results", []) if isinstance(program, dict) else program:
         if not isinstance(event, dict) or not clean(event.get("name")):
             continue
-        kind = str(event.get("eventtype") or event.get("event_type") or "").lower()
+        kind = _kind(event)
         decision = str(event.get("decision") or "")
         if kind not in EVENT_TYPES or re.search(r"reject|withdraw", decision, re.I):
             continue
@@ -150,8 +195,9 @@ def build_records(slug: str, year: int, program: dict, abstracts: dict, log=prin
         if track is None:
             skipped += 1
             continue
-        event["_track"] = track
-        events.append(event)
+        url = str(event.get("paper_url") or "")
+        book = url if proceedings.book_pdf(url, volume_url) else None
+        events.append({**event, "_track": track, "_book": book})
 
     records = []
     for group in group_events(events):
@@ -169,45 +215,29 @@ def build_records(slug: str, year: int, program: dict, abstracts: dict, log=prin
         )
         topic = next((topic_of(e) for e in ordered if topic_of(e)), None)
         best = max((presentation(e) for e in group), key=_RANK.__getitem__)
-        authors = [
-            clean(a.get("fullname") if isinstance(a, dict) else a) for a in main.get("authors") or []
-        ]
-        authors = [a for a in authors if a]
+        authors = _authors(main)
         url = pdf = None
-        proceedings_url = next(
-            (
-                str(e.get("paper_url"))
-                for e in ordered
-                if "proceedings.neurips.cc" in str(e.get("paper_url") or "")
-            ),
-            None,
-        )
+        proceedings_url = next((e["_book"] for e in ordered if e["_book"]), None)
         if pmlr_ref := proceedings.pmlr_link(links):
             volume, key = pmlr_ref
             url = f"https://proceedings.mlr.press/{volume}/{key}.html"
             pdf = f"https://openreview.net/pdf?id={oid}" if oid else None
         elif proceedings_url:
             url = proceedings_url
-            pdf = re.sub(
-                r"-Abstract-(.+)\.html$", r"-Paper-\1.pdf", proceedings_url.replace("/hash/", "/file/")
-            )
-            pdf = pdf if pdf.endswith(".pdf") else None
+            pdf = proceedings.book_pdf(url, volume_url)
         elif oid:
             url = f"https://openreview.net/forum?id={oid}"
             pdf = f"https://openreview.net/pdf?id={oid}"
         else:
-            # Valid OpenReview links were handled above; any left are placeholders.
-            urls = (str(e.get("paper_url") or "") for e in ordered)
-            url = next(
-                (u for u in urls if u.startswith("https://") and "openreview.net" not in u), None
-            )
-            url = url or site + str(
-                main.get("virtualsite_url") or f"/virtual/{year}/poster/{main.get('id')}"
-            )
+            # Programme links may be placeholders or unrelated external material.
+            path = main.get("virtualsite_url") or f"/virtual/{year}/poster/{main.get('id')}"
+            if not isinstance(path, str) or not re.fullmatch(
+                rf"/virtual/{year}/[a-zA-Z0-9_-]+/\d+/?", path
+            ):
+                raise FetchError(f"{venue} {year}: unexpected programme path")
+            url = site + path
         paper_id = f"{slug}-{year}-{oid or main.get('id')}"
         title = clean(main.get("name"))
-        # The ICLR programme export drops the leading math token from this
-        # title. Keep the author title confirmed by arXiv:2602.01771 in data.
         records.append(
             paper_record(
                 id=paper_id,
@@ -245,9 +275,16 @@ def reconcile_proceedings(
     records = []
     for url, fields in papers.items():
         key = title_key(fields["title"])
-        record = by_url.get(url) or by_forum.get(fields.get("openreview_id"))
-        if not record and published_titles[key] == 1:
+        linked = by_url.get(url)
+        forum = fields.get("openreview_id")
+        discussion = by_forum.get(forum)
+        if linked and discussion and linked["id"] != discussion["id"]:
+            raise FetchError(f"{url}: conflicting programme URL and forum matches")
+        record = linked or discussion
+        if not record and key and published_titles[key] == 1:
             record = by_title.get(key)
+        if record and forum and record["openreview_id"] not in (None, forum):
+            raise FetchError(f"{url}: conflicting published and programme OpenReview IDs")
         if record and record["id"] in used:
             raise FetchError(
                 f"{url}: programme paper {record['id']} matches more than one proceedings entry"

@@ -4,8 +4,14 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from html import unescape
 from urllib.parse import urlencode, urljoin
+
+from paperdata.errors import InvalidQuery
+from paperdata.index import identifier
 
 from ..dataset import EDITIONS
 from .http import Fetcher, FetchError, MissingResource
@@ -18,8 +24,7 @@ PMLR_VOLUMES = {2023: "v202", 2024: "v235", 2025: "v267", 2026: "v306"}
 PMLR_INDEX = "https://proceedings.mlr.press/{volume}/"
 BOOK = "https://proceedings.{slug}.cc/paper_files/paper/{year}"
 
-_OPENREVIEW = re.compile(r"openreview\.net/(?:forum|pdf)\?id=([A-Za-z0-9_-]+)")
-_PMLR = re.compile(r"proceedings\.mlr\.press/(v\d+)/([A-Za-z0-9_-]+?)(?:/|\.html|\.pdf)")
+_PMLR = re.compile(r"url:proceedings\.mlr\.press/(v\d+)/([A-Za-z0-9_-]+)(?:\.html|(?:/\2)?\.pdf)")
 _PMLR_ENTRY = re.compile(
     r'<div class="paper">\s*<p class="title">(.*?)</p>(.*?)</div>',
     re.S,
@@ -44,35 +49,49 @@ _PAPER_ABSTRACT = {
 _HREF = re.compile(r'<a\b[^>]*?\shref="([^"]+)"')
 
 
+def _publication_key(link: str) -> str:
+    """Use the reader's exact URL identity rules, ignoring placeholder and unrelated links."""
+    if "/" not in link:
+        return ""
+    try:
+        route = identifier(link)
+    except InvalidQuery:
+        return ""
+    return route[0] if route and not route[1] else ""
+
+
 def openreview_id(links: list[str]) -> str | None:
-    """Read a forum ID, skipping longer presentation placeholders in the programme."""
-    for link in links:
-        match = _OPENREVIEW.search(link)
-        if match and 8 <= len(match.group(1)) <= 14:
-            return match.group(1)
-    return None
+    ids = {key[3:] for link in links if (key := _publication_key(link)).startswith("or:")}
+    if len(ids) > 1:
+        raise FetchError("conflicting OpenReview paper IDs")
+    return next(iter(ids), None)
 
 
 def pmlr_link(links: list[str]) -> tuple[str, str] | None:
-    for link in links:
-        match = _PMLR.search(link)
-        if match:
-            return match.group(1), match.group(2)
-    return None
+    refs = {m.groups() for link in links if (m := _PMLR.fullmatch(_publication_key(link)))}
+    if len(refs) > 1:
+        raise FetchError("conflicting PMLR paper links")
+    return next(iter(refs), None)
 
 
 def parse_pmlr_index(html: str, year: int) -> dict[str, dict]:
     """Read the title, author list and links of each paper in the PMLR volume."""
     papers = {}
     for title, entry in _PMLR_ENTRY.findall(html):
-        links = _HREF.findall(entry)
+        links = [unescape(link) for link in _HREF.findall(entry)]
         ref = pmlr_link(links)
         if ref:
             volume, key = ref
             url = f"https://proceedings.mlr.press/{volume}/{key}.html"
-            pdf = next(
-                (link for link in links if link.startswith("https://") and link.endswith(".pdf")), None
-            )
+            if url in papers:
+                raise FetchError(f"{url}: duplicate PMLR entry")
+            # Index entries may also link to code, appendices and other papers.
+            published = {
+                f"https://proceedings.mlr.press/{volume}/{key}/{key}.pdf",
+                f"https://proceedings.mlr.press/{volume}/{key}.pdf",
+                f"https://raw.githubusercontent.com/mlresearch/{volume}/main/assets/{key}/{key}.pdf",
+            }
+            pdf = next((link for link in links if link in published), None)
             byline = re.search(r'<span class="authors">(.*?)</span>', entry, re.S)
             authors = byline.group(1).split(",&nbsp;") if byline else []
             title = clean(title)
@@ -88,20 +107,34 @@ def parse_pmlr_index(html: str, year: int) -> dict[str, dict]:
 
 def parse_book(html: str, index_url: str) -> dict[str, dict]:
     """Read research tracks from a conference book, excluding non-paper entries."""
-    return {
-        urljoin(index_url, path): {
+    base = re.sub(r"/vol\d+-main-conference$", "", index_url.rstrip("/"))
+    records = {}
+    for track, path, title, authors in _BOOK_ENTRY.findall(html):
+        if track not in _BOOK_TRACKS:
+            continue
+        url = urljoin(index_url, unescape(path))
+        pdf = book_pdf(url, base)
+        if not pdf:
+            raise FetchError(f"{base}: invalid article link in proceedings")
+        if url in records:
+            raise FetchError(f"{url}: duplicate proceedings entry")
+        records[url] = {
             "title": clean(title),
             "authors": [author_name(name) for name in clean(authors).split(",") if name.strip()],
             "track": _BOOK_TRACKS[track],
-            "pdf_url": urljoin(
-                index_url,
-                path.replace("/hash/", "/file/").replace("-Abstract", "-Paper").removesuffix(".html")
-                + ".pdf",
-            ),
+            "pdf_url": pdf,
         }
-        for track, path, title, authors in _BOOK_ENTRY.findall(html)
-        if track in _BOOK_TRACKS
-    }
+    return records
+
+
+def book_pdf(url: str, base: str) -> str | None:
+    """An ICLR/NeurIPS article and its PDF must belong to the same volume."""
+    if not url.startswith(base + "/hash/"):
+        return None
+    name = url[len(base) + len("/hash/") :]
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+-Abstract-[a-zA-Z0-9_-]+\.html", name):
+        return None
+    return base + "/file/" + name.removesuffix(".html").replace("-Abstract-", "-Paper-") + ".pdf"
 
 
 def conference_book(slug: str, year: int, fetcher: Fetcher) -> tuple[dict[str, dict], list[str]]:
@@ -123,7 +156,10 @@ def conference_book(slug: str, year: int, fetcher: Fetcher) -> tuple[dict[str, d
     # The independent Creative AI book can occupy the root index.
     main_book = re.search(r'href="([^"]+/vol\d+-main-conference)"', html)
     if main_book:
-        index_url = urljoin(index_url, main_book.group(1))
+        target = urljoin(index_url, main_book.group(1))
+        if not re.fullmatch(re.escape(index_url) + r"/vol\d+-main-conference", target):
+            raise FetchError(f"{index_url}: unexpected main proceedings volume")
+        index_url = target
         html = fetcher.fetch(index_url, f"{slug}/proceedings-{year}-main.html", "html").decode("utf-8")
         sources.append(index_url)
     papers = parse_book(html, index_url)
@@ -191,12 +227,6 @@ def fill_published_metadata(
     ]
     if not incomplete:
         return []
-    used_ids = {record["id"] for record in records}
-    by_abstract = {}
-    for entry in programme:
-        if entry["id"] not in used_ids and entry["abstract"]:
-            key = title_key(entry["abstract"])
-            by_abstract[key] = None if key in by_abstract else entry
 
     def fetch_detail(record):
         url = record["url"]
@@ -208,11 +238,33 @@ def fill_published_metadata(
         doi = re.search(r'<meta name="citation_doi" content="([^"]+)">', html)
         if not record["doi"] and doi:
             record["doi"] = clean_or_none(doi.group(1))
-        if entry := by_abstract.get(title_key(record["abstract"] or "")):
-            if sorted(map(title_key, entry["authors"])) == sorted(map(title_key, record["authors"])):
-                for key in ("id", "openreview_id", "topic", "presentation"):
-                    record[key] = entry[key]
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(fetch_detail, incomplete))
+
+    # Resolve renamed papers only after all worker results are available.
+    # Both inputs already have normalized whitespace. A title search key
+    # would erase signs, punctuation and LaTeX from the scientific claims.
+    def abstract(record):
+        return unicodedata.normalize("NFC", record["abstract"] or "")
+
+    used = {r["id"] for r in records}
+    known = {e["id"] for e in programme}
+    by_abstract = {}
+    for entry in programme:
+        if text := abstract(entry):
+            by_abstract[text] = None if text in by_abstract or entry["id"] in used else entry
+    published = Counter(map(abstract, records))
+    for record in incomplete:
+        if record["id"] in known or record["openreview_id"]:
+            continue
+        text = abstract(record)
+        entry = by_abstract.get(text)
+        if not entry or published[text] != 1:
+            continue
+        # A revision can change order. Always retain the published byline.
+        names = sorted(map(title_key, record["authors"]))
+        if names and all(names) and names == sorted(map(title_key, entry["authors"])):
+            for key in ("id", "openreview_id", "topic", "presentation"):
+                record[key] = entry[key]
     return [record["url"] for record in incomplete]
