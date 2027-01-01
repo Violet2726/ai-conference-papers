@@ -319,6 +319,7 @@ def test_glossary_prompt_carries_mined_candidates(monkeypatch):
         translator.terminology.collect(paragraph)
     context = translator.terminology.context("A tractable posterior.")
     assert len(prompts) == 1
+    assert "\n\nPaper excerpts:\n" in prompts[0]
     assert "Measured recurring expressions" in prompts[0]
     assert "tractable \u00d73" in prompts[0]
     assert "Exclude generic words" not in prompts[0]
@@ -379,6 +380,28 @@ def test_glossary_merge_respects_total_cap(monkeypatch):
     translator.terminology.collect("Score matching is revisited here.")
     translator.terminology.build()
     assert len(prompts) == 1
+
+
+def test_acknowledged_glossary_truncation_keeps_agreed_terms_without_repeating(monkeypatch):
+    calls = []
+
+    def completion(messages, **_):
+        calls.append(messages)
+        if len(calls) == 1:
+            return '[{"src":"recurrence relation","tgt":"递推关系"}]'
+        raise ServiceError("MODEL_OUTPUT_TRUNCATED", "Too long", 422)
+
+    session = _translator_with_completion(monkeypatch, completion)
+    terms = session.terminology
+    terms.collect("We prove a recurrence relation.")
+    assert terms.build() == [{"src": "recurrence relation", "tgt": "递推关系"}]
+    terms.collect("We derive a probability bound.")
+    for _ in range(2):
+        assert terms.context("A recurrence relation.")["glossary"] == {
+            "recurrence relation": "递推关系"
+        }
+    assert len(calls) == 2
+    assert terms.status == "incomplete"
 
 
 @pytest.mark.parametrize("code", ["TASK_CANCELLED", "PROVIDER_TIMEOUT", "MODEL_BUDGET_EXCEEDED"])

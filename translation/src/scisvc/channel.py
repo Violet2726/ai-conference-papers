@@ -12,6 +12,10 @@ from typing import Protocol
 from scisvc.errors import ServiceError
 
 PART_PAGES = 20
+# One terminology request per part. Limit generation by the size of the
+# answer (64 tokens per bilingual pair plus JSON framing), not the excerpts.
+GLOSSARY_BUILD_LIMIT = 60
+GLOSSARY_OUTPUT_LIMIT = 256 + 64 * GLOSSARY_BUILD_LIMIT
 
 
 def protocol_output():

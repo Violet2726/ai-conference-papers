@@ -215,7 +215,7 @@ class ModelGateway:
             options["response_format"] = {"type": "json_object"}
 
         choice, request_usage = await self._dispatch(options, estimate)
-        if choice.finish_reason == "length":
+        if choice.finish_reason == "length" and request_kind != "glossary":
             # This is a completed, metered request. Never put its partial
             # text in a checkpoint. One larger request goes through the
             # normal rate and cost gates and is charged independently.

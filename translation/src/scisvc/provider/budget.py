@@ -4,6 +4,7 @@ import secrets
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from scisvc.channel import GLOSSARY_OUTPUT_LIMIT
 from scisvc.errors import ServiceError
 from scisvc.models import Usage
 from scisvc.provider.profile import ProviderInput
@@ -59,6 +60,8 @@ class RequestBudget:
     def estimate(self, messages: list[dict[str, str]], request_kind: str) -> tuple[int, int]:
         """Reserve the same input estimate and output cap for rate and job limits."""
         prompt = sum(len(m["content"].encode("utf-8")) + 32 for m in messages)
+        if request_kind == "glossary":
+            return prompt, min(self.output_limit, GLOSSARY_OUTPUT_LIMIT, max(1024, prompt))
         floor = (
             4096
             if request_kind

@@ -483,6 +483,68 @@ async def test_ambiguous_request_also_wins_over_an_unrelated_rejection():
     assert not pending and error.value.code == "PROVIDER_TIMEOUT"
 
 
+@pytest.mark.parametrize("response", ["metered", "unreported", "timeout", "refusal"])
+async def test_glossary_stops_once_and_replays_only_acknowledged_truncation(monkeypatch, response):
+    from scisvc.renderer import SavedCompletions, _complete
+
+    sent = []
+
+    async def handler(req):
+        sent.append(json.loads(req.content)["max_completion_tokens"])
+        if response == "timeout":
+            raise httpx.ReadTimeout("unknown after dispatch")
+        message = {"content": "untrusted partial text"}
+        if response == "refusal":
+            message["refusal"] = "declined"
+        body = {"choices": [{"finish_reason": "length", "message": message}]}
+        if response == "metered":
+            body["usage"] = {"prompt_tokens": 5078, "completion_tokens": sent[-1]}
+        return httpx.Response(200, json=body)
+
+    monkeypatch.setattr(
+        "scisvc.provider.gateway.make_client",
+        lambda _: httpx.AsyncClient(
+            base_url=P.base_url + "/", transport=httpx.MockTransport(handler)
+        ),
+    )
+    event = {
+        "number": 1,
+        "messages": [
+            {"role": "system", "content": "Choose recurring terms."},
+            {"role": "user", "content": "Extract from a long document. " * 700},
+        ],
+        "json_mode": False,
+        "request_kind": "glossary",
+    }
+    checkpoints = []
+    memory = SavedCompletions("digest", {}, {}, persist=checkpoints.append)
+    async with ModelGateway(P) as gw:
+        if response in {"timeout", "refusal"}:
+            with pytest.raises(ServiceError) as err:
+                await _complete(gw, event, 1, memory)
+            assert err.value.code == (
+                "MODEL_REFUSED" if response == "refusal" else "PROVIDER_TIMEOUT"
+            )
+            assert not checkpoints and not memory.saved
+        else:
+            reply = {"number": 1, "error": "MODEL_OUTPUT_TRUNCATED"}
+            assert await _complete(gw, event, 1, memory) == reply
+            assert memory.by_kind == {"glossary": 1}
+            assert "untrusted" not in str(checkpoints)
+            assert gw.budget.usage().unreported_requests == (response == "unreported")
+            if response == "metered":
+                assert gw.budget.reserved_tokens == (5078, 4096)
+            else:
+                assert gw.budget.reserved_tokens[0] > 20000
+                assert gw.budget.usage().completion_tokens is None
+            restored = SavedCompletions.from_checkpoint("digest", checkpoints[0], 1)
+            assert await _complete(gw, event, 1, restored) == reply
+            assert gw.budget.usage().reused == 1
+        assert sent == [4096]
+        assert gw.budget.usage().model_requests == 1
+        assert gw.budget.usage().retries == 0
+
+
 async def test_provider_retry_after_pauses_sibling_rows_before_reserving_usage(monkeypatch):
     import asyncio
     from time import monotonic

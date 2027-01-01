@@ -137,6 +137,8 @@ Check the text, rendered figures, math and working link destinations at reading 
 
 Compare `usage` and elapsed seconds in each receipt, together with completed calls by purpose in `checkpoint.json`. A repair is a new generation and may occur with zero transport retries. Keep different machines, cache states and replay timings separate. Record the reviewer type and disagreements. A single fresh run per cell is descriptive evidence only.
 
+Terminology selects up to 60 pairs per document part. Its output ceiling is 4,096 tokens or the lower applicable limit. A provider length stop consumes the request and any reported usage. The checkpoint records a `MODEL_OUTPUT_TRUNCATED` error for that glossary instead of partial terms. Replay keeps earlier terms, raises `terminology_incomplete` for review and skips a second call. Timeouts, refusals, transport failures and budget errors still stop the job. A length stop on prose can only use the separate metered retry rule.
+
 ### Offline replay of public responses
 
 Download a trusted `public-model-evaluation` artifact and verify its archive digest against the Actions record. Obtain the corresponding publisher PDF separately. Use a fresh output path.

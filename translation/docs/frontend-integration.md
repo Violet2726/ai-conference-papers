@@ -131,6 +131,8 @@ Task status moves from `queued` to `running` and then to `succeeded` or `failed`
 
 `quality.level` is `checked`, `review` or `retained_only`. No result is semantically certified. Show `semantic_review="not_performed"` accordingly. Map one-based source and output pages through `page_mapping`. A `claim_direction` finding identifies potentially changed numbers, units, negation, direction, bounds, paired measurements, significance or uncertainty in a field or on a page. Other findings cover alignment, untranslated material, links, terminology, text search and rule collisions. Show every reason and keep unfamiliar reasons visible. Quality is absent if no result is available.
 
+`terminology_incomplete` means part of the optional glossary was unavailable or invalid. Suggest comparing important terms with the source. Only `terminology_inconsistent` reports observed differences and can include individual terms. Both findings can apply to one paper.
+
 Errors use `application/problem+json` and a matching X-Request-ID. Handle 401 by reconnecting, 403 by checking the registered model or origin, 409 by checking the key or snapshot, 410 by reviewing retention, 413 by reducing input, 422 by correcting fields, 429 by waiting, and 503 by hiding unavailable features. A failure after admission appears inside the task. Check usage before offering another operation.
 
 ### Reading review notices

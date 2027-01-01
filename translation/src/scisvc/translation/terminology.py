@@ -8,13 +8,13 @@ import threading
 from collections import Counter
 from typing import TYPE_CHECKING
 
+from scisvc.channel import GLOSSARY_BUILD_LIMIT
 from scisvc.classification.decision import classify_row
 from scisvc.classification.rows import (
     normalize_text,
 )
 from scisvc.errors import ServiceError
 from scisvc.glossary import (
-    GLOSSARY_BUILD_LIMIT,
     GLOSSARY_MAX_TERMS,
     _merge_glossary_terms,
     _supported_glossary_terms,
@@ -198,9 +198,9 @@ class DocumentGlossary:
                                 "technical noun phrase without a leading acronym if it keeps the "
                                 "same meaning. No explanations or alternatives. "
                                 + already
-                                + "\\n\\nPaper excerpts:\\n"
+                                + "\n\nPaper excerpts:\n"
                                 + source_text
-                                + "\\n\\n"
+                                + "\n\n"
                                 + candidate_text
                             ),
                         },

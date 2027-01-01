@@ -675,6 +675,7 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
           unverified_block_count: 1,
           unverified_source_char_share: 0.032,
         },
+        { code: 'terminology_incomplete' },
       ],
     },
     outputs: ['bilingual', 'monolingual'],
@@ -820,6 +821,7 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
   const quality = page.getByRole('dialog', { name: '译稿核对' })
   await expect(quality).toContainText('未能自动确认')
   await expect(quality).toContainText('3.2%')
+  await expect(quality).toContainText('术语表未完整生成')
   await expect(quality).toContainText('原文页码')
   await expect(quality.locator('.review-jump')).toHaveText('3')
   await quality.getByRole('button', { name: /原文第 3 页.*译文 PDF.*2/ }).click()

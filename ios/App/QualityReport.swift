@@ -103,6 +103,7 @@ func reviewLabel(_ code: String) -> String {
     case "pdf_math_delimiters": "公式或下标的分隔符有变化"
     case "pdf_rule_collision": "检查文字与表线的位置"
     case "terminology_inconsistent": "术语译法可能不一致"
+    case "terminology_incomplete": "术语表未完整生成，请对照原文核对关键术语"
     default: code
     }
 }

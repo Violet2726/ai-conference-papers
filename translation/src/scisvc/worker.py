@@ -254,6 +254,7 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
         progress_state,
     )
     if translator:
+        phase_metrics["glossary_status"] = translator.terminology.status
         phase_metrics["glossary_adherence"] = translator.terminology.adherence()
     artifacts = {kind: str(path.relative_to(job_dir)) for kind, path in resolved_paths.items()}
     metrics = {

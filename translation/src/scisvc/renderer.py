@@ -34,9 +34,15 @@ PURPOSES = frozenset(
 )
 
 
+# An explicit length stop on the optional glossary is a settled dispatch.
+# Save its outcome, never the partial text. The marker cannot be a valid
+# glossary (a JSON array). Prose cannot use this path.
+_NO_GLOSSARY = encode({"error": "MODEL_OUTPUT_TRUNCATED"})
+
+
 @dataclass
 class SavedCompletions:
-    """Only content from successful responses, indexed by a digest, never the request or key.
+    """Only completed replies or a glossary length stop, never the request or key.
 
     Keep replay separate from new entries. An engine repair within this run
     must never get an earlier bad answer in a loop. All responses, including
@@ -134,6 +140,8 @@ async def _complete(
         if cached is not None:
             memory.saved[digest] = cached
             gateway.budget.reused()
+            if purpose == "glossary" and cached == _NO_GLOSSARY:
+                return dict(number=number, error="MODEL_OUTPUT_TRUNCATED")
             return dict(number=number, content=cached, input=0, output=0)
         if number == 1 and memory.previous:
             # Do not silently convert an incompatible continuation into a
@@ -143,9 +151,21 @@ async def _complete(
             # Only the boundary BEFORE a new remote call permits an automatic
             # continuation. A timeout during a POST never reaches this branch.
             raise failure("CHECKPOINT_READY" if memory.fresh else "TASK_TIMEOUT")
-    content, usage = await gateway.complete(
-        messages, request_kind=purpose, json_mode=event["json_mode"]
-    )
+    try:
+        content, usage = await gateway.complete(
+            messages, request_kind=purpose, json_mode=event["json_mode"]
+        )
+        reply = dict(
+            number=number,
+            content=content,
+            input=usage.prompt_tokens,
+            output=usage.completion_tokens,
+        )
+    except ServiceError as error:
+        if purpose != "glossary" or error.code != "MODEL_OUTPUT_TRUNCATED":
+            raise
+        content = _NO_GLOSSARY
+        reply = dict(number=number, error=error.code)
     if memory is not None:
         memory.by_kind[purpose] = memory.by_kind.get(purpose, 0) + 1
         memory.saved[digest] = content
@@ -153,9 +173,7 @@ async def _complete(
         memory.reserved = gateway.budget.reserved_tokens
         if memory.persist:
             memory.persist(memory.checkpoint())
-    return dict(
-        number=number, content=content, input=usage.prompt_tokens, output=usage.completion_tokens
-    )
+    return reply
 
 
 def quality(metrics: dict, offset: int, expected: int) -> QualityReview:

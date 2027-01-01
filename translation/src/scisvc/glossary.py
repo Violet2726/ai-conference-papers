@@ -3,6 +3,7 @@
 import re
 from collections.abc import Iterable
 
+from scisvc.channel import GLOSSARY_BUILD_LIMIT
 from scisvc.classification.annotations import _is_legal_notice, is_code_fragment
 from scisvc.classification.people import is_affiliation_line, is_author_line
 from scisvc.classification.rows import normalize_text
@@ -26,18 +27,9 @@ def _term_extraction_source(user_prompt: str) -> str:
     return remainder[: ending.start()].strip() if ending else remainder.strip()
 
 
-# One glossary build (one engine part) asks for at most 60 terms --
-# the bound the single whole-paper build always used. The merged
-# table may hold twice that, so a later part's terminology is not
-# crowded out by a first part that filled its own quota, while the
-# table stays bounded however many parts a long paper splits into.
-# Injection cost does not grow with the table (only terms occurring
-# in a request's source are injected); the cap bounds the adherence
-# scan and the metrics record.
-GLOSSARY_BUILD_LIMIT = 60
-
-
-GLOSSARY_MAX_TERMS = 120
+# Leave space for later parts even if the first part fills its quota.
+# Only terms occurring in a request's source are sent to the model.
+GLOSSARY_MAX_TERMS = 2 * GLOSSARY_BUILD_LIMIT
 
 
 _HAN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")

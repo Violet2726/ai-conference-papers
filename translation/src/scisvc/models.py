@@ -75,6 +75,7 @@ class QualityReviewReason(ApiModel):
         "pdf_figure_overlay",
         "pdf_template_preserved",
         "terminology_inconsistent",
+        "terminology_incomplete",
     ]
     # One-based pages in the source paper and in the output PDF. Both are
     # named so a reader can find the page in either document; the mapping

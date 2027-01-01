@@ -1,6 +1,15 @@
 from scisvc.quality.report import quality_review_from_metrics
 
 
+def test_incomplete_terminology_is_visible_without_claiming_a_disagreement():
+    result = quality_review_from_metrics({"glossary_status": "incomplete"})
+    assert result.level == "review"
+    assert [r.code for r in result.reasons] == ["terminology_incomplete"]
+    assert not result.reasons[0].terminology_terms
+    for status in ("not_run", "complete"):
+        assert quality_review_from_metrics({"glossary_status": status}).level == "checked"
+
+
 def test_quality_review_names_every_reason_with_source_pages():
     review = quality_review_from_metrics(
         {

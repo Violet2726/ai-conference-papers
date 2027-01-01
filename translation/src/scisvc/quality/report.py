@@ -136,7 +136,9 @@ def quality_review_from_metrics(metrics: dict) -> QualityReview:
         reasons.append(reason("pdf_template_preserved", metrics["pdf_template_pages"]))
     if metrics.get("pdf_listing_pages"):
         reasons.append(reason("pdf_listing_fidelity", metrics["pdf_listing_pages"]))
-    # Report only measured disagreements with the document glossary.
+    # Missing guidance and an observed disagreement are separate findings.
+    if metrics.get("glossary_status") == "incomplete":
+        reasons.append(QualityReviewReason(code="terminology_incomplete"))
     adherence = metrics.get("glossary_adherence")
     if isinstance(adherence, dict):
         low_terms = [

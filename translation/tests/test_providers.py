@@ -82,9 +82,11 @@ def test_output_cap_right_sizes_short_requests_and_respects_ceiling():
     assert budget.estimate(long, "paragraph_batch")[1] == 9032
     huge = [{"role": "user", "content": "x" * 100000}]
     assert budget.estimate(huge, "paragraph_batch")[1] == 16384
+    assert budget.estimate(huge, "glossary") == (100032, 4096)
     # A caller-configured small ceiling always wins over the floors.
     small = RequestBudget(provider.model_copy(update={"max_output_tokens_per_request": 256}))
     assert small.estimate(short, "paragraph_batch")[1] == 256
+    assert small.estimate(huge, "glossary")[1] == 256
 
 
 def test_provider_request_budget_retains_partial_provider_token_counts():

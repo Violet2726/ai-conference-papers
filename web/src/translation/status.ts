@@ -180,7 +180,8 @@ export function processingOnly(reasons: Reason[]) {
 }
 export function evidenceLabel(x: Reason) {
   if (processingNote(x)) return t('处理记录', 'Processing note')
-  if (x.code === 'terminology_inconsistent') return t('用词参考', 'Terminology')
+  if (x.code === 'terminology_inconsistent' || x.code === 'terminology_incomplete')
+    return t('用词参考', 'Terminology')
   if (x.code === 'alignment_unverified' || x.code === 'pdf_listing_fidelity')
     return t('未能自动确认', 'Unverified')
   if (
@@ -322,6 +323,10 @@ export function reasonText(x: Reason) {
       'Check text near table borders, rules or strikeouts',
     ),
     terminology_inconsistent: t('对照术语建议检查上下文', 'Compare suggested terms with the text'),
+    terminology_incomplete: t(
+      '术语表未完整生成，请对照原文核对关键术语',
+      'The glossary is incomplete. Check key terms against the source.',
+    ),
   }
   return [
     Object.hasOwn(reasons, x.code) ? reasons[x.code] : x.code,

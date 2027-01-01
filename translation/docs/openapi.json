@@ -516,7 +516,8 @@
               "pdf_listing_fidelity",
               "pdf_figure_overlay",
               "pdf_template_preserved",
-              "terminology_inconsistent"
+              "terminology_inconsistent",
+              "terminology_incomplete"
             ],
             "title": "Code",
             "type": "string"
