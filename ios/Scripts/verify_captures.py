@@ -32,6 +32,8 @@ HISTORICAL = {
 BASELINE = json.loads(Path(__file__).with_name("baseline.json").read_bytes())
 
 EXTRA = {
+    "PapersUITests/testFullTranslation()": ("Full offline review",),
+    "PapersUITests/testTranslatedEditions()": ("Partial offline review",),
     "PapersUITests/testNativeMathAndLiteralSource()": (
         "Inline notation",
         "Formula actions",
@@ -77,6 +79,7 @@ def _run(folder: Path, required: dict[str, str]) -> None:
     ):
         raise ValueError("Missing, retried or unsuccessful iPhone test")
     manifest = json.loads((folder / "manifest.json").read_bytes())
+    reviews = json.loads((folder / "reviews.json").read_bytes()) if TRANSLATED.keys() <= required.keys() else {}
     for test, final in required.items():
         files = [
             capture
@@ -84,7 +87,19 @@ def _run(folder: Path, required: dict[str, str]) -> None:
             if case["testIdentifier"] == test
             for capture in case["attachments"]
         ]
-        for checkpoint in (*EXTRA.get(test, ()), final):
+        checkpoints = [*EXTRA.get(test, ()), final]
+        if test in TRANSLATED:
+            # The expected link comes from the verified public receipt,
+            # independently of what the simulator managed to display.
+            label = final.split()[0]
+            report = reviews[label]
+            resumed = report["page_mapping"][1]["source_page"]
+            for issue in report["reasons"]:
+                pages = issue.get("source_pages", [])
+                if len(pages) == 1 and pages[0] != resumed:
+                    checkpoints.append(f"{label} review page {pages[0]}")
+                    break
+        for checkpoint in checkpoints:
             if not any(
                 capture["suggestedHumanReadableName"].startswith(checkpoint + "_")
                 and (folder / capture["exportedFileName"]).stat().st_size > 0

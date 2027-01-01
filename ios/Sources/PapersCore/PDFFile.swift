@@ -20,9 +20,10 @@ public struct PDFFile: Codable, Identifiable, Hashable, Sendable {
         public var hash: String?
         public var first: Int?
         public var last: Int?
+        public var review: TranslationJob.Quality?
 
         public init(title: String, paper: String? = nil, kind: PDFKind = .original, task: String? = nil,
-                    hash: String? = nil, first: Int? = nil, last: Int? = nil) {
+                    hash: String? = nil, first: Int? = nil, last: Int? = nil, review: TranslationJob.Quality? = nil) {
             self.title = title
             self.paper = paper
             self.kind = kind
@@ -30,6 +31,7 @@ public struct PDFFile: Codable, Identifiable, Hashable, Sendable {
             self.hash = hash
             self.first = first
             self.last = last
+            self.review = review?.offline
         }
     }
 
@@ -56,6 +58,17 @@ public struct PDFFile: Codable, Identifiable, Hashable, Sendable {
     public var id: String { [origin.paper ?? "", origin.task ?? "", origin.kind.rawValue, digest].joined(separator: "/") }
     public var start: Int { origin.first ?? 1 }
     public var end: Int { start + pages - 1 }
+
+    /// A verified second download can add the report to an older local
+    /// copy. It must not relabel a restored file or reset reading progress.
+    public func refreshed(by copy: Self) throws -> Self {
+        guard id == copy.id, source == copy.source, origin.first == copy.origin.first, origin.last == copy.origin.last,
+              pages == copy.pages, bytes == copy.bytes else { throw LibraryError.invalid }
+        var updated = self
+        if let review = copy.origin.review { updated.origin.review = review }
+        return updated
+    }
+
     public var point: PDFPoint? {
         guard let x, let y else { return nil }
         return PDFPoint(x: x, y: y)

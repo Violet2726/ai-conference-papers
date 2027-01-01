@@ -35,6 +35,29 @@ def editions(db: Catalog, sample: dict, result: Path, directory: Path):
     key = str(uuid.UUID(bytes=hashlib.sha256(raw).digest()[:16], version=4))
     scope = {} if pages == "all" else pages
     selected = list(range(scope.get("first", 1), scope.get("last", total) + 1))
+    # Only the portable evidence goes on the simulator, never the model
+    # transcript, terminology strings, credentials or the service job.
+    quality = report["quality"]
+    mapping = [{"output_page": i, "source_page": n} for i, n in enumerate(selected, 1)]
+    if (quality["semantic_review"] != "not_performed" or quality["page_mapping"] != mapping
+            or quality["coverage"]["source_pages"] != len(selected)
+            or quality["coverage"]["checked_pages"] != len(selected)):
+        raise ValueError(f"Incomplete page review for {paper}")
+    review = {k: quality[k] for k in ("level", "coverage", "semantic_review", "page_mapping")}
+    review["reasons"] = []
+    for issue in quality["reasons"]:
+        outputs = issue.get("output_pages", [])
+        source_pages = issue.get("source_pages") or [
+            row["source_page"] for row in mapping if row["output_page"] in outputs
+        ]
+        if outputs and outputs != [
+            row["output_page"] for row in mapping if row["source_page"] in source_pages
+        ]:
+            raise ValueError(f"Conflicting review page numbers for {paper}")
+        review["reasons"].append({"source_pages": source_pages} | {k: issue[k] for k in (
+            "code", "terminology_term_count", "unverified_block_count",
+            "unverified_source_char_share",
+        ) if k in issue})
     for kind in ("original", "monolingual", "bilingual"):
         origin = dict(title=card["title"], paper=paper, kind=kind)
         if kind == "original":
@@ -45,7 +68,7 @@ def editions(db: Catalog, sample: dict, result: Path, directory: Path):
             if (len(data) != info["bytes"] or hashlib.sha256(data).hexdigest() != info["sha256"]
                     or [row["source"] for row in info["pages"]] != selected):
                 raise ValueError(f"Unverified {kind} edition")
-            origin.update(hash=expected, task=key, **scope)
+            origin.update(hash=expected, task=key, review=review, **scope)
             count = len(selected)
         digest = hashlib.sha256(data).hexdigest()
         (directory / f"{digest}.pdf").write_bytes(data)
@@ -60,9 +83,13 @@ def prepare(results: Path, container: Path):
     samples = json.loads(Path("../tests/translation-papers.json").read_bytes())
     pin = json.loads(Path("../paperdata/pin.json").read_bytes())
     files = []
+    reviews = {}
     with Catalog(Store(Path("../paperdata/release"), pin["snapshot"])) as db:
-        for name in ("range", "statistics"):
-            files.extend(editions(db, samples[name], results / name, directory))
+        for name, label in (("range", "Partial"), ("statistics", "Full")):
+            copies = list(editions(db, samples[name], results / name, directory))
+            files.extend(copies)
+            reviews[label] = copies[1]["origin"]["review"]
+    (results / "reviews.json").write_text(json.dumps(reviews))
     (directory / "index.json").write_text(json.dumps(files, ensure_ascii=False))
 
 

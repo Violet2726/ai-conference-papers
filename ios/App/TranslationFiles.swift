@@ -90,7 +90,8 @@ extension TranslationCenter {
         else { name = job.file_label ?? "PDF · " + String(job.source_sha256.prefix(12)) }
         let ranged = job.partial && !original
         let origin = PDFFile.Origin(title: name, paper: link, kind: kind, task: original ? nil : job.id,
-                                    hash: job.source_sha256, first: ranged ? job.start : nil, last: ranged ? job.end : nil)
+                                    hash: job.source_sha256, first: ranged ? job.start : nil, last: ranged ? job.end : nil,
+                                    review: original ? nil : job.quality)
         let count = original ? job.source_pages : job.end.map { $0 - job.start + 1 }
         let result = try await workspace.pdfs.download(spec, origin: origin, expectedPages: count)
         guard job.matchesPDF(result) else { throw PDFError.mapping }

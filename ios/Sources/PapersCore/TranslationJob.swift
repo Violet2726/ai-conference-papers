@@ -22,16 +22,16 @@ public struct TranslationJob: Decodable, Identifiable, Sendable {
         public let estimated_cost_usd: Double?
         public let metrics: Metrics?
     }
-    public struct Quality: Decodable, Sendable {
-        public struct Coverage: Decodable, Sendable {
+    public struct Quality: Codable, Hashable, Sendable {
+        public struct Coverage: Codable, Hashable, Sendable {
             public let required, verified, retained, source_pages, checked_pages: Int?
         }
-        public struct Mapping: Decodable, Sendable {
+        public struct Mapping: Codable, Hashable, Sendable {
             public let output_page, source_page: Int
         }
-        public enum Level: String, Decodable, Sendable { case checked, review, retained_only }
-        public struct Reason: Decodable, Sendable {
-            public struct Term: Decodable, Sendable {
+        public enum Level: String, Codable, Hashable, Sendable { case checked, review, retained_only }
+        public struct Reason: Codable, Hashable, Sendable {
+            public struct Term: Codable, Hashable, Sendable {
                 public let src, tgt: String
                 public let source_rows, rendered_rows: Int
             }
@@ -54,6 +54,46 @@ public struct TranslationJob: Decodable, Identifiable, Sendable {
             return (reason.output_pages ?? []).compactMap { output in
                 guard output > 0, output <= page_mapping.count else { return nil }
                 return page_mapping[output - 1].source_page
+            }
+        }
+
+        /// A downloaded edition retains page evidence, never the task,
+        /// terminology text or other arbitrary fields from the response.
+        public var offline: Self? {
+            guard !page_mapping.isEmpty else { return nil }
+            let signals = reasons.map { item in
+                Reason(code: item.code.matches("^[a-z][a-z_0-9]{0,63}$") ? item.code : "unknown",
+                       fields: nil, source_pages: pages(for: item), output_pages: nil, terminology_terms: nil,
+                       unverified_source_char_share: item.unverified_source_char_share,
+                       terminology_term_count: item.terminology_term_count,
+                       unverified_block_count: item.unverified_block_count)
+            }
+            return Self(coverage: coverage, level: level, reasons: signals, semantic_review: semantic_review,
+                        page_mapping: page_mapping)
+        }
+
+        func check(summary: Bool, start: Int, end: Int?) throws {
+            guard semantic_review == "not_performed" else { throw TranslationError.quality }
+            try checkCoverage()
+            let map = page_mapping
+            if !map.isEmpty {
+                guard !summary, end == nil || end == map.last?.source_page else { throw TranslationError.quality }
+                for (i, row) in map.enumerated() {
+                    guard row.output_page == i + 1 && row.source_page == start + i else { throw TranslationError.quality }
+                }
+            }
+            for signal in reasons {
+                let original = signal.source_pages ?? [], output = signal.output_pages ?? []
+                guard !signal.code.isEmpty,
+                      original == Array(Set(original)).sorted(), output == Array(Set(output)).sorted(),
+                      original.allSatisfy({ $0 >= start && $0 < start + map.count }),
+                      output.allSatisfy({ $0 >= 1 && $0 <= map.count }),
+                      original.isEmpty || output.isEmpty || output.map({ map[$0 - 1].source_page }) == original,
+                      (0...1).contains(signal.unverified_source_char_share ?? 0),
+                      (signal.unverified_block_count ?? 0) >= 0,
+                      (signal.terminology_term_count ?? 0) >= 0,
+                      (signal.terminology_terms ?? []).allSatisfy({ $0.source_rows >= 0 && $0.rendered_rows >= 0 })
+                else { throw TranslationError.quality }
             }
         }
 
@@ -168,30 +208,7 @@ public struct TranslationJob: Decodable, Identifiable, Sendable {
               (usage.estimated_cost_usd ?? 0) >= 0 else { throw TranslationError.invalid }
         if let upload = source.upload_id, UUID(uuidString: upload) == nil { throw TranslationError.invalid }
         if let count = source_pages, count < 1 || count > Int32.max || (end ?? count) > count { throw TranslationError.pages }
-        if let q = quality {
-            guard q.semantic_review == "not_performed" else { throw TranslationError.quality }
-            try q.checkCoverage()
-            let map = q.page_mapping
-            if !map.isEmpty {
-                guard !summary, end == nil || end == map.last?.source_page else { throw TranslationError.quality }
-                for (i, row) in map.enumerated() {
-                    guard row.output_page == i + 1 && row.source_page == start + i else { throw TranslationError.quality }
-                }
-            }
-            for signal in q.reasons {
-                let original = signal.source_pages ?? [], output = signal.output_pages ?? []
-                guard !signal.code.isEmpty,
-                      original == Array(Set(original)).sorted(), output == Array(Set(output)).sorted(),
-                      original.allSatisfy({ $0 >= start && $0 < start + map.count }),
-                      output.allSatisfy({ $0 >= 1 && $0 <= map.count }),
-                      original.isEmpty || output.isEmpty || output.map({ map[$0 - 1].source_page }) == original,
-                      (0...1).contains(signal.unverified_source_char_share ?? 0),
-                      (signal.unverified_block_count ?? 0) >= 0,
-                      (signal.terminology_term_count ?? 0) >= 0,
-                      (signal.terminology_terms ?? []).allSatisfy({ $0.source_rows >= 0 && $0.rendered_rows >= 0 })
-                else { throw TranslationError.quality }
-            }
-        }
+        try quality?.check(summary: summary, start: start, end: end)
         return self
     }
 

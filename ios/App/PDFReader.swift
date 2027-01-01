@@ -91,6 +91,7 @@ private struct ReadingControls: View {
     @State private var jump = false
     @State private var find = false
     @State private var notes = false
+    @State private var review = false
     @State private var added = false
     private var copies: [PDFFile] {
         session.workspace.documents.filter {
@@ -243,6 +244,10 @@ private struct ReadingControls: View {
                             Button("前进", systemImage: "arrow.uturn.forward") { session.revisit(forward: true) }
                                 .accessibilityIdentifier("readerForward")
                         }
+                        if session.file.origin.review != nil {
+                            Button("译稿核对", systemImage: "checklist") { review = true }
+                                .accessibilityIdentifier("readerReview")
+                        }
                         if let card = session.card {
                             Button("笔记与标签", systemImage: "square.and.pencil") { notes = true }
                             BookmarkButton(card: card)
@@ -251,6 +256,7 @@ private struct ReadingControls: View {
                         Button("隐藏工具栏", systemImage: "rectangle.expand.vertical") { session.chrome = false }
                         PDFShare(file: session.file, url: session.url)
                     }
+                    .accessibilityIdentifier("readerOptions")
                     .disabled(session.restoring)
                 }
                 ToolbarItemGroup(placement: .bottomBar) {
@@ -281,6 +287,25 @@ private struct ReadingControls: View {
             }
             .sensoryFeedback(.success, trigger: added) { _, active in active }
             .sheet(isPresented: $jump) { PageOverview(session: session) }
+            .sheet(isPresented: $review) {
+                if let report = session.file.origin.review {
+                    NavigationStack {
+                        List {
+                            QualityReport(report: report, edition: session.file.origin.kind, locate: { source in
+                                review = false
+                                session.jump(source - session.file.start + 1)
+                            }, repair: nil)
+                        }
+                        .navigationTitle("译稿核对")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("完成") { review = false }.accessibilityIdentifier("closeReview")
+                            }
+                        }
+                    }
+                }
+            }
             .sheet(isPresented: $find) { FindSheet(session: session) }
             .sheet(isPresented: $notes) { if let card = session.card { NoteEditor(card: card, reader: session) } }
             .alert("打开论文中的外部链接？", isPresented: Binding(get: { session.externalLink != nil },

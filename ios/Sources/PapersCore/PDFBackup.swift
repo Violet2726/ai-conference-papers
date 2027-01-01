@@ -29,12 +29,18 @@ public enum PDFBackup {
             if let same = counts[file.digest], same != (file.bytes, file.pages) { throw LibraryError.invalid }
             counts[file.digest] = (file.bytes, file.pages)
             if origin.kind == .original {
-                guard origin.task == nil, file.source == file.digest, origin.first == nil, origin.last == nil
+                guard origin.task == nil, file.source == file.digest, origin.first == nil, origin.last == nil,
+                      origin.review == nil
                 else { throw LibraryError.invalid }
             } else {
                 guard let task = origin.task, UUID(uuidString: task) != nil, origin.hash != nil,
                       (origin.first == nil) == (origin.last == nil),
                       origin.last == nil || origin.last == file.end else { throw LibraryError.invalid }
+                if let report = origin.review {
+                    guard report.page_mapping.count == file.pages, report == report.offline else { throw LibraryError.invalid }
+                    do { try report.check(summary: false, start: file.start, end: file.end) }
+                    catch { throw LibraryError.invalid }
+                }
             }
         }
     }

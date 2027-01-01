@@ -110,18 +110,17 @@ func reviewLabel(_ code: String) -> String {
 }
 
 struct QualityReport: View {
-    let job: TranslationJob
     let report: TranslationJob.Quality
     let edition: PDFKind?
     let locate: (Int) -> Void
-    let repair: (Int) -> Void
+    let repair: ((Int) -> Void)?
     @Environment(\.dynamicTypeSize) private var textSize
 
     private func actions(for page: Int) -> some View {
         let layout = textSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
             : AnyLayout(HStackLayout(spacing: 12))
-        let output = page - job.start + 1
+        let output = page - (report.page_mapping.first?.source_page ?? 1) + 1
         return layout {
             if let edition {
                 Button { locate(page) } label: {
@@ -139,7 +138,7 @@ struct QualityReport: View {
             } else {
                 Text("原文第 \(page) 页").frame(maxWidth: .infinity, alignment: .leading)
             }
-            if job.readable {
+            if let repair {
                 Button { repair(page) } label: { Text("重译此页…").frame(minHeight: 44) }
                     .accessibilityLabel("设置原文第 \(page) 页的重译")
             }
@@ -153,10 +152,14 @@ struct QualityReport: View {
             } else if report.level == .review {
                 Label("请对照原文核对以下内容。", systemImage: "doc.text.magnifyingglass")
             } else { Label("自动检查已完成", systemImage: "checkmark.circle") }
-            if !job.summary, let counts = report.coverage {
+            if !report.page_mapping.isEmpty, let counts = report.coverage {
                 VStack(alignment: .leading, spacing: 6) {
                     if let checked = counts.checked_pages, let total = counts.source_pages {
                         LabeledContent("已检查页数", value: "\(checked) / \(total)")
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("已检查页数")
+                            .accessibilityValue("\(checked) / \(total)")
+                            .accessibilityIdentifier("reviewCoverage")
                     }
                     if let required = counts.required, let verified = counts.verified, required > 0 {
                         LabeledContent("通过自动核验的内容单元", value: "\(verified) / \(required)")

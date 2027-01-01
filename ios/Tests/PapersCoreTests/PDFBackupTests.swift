@@ -90,3 +90,45 @@ private let aclDigest = "d4e9e7ebb223af1fcdb4933e9a177e62a304647576984bcba6615bd
     #expect(data.lastVisit(translated) == 0)
     #expect(original.startPosition(in: data.entries[paper.id]).page == 7)
 }
+
+@Test func downloadedReviewGoesWithTheVersionWithoutCopyingTermText() throws {
+    let report = try JSONDecoder().decode(TranslationJob.Quality.self, from: Data(#"""
+    {"semantic_review":"not_performed","level":"review",
+     "coverage":{"required":27,"verified":26,"checked_pages":2,"source_pages":2},
+     "page_mapping":[{"output_page":1,"source_page":6},{"output_page":2,"source_page":7}],
+     "reasons":[{"code":"pdf_math_symbols","output_pages":[2]},
+                {"code":"terminology_inconsistent","terminology_term_count":1,
+                 "terminology_terms":[{"src":"private term","tgt":"私密术语","source_rows":11,"rendered_rows":5}]}]}
+    """#.utf8))
+    let task = UUID().uuidString.lowercased()
+    func copy(_ report: TranslationJob.Quality? = nil, first: Int = 6) -> PDFFile {
+        let origin = PDFFile.Origin(title: "Translated", kind: .bilingual, task: task, hash: aclDigest,
+                                    first: first, last: first + 1, review: report)
+        return PDFFile(origin: origin, digest: String(repeating: "e", count: 64), pages: 2, bytes: 129, added: .now)
+    }
+    var previous = copy()
+    previous.page = 2
+    previous.visited = 7
+    let updated = try previous.refreshed(by: copy(report))
+    #expect(previous.id == updated.id && updated.page == 2 && updated.visited == 7)
+    let data = try PDFBackup.export([updated])
+    #expect(!String(decoding: data, as: UTF8.self).contains("private term"))
+    let reloaded = try #require(PDFBackup.read(data).first)
+    let offline = try #require(reloaded.origin.review)
+    #expect(offline == report.offline)
+    #expect(offline.reasons.map(offline.pages(for:)) == [[7], []])
+    #expect(offline.reasons.last?.terminology_terms == nil)
+    #expect(offline.reasons.last?.terminology_term_count == 1)
+    #expect(offline.coverage?.verified == 26)
+    #expect(throws: LibraryError.invalid) { try PDFBackup.export([copy(report, first: 7)]) }
+    #expect(throws: LibraryError.invalid) { try previous.refreshed(by: copy(report, first: 7)) }
+    let original = PDFFile(origin: .init(title: "Source", review: report), digest: aclDigest,
+                           pages: 2, bytes: 123, added: .now)
+    #expect(throws: LibraryError.invalid) { try PDFBackup.export([original]) }
+    for (from, to) in [("not_performed", "approved"), ("pdf_math_symbols", "bad code"),
+                       (#""verified":26"#, #""verified":28"#),
+                       (#""source_pages":[7]"#, #""source_pages":[5]"#)] {
+        let edited = String(decoding: data, as: UTF8.self).replacingOccurrences(of: from, with: to)
+        #expect(throws: LibraryError.invalid) { try PDFBackup.read(Data(edited.utf8)) }
+    }
+}

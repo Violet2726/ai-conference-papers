@@ -46,11 +46,11 @@ struct JobView: View {
                 }
                 if !item.summary { files(item, editions, review) }
                 if let report = item.quality {
-                    QualityReport(job: item, report: report, edition: review) { page in
+                    QualityReport(report: report, edition: review, locate: { page in
                         if let review { read(review, item, editions.local[review], page) }
-                    } repair: { page in
+                    }, repair: item.readable ? { page in
                         draft = TranslationDraft(prior: item, repairPage: page)
-                    }
+                    } : nil)
                 }
                 usage(item)
                 actions(item)
@@ -129,7 +129,7 @@ struct JobView: View {
                     }
                 }
                 if let review, kinds.contains(.monolingual) && kinds.contains(.bilingual) {
-                    Picker("核对时打开", selection: Binding(get: { review }, set: { preview = $0 })) {
+                    Picker("核对时打开", selection: Binding<PDFKind>(get: { review }, set: { preview = $0 })) {
                         Text("译文").tag(PDFKind.monolingual)
                         Text("双语对照").tag(PDFKind.bilingual)
                     }

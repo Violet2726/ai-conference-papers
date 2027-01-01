@@ -467,6 +467,35 @@ final class PapersUITests: XCTestCase {
         read()
         expect("译文", page: 2, source: start + 1)
         capture(name + " translation resumed")
+        let options = app.buttons["readerOptions"]
+        XCTAssertTrue(options.waitForExistence(timeout: 12))
+        options.tap()
+        let review = app.buttons["译稿核对"]
+        XCTAssertTrue(review.waitForExistence(timeout: 12))
+        review.tap()
+        let coverage = app.descendants(matching: .any).matching(identifier: "reviewCoverage").firstMatch
+        XCTAssertTrue(coverage.waitForExistence(timeout: 12))
+        XCTAssertEqual(coverage.value as? String, "\(pages) / \(pages)")
+        capture(name + " offline review")
+        // Follow the actual report. A fully checked edition need not
+        // have any page findings. Never manufacture one to check a jump.
+        let target = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH 'reviewSource-' AND identifier != %@", "reviewSource-\(start + 1)"
+        )).firstMatch
+        if target.exists {
+            let original = try XCTUnwrap(Int(target.identifier.dropFirst("reviewSource-".count)))
+            XCTAssertTrue((start..<(start + pages)).contains(original))
+            target.tap()
+            expect("译文", page: original - start + 1, source: original)
+            capture(name + " review page \(original)")
+            let back = app.buttons["readerBack"]
+            XCTAssertTrue(back.waitForExistence(timeout: 12))
+            back.tap()
+            expect("译文", page: 2, source: start + 1)
+        } else {
+            app.buttons["closeReview"].tap()
+            XCTAssertTrue(coverage.waitForNonExistence(timeout: 12))
+        }
         app.buttons["readerClose"].tap()
         XCTAssertTrue(saved.waitForExistence(timeout: 15))
     }

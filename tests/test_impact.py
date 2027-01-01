@@ -148,6 +148,12 @@ def _capture_run(tmp_path, required):
     report = tmp_path / "Summary.json"
     report.write_text(json.dumps(summary))
     manifest = tmp_path / "manifest.json"
+    if TRANSLATED.keys() <= required.keys():
+        reports = {
+            name: {"page_mapping": [{"source_page": 1}, {"source_page": 2}], "reasons": []}
+            for name in ("Full", "Partial")
+        }
+        (tmp_path / "reviews.json").write_text(json.dumps(reports))
     (tmp_path / "Updated.png").write_bytes(b"updated")
     rows = []
     for test, final in required.items():
@@ -192,13 +198,24 @@ def test_delivery_requires_real_reader_checkpoints_and_no_skipped_cases(tmp_path
     with pytest.raises(ValueError, match="Incomplete"):
         verify(tmp_path, True)
     report.write_text(json.dumps(summary))
-    manifest.write_text(json.dumps(rows[:-1]))
+    manifest.write_text(json.dumps(rows).replace("Partial translation resumed_", "Other_"))
     with pytest.raises(ValueError, match="Partial translation resumed"):
         verify(tmp_path, True)
     with pytest.raises(ValueError, match="Formula excerpt"):
         manifest.write_text(json.dumps(rows).replace("Formula excerpt_", "Other_"))
         verify(tmp_path, True)
+    with pytest.raises(ValueError, match="Partial offline review"):
+        manifest.write_text(json.dumps(rows).replace("Partial offline review_", "Other_"))
+        verify(tmp_path, True)
     manifest.write_text(json.dumps(rows))
+    reviews = tmp_path / "reviews.json"
+    reports = json.loads(reviews.read_bytes())
+    reports["Full"]["reasons"] = [{"code": "pdf_math_symbols", "source_pages": [1]}]
+    reviews.write_text(json.dumps(reports))
+    with pytest.raises(ValueError, match="Full review page 1"):
+        verify(tmp_path, True)
+    reports["Full"]["reasons"] = []
+    reviews.write_text(json.dumps(reports))
     (previous / "Upgrade.json").unlink()
     with pytest.raises(FileNotFoundError, match="Upgrade.json"):
         verify(tmp_path, True)

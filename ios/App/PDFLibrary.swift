@@ -198,8 +198,14 @@ actor PDFLibrary {
     func restore(_ file: PDFFile, from folder: URL) throws -> Bool {
         try PDFBackup.validate([file])
         guard folder.isFileURL else { throw PDFError.unavailable }
-        if let existing = try list().first(where: { $0.id == file.id }),
-           (try? verify(existing)) != nil { return false }
+        var rows = try list()
+        if let i = rows.firstIndex(where: { $0.id == file.id }), (try? verify(rows[i])) != nil {
+            let updated = try rows[i].refreshed(by: file)
+            guard rows[i].origin.review == nil, updated.origin.review != nil else { return false }
+            rows[i] = updated
+            try commit(rows)
+            return true
+        }
         let scope = folder.startAccessingSecurityScopedResource()
         defer { if scope { folder.stopAccessingSecurityScopedResource() } }
         let child = folder.appending(path: file.digest + ".pdf")
@@ -259,7 +265,7 @@ actor PDFLibrary {
         if let first = origin.first, let last = origin.last, last - first + 1 != count { throw PDFError.mapping }
         var file = restored ?? PDFFile(origin: origin, digest: digest, pages: count, bytes: bytes, added: Date())
         try PDFBackup.validate([file])
-        if let saved = rows.first(where: { $0.id == file.id }) { file = saved }
+        if let saved = rows.first(where: { $0.id == file.id }) { file = try saved.refreshed(by: file) }
         let target = url(file)
         if files.fileExists(atPath: target.path) {
             _ = try files.replaceItemAt(target, withItemAt: staging)

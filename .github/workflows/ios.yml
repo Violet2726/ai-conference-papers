@@ -82,6 +82,7 @@ jobs:
           xcrun xcresulttool export attachments --path .builds/Tests.xcresult --output-path .builds/captures
           xcrun xcresulttool get test-results summary --path .builds/Tests.xcresult | tee .builds/captures/Summary.json
           xcrun xcresulttool get test-results tests --path .builds/Tests.xcresult > .builds/captures/Tests.json
+          if [[ -s .builds/reader/reviews.json ]]; then cp .builds/reader/reviews.json .builds/captures/; fi
           if [[ -s .builds/Updated.png ]]; then mv .builds/Updated.png .builds/captures/; fi
           if [[ -e .builds/Previous.xcresult/Info.plist ]]; then
             target=.builds/captures/previous
