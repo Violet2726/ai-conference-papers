@@ -3,7 +3,7 @@
 import re
 from collections import Counter
 
-from scisvc.quality.results import measured_value
+from scisvc.quality.results import COST_METRICS, measured_value
 from scisvc.text_shape import ENGINE_PLACEHOLDER_PATTERN, MARKER_PATTERN, RICH_TAG_PATTERN
 from scisvc.vocabulary import FUNCTION_WORDS
 
@@ -54,13 +54,7 @@ _LEVEL = "value_after_change"
 # These costs have an established smaller-is-better reading. "Improve"
 # alone never establishes a numerical sign. Require the metric itself as
 # the object in both languages, not a predictor, bound or trade-off.
-_COSTS = {
-    "latency": r"延迟|时延|延时",
-    "perplexity": r"困惑度",
-    "error rate": r"错误率|误差率|出错率|误码率",
-    "failure rate": r"失败率|故障率",
-}
-_COST = re.compile(rf"\b(?:{'|'.join(_COSTS)})\b")
+_COST = re.compile(rf"\b(?:{'|'.join(COST_METRICS)})\b")
 _COST_BREAKS = FUNCTION_WORDS | {"while", "but", "whereas", "despite"}
 _OBJECT = re.compile(
     r"\b(?:improv(?:e[ds]?|ing)|improvements? in) +(?:(?:the|our|its|their|an?) +)?"
@@ -69,7 +63,7 @@ _OBJECT = re.compile(
 )
 _COST_RISE = re.compile(
     r"(提高|提升|增加|增大)了?([\u3400-\u9fff]{0,10}?)("
-    + "|".join(_COSTS.values())
+    + "|".join(COST_METRICS.values())
     + r")(?=$|[，。！？；,.!?;（(])"
 )
 
@@ -97,7 +91,7 @@ def raised_cost(source: str, target: str) -> str | None:
     if len(matches) != 1:
         return None
     verb, modifier, metric = matches[0]
-    if re.search(r"[对在和与但或使将]", modifier) or not re.fullmatch(_COSTS[cost], metric):
+    if re.search(r"[对在和与但或使将]", modifier) or not re.fullmatch(COST_METRICS[cost], metric):
         return None
     return verb
 

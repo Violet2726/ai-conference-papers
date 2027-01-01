@@ -96,7 +96,7 @@ def _restore_markers(
     if spelled is not None:
         spelled = normalize_marker_context(spelled, source_request, markers)
         return restore(spelled, markers), spelled
-    framed = restore_boundary_styles(candidate, source_request, missing)
+    framed = restore_boundary_styles(candidate, source_request, missing, markers)
     if framed is not None:
         return restore(framed, markers), framed
     # Inserting a bare reference number cannot restore its missing
@@ -328,7 +328,9 @@ def repair_translation(
             " Check results_by_setting if present. A Score is an outcome, never a Setting. "
             "For 'respectively', keep the measurement and subject lists in source order "
             "and mark them with 分别. Otherwise write one explicit clause per setting, "
-            "beginning 在 … 上. Keep names, values, qualifiers and direction together."
+            "beginning 在 … 上. State each setting's own metric, including a metric "
+            "after its name in the source. Never apply it to a different setting. "
+            "Keep names, values, qualifiers and direction together."
             if details.get("changed_results")
             else ""
         )

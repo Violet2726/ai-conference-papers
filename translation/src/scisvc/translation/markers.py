@@ -599,10 +599,13 @@ def restore_spelled_identifiers(
     return candidate
 
 
-def restore_boundary_styles(candidate: str, source: str, missing: dict[str, str]) -> str | None:
-    """Only pure layout at a known endpoint has a predetermined position."""
+def restore_boundary_styles(
+    candidate: str, source: str, missing: dict[str, str], markers: dict[str, str]
+) -> str | None:
+    """Reattach pure layout at an endpoint or an independently anchored run-in heading."""
     if not candidate.strip():
         return None
+    switch = ""
     for token, tag in missing.items():
         if (
             source.startswith(token)
@@ -612,9 +615,42 @@ def restore_boundary_styles(candidate: str, source: str, missing: dict[str, str]
             candidate = token + candidate
         elif source.endswith(token) and tag == "</style>":
             candidate += token
+        elif not switch and re.fullmatch(r"""</style>(?:<style id=['"]\d+['"]>)?""", tag):
+            switch = token
         else:
             return None
-    return candidate
+    if not switch:
+        return candidate
+
+    # The style must end a complete heading before the first value
+    # in the body. Never guess where emphasis within a sentence ends.
+    start = MARKER_PATTERN.match(source)
+    if (
+        not start
+        or not candidate.startswith(start[0])
+        or not re.fullmatch(r"""<style id=['"]\d+['"]>[A-Z0-9-]*""", markers.get(start[0], ""))
+    ):
+        return None
+    heading, _, body = source[start.end() :].partition(switch)
+    if not re.fullmatch(r"[^.!?\[\]]{1,100}\.\s*", heading) or not re.match(r"\s*[A-Z]", body):
+        return None
+    anchor = MARKER_PATTERN.search(body)
+    translated = MARKER_PATTERN.search(candidate, start.end())
+    if not anchor or not translated or translated[0] != anchor[0]:
+        return None
+    if re.search(r"[.!?]", body[: anchor.start()]):
+        return None
+    # A merged or split sentence, abbreviation, decimal or unanchored
+    # translation leaves no unique place for the switch.
+    prefix = candidate[start.end() : translated.start()]
+    seam = re.fullmatch(
+        r"([^。！？.!?]{1,100}(?:。|(?<![A-Za-z0-9])\.(?![A-Za-z0-9])))\s*([^。！？.!?]+)",
+        prefix,
+    )
+    if not seam or not all(re.search(r"[\u3400-\u9fff]", part) for part in seam.groups()):
+        return None
+    cut = start.end() + seam.end(1)
+    return candidate[:cut] + switch + candidate[cut:]
 
 
 def preserves_marker_positions(candidate: str, repaired: str, missing: dict[str, str]) -> bool:

@@ -3,7 +3,7 @@
 import re
 from collections import Counter
 
-from scisvc.quality.measurements import _UNITS
+from scisvc.quality.measurements import _FALL, _RISE, _UNITS
 from scisvc.text_shape import MARKER_PATTERN, RICH_TAG_PATTERN, source_sentences
 
 # A reported quantity and its named context are different roles. Their
@@ -21,7 +21,27 @@ _MEASURE_CHANGE = re.compile(
     r"\b(?:points?|improvements?|gains?|increases?|decreases?|drops?|reductions?)\s+in\s+$",
     re.I,
 )
-_SCALE = rf"(?:{_PAIR.pattern}|{_METRIC}|[a-zμ]{{1,10}})"
+COST_METRICS = {
+    "latency": r"延迟|时延|延时",
+    "perplexity": r"困惑度",
+    "error rate": r"错误率|误差率|出错率|误码率",
+    "failure rate": r"失败率|故障率",
+}
+# Only distinctive readings count as explicit evidence. In particular
+# 精度 can mean either accuracy or precision in a translated report.
+_MEASURES = COST_METRICS | {
+    "accuracy": r"准确率|正确率|准确度",
+    "precision": r"精确率|查准率",
+    "recall": r"召回率|查全率",
+    "throughput": r"吞吐量|吞吐率",
+    "sensitivity": r"灵敏度|敏感度",
+    "specificity": r"特异度|特异性",
+}
+_MEASURE = "|".join(_MEASURES)
+_SETTING_MEASURE = re.compile(rf"\s+({_MEASURE})(?=\s*(?:$|[,.;:)]|and\b|or\b|but\b))")
+_LOCATION = r"在\s*{}\s*(?:数据集|测试集|基准|场景)?[上中下]"
+_BARE_RESULT = rf"\s*[，,]?\s*(?:{'|'.join(sorted(_RISE | _FALL))}|为|达到)了?\s*约?\s*"
+_SCALE = rf"(?:{_PAIR.pattern}|{_METRIC}|{_MEASURE}|[a-zμ]{{1,10}})"
 _SCORE = re.compile(rf"(?<![\w.,+−-])({_SCALAR})\s+({_ABBREVIATION})(?![\w/-])")
 _PLACE = MARKER_PATTERN.pattern
 _LABEL = r"[a-z]?[A-Z][A-Za-z0-9]*(?:[-@_.][A-Za-z0-9]+)*"
@@ -80,10 +100,20 @@ def _reports(source: str, markers: dict[str, str]):
         if scale and not (
             re.fullmatch(_METRIC, scale)
             or scale.lower() in _UNITS
+            or scale in _MEASURES
             or _PAIR.fullmatch(scale.replace(" 和 ", " and ").replace(" 或 ", " or "))
         ):
             continue
         yield match
+
+
+def _named_measure(report):
+    """A measurement can modify a value or follow the setting name."""
+    if unit := report["unit"]:
+        return unit if unit in _MEASURES else None
+    if match := _SETTING_MEASURE.match(report.string, report.end()):
+        return match[1]
+    return None
 
 
 def _joined_measures(pair: re.Match[str]) -> str:
@@ -152,7 +182,9 @@ def result_roles(source: str, markers: dict[str, str]) -> dict[str, str]:
     scales = set()
     for match in _reports(source, markers):
         value, scale, place = match["value"], match["unit"], match["name"]
-        if value not in markers or place not in markers or (scale and scale not in markers):
+        if value not in markers or place not in markers:
+            continue
+        if scale and scale not in markers and scale not in _MEASURES:
             continue
         roles[place] = "Setting"
         if score := _SCORE.fullmatch(markers[value]):
@@ -160,7 +192,7 @@ def result_roles(source: str, markers: dict[str, str]) -> dict[str, str]:
             roles[value] = "Score"
         else:
             roles[value] = "Value"
-        if scale:
+        if scale in markers:
             roles[scale] = "Measure"
     # score_bindings already established these complete values. The noun
     # after a conjunction can be another score, not another benchmark.
@@ -202,11 +234,14 @@ def results_by_setting(source: str, markers: dict[str, str]) -> dict[str, str]:
             references.update({k[0][2:-2]: v[0][2:-2] for k, v in series})
     for match in _reports(source, markers):
         fields = [match["value"]]
-        if match["unit"]:
+        if match["unit"] and match["unit"] not in _MEASURES:
             fields.append(match["unit"])
         setting = match["name"]
         if setting in markers and all(field in markers for field in fields):
-            references[setting[2:-2]] = " ".join(field[2:-2] for field in fields)
+            values = [field[2:-2] for field in fields]
+            if metric := _named_measure(match):
+                values.append(metric)
+            references[setting[2:-2]] = " ".join(values)
     return references if len(references) > 1 else {}
 
 
@@ -312,6 +347,46 @@ def result_alignment(source: str, target: str) -> bool | None:
     return location
 
 
+def _measure_alignment(report, reports, locations, target: str) -> bool | None:
+    """A metric is part of the assignment even when every number survived."""
+    measure = _named_measure(report)
+    if not measure:
+        return True
+    if len(re.findall(rf"\b{measure}\b", report.string, re.I)) != 1:
+        return None
+    name = report["name"]
+    witness = re.compile(_MEASURES[measure])
+    owners = {key for key, clause in locations.items() if witness.search(clause)}
+    # Physical units and a single abbreviation can denote the very same
+    # quantity (ms and latency, PPL and perplexity). Neither distinguishes
+    # two metrics. Require a competing explicit name or a coordinated pair.
+    competing = {
+        other["name"]
+        for other in reports
+        if other["name"] != name
+        and (_named_measure(other) or _PAIR.fullmatch(other["unit"] or ""))
+        and _whole(other["value"]).search(locations[other["name"]])
+    }
+    if owners & competing:
+        return False
+    # Never infer an omission from an unfamiliar synonym. The entire
+    # predicate must reduce to a verb and a number, with no other subject.
+    if (
+        competing
+        and not witness.search(target)
+        and re.fullmatch(
+            r"\s*[而但]?"
+            + _LOCATION.format(re.escape(name))
+            + _BARE_RESULT
+            + re.escape(report["value"])
+            + r"\s*",
+            locations[name],
+        )
+    ):
+        return False
+    return True if owners == {name} and len(witness.findall(target)) == 1 else None
+
+
 def _setting_alignment(source: str, target: str) -> bool | None:
     """Check explicit assignments without assuming that the two languages order results alike.
 
@@ -326,12 +401,12 @@ def _setting_alignment(source: str, target: str) -> bool | None:
         return None
     locations = {}
     # Keep an introductory locative ("在 … 上，") with its predicate.
-    for clause in re.split(r"[。;；!?！？\n]|(?<![上中])[，,](?!\d)", target):
+    for clause in re.split(r"[。;；!?！？\n]|(?<![上中下])[，,](?!\d)", target):
         present = [name for name in names if _whole(name).search(clause)]
         if len(present) != 1:
             continue
         name = present[0]
-        if re.search(rf"在\s*{re.escape(name)}\s*(?:上|中)", clause):
+        if re.search(_LOCATION.format(re.escape(name)), clause):
             if name in locations:
                 return None
             locations[name] = clause
@@ -346,7 +421,10 @@ def _setting_alignment(source: str, target: str) -> bool | None:
             *re.findall(rf"(?<![a-zA-Z0-9]){_ABBREVIATION}\b", unit),
         ]
     counts = Counter(term for values in terms.values() for term in values)
-    confirmed = True
+    measures = [_measure_alignment(r, reports, locations, target) for r in reports]
+    if False in measures:
+        return False
+    confirmed = all(measures)
     for name, values in terms.items():
         for index, term in enumerate(values):
             if counts[term] > 1 and index:

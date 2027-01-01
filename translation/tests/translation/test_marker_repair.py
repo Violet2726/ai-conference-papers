@@ -8,8 +8,47 @@ from scisvc.errors import ServiceError
 from scisvc.paragraph_validation import validate_paragraph
 from scisvc.protection import protect, restore
 from scisvc.quality.fields import ACADEMIC_CHINESE_GUIDANCE, FORMULA_PROSE_GUIDANCE
+from scisvc.translation.markers import restore_boundary_styles
 from scisvc.translation.recovery import repair_translation, restore_model_text
 from tests.translation.support import _batch_context, _batch_texts, _translator_with_completion
+
+
+@pytest.mark.parametrize("keep_opening", [True, False])
+@pytest.mark.parametrize("switch", ["</style>", "</style><style id='9'>"])
+def test_styled_heading_recovers_only_the_separator_before_a_body_anchor(
+    monkeypatch, keep_opening, switch
+):
+    opening = "<style id='2'>"
+    closing = "</style>" if switch.endswith("9'>") else ""
+    source = opening + "Measurement protocol. " + switch + "We report the RMSE." + closing
+    marked, slots = protect(source)
+    body = "我们报告[[V3]]。" + ("[[V4]]" if closing else "")
+    candidate = ("[[V1]]" if keep_opening else "") + "测量方案。" + body
+    session = _translator_with_completion(monkeypatch, lambda *a, **kw: pytest.fail("model call"))
+    text, corrected = restore_model_text(session, candidate, marked, slots)
+    assert corrected == "[[V1]]测量方案。[[V2]]" + body
+    assert text == opening + "测量方案。" + switch + "我们报告RMSE。" + closing
+    assert restore_model_text(session, corrected, marked, slots) == (text, corrected)
+
+
+@pytest.mark.parametrize(
+    "candidate",
+    [
+        "测量方案用于报告[[V3]]和[[V4]]。",  # merged heading
+        "测量。方案。我们报告[[V3]]和[[V4]]。",  # ambiguous seam
+        "测量版本1.5中报告[[V3]]和[[V4]]。",  # decimal
+        "参见Fig.中报告的[[V3]]和[[V4]]。",  # abbreviation
+        "测量方案。我们报告[[V4]]和[[V3]]。",  # anchors exchanged
+        "[[V3]]。我们报告[[V4]]。",  # heading swallowed an operand
+        "测量方案。[[V3]]和[[V4]]是两项指标。",  # no body text before the anchor
+    ],
+)
+def test_unproven_position_cannot_assign_a_style_to_arbitrary_prose(candidate):
+    marked, slots = protect(
+        "<style id='1'>Measurement protocol. </style><style id='2'>We report RMSE and MSE."
+    )
+    missing = {tag: value for tag, value in slots.items() if tag not in candidate}
+    assert restore_boundary_styles(candidate, marked, missing, slots) is None
 
 
 @pytest.mark.parametrize(

@@ -52,7 +52,7 @@ To repeat the browser step, build the site at the repository root, install Playw
 
 Run these from the source checkout with the base environment. The CLI exercise uses three fresh server processes on the same temporary data directory. It creates a client, verifies that online rotation is refused, rotates the token offline and revokes the client.
 
-The claim test compares 220 altered passages with 220 controls across 22 authored patterns. It distinguishes structural rejection from an advisory review cue. In particular, check whether each percentage expresses a change or a final level and keeps its own limit or approximation when clauses move. An unrecognized construction can escape detection. Only a positively matched claim can replace a flagged measurement during the single correction attempt. These controls measure specific rules and supply no independent estimate of translation accuracy.
+The claim test compares 250 altered passages with 250 controls across 25 authored patterns. It distinguishes structural rejection from an advisory review cue. Check whether each percentage expresses a change or a final level and keeps its own metric, setting, limit and approximation when clauses move. An unrecognized construction can escape detection. Only a positively matched claim can replace a flagged measurement during the single correction attempt. These controls measure specific rules and supply no independent estimate of translation accuracy.
 
 ~~~bash
 .venv/bin/python -m scripts.cli_acceptance

@@ -255,6 +255,63 @@ def test_only_explicit_unique_evidence_can_resolve_a_measurement_binding():
 
 
 @pytest.mark.parametrize(
+    ("a", "b", "expected"),
+    [
+        ("", "准确率", True),
+        ("", "正确率", True),
+        ("准确度", "准确率", False),
+        ("准确率", "", False),
+        ("", "", False),
+        ("", "精度", None),
+        ("", "Acc", None),
+        ("", "综合分数", None),
+    ],
+)
+def test_bind_the_metric_not_only_its_number(a, b, expected):
+    text = f"在 SET-A 场景下{a}下降 7.2% Macro F1 和 MCC，而在 SET-B 中{b}下降 2.5%。"
+    assert result_alignment(PAIR, text) is expected
+    assert needs_claim_review(PAIR, text) is (expected is False)
+
+
+def test_metrics_can_precede_the_setting_and_move_with_it():
+    source = "We report 72.1% precision on LAB-A and 61.3% recall on LAB-B."
+    for a, b in [("查准率", "查全率"), ("精确率", "召回率")]:
+        correct = f"在 LAB-B 上，{b}为 61.3%，在 LAB-A 上，{a}为 72.1%。"
+        assert result_alignment(source, correct) is True
+        assert result_alignment(source, correct.replace(b, a)) is False
+        assert result_alignment(source, correct.replace(a, "精度")) is None
+    common = "We report 72.1% recall on LAB-A and 61.3% recall on LAB-B."
+    assert result_alignment(common, "在 LAB-A 上召回率为 72.1%，在 LAB-B 上为 61.3%。") is None
+
+
+def test_shared_metric_cannot_be_disproved_by_a_unit_or_an_abbreviation():
+    source = "We report 4.2 ms on CPU and 3.1 in GPU latency."
+    assert result_alignment(source, "在 CPU 上延迟为 4.2 毫秒，在 GPU 上延迟为 3.1。") is None
+    source = "We report 4.2 PPL on SET-A and 3.1 in SET-B perplexity."
+    text = "在 SET-A 上困惑度（PPL）为 4.2，在 SET-B 上为 3.1。"
+    assert result_alignment(source, text) is None
+
+
+@pytest.mark.parametrize("revision_metric", ["准确率", "精度", ""])
+def test_a_repair_must_account_for_the_measure_in_the_right_clause(monkeypatch, revision_metric):
+    calls = []
+
+    def complete(messages, **opts):
+        calls.append(json.loads(messages[-1]["content"]))
+        text = f"在[[V3]]上的[[V2]]下降了[[V1]]，在[[V5]]上{revision_metric}下降了[[V4]]。"
+        return json.dumps({"translation": text})
+
+    session = _translator_with_completion(monkeypatch, complete)
+    protected, slots = session._protect_engine_input(PAIR)
+    draft = "在[[V3]]上准确率下降了[[V1]] [[V2]]，在[[V5]]上准确率下降了[[V4]]。"
+    result = validate_candidate(session, PAIR, protected, draft, slots)
+    assert len(calls) == 1
+    assert not calls[0]["candidate"]
+    assert result_alignment(PAIR, result) is (revision_metric == "准确率")
+    assert needs_claim_review(PAIR, result) is (revision_metric != "准确率")
+
+
+@pytest.mark.parametrize(
     ("revision", "accepted"),
     [
         (
@@ -278,7 +335,7 @@ def test_reassignment_gets_one_independent_revision_and_needs_positive_evidence(
         assert not data["candidate"]
         assert data["results_by_setting"] == {
             "Setting_V3": "Value_V1 Measure_V2",
-            "Setting_V5": "Value_V4",
+            "Setting_V5": "Value_V4 accuracy",
         }
         return json.dumps({"translation": revision})
 

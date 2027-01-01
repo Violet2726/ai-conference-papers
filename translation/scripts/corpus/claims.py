@@ -47,7 +47,28 @@ def cases():
             )
 
         yield pair(
-            "percentage", "reject", f"the precision was {x}%", f"准确率为 {x}%", f"准确率为 {y}%"
+            "percentage", "reject", f"the precision was {x}%", f"精确率为 {x}%", f"精确率为 {y}%"
+        )
+        yield pair(
+            "exchanged_metrics",
+            "review",
+            f"we report {x}% precision on LAB-A and {y}% recall on LAB-B",
+            f"在 LAB-B 上查全率为 {y}%，在 LAB-A 上查准率为 {x}%",
+            f"在 LAB-B 上查准率为 {y}%，在 LAB-A 上查全率为 {x}%",
+        )
+        yield pair(
+            "duplicated_metric",
+            "review",
+            f"we measured {x}% sensitivity on SET-X and {y}% specificity on SET-Y",
+            f"在 SET-X 上灵敏度为 {x}%，在 SET-Y 上特异度为 {y}%",
+            f"在 SET-X 上灵敏度为 {x}%，在 SET-Y 上灵敏度为 {y}%",
+        )
+        yield pair(
+            "omitted_metric",
+            "review",
+            f"we saw a drop of {x}% in TEST-A error rate and {y}% in TEST-B latency",
+            f"在 TEST-A 中错误率下降 {x}%，在 TEST-B 中延迟下降 {y}%",
+            f"在 TEST-A 中错误率下降 {x}%，在 TEST-B 中下降 {y}%",
         )
         yield pair(
             "decimal", "reject", f"the margin was {x}.25", f"差值为 {x}.25", f"差值为 {x}.52"
