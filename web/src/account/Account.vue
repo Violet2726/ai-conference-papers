@@ -209,20 +209,17 @@ function openTranslation() {
         <UserRound />
         <div>
           <h3>{{ account?.name || t('个人书库', 'Personal library') }}</h3>
-          <p>{{ account?.email || t('正在载入账号…', 'Loading account…') }}</p>
+          <p v-if="account">{{ account.email }}</p>
+          <p v-else-if="offline">{{ t('正在使用本机资料', 'Using data on this device') }}</p>
+          <p v-else>{{ t('正在载入账号…', 'Loading account…') }}</p>
         </div>
       </section>
-      <form class="setting-group" @submit.prevent="save">
+      <form v-if="account" class="setting-group" @submit.prevent="save">
         <label class="stack">
           {{ t('昵称', 'Display name') }}
-          <input maxlength="80" autocomplete="nickname" v-model="name" :disabled="busy || !account" />
+          <input maxlength="80" autocomplete="nickname" v-model="name" :disabled="busy" />
         </label>
-        <button
-          type="submit"
-          v-if="account && name !== account.name"
-          class="button align-left"
-          :disabled="busy"
-        >
+        <button type="submit" v-if="name !== account.name" class="button align-left" :disabled="busy">
           {{ t('保存昵称', 'Save name') }}
         </button>
       </form>
@@ -257,15 +254,15 @@ function openTranslation() {
         <p v-if="syncReset" class="hint">
           {{
             t(
-              '已暂停自动同步。请在「资料与备份」导出本机资料，核对云端版本后再同步。',
-              'Automatic sync paused. Export a local backup in Data & backup and check the cloud version before syncing again.',
+              '已暂停自动同步。请备份本机资料，核对云端版本后再同步。',
+              'Automatic sync paused. Back up this device and check the cloud version before syncing again.',
             )
           }}
         </p>
         <p v-if="lastSync" class="hint">
           {{ t('上次同步 ', 'Last synced ') }}{{ new Date(lastSync).toLocaleString(language) }}
         </p>
-        <p class="hint">
+        <p v-if="!syncReset" class="hint">
           {{
             t(
               '收藏、标签、笔记、阅读位置、检索记录和保存的摘要译文会自动同步。离线修改留在本设备，联网后提交。',
@@ -273,6 +270,14 @@ function openTranslation() {
             )
           }}
         </p>
+        <button
+          v-if="syncReset || offline"
+          class="text align-left"
+          :disabled="busy"
+          @click="sheet = 'backup'"
+        >
+          {{ t('备份本机资料', 'Back up this device') }}
+        </button>
         <ConflictReview
           v-for="item in conflicts"
           :key="item.mutation"
@@ -281,16 +286,11 @@ function openTranslation() {
           :busy="busy"
           @choose="choose(item, $event)"
         />
-        <label class="choice">
-          <input
-            type="checkbox"
-            v-model="retentionChoice"
-            :disabled="busy || !account"
-            @change="saveRetention"
-          />
+        <label v-if="account" class="choice">
+          <input type="checkbox" v-model="retentionChoice" :disabled="busy" @change="saveRetention" />
           {{ t('默认长期保存新 PDF 译稿', 'Keep new PDF translations by default') }}
         </label>
-        <p class="hint">
+        <p v-if="account" class="hint">
           {{
             t(
               '可在提交时单独更改。不长期保存的文件可用 7 天，任务记录始终保留。',
@@ -302,7 +302,7 @@ function openTranslation() {
           <Languages />
           {{ t('模型、翻译与任务', 'Models and translations') }}
         </button>
-        <button class="text align-left" @click="confirmImport = !confirmImport">
+        <button v-if="account" class="text align-left" @click="confirmImport = !confirmImport">
           {{ t('导入此设备的匿名资料', 'Import guest records') }}
         </button>
         <template v-if="confirmImport">
@@ -317,7 +317,7 @@ function openTranslation() {
           <button class="button" :disabled="busy" @click="bring">{{ t('确认导入', 'Import') }}</button>
         </template>
       </section>
-      <details class="account-actions">
+      <details v-if="account" class="account-actions">
         <summary>{{ t('导出资料与账号管理', 'Export and account controls') }}</summary>
         <div class="form-flow">
           <p class="hint">

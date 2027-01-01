@@ -1,5 +1,6 @@
 import { test, expect, type BrowserContext, type Page } from '@playwright/test'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { database } from '../../cloud/db.ts'
 import { sync } from '../../cloud/library.ts'
 import { listModels, updateModel } from '../../cloud/models.ts'
@@ -24,6 +25,7 @@ const openPaper = async (page: Page) => {
 
 test('independent devices sync notes, recover offline edits and share a masked model', async ({
   browser,
+  browserName,
   baseURL,
 }) => {
   process.env.DATABASE_URL = process.env.ACP_TEST_DATABASE_URL
@@ -143,6 +145,57 @@ test('independent devices sync notes, recover offline edits and share a masked m
       await expect(phone.getByText(local, { exact: true })).toBeVisible()
       await expect(phone.getByText(remote, { exact: true })).toBeVisible()
       if (expected === combined) {
+        // Local conflicts must be recoverable even when the page can load
+        // but account discovery fails during startup.
+        await phone.route('**/api/account?path=session', (route) => route.abort())
+        await phone.reload()
+        await button(phone, '我的').click()
+        await expect(phone.getByText(local, { exact: true })).toBeVisible()
+        await expect(phone.getByText(remote, { exact: true })).toBeVisible()
+        await expect(phone.getByText('正在使用本机资料')).toBeVisible()
+        await expect(phone.locator('input[autocomplete=nickname]')).toHaveCount(0)
+        await button(phone, '备份本机资料').click()
+        const downloads: string[] = []
+        phone.on('download', (file) => downloads.push(file.suggestedFilename()))
+        await button(phone, '导出私人备份').click()
+        await expect(phone.getByText(/有 1 项同步冲突待处理/)).toBeVisible()
+        expect(downloads).toHaveLength(0)
+        const [partial] = await Promise.all([
+          phone.waitForEvent('download'),
+          button(phone, '仅下载当前书库版本').click(),
+        ])
+        const backup = readFileSync(await partial.path(), 'utf8')
+        expect(backup).toContain(remote)
+        expect(backup).not.toContain(local)
+        expect(Object.keys(JSON.parse(backup)).sort()).toEqual([
+          'checksum',
+          'contract',
+          'created_at',
+          'kind',
+          'papers',
+          'queries',
+          'translations',
+        ])
+        await button(phone, '查看待处理的修改').click()
+        await expect(phone.getByText(local, { exact: true })).toBeVisible()
+        // Install the complete public catalog once. With both the server
+        // and session unavailable a cold page must still find both drafts.
+        if (browserName === 'chromium') {
+          await button(phone, '备份本机资料').click()
+          await phone.getByRole('tab', { name: '离线与服务' }).click()
+          await button(phone, '下载离线目录').click()
+          const ready = phone.getByRole('status').filter({ hasText: '离线目录已就绪' })
+          await expect(ready).toBeVisible({ timeout: 60000 })
+          await expect.poll(() => phone.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true)
+          await phone.context().setOffline(true)
+          await phone.reload()
+          expect(await phone.evaluate(() => navigator.onLine)).toBe(false)
+          await button(phone, '我的').click()
+          await expect(phone.getByText(local, { exact: true })).toBeVisible()
+          await expect(phone.getByText(remote, { exact: true })).toBeVisible()
+        }
+        await phone.unroute('**/api/account?path=session')
+        if (browserName === 'chromium') await phone.context().setOffline(false)
         const other = await phone.context().newPage()
         await other.goto('/')
         await button(other, '我的').click()

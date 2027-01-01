@@ -222,7 +222,8 @@ export async function clearHistory() {
   await refresh()
 }
 export async function makeBackup(withTranslations = false) {
-  return backupFiles(await readLibrary(withTranslations))
+  const { unresolved, ...data } = await readLibrary(withTranslations)
+  return { files: await backupFiles(data), unresolved }
 }
 export async function restoreBackup(rows: Batch[]) {
   const conflicts = await restore(rows)

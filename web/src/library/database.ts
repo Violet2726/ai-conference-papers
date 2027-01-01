@@ -109,29 +109,33 @@ export async function sizeOf(table: Collection) {
 function localRows<T>(table: Collection): T[] {
   return Array.from(volatile.get(table)!.values(), (v) => clone(v) as T)
 }
-// A history cleanup or import in another tab must fall entirely before
-// or after a refresh or export. Operation receipts never enter the backup.
-export async function readLibrary(withTranslations = false): Promise<Records> {
+// Count unresolved edits in the same snapshot as the exported records.
+// Neither the conflict copies nor operation receipts enter the backup.
+export async function readLibrary(withTranslations = false): Promise<Records & { unresolved: number }> {
   const db = await connect()
   if (!db)
     return {
       papers: localRows('papers'),
       queries: localRows('queries'),
       translations: withTranslations ? localRows('translations') : [],
+      unresolved: 0,
     }
   return new Promise((resolve, reject) => {
     const tables = ['papers', 'queries']
     if (withTranslations) tables.push('translations')
+    if (owner) tables.push('disputes')
     const tx = db.transaction(tables, 'readonly')
     const papers = tx.objectStore('papers').getAll()
     const queries = tx.objectStore('queries').getAll()
     const translations = withTranslations ? tx.objectStore('translations').getAll() : undefined
+    const unresolved = owner ? tx.objectStore('disputes').count() : undefined
     tx.onabort = () => reject(tx.error ?? new Error('storage aborted'))
     tx.oncomplete = () =>
       resolve({
         papers: papers.result,
         queries: queries.result,
         translations: translations?.result ?? [],
+        unresolved: unresolved?.result ?? 0,
       })
   })
 }

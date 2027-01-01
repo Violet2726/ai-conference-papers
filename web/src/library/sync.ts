@@ -22,12 +22,26 @@ function done(tx: IDBTransaction) {
     tx.onabort = () => reject(tx.error ?? new Error('SYNC_STORAGE'))
   })
 }
-async function input(db: IDBDatabase) {
-  const tx = db.transaction(['outbox', 'sync', 'remote', 'disputes'])
-  const cursor = tx.objectStore('sync').get('cursor'),
-    review = tx.objectStore('sync').get('review'),
-    count = tx.objectStore('outbox').count()
+const statusTables = ['outbox', 'sync', 'disputes']
+function readStatus(tx: IDBTransaction) {
+  const review = tx.objectStore('sync').get('review')
+  const count = tx.objectStore('outbox').count()
   const disputes = tx.objectStore('disputes').getAll()
+  tx.addEventListener('complete', () => {
+    syncReset.value = review.result === true
+    pendingCount.value = count.result
+    conflicts.value = disputes.result
+  })
+}
+async function localStatus(db: IDBDatabase) {
+  const tx = db.transaction(statusTables)
+  readStatus(tx)
+  await done(tx)
+}
+async function input(db: IDBDatabase) {
+  const tx = db.transaction([...statusTables, 'remote'])
+  readStatus(tx)
+  const cursor = tx.objectStore('sync').get('cursor')
   const edits: Edit[] = []
   let size = 0
   const req = tx.objectStore('outbox').openCursor()
@@ -44,7 +58,6 @@ async function input(db: IDBDatabase) {
     }
   }
   await done(tx)
-  syncReset.value = review.result === true
   // Match the server's canonical wire record before a change can appear
   // again in the same response. Old drafts may still carry empty tag lists.
   for (const edit of edits) {
@@ -53,8 +66,6 @@ async function input(db: IDBDatabase) {
     if (record.key !== edit.key) throw new Error('INVALID_SYNC')
     edit.value = record.value as RecordValue
   }
-  pendingCount.value = count.result
-  conflicts.value = disputes.result
   return { edits, cursor: Number(cursor.result ?? 0) }
 }
 
@@ -120,11 +131,13 @@ async function reviewRequired(db: IDBDatabase, required: boolean) {
 async function run(reviewed: boolean) {
   const db = await connect()
   if (!db) throw new Error('SYNC_STORAGE')
-  if (!account.value || expired.value) await restoreAccount()
   let more = true
   do {
     dirty = false
     const batch = await input(db)
+    // These drafts belong to the cached owner. A failed session check must
+    // not hide them, and no batch leaves the device before that check.
+    if (!account.value || expired.value) await restoreAccount()
     if (syncReset.value && !reviewed) throw new Error('SYNC_RESET')
     const result = await accountCall<SyncResult>('library', batch).catch(async (error: unknown) => {
       if (error instanceof Error && error.message === 'SYNC_RESET') {
@@ -149,7 +162,11 @@ export function syncNow(reviewed = false) {
   if (!navigator.onLine) {
     offline.value = true
     syncFailed.value = false
-    return Promise.resolve()
+    return connect()
+      .then((db) => db && localStatus(db))
+      .catch(() => {
+        syncFailed.value = true
+      })
   }
   syncing.value = true
   const task = navigator.locks
@@ -262,7 +279,7 @@ export async function resolveConflict(
   }
   await done(tx)
   if (obsolete) {
-    await input(db)
+    await localStatus(db)
     throw new Error('DISPUTE_CHANGED')
   }
   if (latest !== undefined) return latest

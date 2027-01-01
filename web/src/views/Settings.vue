@@ -114,6 +114,7 @@ async function execute(action: () => Promise<void>) {
   }
 }
 const parts = shallowRef<Blob[]>([])
+const unresolved = ref(0)
 function savePart(file: Blob, i: number) {
   const suffix = parts.value.length > 1 ? '-' + (i + 1) + '-of-' + parts.value.length : ''
   download(file, 'papers-private-' + new Date().toISOString().slice(0, 10) + suffix + '.json')
@@ -123,12 +124,13 @@ function backup() {
   cleanup.value = ''
   void execute(async () => {
     parts.value = []
-    const files = await makeBackup(include.value)
-    if (files.length > 1) {
-      parts.value = files
+    const result = await makeBackup(include.value)
+    unresolved.value = result.unresolved
+    if (result.unresolved || result.files.length > 1) {
+      parts.value = result.files
       return
     }
-    savePart(files[0]!, 0)
+    savePart(result.files[0]!, 0)
     message.value = t(
       '已开始下载，请妥善保管私人备份。',
       'Download started. Keep your private backup safe.',
@@ -408,7 +410,24 @@ function manageTranslations() {
         >
           <p v-if="working" role="status">{{ t('正在处理本机资料…', 'Working with local data…') }}</p>
           <div v-if="parts.length" class="form-flow">
-            <p>
+            <template v-if="unresolved">
+              <p class="notice" role="status">
+                {{
+                  t(
+                    '有 ' +
+                      unresolved +
+                      ' 项同步冲突待处理。备份只包含当前书库版本，未合并的修改仍留在本机。',
+                    'Unresolved changes (' +
+                      unresolved +
+                      ') will stay on this device. The backup contains only the current library versions.',
+                  )
+                }}
+              </p>
+              <button class="button align-left" @click="sheet = 'account'">
+                {{ t('查看待处理的修改', 'Review changes') }}
+              </button>
+            </template>
+            <p v-if="parts.length > 1">
               {{
                 t(
                   '内容较多，已拆为 ' + parts.length + ' 份，请分别下载。恢复时可按任意顺序逐份导入。',
@@ -425,8 +444,13 @@ function manageTranslations() {
               @click="savePart(part, i)"
             >
               <Download />
-              {{ t('下载', 'Download') }} {{ i + 1 }} / {{ parts.length }} ·
-              {{ fileSize(part.size) }}
+              <template v-if="parts.length > 1">
+                {{ t('下载', 'Download') }} {{ i + 1 }} / {{ parts.length }} ·
+                {{ fileSize(part.size) }}
+              </template>
+              <template v-else>
+                {{ t('仅下载当前书库版本', 'Download current library only') }}
+              </template>
             </button>
           </div>
 
