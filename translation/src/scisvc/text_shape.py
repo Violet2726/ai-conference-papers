@@ -338,17 +338,27 @@ def glued_prose_spans(text: str) -> list[tuple[int, int]]:
 
 
 # In a PDF a glyph run can stand for some or all digits of a price.
-_PRICE_START = rf"[+\-−]?(?:\d|\.\d|{ENGINE_PLACEHOLDER_PATTERN.pattern})"
+_PRICE_VALUE = rf"[+\-−]?(?:\d|\.\d|{ENGINE_PLACEHOLDER_PATTERN.pattern})"
+_PRICE_START = rf"[ \t]*{_PRICE_VALUE}"
+CURRENCY_PREFIX = re.compile(rf"\\?\$[ \t]*(?={_PRICE_VALUE})", re.I)
+# A formatted name or quantity can contain its own dollar delimiters. Consume
+# a complete group (including a nested command) before considering a close.
+# Keep these alternatives disjoint and never backtrack into a closed group.
+_TEX_GROUP = r"\{(?:\\.|\{(?:\\.|[^{}\\\n])*+\}|[^{}\\\n])*+\}"
+_PROSE_RUN = r"\b[A-Za-z]{2,}(?:[ \t]+[a-z]{2,}){2}\b"
 FORMULA_PATTERN = re.compile(
     r"\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|"
     r"\\begin\{(?:equation|align|gather|multline|split|cases|array)\*?\}[\s\S]*?"
     r"\\end\{(?:equation|align|gather|multline|split|cases|array)\*?\}|"
     # A price and the next price are not delimiters. Keep mathematical
     # notation such as $2 / \text{step size}$ and $\le$5 intact.
-    r"(?<!\\)\$(?!\s)"
+    r"(?<!\\)\$(?![ \t]*\$)"
     rf"(?!{_PRICE_START}(?:[^$\n\\^_{{}}]|{ENGINE_PLACEHOLDER_PATTERN.pattern})*"
     rf"(?:\${_PRICE_START}|\s[A-Za-z]{{2,}}\b|\\\s*n(?![a-z])))"
-    r"[^$\n]+?\$"
+    # Spaces are legitimate inside math. Don't pair the end of one expression
+    # with the start of the next across prose or before another TeX command.
+    rf"(?:{_TEX_GROUP}|\\{{1,2}}\$|\\.|(?!{_PROSE_RUN})[^$\\\n])++"
+    r"(?:(?<!\s)\$|\$(?!\\[A-Za-z]))"
 )
 
 

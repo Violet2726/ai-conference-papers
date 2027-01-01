@@ -12,6 +12,7 @@ from scisvc.quality.results import score_bindings
 from scisvc.text_shape import (
     AUTHOR_CITATIONS,
     CODE_PATTERN,
+    CURRENCY_PREFIX,
     DOTTED_LEADERS_PATTERN,
     EMAIL_PATTERN,
     ENGINE_PLACEHOLDER_PATTERN,
@@ -130,7 +131,6 @@ MEASUREMENT = re.compile(rf"{_OPERAND}\s*(?:±\s*{_OPERAND}|\(\s*(?:±\s*)?{_OPE
 # when commas have their own PDF style runs. A prose argument is visible.
 _SLOT = ENGINE_PLACEHOLDER_PATTERN.pattern
 _SECTION = re.compile(rf"§\s*(?:\d+(?:\.\d+)*|{_SLOT})")
-_CURRENCY = re.compile(rf"\\?\$(?=[+−-]?(?:\d|\.\d|{_SLOT}))", re.I)
 
 
 def _split_delimiters(text: str):
@@ -485,7 +485,7 @@ def _protected_spans(
         (visible_offsets[m.start()], visible_offsets[m.end() - 1] + 1)
         for m in spaced_digit_groups(visible_text)
     )
-    for pattern in (_CURRENCY, MEASUREMENT, _SECTION, SIMPLE_TUPLE, _CODE_NAME, METRIC_RUN):
+    for pattern in (CURRENCY_PREFIX, MEASUREMENT, _SECTION, SIMPLE_TUPLE, _CODE_NAME, METRIC_RUN):
         spans.extend(
             (visible_offsets[m.start()], visible_offsets[m.end() - 1] + 1)
             for m in pattern.finditer(visible_text)
@@ -884,6 +884,18 @@ def restore(text: str, tokens: dict[str, str]) -> str:
             "The model returned an unexpected protected-content marker.",
             422,
             details={"expected_marker_count": len(tokens), "unexpected_marker_count": unexpected},
+        )
+    # Look for a second, literal expression next to the original glyphs.
+    # Never pair delimiters across a slot: masking part of a malformed or
+    # nested expression can make the surrounding text look like new math.
+    if ("$" in text or "\\" in text) and any(
+        FORMULA_PATTERN.search(part) for part in MARKER_PATTERN.split(text)
+    ):
+        raise ServiceError(
+            "PROTECTED_CONTENT_MISMATCH",
+            "The model introduced an unprotected formula.",
+            422,
+            details={"unexpected_formula": True},
         )
     # The model sees a single numerical marker. A space it inserts
     # after that number would separate the restored Han scale from

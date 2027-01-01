@@ -263,6 +263,45 @@ def test_prices_leave_the_question_visible_next_to_mathematical_expressions():
     assert restore(masked, markers) == printed
 
 
+def test_author_math_does_not_hide_the_sentence_between_two_expressions():
+    from scisvc.provider.summary import prepare_summary
+
+    name = r"$ \mathrm{Cov}(X,Y) $"
+    factor = r"$\textbf{1.75$\times$}$"
+    cap = r"$\text{up to $\sqrt{x}$ steps}$"
+    text = f"Consider {name}. We measure the change using {factor} and allow {cap}."
+    field = prepare_summary("Estimation", text)["abstract"]
+    assert "We measure the change using" in field.text
+    assert list(field.markers.values()) == [name, factor, cap]
+    assert restore(field.text, field.markers) == text
+
+
+def test_separate_currency_from_inline_math_even_with_spacing_and_escapes():
+    text = r"The price fell from $ 700 million to $ 200 million. Compare $\$40$ to $ n $."
+    masked, markers = protect(text)
+    assert "million to" in masked and "Compare" in masked
+    assert r"$\$40$" in markers.values() and "$ n $" in markers.values()
+    assert restore(masked, markers) == text
+
+
+def test_masking_an_inner_expression_does_not_invent_a_new_formula():
+    text = r"Obtain a $(2/3 - $\delta$)$-approximation with high probability."
+    masked, markers = protect(text)
+    assert any(r"$\delta$" in value for value in markers.values())
+    assert restore(masked, markers) == text
+
+
+@pytest.mark.parametrize("extra", [r"$a\times b$", r"\(q\)", r"$$f(x)$$", r"\[x+1\]"])
+def test_restoring_all_markers_cannot_introduce_another_formula(extra):
+    # An engine glyph run or a source formula already owns the notation.
+    # Returning every ID once cannot legitimize a second TeX copy.
+    markers = {"[[V1]]": "{v1}", "[[V2]]": r"$q$"}
+    with pytest.raises(ServiceError, match="formula") as exc:
+        restore(f"给定 [[V1]]{extra}，求 [[V2]]。", markers)
+    assert exc.value.code == "PROTECTED_CONTENT_MISMATCH"
+    assert restore("求 [[V2]]，给定 [[V1]]。", markers) == "求 $q$，给定 {v1}。"
+
+
 def test_a_lowercased_acronym_next_to_a_tool_name_is_not_a_prose_pair():
     from scisvc.quality.residual import _untranslated_english_fragments
 
