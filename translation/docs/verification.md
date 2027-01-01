@@ -90,7 +90,9 @@ Hold the original SHA-256, page range, requested files, model profile, reasoning
 
 ### Local CPU studies
 
-On x86-64 Linux, use the locked PDF environment above, curl, util-linux and a private cache. Check the upstream terms and available disk space for the selected [model](../scripts/inference.py). The three test weights are about 2.5, 3.0 and 5.2 GB respectively. They are optional developer inputs. No application or service installation downloads them.
+On x86-64 Linux, use the locked PDF environment above, curl, util-linux and a private cache. Check upstream terms and available disk space for the selected [model](../scripts/inference.py). The optional weights take about 2.5 GB for `qwen3`, 3.0 GB for `qwen35`, 5.2 GB for `gemma4` and 5.7 GB for `qwen35-9b`. No application or service installation downloads them.
+
+For a larger local comparison, use `--engine qwen35-9b` with the same samples and slot sizes as the smaller models. In six runs over three papers on four CPU cores, the 9B server alone reached about 9.9 GiB of resident memory with two 16,384-token slots. Leave headroom for the PDF worker and the host. Use one server at a time and compare dispatch counts and measured tokens separately from wall time on a shared machine. The CI selectors still use the smaller profiles.
 
 ~~~sh
 export SCISVC_TEST_ASSETS="$HOME/.cache/babeldoc"

@@ -37,6 +37,7 @@ from scisvc.text_shape import (
 )
 from scisvc.translation.contents import BINARY_VALUES
 from scisvc.translation.roles import readings
+from scisvc.translation.source import punctuation_text
 from scisvc.translation.term_candidates import _mine_term_candidates, row_terms
 
 if TYPE_CHECKING:
@@ -141,6 +142,21 @@ class DocumentGlossary:
                 self._term_chunk_hashes.add(digest)
                 self._term_source_chunks.append(source_text)
 
+    def _excerpt_order(self, chunk: str) -> tuple[int, str]:
+        """Order evidence by its first unique anchor, independent of callback scheduling."""
+        document = self.session.document_text
+        # Running heads repeat and individual glyphs can be extracted differently.
+        # Keep the scan bounded. Unplaced excerpts still contribute at the end.
+        sample = punctuation_text(chunk[:256])
+        for offset in range(0, len(sample), 32):
+            anchor = sample[offset : offset + 32]
+            if offset and len(anchor) < 32:
+                break
+            start = document.find(anchor)
+            if start >= 0 and document.find(anchor, start + 1) < 0:
+                return start, chunk
+        return len(document), chunk
+
     def build(self) -> list[dict[str, str]]:
         """Merge each newly collected part once, retaining earlier decisions."""
         with self._lock:
@@ -155,7 +171,7 @@ class DocumentGlossary:
                 return existing
             # Evidence and candidate counts cover the entire part, including
             # material outside the excerpts used to disambiguate meanings.
-            full_text = term_evidence("\n\n".join(chunks))
+            full_text = term_evidence("\n\n".join(sorted(chunks, key=self._excerpt_order)))
             known = {normalize_text(term["src"]) for term in existing}
             candidates = [
                 (surface, count)

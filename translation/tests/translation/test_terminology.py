@@ -60,6 +60,38 @@ def test_term_chunks_cost_no_model_request_and_build_one_glossary(monkeypatch):
     assert len(calls) == 1
 
 
+def test_callback_order_does_not_change_glossary_request_or_paper_opening(monkeypatch):
+    from scisvc.translation.source import punctuation_text
+
+    header = "Recurrent expressions in the proceedings of our events. "
+    first = header + "Zeta estimation separates two explanations for an observed outcome."
+    last = header + "Alpha evaluation measures the agreement of three independent trials."
+    unknown = "Analysis available only from an embedded figure."
+    prompts = []
+
+    def completion(messages, **kwargs):
+        assert kwargs["request_kind"] == "glossary"
+        prompts.append(messages)
+        return '{"terms":[]}'
+
+    for order in ((first, unknown, last), (last, first, unknown), (unknown, last, first)):
+        translator = _translator_with_completion(monkeypatch, completion)
+        translator.document_text = punctuation_text(
+            first.replace("estimation", "esti-\nmation") + "\n" + last
+        )
+        for chunk in (*order, order[0]):
+            translator.terminology.collect(chunk)
+        translator.terminology.build()
+    assert len(prompts) == 3 and prompts[0] == prompts[1] == prompts[2]
+    prompt = prompts[0][-1]["content"]
+    assert (
+        prompt.index("Zeta estimation")
+        < prompt.index("Alpha evaluation")
+        < prompt.index("Analysis available")
+    )
+    assert prompt.count("Zeta estimation") == 1
+
+
 def test_bibliography_chunks_never_enter_glossary_prompt(monkeypatch):
     # Preserve ownership is decided once: a chunk document
     # structure proves is bibliography is retained whole in

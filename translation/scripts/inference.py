@@ -117,6 +117,13 @@ WEIGHTS = {
         "217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14",
         3_032_091_584,
     ),
+    "qwen35-9b": Download(
+        "Qwen3.5-9B-Q4_K_M",
+        "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/"
+        "3885219b6810b007914f3a7950a8d1b469d598a5/Qwen3.5-9B-Q4_K_M.gguf",
+        "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8",
+        5_680_522_464,
+    ),
     "gemma4": Download(
         "gemma-4-E4B-it-qat-q4_0",
         "https://huggingface.co/google/gemma-4-E4B-it-qat-q4_0-gguf/resolve/"
