@@ -88,11 +88,13 @@ def cases(selections):
     return names
 
 
-def evaluate(args, pdfs, *, frozen=None, model_key=None, profile=None, previous=None) -> None:
+def evaluate(args, pdfs, *, frozen=None, model_key=None, profile=None, previous=None) -> int:
+    """Return the number of new requests made by all successful tasks."""
     if not pdfs or args.output.exists():
         raise ValueError("Provide a new output directory and a nonempty study")
     grouped = len(pdfs) > 1
     failed = []
+    requests = 0
     need_summaries = not previous
     for name, pdf in pdfs.items():
         sample = PUBLIC_PAPERS[name]
@@ -136,6 +138,13 @@ def evaluate(args, pdfs, *, frozen=None, model_key=None, profile=None, previous=
         ):
             raise ValueError(f"Unexpected output for {name}")
         check_usage(out, sample["sha256"], review["usage"])
+        requests += review["usage"]["model_requests"]
+        if not job.only_pdf:
+            for index, _ in enumerate(reference_papers(), 1):
+                summary = json.loads((out / f"summary-{index}.json").read_bytes())
+                if summary["status"] != "succeeded":
+                    raise ValueError(f"Unexpected summary receipt for {name}")
+                requests += summary["usage"]["model_requests"]
         first, last = job.pages or (1, sample["source_pages"])
         checks = compare_editions(
             pdf,
@@ -148,6 +157,7 @@ def evaluate(args, pdfs, *, frozen=None, model_key=None, profile=None, previous=
             failed.append(name)
     if failed:
         raise SystemExit(f"Failed public cases: {', '.join(failed)}")
+    return requests
 
 
 def main(args) -> None:

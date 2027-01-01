@@ -267,45 +267,68 @@ def test_slot_measurements_distinguish_context_from_metered_tokens(tmp_path):
     first = end + "3541, truncated = 0\n"
     second = end.replace("id  0", "id  1").replace("task 0", "task 59") + "1025, truncated = 0\n"
     timed = "2.21.949.606 I slot print_timing: id  1 | task 59 | eval time = 80.00 ms / 4 tokens\n"
-    log.write_text(start + timed + first + second + "private " + end + "9812, truncated = 1\n")
-    metrics = live_regression.timings(log)
+    initial = timed.replace("id  1", "id  0").replace("task 59", "task 0")
+    pair = initial + timed + first + second
+    log.write_text(start + pair + "private " + end + "9812, truncated = 1\n")
+    metrics = live_regression.timings(log, model_requests=2)
     assert metrics == {
-        "eval": {"tokens": 4, "tokens_per_slot_second": 50},
+        "eval": {"tokens": 8, "tokens_per_slot_second": 50},
         "context": {
             "slots": 2,
             "tokens_per_slot": 16384,
+            "model_requests": 2,
+            "generations": 2,
             "releases": 2,
-            "missing_releases": 0,
+            "matched": 2,
             "max_tokens_at_release": 3541,
             "truncated": 0,
         },
     }
     live_regression.check_context(metrics)
-    smaller = start.replace("16384", "8192") + timed + first + second
+    smaller = start.replace("16384", "8192") + pair
     log.write_text(smaller)
-    live_regression.check_context(live_regression.timings(log), tokens_per_slot=8192)
+    live_regression.check_context(
+        live_regression.timings(log, model_requests=2), tokens_per_slot=8192
+    )
     with pytest.raises(ValueError, match="requested"):
-        live_regression.check_context(live_regression.timings(log))
+        live_regression.check_context(live_regression.timings(log, model_requests=2))
     with pytest.raises(ValueError, match="requested"):
         live_regression.check_context(metrics, tokens_per_slot=8192)
     log.write_text(smaller.replace("3541", "8193"))
     with pytest.raises(ValueError, match="truncated"):
-        live_regression.check_context(live_regression.timings(log), tokens_per_slot=8192)
+        live_regression.check_context(
+            live_regression.timings(log, model_requests=2), tokens_per_slot=8192
+        )
     for damaged in (
-        first,
-        start.replace("16384", "2048") + first,
-        start + first + second.replace("truncated = 0", "truncated = 1"),
-        start + first.replace("3541", "16385"),
+        pair,
+        start.replace("16384", "2048") + pair,
+        start + pair.replace("truncated = 0", "truncated = 1"),
+        start + pair.replace("3541", "16385"),
+        start,
+        start + initial + first,
+        start + timed + first + second,
+        start + initial + timed + first,
         start + timed + first + first,
         start + timed + timed + second,
+        start + timed + second + timed + second,
+        start + pair + timed,
+        start + pair + first,
         start + "slot | eval time = 80.00 ms / 3 tokens\n",
     ):
         log.write_text(damaged)
         with pytest.raises(ValueError):
-            live_regression.check_context(live_regression.timings(log))
+            live_regression.check_context(live_regression.timings(log, model_requests=2))
+    log.write_text(start + pair)
+    with pytest.raises(ValueError):
+        live_regression.check_context(live_regression.timings(log, model_requests=1))
     # A complete replay has no inference dispatches.
     log.write_text(start)
-    live_regression.check_context(live_regression.timings(log))
+    with pytest.raises(ValueError):
+        live_regression.check_context(live_regression.timings(log))
+    live_regression.check_context(live_regression.timings(log, model_requests=0))
+    log.write_text(start + "slot | eval time = 80.00 ms / 3 tokens\n")
+    with pytest.raises(ValueError):
+        live_regression.check_context(live_regression.timings(log, model_requests=0))
 
 
 async def test_continue_only_an_interrupted_matching_study_and_keep_both_request_counts(tmp_path):

@@ -14,7 +14,6 @@ import subprocess
 import tarfile
 import tempfile
 import time
-from collections import Counter
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -62,7 +61,7 @@ def continuation(directory: Path, sample: dict, profile: dict, scratch: Path) ->
     return previous
 
 
-def timings(log: Path) -> dict:
+def timings(log: Path, *, model_requests: int | None = None) -> dict:
     """Compute per-slot rates, not a wall-clock throughput with overlapping requests."""
     totals = {}
     lines = log.read_text(errors="ignore")
@@ -96,12 +95,14 @@ def timings(log: Path) -> dict:
             r"(?m)^[\d.]+ I slot\s+print_timing: id\s+(\d+ \| task \d+) \|\s+eval time =",
             lines,
         )
-        missing = Counter(generations) - Counter(key for key, _, _ in releases)
+        matched = set(generations).intersection(key for key, _, _ in releases)
         result["context"] = {
             "slots": int(startup[1]) if startup else None,
             "tokens_per_slot": int(startup[2]) if startup else None,
+            "model_requests": model_requests,
+            "generations": len(generations),
             "releases": len(releases),
-            "missing_releases": missing.total(),
+            "matched": len(matched),
             "max_tokens_at_release": max((int(count) for _, count, _ in releases), default=None),
             "truncated": sum(int(flag) for _, _, flag in releases),
         }
@@ -114,10 +115,13 @@ def check_context(metrics: dict, *, tokens_per_slot: int = SLOT_CONTEXT) -> None
         raise ValueError("Could not verify the requested llama.cpp context")
     if context["truncated"] or (context["max_tokens_at_release"] or 0) > tokens_per_slot:
         raise ValueError("Model context truncated during the study")
-    if context["missing_releases"] or (
-        not context["releases"] and ("eval" in metrics or "prompt_eval" in metrics)
+    # Every newly dispatched call needs its own generation and release.
+    # The log alone cannot distinguish lost pairs from a cache-only run.
+    expected = context["model_requests"]
+    if not (expected == context["generations"] == context["releases"] == context["matched"]) or (
+        expected == 0 and ("eval" in metrics or "prompt_eval" in metrics)
     ):
-        raise ValueError("Missing slot release measurements")
+        raise ValueError("Slot measurements disagree with task receipts")
 
 
 def wait_ready(proc, port, token, model):
@@ -279,13 +283,14 @@ def main():
         args.model = spec.name
         start = time.monotonic()
         metrics = {}
+        model_requests = None
         try:
             with serve(
                 root, archive, model, spec.name, args.threads, tokens_per_slot=args.tokens_per_slot
             ) as (port, key, seconds):
                 args.port = port
                 profile.update(startup_seconds=seconds, resumed=bool(previous))
-                public_benchmark.evaluate(
+                model_requests = public_benchmark.evaluate(
                     args,
                     pdfs,
                     frozen=frozen,
@@ -295,7 +300,7 @@ def main():
                 )
         finally:
             if args.output.is_dir() and (root / "inference.log").exists():
-                metrics = timings(root / "inference.log")
+                metrics = timings(root / "inference.log", model_requests=model_requests)
                 metrics["study_seconds"] = round(time.monotonic() - start, 2)
                 metrics["max_child_rss_kib"] = resource.getrusage(
                     resource.RUSAGE_CHILDREN

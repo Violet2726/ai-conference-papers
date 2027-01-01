@@ -194,6 +194,58 @@ def test_group_inference_preserves_attribution_and_never_retries_a_task(
     assert requested == list(study.HOLDOUT_PAPERS)
 
 
+@pytest.mark.parametrize("resumed", [True, False])
+def test_dispatch_count_includes_summaries_once_and_excludes_checkpoint_hits(
+    tmp_path, monkeypatch, resumed
+):
+    args = settings(tmp_path)
+    cases = ["range"] if resumed else ["range", "article"]
+    previous = tmp_path / "previous.json" if resumed else None
+    summaries = []
+
+    def record(job):
+        sample = study.PUBLIC_PAPERS[job.pdf.stem]
+        if not job.only_pdf:
+            summaries.append(job.pdf.stem)
+            for i, _ in enumerate(study.reference_papers(), 1):
+                (job.output / f"summary-{i}.json").write_text(
+                    json.dumps({"status": "succeeded", "usage": {"model_requests": i}})
+                )
+        usage = _measure(sample["sha256"], job.output / "usage-by-purpose.json")
+        if not resumed:
+            usage("paragraph_batch", 0.7, CompletionUsage(116, 40, "complete", 1), False)
+        (job.output / "paper.json").write_text(
+            json.dumps(
+                dict(
+                    source_sha256=sample["sha256"],
+                    source_pages=sample["source_pages"],
+                    pages=sample["pages"],
+                    status="succeeded",
+                    usage=dict(
+                        model_requests=0 if resumed else 1,
+                        unreported_requests=0,
+                        prompt_tokens=None if resumed else 116,
+                        completion_tokens=None if resumed else 40,
+                        reused=7 if resumed else 0,
+                    ),
+                    files={"monolingual": {}, "bilingual": {}},
+                )
+            )
+        )
+        return True
+
+    monkeypatch.setattr(study, "run", record)
+    monkeypatch.setattr(study, "compare_editions", lambda *_: [])
+    monkeypatch.setattr(study, "editions_match", lambda *_: True)
+    count = study.evaluate(
+        args, {name: tmp_path / f"{name}.pdf" for name in cases}, previous=previous
+    )
+    assert summaries == ([] if resumed else ["range"])
+    assert count == (
+        0 if resumed else 2 + sum(i for i, _ in enumerate(study.reference_papers(), 1))
+    )
+
+
 def test_public_reader_keeps_range_and_rejects_a_missing_edition(tmp_path, monkeypatch):
     args = settings(tmp_path, "range")
     sample = study.READER_PAPERS["range"]
