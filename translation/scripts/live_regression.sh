@@ -57,6 +57,7 @@ esac
 tar -xzf "$root/llama.tar.gz" -C "$root" --strip-components=1
 "$root/llama-server" --model "$root/model.gguf" --offline --host 127.0.0.1 --port 18847 \
   --alias "$model" --parallel 2 --ctx-size 32768 --threads "$(nproc)" --temp 0 --seed 405 \
+  --cache-ram 384 --ctx-checkpoints 4 \
   --no-webui --poll 0 --reasoning off >"$root/inference.log" 2>&1 &
 server=$!
 for _ in {1..240}; do

@@ -660,6 +660,41 @@ def test_timing_repair_must_prove_each_method_duration_and_basis(monkeypatch, re
     )
 
 
+@pytest.mark.parametrize(
+    ("revision", "accepted"),
+    [
+        ("该编码器在图像上比 [[V1]] 提高了 [[V2]]。", True),
+        ("该编码器在图像上与 [[V1]] 比较结果是 [[V2]]。", False),
+        ("该编码器在图像上比 [[V1]] 提高至 [[V2]]。", False),
+        ("该编码器在图像上提高了 [[V2]]。", False),
+        ("该编码器在图像上比 [[V1]] 提高了 99%。", False),
+        ("", False),
+    ],
+)
+def test_margin_repair_has_one_attempt_and_needs_an_explicit_gain(monkeypatch, revision, accepted):
+    from scisvc.quality.claims import needs_claim_review
+    from scisvc.translation.paragraphs import validate_candidate
+
+    calls = []
+
+    def complete(messages, **opts):
+        calls.append(opts)
+        data = json.loads(messages[-1]["content"])
+        assert data["improvement_over_baseline"] == ["V2"]
+        return json.dumps({"translation": revision})
+
+    session = _translator_with_completion(monkeypatch, complete)
+    source = "The encoder outperforms BASE by 7% on images."
+    protected, markers = session._protect_engine_input(source)
+    candidate = "该编码器在图像上的 [[V1]] 优于 [[V2]]。"
+    result = validate_candidate(session, source, protected, candidate, markers)
+    assert len(calls) == 1
+    assert needs_claim_review(source, result) != accepted
+    assert result == (
+        "该编码器在图像上比 BASE 提高了 7%。" if accepted else "该编码器在图像上的 BASE 优于 7%。"
+    )
+
+
 def test_sentence_recovery_reviews_the_actual_reconstructed_rates(monkeypatch):
     from scisvc.quality.measurements import timing_alignment
     from scisvc.translation.paragraphs import validate_candidate

@@ -2,6 +2,7 @@
 
 import re
 import unicodedata
+from collections import Counter
 
 from scisvc.quality.measurements import NUMBER, measurement_changed, timing_alignment
 from scisvc.quality.numbers import FACTOR_OF
@@ -38,6 +39,65 @@ _UPPER = re.compile(r"\b(?:at most|no more than|at or below|up to(?=\s+\d))\b")
 _LOWER = re.compile(r"\b(?:at least|no less than|at or above)\b")
 _UPPER_ZH = re.compile(r"最多|至多|不超过|不大于|上限为|小于等于")
 _LOWER_ZH = re.compile(r"最少|至少|不少于|不低于|下限为|大于等于")
+
+_LEAD = re.compile(r"\b(?:outperform(?:s|ed|ing)?|surpass(?:es|ed|ing)?|beat(?:s|ing)?)\b", re.I)
+_BY = re.compile(
+    r"\bby\s+(?:(?:more than|over|at least|up to|about|around|approximately)\s+)?(?:[~≈∼]\s*)?",
+    re.I,
+)
+_DECIMAL = r"\d{1,6}(?:\.\d{1,6})?"
+_PERCENT = re.compile(
+    rf"(?:{_DECIMAL}(?:(?:\s*[%％])?\s*[-–−]\s*{_DECIMAL})?|"
+    rf"{ENGINE_PLACEHOLDER_PATTERN.pattern})\s*[%％]"
+)
+_AMOUNT = rf"(?:\s*(?:约|近|大约|超过|至少|多达))?(?:\s*[~≈∼])?\s*({_PERCENT.pattern})"
+_AS_BASELINE = re.compile(rf"(?:优于|胜过|击败|战胜){_AMOUNT}")
+_AS_GAIN = re.compile(rf"(?:高出|领先|提高|提升|增加|增长|超出)了?{_AMOUNT}")
+
+
+def _margins(text: str, value: re.Pattern):
+    """Consider only an explicit comparison within the same short sentence."""
+    for by in _BY.finditer(text):
+        amount = value.match(text, by.end())
+        if not amount:
+            continue
+        lead = _SENTENCE.split(text[max(0, by.start() - 175) : by.start()])[-1]
+        if _LEAD.search(lead) and ";" not in lead and not _QUALIFIED.search(lead.casefold()):
+            yield amount
+
+
+def margin_roles(source: str, markers: dict[str, str]) -> list[str]:
+    """Name the margin slots without exposing their values as copyable prose."""
+    roles = []
+    for slot in _margins(source, MARKER_PATTERN):
+        value = RICH_TAG_PATTERN.sub("", markers.get(slot[0], "")).strip()
+        if source[slot.end() : slot.end() + 12].lstrip().startswith(("%", "％")):
+            value += "%"
+        if _PERCENT.fullmatch(value.lstrip("~≈∼")):
+            roles.append(slot[0][2:-2])
+    return roles
+
+
+def _margin_key(value: str) -> str:
+    return re.sub(r"\s", "", value).replace("–", "-").replace("−", "-").replace("％", "%")
+
+
+def misplaced_margin(source: str, translated: str) -> bool:
+    """'A beats B by X%' does not mean 'A beats X%'."""
+    plain = RICH_TAG_PATTERN.sub("", translated)
+    mistaken = {_margin_key(v) for v in _AS_BASELINE.findall(plain)}
+    return bool(mistaken) and any(
+        _margin_key(m[0]) in mistaken for m in _margins(RICH_TAG_PATTERN.sub("", source), _PERCENT)
+    )
+
+
+def margins_confirmed(source: str, revision: str) -> bool:
+    """Accept a speculative edit only with explicit relative gains for every margin."""
+    source = RICH_TAG_PATTERN.sub("", source)
+    wanted = Counter(_margin_key(m[0]) for m in _margins(source, _PERCENT))
+    revised = RICH_TAG_PATTERN.sub("", revision)
+    found = Counter(_margin_key(v) for v in _AS_GAIN.findall(revised))
+    return bool(wanted) and wanted <= found
 
 
 _INSIGNIFICANT = re.compile(
@@ -345,6 +405,7 @@ def needs_claim_review(source: str, translated: str) -> bool:
     target = unicodedata.normalize("NFKC", RICH_TAG_PATTERN.sub("", translated))
     if (
         timing_alignment(source, target) is False
+        or misplaced_margin(source, target)
         or _quantity_role_changed(source, target)
         or _reversed_replacement(source, target)
     ):

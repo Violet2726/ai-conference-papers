@@ -375,3 +375,54 @@ def test_elapsed_time_follows_the_method_even_when_all_units_are_preserved():
     )
     assert not timing_roles("Roughly 1,300 ms per step for MLP and 2 ms per step for CNN.")
     assert needs_claim_review("It takes 2 hours and 3 minutes.", "需要 2 分钟和 3 小时。")
+
+
+@pytest.mark.parametrize(
+    ("source", "good", "bad"),
+    [
+        (
+            "The encoder outperforms BASE by 7% with augmentation.",
+            "使用数据增强后，编码器比 BASE 高出 7%。",
+            "使用数据增强后，编码器的 BASE 优于 7%。",
+        ),
+        (
+            "On both tasks we beat A, and B by over 12–18% in Hits@10.",
+            "两个任务上我们都胜过 A，Hits@10 相比 B 提高超过 12–18%。",
+            "两个任务上我们都胜过 A，B 的 Hits@10 胜过 12–18%。",
+        ),
+        (
+            "Our model surpassed X by 2.5% on D1 and by about 8.1% on D2.",
+            "本模型在 D1、D2 上分别比 X 提高了 2.5% 和约 8.1%。",
+            "本模型比 X 在 D1 上提高了 2.5%，在 D2 上优于约 8.1%。",
+        ),
+    ],
+)
+def test_an_improvement_margin_cannot_become_the_reference_value(source, good, bad):
+    assert needs_claim_review(source, bad)
+    assert not needs_claim_review(source, good)
+
+
+def test_formula_and_range_margins_are_accounted_for_individually():
+    from scisvc.quality.claims import margin_roles, margins_confirmed
+
+    source = "We beat [[V1]] by [[V2]]% on [[V3]] and by over [[V4]] on [[V5]]."
+    markers = {"[[V2]]": "</style>{v5}<style id='9'>", "[[V4]]": "5–7%"}
+    assert margin_roles(source, markers) == ["V2", "V4"]
+    raw = "We beat B by {v5}% on MNIST and by over 5–7% on CIFAR."
+    assert margins_confirmed(raw, "比 B 提高了 {v5}%，在 CIFAR 上则高出超过 5-7%。")
+    assert not margins_confirmed(raw, "比 B 提高了 {v5}%，在 CIFAR 上是 5–7%。")
+    assert not margins_confirmed(raw, "比 B 提升到 {v5}%，在 CIFAR 上提高了 5–7%。")
+    assert not margins_confirmed("We beat B by 7% and by 7%.", "比 B 提高了 7%，准确率 7%。")
+
+
+def test_a_percentile_comparison_is_not_an_improvement_margin():
+    assert not needs_claim_review(
+        "We outperform 90% of prior methods.", "我们优于 90% 的先前方法。"
+    )
+    assert not needs_claim_review(
+        "We beat BASE by 3%. We exceed 90% of prior methods.",
+        "我们比 BASE 高出 3%，优于 90% 的先前方法。",
+    )
+    assert not needs_claim_review(
+        "We beat BASE. Training time is reduced by 20%.", "我们优于 BASE。训练时间降幅优于 20%。"
+    )

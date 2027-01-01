@@ -292,6 +292,14 @@ def repair_translation(
             if details.get("changed_timing")
             else ""
         )
+        + (
+            " A percentage margin was made the object of comparison. Check "
+            "improvement_over_baseline. Express each gain relative to the reference method, "
+            "for example '与对照方法相比，该指标提高了 …'. Preserve the winning method, "
+            "dataset, qualifiers and every unaffected claim."
+            if details.get("changed_margin")
+            else ""
+        )
         + " Repair only this paragraph, preserve every supplied marker "
         "exactly once, and return a JSON object with one string field named "
         '"translation". If the candidate is empty, translate the complete '
@@ -426,7 +434,9 @@ def repair_translation(
 
     translated = complete_repair()
     if not translated.strip() and not (
-        details.get("incomplete_clause") or details.get("changed_timing")
+        details.get("incomplete_clause")
+        or details.get("changed_timing")
+        or details.get("changed_margin")
     ):
         session._record_repair_diagnostic(
             {

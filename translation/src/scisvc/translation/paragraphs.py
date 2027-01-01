@@ -14,7 +14,13 @@ from scisvc.classification.surface import (
 from scisvc.errors import ServiceError
 from scisvc.paragraph_validation import validate_paragraph
 from scisvc.protection import restore
-from scisvc.quality.claims import needs_claim_review, reversed_condition, reversed_predicate
+from scisvc.quality.claims import (
+    margins_confirmed,
+    misplaced_margin,
+    needs_claim_review,
+    reversed_condition,
+    reversed_predicate,
+)
 from scisvc.quality.language import incomplete_clause, unfinished_link
 from scisvc.quality.measurements import bind_timings, timing_alignment
 from scisvc.quality.rich_text import fit_formula_styles, space_rich_boundaries
@@ -247,14 +253,15 @@ def validate_candidate(
     # restored output still has measurable rates and the fresh translation
     # below needs only the source. Never send the rejected text for review.
     timing = timing_alignment(source, translated) is False
-    if unfinished or timing or (conflict and needs_claim_review(source, translated)):
+    margin = misplaced_margin(source, translated)
+    if unfinished or timing or margin or (conflict and needs_claim_review(source, translated)):
         # The first candidate passed every structural check. Try once,
         # keeping it for review if the edit loses content or introduces
         # a new warning. Never start a cascade of speculative repairs.
         try:
             grouped = bind_timings(protected_source, markers) if timing else None
             prompt, slots = grouped or (protected_source, markers)
-            if conflict and not timing:
+            if conflict and not timing and not margin:
                 revision = review_predicate(session, candidate, conflict)
             else:
                 revision = repair_translation(
@@ -266,6 +273,7 @@ def validate_candidate(
                     validation_details={
                         "incomplete_clause": bool(unfinished),
                         "changed_timing": bool(timing),
+                        "changed_margin": margin,
                         "bound_rates": bool(grouped),
                     },
                 )
@@ -281,6 +289,7 @@ def validate_candidate(
             if (
                 not incomplete_clause(source, revised)
                 and (not timing or timing_alignment(source, revised) is True)
+                and (not margin or margins_confirmed(source, revised))
                 and not needs_claim_review(source, revised)
                 and not reversed_condition(source, revised)
             ):
