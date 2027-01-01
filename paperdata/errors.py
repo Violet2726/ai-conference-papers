@@ -21,10 +21,25 @@ RULES = {
 }
 
 
+_QUERY_HINTS = {
+    "unknown_filter": (
+        "Remove the filter named in details.field and request that field in facets. "
+        "Use an exact label from the returned counts."
+    ),
+    "unknown_edition": "Choose an edition key listed by confpapers status.",
+    "empty_scope": (
+        "No installed edition matches all venue, year and edition filters. "
+        "Check the available combinations with confpapers status."
+    ),
+}
+
+
 class CatalogError(Exception):
     def __init__(self, code: str = "INVALID_ARGUMENT", **details: Any) -> None:
         self.code = code
         self.exit_code, self.action, message = RULES[code]
+        if code == "INVALID_QUERY" and isinstance(details.get("reason"), str):
+            message = _QUERY_HINTS.get(details["reason"], message)
         self.details = details
         super().__init__(message)
 

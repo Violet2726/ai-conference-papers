@@ -58,6 +58,22 @@ def test_status_schema_missing(tmp_path, sample):
     }
 
 
+def test_recover_scope_and_filter_values_without_echoing_input(sample):
+    bad = "not-a-public-track"
+    err = run(sample, "search", "--venue", "acl", "--track", bad, code=2)["error"]
+    assert err["code"] == "INVALID_QUERY" and err["action"] == "edit_query"
+    assert err["details"] == {"reason": "unknown_filter", "field": "tracks"}
+    assert bad not in json.dumps(err)
+    assert "facets" in err["message"]
+    args = ["search", "--venue", "acl", "--fields", "id", "--limit", "1"]
+    good = run(sample, *args, "--facets", err["details"]["field"])["facets"]["tracks"]
+    label = next(iter(good))
+    assert run(sample, *args, "--track", label)["total"] == good[label]
+    for key, value in [("--edition", "acl/1911"), ("--year", "1911")]:
+        issue = run(sample, "search", key, value, code=2)["error"]
+        assert "status" in issue["message"] and value not in json.dumps(issue)
+
+
 def test_text_search_evidence_and_cursor(sample):
     args = (
         "search",
