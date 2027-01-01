@@ -351,7 +351,8 @@ def test_an_edge_inside_a_word_is_resolved_before_ownership_of_its_leading_phras
 def test_margin_fidelity_is_bound_to_one_physical_block():
     from scisvc.inspection.coverage import _kept_labels
     from scisvc.translation.document import DocumentContext
-    from scisvc.translation.layout import keep_margins
+    from scisvc.translation.grids import GRID_LAYOUT
+    from scisvc.translation.layout import TextBoxLayoutModel
 
     header = "On the Relation between Two Families of Models"
     with pdf.open() as doc:
@@ -359,24 +360,58 @@ def test_margin_fidelity_is_bound_to_one_physical_block():
             pg = doc.new_page()
             pg.insert_text((42, 32), header, fontsize=10)
             pg.insert_text((42, 88), "Another short introduction.")
-        source = DocumentContext.read(doc).source
-        words = doc[0].get_text("words")
+        context = DocumentContext.read(doc)
+        source = context.source
+        _, x, y, r, b = source.geometry[0][0]
+
+        class Model:
+            def handle_document(self, *_):
+                # A split header and a region that also touches the body.
+                # Only the complete printed header can become a fixed block.
+                for i, bounds in enumerate(
+                    [[[x, y, r, b]], [[x, y, r - 65, b], [r - 65, y, r, b]], [[x, y, r, 105]]]
+                ):
+                    boxes = [SimpleNamespace(cls=0, xyxy=rect) for rect in bounds]
+                    if i < 2:
+                        boxes.append(SimpleNamespace(cls=1, xyxy=[x, 71, r, 105]))
+                    yield (
+                        SimpleNamespace(page_number=i),
+                        SimpleNamespace(boxes=boxes, names={0: "abandon", 1: "plain text"}),
+                    )
+
+        model = TextBoxLayoutModel(Model(), fixed_layout=context.vocabulary.fixed_layout)
+        for _, result in model.handle_document([], doc, None, False):
+            fixed = [box.xyxy for box in result.boxes if result.names[box.cls] == GRID_LAYOUT]
+            assert fixed == [[x, y, r, b]]
+            assert any(
+                box.xyxy[1] > b and box.xyxy[1] < 84 < box.xyxy[3]
+                for box in result.boxes
+                if result.names[box.cls] in {"plain text", "abandon"}
+            )
     text, x, y, r, b = source.geometry[0][0]
     assert _kept_labels(source, 1, [(text, x + 550, y, r + 550, b)], -550) == {0}
     assert not _kept_labels(source, 1, [(text, x, 120, r, 132)], 0)
     assert not _kept_labels(source, 1, [(text + " an omitted clause", x, y, r, b)], 0)
-    boxes = [
-        SimpleNamespace(cls=0, xyxy=bounds)
-        for bounds in [
-            (x, y, r, b),
-            (x, y, r - 65, b),
-            (x, y, r, 105),
-            (x, 80, r, 90),
-        ]
-    ]
-    result = SimpleNamespace(names={0: "abandon"}, boxes=boxes)
-    keep_margins(result, words, 800, {header.lower()})
-    assert [result.names[b.cls] for b in boxes] == ["number", "abandon", "abandon", "abandon"]
+
+
+def test_repeated_multiline_footers_are_preserved_only_outside_the_body():
+    from scisvc.translation.document import DocumentContext
+
+    footer = (
+        "Li and Jones (2024). Learning probabilistic graphical models from sensor data.\n"
+        "Journal of Applied Research and Development, volume 7, number 12, pages 400–421.\n"
+        "https://doi.org/10.1234/example"
+    )
+    with pdf.open() as doc:
+        for _ in range(2):
+            doc.new_page().insert_text((32, 796), footer, fontsize=8)
+        printed = doc[0].get_text("blocks")[0][:5]
+        assert len(printed[4]) > 160
+        ctx = DocumentContext.read(doc)
+        assert ctx.source.fixed_blocks == {1: {0}, 2: {0}}
+        assert ctx.vocabulary.fixed_layout == {printed}
+        doc[0].insert_text((32, 195), footer, fontsize=8)
+        assert not DocumentContext.read(doc).vocabulary.fixed_layout
 
 
 def test_numbered_statement_with_attributed_name_must_not_bisect_a_surname():

@@ -471,21 +471,6 @@ def register_figures(
                 }
 
 
-def keep_margins(result, words, height, labels):
-    """Lock a complete running label even if the detector changes its role by page."""
-    for box in result.boxes:
-        if result.names[int(box.cls)] not in {"abandon", "title", "plain text"}:
-            continue
-        x, y, r, b = box.xyxy
-        if b > height * 0.08 and y < height * 0.92:
-            continue
-        text = " ".join(
-            w[4] for w in words if x <= (w[0] + w[2]) / 2 <= r and y <= (w[1] + w[3]) / 2 <= b
-        )
-        if normalize_text(text) in labels:
-            box.cls = layout_class(result, "number")
-
-
 def align_text_boxes(result, source_words, text_label_ids, page_width, running_labels=None) -> None:
     groups = {}
     for pos, box in enumerate(result.boxes):
@@ -552,15 +537,13 @@ class TextBoxLayoutModel:
         figure_rows: FigureTextProvenance | None = None,
         display_breaks: set[str] | None = None,
         bibliography: BibliographyProvenance | None = None,
-        running_labels: set[str] | None = None,
         table_labels=None,
         repeated_titles: set[str] | None = None,
         fixed_layout=(),
     ):
         self._fixed_layout = fixed_layout
         self._table_labels = table_labels
-        self._running_labels = running_labels or set()
-        self._expand_labels = self._running_labels | (repeated_titles or set())
+        self._expand_labels = repeated_titles
         self._bibliography = bibliography
         self._display_breaks = display_breaks
         self._model = model
@@ -628,8 +611,6 @@ class TextBoxLayoutModel:
                     if bibliography_row_key(text) in self._bibliography:
                         box.cls = layout_class(result, "plain text")
             align_text_boxes(result, source_words, text_label_ids, page_width, self._expand_labels)
-            if source_words and self._running_labels:
-                keep_margins(result, source_words, source_page.cropbox.height, self._running_labels)
             lines = (
                 list(glyph_lines(source_page, ink=True))
                 if hasattr(source_page, "get_textpage")

@@ -159,7 +159,6 @@ def _engine_config(root: Path, source: Path, translator, figures, metrics: dict)
             table_labels=translator.terminology.collect_labels if translator is not None else None,
             display_breaks=translator.display_breaks if translator is not None else None,
             bibliography=translator.document_bibliography_rows if translator is not None else None,
-            running_labels=translator.document_labels if translator is not None else None,
             repeated_titles=translator.repeated_titles if translator is not None else None,
         ),
         output_dir=root / "output",

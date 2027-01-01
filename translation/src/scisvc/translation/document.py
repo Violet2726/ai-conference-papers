@@ -153,6 +153,10 @@ def _licensed_imprint(blocks, height):
                 yield i + 1
 
 
+def _in_margin(block, height: float) -> bool:
+    return block[3] <= height * 0.08 or block[1] >= height * 0.92
+
+
 def _document_labels(layouts) -> tuple[set[str], set[str]]:
     authors: set[str] = set()
     page_occurrences: dict[str, set[int]] = {}
@@ -180,10 +184,11 @@ def _document_labels(layouts) -> tuple[set[str], set[str]]:
                 ):
                     authors.add(normalize_text(name))
             key = normalize_text(text)
-            if len(key) < 8 or len(key) > 160 or not has_readable_prose(text):
+            if len(key) < 8:
                 continue
-            if block[3] <= height * 0.08 or block[1] >= height * 0.92:
-                page_occurrences.setdefault(key, set()).add(page_number)
+            if _in_margin(block, height):
+                if has_readable_prose(text):
+                    page_occurrences.setdefault(key, set()).add(page_number)
             else:
                 body_text.add(key)
     margins = {text for text, pages in page_occurrences.items() if len(pages) >= 2}
@@ -327,7 +332,6 @@ class DocumentContext:
         lines: list[Line] = []
         block_ids: list[tuple[int, int]] = []
         layouts = []
-        fixed_layout = set()
         prefixes = set()
         parameter_counts = Counter()
         name = ""
@@ -342,7 +346,6 @@ class DocumentContext:
                 fixed.update(_author_blocks(blocks, page.cropbox.height))
                 fixed.update(_licensed_imprint(blocks, page.cropbox.height))
             if fixed:
-                fixed_layout.update(blocks[i][:5] for i in fixed)
                 pages.fixed_blocks[number] = fixed
             if names := list(printed_parameters(page)):
                 pages.parameters[number] = names
@@ -423,10 +426,7 @@ class DocumentContext:
                     {
                         i
                         for i, block in enumerate(blocks)
-                        if (
-                            (block[3] <= height * 0.08 or block[1] >= height * 0.92)
-                            and normalize_text(block[4]) in labels_only
-                        )
+                        if (_in_margin(block, height) and normalize_text(block[4]) in labels_only)
                         or (
                             number == 1
                             and block[3] < height / 2
@@ -436,7 +436,14 @@ class DocumentContext:
                 )
         vocabulary = DocumentVocabulary.from_document_text(full_text)
         vocabulary.register_column_breaks(layouts)
-        vocabulary.fixed_layout = fixed_layout
+        # The detector can split a running citation at an italic span or
+        # its DOI. Use exactly the blocks that final inspection will match,
+        # including their original positions, even across engine parts.
+        vocabulary.fixed_layout = {
+            layouts[number - 1][1][index][:5]
+            for number, indices in pages.fixed_blocks.items()
+            for index in indices
+        }
         vocabulary.prefixes = prefixes
         # Do not conflate a matching prose phrase with a command.
         for name, count in parameter_counts.items():
