@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from bisect import bisect_left, bisect_right
+from contextlib import contextmanager
 from copy import copy
 from itertools import groupby, pairwise, takewhile
 
@@ -252,6 +253,11 @@ def coherent_slices(parts, label, source_blocks):
     return merged
 
 
+def painted_span(span):
+    # MuPDF marks filled glyphs with bit 3 and stroked glyphs with bit 4.
+    return span["alpha"] and span["char_flags"] & ((1 << 3) | (1 << 4))
+
+
 # Without a Unicode map a TeX hat can share a code with a Latin letter.
 def glyph_lines(page, *, ink=False):
     flags = (
@@ -259,14 +265,13 @@ def glyph_lines(page, *, ink=False):
     ) & ~pymupdf.TEXT_USE_CID_FOR_UNKNOWN_UNICODE
     if ink:
         flags |= pymupdf.TEXT_ACCURATE_BBOXES
-    painted = (1 << 3) | (1 << 4)
     for block in page.get_textpage(flags=flags).extractRAWDICT()["blocks"]:
         for line in block["lines"]:
             if line["dir"] == (1.0, 0.0):
                 yield [
                     (char, span)
                     for span in line["spans"]
-                    if span["alpha"] and span["char_flags"] & painted
+                    if painted_span(span)
                     for char in span["chars"]
                 ]
 
@@ -317,15 +322,21 @@ def variable_accents(page, *, left=0.0):
         yield from accent_groups(line, left)
 
 
-def measured_lines(page):
+@contextmanager
+def precise_ink():
     # Accurate ink extents need quad corrections off only during extraction.
     # This runs inside the isolated document worker.
     previous = pymupdf.TOOLS.unset_quad_corrections()
     try:
         pymupdf.TOOLS.unset_quad_corrections(True)
-        return list(glyph_lines(page, ink=True))
+        yield
     finally:
         pymupdf.TOOLS.unset_quad_corrections(bool(previous))
+
+
+def measured_lines(page):
+    with precise_ink():
+        return list(glyph_lines(page, ink=True))
 
 
 def _separate_baselines(ink, left, right, baseline, next_y, size):

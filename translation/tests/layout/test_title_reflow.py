@@ -123,6 +123,80 @@ def test_heading_needs_two_matching_rules_and_clear_space(tmp_path, obstacle):
     assert repair_reflow(source, out) == 0
 
 
+@pytest.mark.parametrize(
+    "case",
+    [
+        "line",
+        "band",
+        "missing",
+        "clear",
+        "graphic",
+        "lower text",
+        "vertical",
+        "link",
+        "crowded source",
+        "ambiguous",
+    ],
+)
+def test_preserve_the_printed_gap_for_one_line_below_a_rule(tmp_path, case):
+    from scisvc.translation.formula_boxes import measured_lines
+
+    source, out = tmp_path / "printed.pdf", tmp_path / "translated.pdf"
+    font = pdf.Font("cjk")
+    phrase = "我们分析了极端天气的区域差异"
+    for path in (source, out):
+        with pdf.open() as doc:
+            page = doc.new_page(width=400, height=260)
+            if case == "line":
+                page.draw_line((23, 55.5), (368, 55.5), width=0.9)
+            elif path == out or case != "missing":
+                page.draw_rect((23, 54.7, 368, 55.95), color=None, fill=(0, 0, 0))
+            if path == source:
+                y = 63.1 if case == "crowded source" else 65
+                page.insert_text((34, y), "Regional differences in extreme weather", fontsize=10)
+                if case == "ambiguous":
+                    page.insert_text((34, 67), "Conflicting row", fontsize=10)
+            else:
+                page.insert_font(fontname="Body", fontbuffer=font.buffer)
+                page.insert_text((34, 64), "x")
+                data = "".join(f"{font.has_glyph(ord(c)):04x}" for c in phrase)
+                y = 194 if case == "clear" else 196
+                doc.update_stream(
+                    page.get_contents()[-1],
+                    f"BT /Body 10 Tf 1 0 0 1 34 {y} Tm <{data}> Tj ET".encode(),
+                )
+                if case == "graphic":
+                    page.draw_rect((60, 66, 90, 70), fill=(1, 0, 0))
+                if case == "lower text":
+                    page.insert_text((34, 73), "Next line", fontsize=10)
+                if case == "vertical":
+                    page.insert_text((60, 78), "AB", fontsize=10, rotate=90)
+                if case == "link":
+                    page.insert_link(
+                        {
+                            "kind": pdf.LINK_URI,
+                            "uri": "https://example.org/",
+                            "from": pdf.Rect(48, 56, 76, 66),
+                        }
+                    )
+            doc.save(path)
+
+    before = out.read_bytes()
+    change = case in {"line", "band"}
+    assert repair_reflow(source, out) == int(change)
+    if not change:
+        assert out.read_bytes() == before
+        return
+    with pdf.open(out) as doc:
+        page = doc[0]
+        assert page.get_text().strip() == phrase
+        assert len(page.search_for(phrase)) == 1
+        assert min(c["bbox"][1] for c, _ in measured_lines(page)[0]) == pytest.approx(
+            57.68, abs=0.05
+        )
+    assert repair_reflow(source, out) == 0
+
+
 @pytest.mark.parametrize("case", ["complete", "cropped", "missing bottom", "link", "excess"])
 def test_overhanging_cell_keeps_its_formula_and_proves_the_source_frame(tmp_path, case):
     from scisvc.inspection.rendered import rule_collision_pages

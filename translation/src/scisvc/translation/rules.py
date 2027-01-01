@@ -14,7 +14,7 @@ import pymupdf as pdf
 from scisvc.inspection.pages import SourcePages
 from scisvc.translation.callouts import callout_repairs
 from scisvc.translation.citation_layout import joined_citations
-from scisvc.translation.formula_boxes import measured_lines
+from scisvc.translation.formula_boxes import measured_lines, painted_span, precise_ink
 from scisvc.translation.geometry import background_rects
 from scisvc.translation.graphics import (
     fit_cells,
@@ -27,13 +27,17 @@ from scisvc.translation.graphics import (
 from scisvc.translation.line_edges import prose_spacing
 
 
-def _spans(page, *, ink=False):
+def _text_lines(page, *, ink):
     flags = pdf.TEXTFLAGS_TEXT | (pdf.TEXT_ACCURATE_BBOXES if ink else 0)
     for block in page.get_text("dict", flags=flags)["blocks"]:
-        for line in block.get("lines", ()):
-            for span in line["spans"]:
-                if span["text"].strip():
-                    yield span
+        yield from block.get("lines", ())
+
+
+def _spans(page, *, ink=False):
+    for line in _text_lines(page, ink=ink):
+        for span in line["spans"]:
+            if span["text"].strip():
+                yield span
 
 
 def _crossings(rule, spans):
@@ -258,6 +262,94 @@ def _center_headings(source, page, paths):
         if any(link["from"].intersects(area) for link in page.get_links()):
             continue
         yield area, 0.0, clearance + overlap
+
+
+def _rule_bands(paths):
+    for p in paths:
+        r = p["rect"]
+        if r.width <= 100:
+            continue
+        if _plain_stroke(p, 0):
+            yield r + (0, -p["width"] / 2, 0, p["width"] / 2)
+        elif (
+            p["type"] == "f"
+            and len(p["items"]) == 1
+            and p["items"][0][0] == "re"
+            and p["fill"] == (0.0, 0.0, 0.0)
+            and p["fill_opacity"] == 1
+            and 0 < r.height <= 1.5
+        ):
+            yield r
+
+
+def _line_ink(page):
+    with precise_ink():
+        lines = list(_text_lines(page, ink=True))
+    for line in lines:
+        spans = line["spans"]
+        bases = {round(s["origin"][1], 1) for s in spans}
+        # Mixed baselines, scripts and rotated lines still occupy space.
+        single = line["dir"] == (1.0, 0.0) and len(bases) == 1 and all(map(painted_span, spans))
+        yield pdf.Rect(line["bbox"]), bases.pop() if single else None, spans
+
+
+def _crowded_lines(source, page, paths):
+    """Restore the printed gap below a rule without displacing the table itself.
+
+    Use the painted edge, not the path centre. At 144 dpi a clearance
+    below half a point may leave no white pixel. Require an unambiguous
+    source baseline and keep at least one point on either side of the row.
+    """
+    bars = list(_rule_bands(paths))
+    if not bars:
+        return
+    ink = sorted(_line_ink(page), key=lambda item: item[0].y0)
+    tops = [box.y0 for box, _, _ in ink]
+    reference = None
+    for r in bars:
+        start, stop = bisect_right(tops, r.y1 - 0.5), bisect_left(tops, r.y1 + 0.5)
+        for box, y, spans in ink[start:stop]:
+            gap = box.y0 - r.y1
+            if y is None or not r.x0 < box.x0 < box.x1 < r.x1:
+                continue
+            if not any(re.search(r"[\u3400-\u9fff]", s["text"]) for s in spans):
+                continue
+            if reference is None:
+                reference = list(_line_ink(source))
+                original = list(_rule_bands(source.get_drawings()))
+                obstacles = [pdf.Rect(b) for op, b in page.get_bboxlog() if op != "fill-text"]
+                obstacles.extend(link["from"] for link in page.get_links())
+            if not any(
+                max(abs(a - b) for a, b in zip(r, bar, strict=True)) < 0.1 for bar in original
+            ):
+                continue
+            em = max(s["size"] for s in spans)
+            before = [
+                old.y0 - r.y1
+                for old, base, _ in reference
+                if base is not None
+                and abs(base - y) < em / 3
+                and abs(box.x0 - old.x0) < em / 4
+                and r.x0 < old.x0 < old.x1 < r.x1
+            ]
+            if len(before) != 1 or before[0] < 1:
+                continue
+            height = max(box.y1, y) - box.y0
+            bottom = min(
+                (
+                    b.y0
+                    for b, _, _ in ink
+                    if b is not box and b.x1 > r.x0 and b.x0 < r.x1 and b.y1 > r.y1
+                ),
+                default=page.rect.y1,
+            )
+            margin = min(before[0], 0.2 * em, (bottom - r.y1 - height) / 2)
+            if margin < 1:
+                continue
+            area = pdf.Rect(r.x0, r.y1 + 0.01, r.x1, r.y1 + height + margin + 1)
+            if not page.rect.contains(area) or any(area.intersects(b) for b in obstacles):
+                continue
+            yield pdf.Rect(r.x0, y - 0.14, r.x1, y + 0.14), 0, margin - gap
 
 
 def _paired_baselines(source, page, paths):
@@ -837,6 +929,8 @@ def _adjust(document, original, context):
             shifts.extend(_paired_baselines(source, page, paths))
         if title and not moves:
             shifts.extend(title)
+        if not moves and not shifts and not detached:
+            shifts.extend(_crowded_lines(source, page, paths))
         painted = [p for p in paths if p["type"] in {"s", "f"}]
         cells = list(overrunning_cells(page, 0, painted)) if not (moves or detached) else []
         if not moves and not detached and not accents and not shifts and not cells:
