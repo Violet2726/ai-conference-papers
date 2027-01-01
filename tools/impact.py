@@ -120,7 +120,18 @@ _SAMPLES = {
     "holdout": "holdout",
     **{
         f"holdout {name}": name
-        for name in ("segmented", "ensembles", "lasso", "indic", "causal", "spatial", "cycles")
+        for name in (
+            "segmented",
+            "ensembles",
+            "lasso",
+            "indic",
+            "causal",
+            "spatial",
+            "cycles",
+            "umap",
+            "bitnet",
+            "wefe",
+        )
     },
 }
 

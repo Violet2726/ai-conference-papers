@@ -87,5 +87,43 @@
     "source_bytes": 10941125,
     "source_pages": 27,
     "pages": {"first": 2, "last": 4}
+  },
+  "umap": {
+    "paper": "10.21105/joss.00861",
+    "title": "UMAP: Uniform Manifold Approximation and Projection",
+    "authors": "Leland McInnes, John Healy, Nathaniel Saul and Lukas Großberger",
+    "copyright": "© 2018 Leland McInnes, John Healy, Nathaniel Saul and Lukas Großberger",
+    "url": "https://joss.theoj.org/papers/10.21105/joss.00861",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "sha256": "f6119914907035ade40bc369f5bcb5ae33da64689f1bd35ff032c86d844143d2",
+    "source_bytes": 294478,
+    "source_pages": 2,
+    "pages": "all"
+  },
+  "bitnet": {
+    "paper": "jmlr-26-24-2050",
+    "title": "BitNet: 1-bit Pre-training for Large Language Models",
+    "authors": "Hongyu Wang, Shuming Ma, Lingxiao Ma, Lei Wang, Wenhui Wang, Li Dong, Shaohan Huang, Huaijie Wang, Jilong Xue, Ruiping Wang, Yi Wu and Furu Wei",
+    "copyright": "© 2025 Hongyu Wang, Shuming Ma, Lingxiao Ma, Lei Wang, Wenhui Wang, Li Dong, Shaohan Huang, Huaijie Wang, Jilong Xue, Ruiping Wang, Yi Wu and Furu Wei",
+    "url": "https://www.jmlr.org/papers/v26/24-2050.html",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "pdf_url": "https://www.jmlr.org/papers/volume26/24-2050/24-2050.pdf",
+    "sha256": "7d5b61513926cb748d2e420a6bcaebc4e84a866fb00b274ebd111c10a5de3c25",
+    "source_bytes": 763398,
+    "source_pages": 29,
+    "pages": {"first": 13, "last": 14}
+  },
+  "wefe": {
+    "paper": "jmlr-26-22-1133",
+    "title": "WEFE: A Python Library for Measuring and Mitigating Bias in Word Embeddings",
+    "authors": "Pablo Badilla, Felipe Bravo-Marquez, María José Zambrano and Jorge Pérez",
+    "copyright": "© 2025 Pablo Badilla, Felipe Bravo-Marquez, Jorge Pérez and María José Zambrano",
+    "url": "https://www.jmlr.org/papers/v26/22-1133.html",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "pdf_url": "https://www.jmlr.org/papers/volume26/22-1133/22-1133.pdf",
+    "sha256": "faeace329c93d615ccff0b9656339b5ea8fc3bf03180c241adcf319c0f33fcc5",
+    "source_bytes": 200655,
+    "source_pages": 6,
+    "pages": {"first": 3, "last": 4}
   }
 }
