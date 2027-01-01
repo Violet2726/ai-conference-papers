@@ -217,6 +217,39 @@ def test_complete_scores_preserve_relative_gain_roles_and_leave_other_sentences_
     assert restore(text, slots) == source
 
 
+def test_cutoffs_travel_with_the_metric_and_a_paired_value_is_one_observation():
+    source = "We report 2.3% MAP@10 on TEST1 and 4–6% MRR@5 on TEST2."
+    protected, slots = label_expressions(*protect(source, translate_counts=True))
+    assert restore(protected, slots) == source
+    assert slots["[[Value_V4]]"] == "4–6%"
+    assert slots["[[Measure_V2]]"] == "MAP@10" and slots["[[Measure_V5]]"] == "MRR@5"
+    assert results_by_setting(protected, slots) == {
+        "Setting_V3": "Value_V1 Measure_V2",
+        "Setting_V6": "Value_V4 Measure_V5",
+    }
+    target = "在 TEST2 上 MRR@5 为 4–6%，在 TEST1 上 MAP@10 为 2.3%。"
+    assert result_alignment(source, target) is True
+    for a, b in (("MRR@5", "MAP@10"), ("4–6%", "2.3%")):
+        exchanged = target.replace(a, "#").replace(b, a).replace("#", b)
+        assert result_alignment(source, exchanged) is False
+        assert needs_claim_review(source, exchanged)
+    assert result_alignment(source, target.replace("4–6%", "6%")) is None
+
+
+def test_repeated_measure_at_different_cutoffs_keeps_each_setting():
+    source = "We measured 0.74 R@5 on DEV1 and 0.65 R@20 on DEV2."
+    target = "在 DEV1 上 R@5 为 0.74，在 DEV2 上 R@20 为 0.65。"
+    assert result_alignment(source, target) is True
+    assert result_alignment(source, "在 DEV1 上 R@20 为 0.74，在 DEV2 上 R@5 为 0.65。") is False
+    # A cutoff is not itself a measured score. Nor is the last endpoint
+    # of a range a complete score with an inherited unit.
+    for value, tail in (("IoU@0.5", "0.5"), ("1.5–2.5 mAP", "2.5 mAP"), ("1.5—2.5 mAP", "2.5 mAP")):
+        incomplete = f"We evaluate {value} on DEV1 and 0.65 R@20 on DEV2."
+        assert (
+            result_alignment(incomplete, f"在 DEV1 上为 {tail}，在 DEV2 上 R@20 为 0.65。") is None
+        )
+
+
 @pytest.mark.parametrize(
     "original",
     [

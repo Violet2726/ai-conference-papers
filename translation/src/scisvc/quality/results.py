@@ -4,13 +4,21 @@ import re
 from collections import Counter
 
 from scisvc.quality.measurements import _FALL, _RISE, _UNITS
-from scisvc.text_shape import MARKER_PATTERN, RICH_TAG_PATTERN, source_sentences
+from scisvc.text_shape import (
+    MARKER_PATTERN,
+    METRIC_AT,
+    PERCENT_PAIR,
+    RICH_TAG_PATTERN,
+    source_sentences,
+)
 
 # A reported quantity and its named context are different roles. Their
 # *order* is language-dependent. Do not infer a swap from order or from
 # proximity alone. Require a complete noun phrase on either side of the
 # source preposition and an explicit locative and result in the target.
-_SCALAR = r"[+−-]?\d+(?:\.\d+)?[%‰]?"
+_AMOUNT = rf"(?:{PERCENT_PAIR.pattern}|[+−-]?\d+(?:\.\d+)?[%‰]?)"
+# A digit terminating a setting or cutoff is not a preceding observation.
+_START = r"(?<![\w@.,+−–—-])"
 _NAME = r"[A-Z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)*"
 _ABBREVIATION = r"[a-z]?[A-Z][A-Z0-9]{1,14}(?:-[A-Z0-9]{1,8})*"
 _METRIC = rf"(?:[A-Z][a-z]{{1,15}}[ -])?{_ABBREVIATION}"
@@ -41,8 +49,8 @@ _MEASURE = "|".join(_MEASURES)
 _SETTING_MEASURE = re.compile(rf"\s+({_MEASURE})(?=\s*(?:$|[,.;:)]|and\b|or\b|but\b))")
 _LOCATION = r"在\s*{}\s*(?:数据集|测试集|基准|场景)?[上中下]"
 _BARE_RESULT = rf"\s*[，,]?\s*(?:{'|'.join(sorted(_RISE | _FALL))}|为|达到)了?\s*约?\s*"
-_SCALE = rf"(?:{_PAIR.pattern}|{_METRIC}|{_MEASURE}|[a-zμ]{{1,10}})"
-_SCORE = re.compile(rf"(?<![\w.,+−-])({_SCALAR})\s+({_ABBREVIATION})(?![\w/-])")
+_SCALE = rf"(?:{METRIC_AT.pattern}|{_PAIR.pattern}|{_METRIC}|{_MEASURE}|[a-zμ]{{1,10}})"
+_SCORE = re.compile(rf"{_START}({_AMOUNT})\s+({_ABBREVIATION})(?![\w/@-])")
 _PLACE = MARKER_PATTERN.pattern
 _LABEL = r"[a-z]?[A-Z][A-Za-z0-9]*(?:[-@_.][A-Za-z0-9]+)*"
 _PERCENTAGE = r"\d+(?:\.\d+)?%"
@@ -54,11 +62,11 @@ _PARALLEL = re.compile(
 )
 _LIST_JOIN = re.compile(r"\s*(?:和|与|及|以及|、|，|,)\s*")
 _RESULT = re.compile(
-    rf"(?<![\w.,+−-])(?P<value>{_SCALAR}|{_PLACE})"
+    rf"{_START}(?P<value>{_AMOUNT}|{_PLACE})"
     rf"(?:\s+(?P<unit>{_SCALE}|{_PLACE}))?"
     rf"\s+(?:on|for|in|using)\s+(?P<name>{_NAME}|{_PLACE})(?![\w-])"
 )
-_PREVIOUS_AMOUNT = re.compile(rf"({_SCALAR}|{_PLACE})\s*(?:,|,?\s+(?:and|or))\s*$")
+_PREVIOUS_AMOUNT = re.compile(rf"{_START}({_AMOUNT}|{_PLACE})\s*(?:,|,?\s+(?:and|or))\s*$")
 _NEXT_SETTING = re.compile(rf"\s*(?:,|,?\s+(?:and|or))\s+({_NAME}|{_PLACE})(?![\w-])")
 # A result may be a verbal predicate or the complement of a copula.
 # Keep every coordination outside the two arguments. Never cross another
@@ -74,6 +82,10 @@ def measured_value(value: str) -> str:
     return score[1] if (score := _SCORE.fullmatch(value)) else value
 
 
+def named_metric(value: str) -> bool:
+    return bool(METRIC_AT.fullmatch(value) or re.fullmatch(_METRIC, value))
+
+
 def _reports(source: str, markers: dict[str, str]):
     for match in _RESULT.finditer(source):
         amount = markers.get(match["value"], match["value"])
@@ -87,18 +99,18 @@ def _reports(source: str, markers: dict[str, str]):
             if scale:
                 continue
             amount = score[1]
-        if not re.fullmatch(_SCALAR, amount) or amount.lstrip("+−-").isdecimal():
+        if not re.fullmatch(_AMOUNT, amount) or amount.lstrip("+−-").isdecimal():
             continue
         # The last item of a list can carry a shared unit. Matching it
         # to the first member of a second list reverses "respectively".
-        previous = _PREVIOUS_AMOUNT.search(source[max(0, match.start() - 64) : match.start()])
+        previous = _PREVIOUS_AMOUNT.search(source, max(0, match.start() - 64), match.start())
         following = _NEXT_SETTING.match(source, match.end())
-        if (previous and re.fullmatch(_SCALAR, markers.get(previous[1], previous[1]))) or (
+        if (previous and re.fullmatch(_AMOUNT, markers.get(previous[1], previous[1]))) or (
             following and re.fullmatch(_NAME, markers.get(following[1], following[1]))
         ):
             continue
         if scale and not (
-            re.fullmatch(_METRIC, scale)
+            named_metric(scale)
             or scale.lower() in _UNITS
             or scale in _MEASURES
             or _PAIR.fullmatch(scale.replace(" 和 ", " and ").replace(" 或 ", " or "))
@@ -416,10 +428,13 @@ def _setting_alignment(source: str, target: str) -> bool | None:
     terms = {}
     for report in reports:
         unit = report["unit"] or ""
-        terms[report["name"]] = [
-            report["value"],
-            *re.findall(rf"(?<![a-zA-Z0-9]){_ABBREVIATION}\b", unit),
-        ]
+        # The same measure at two cutoffs can have different owners.
+        labels = (
+            [unit]
+            if METRIC_AT.fullmatch(unit)
+            else re.findall(rf"(?<![a-zA-Z0-9]){_ABBREVIATION}\b", unit)
+        )
+        terms[report["name"]] = [report["value"], *labels]
     counts = Counter(term for values in terms.values() for term in values)
     measures = [_measure_alignment(r, reports, locations, target) for r in reports]
     if False in measures:
