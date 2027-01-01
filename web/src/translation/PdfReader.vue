@@ -187,16 +187,30 @@ function toggleSearch() {
   findOrigin = finding.value ? comparisonSpot() : undefined
   if (!finding.value) void nextTick(() => findButton.value?.focus({ preventScroll: true }))
 }
-function findPage(n: number) {
-  if (n === page.value || !pages.value || n < 1 || n > pages.value) return
+function rememberFindOrigin() {
   if (findOrigin) {
     back.value.push(findOrigin)
     findOrigin = undefined
   }
+}
+function findPage(n: number) {
+  if (n === page.value || !pages.value || n < 1 || n > pages.value) return
+  rememberFindOrigin()
   jump(n)
 }
 function reveal(rect: DOMRect) {
   if (!surface.value || !layout) return
+  const visible = viewport.value?.getBoundingClientRect()
+  if (
+    visible &&
+    rect.top >= visible.top &&
+    rect.bottom <= visible.bottom &&
+    rect.left >= visible.left &&
+    rect.right <= visible.right
+  )
+    return
+  // Reaching a distant column or a footnote on the current page is also a jump.
+  rememberFindOrigin()
   const box = surface.value.getBoundingClientRect()
   scrollToPoint(layout.onPage({ x: rect.left + rect.width / 2 - box.left, y: rect.top - box.top }))
 }

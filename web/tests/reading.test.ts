@@ -16,12 +16,52 @@ import {
 } from '../../contracts/position.ts'
 import { reconcile } from '../src/library/exchange.ts'
 import { Core } from '../../paperdata/reader/core.ts'
+import { pdfSearch } from '../src/translation/pdf-find.ts'
 import { externalLink, resolveDestination } from '../src/translation/navigation.ts'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import type { Task } from '../../contracts/translation.ts'
 
 const id = 'icml-2024-35052'
 const digest = '5'.repeat(64)
+
+test('PDF find maps synthetic EOLs to printed runs, reuses pages and stops on close', async () => {
+  const requests: number[] = []
+  const released: number[] = []
+  const lines = ['🧠 data', 'pre-', 'processing and low-', 'rank maps, x².']
+  const doc = {
+    numPages: 3,
+    async getPage(page: number) {
+      requests.push(page)
+      return {
+        async getTextContent(options: object) {
+          assert.deepEqual(options, { disableNormalization: true })
+          return { items: lines.map((str) => ({ str, hasEOL: true })) }
+        },
+        cleanup() {
+          released.push(page)
+        },
+      }
+    },
+  } as unknown as PDFDocumentProxy
+  const scan = pdfSearch(doc, () => 2)
+  const current = new AbortController()
+  const found = scan('preprocessing and low-rank', current.signal)
+  const first = (await found.next()).value!.hits[0]!
+  assert.equal(first.page, 2)
+  assert.equal(lines.join('').slice(first.from, first.to), 'pre-processing and low-rank')
+  current.abort()
+  await assert.rejects(found.next(), { name: 'AbortError' })
+  assert.deepEqual(requests, [2])
+
+  const signal = new AbortController().signal
+  const order: number[] = []
+  for await (const { hits } of scan('rank', signal)) order.push(hits[0]!.page)
+  assert.deepEqual(order, [2, 3, 1])
+  assert.equal((await scan('x2', signal).next()).done, true)
+  assert.deepEqual(requests, [2, 3, 1])
+  assert.deepEqual(released, [3, 1])
+})
+
 function translated(now = 100): Task {
   const task = initial(
     randomUUID(),

@@ -38,21 +38,22 @@ import PapersCore
                     hits.append(contentsOf: rows)
                     progress = Double(page) / Double(total)
                 }
-            } catch { if !Task.isCancelled { failure = error.localizedDescription } }
+            } catch let error as PDFError {
+                if !Task.isCancelled { failure = error.localizedDescription }
+            } catch {
+                if !Task.isCancelled { failure = "未能查完全部页面，请尝试更短的词组。" }
+            }
         }
     }
 }
 private extension PDFHit {
     var emphasis: AttributedString {
-        func snippet(_ source: String) -> AttributedString {
-            AttributedString(source.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression))
-        }
-        var text = snippet(before)
-        var hit = snippet(match)
+        var text = AttributedString(snippet.before)
+        var hit = AttributedString(snippet.hit)
         hit.inlinePresentationIntent = .stronglyEmphasized
         hit.foregroundColor = .accentColor
         text.append(hit)
-        text.append(snippet(after))
+        text.append(AttributedString(snippet.after))
         return text
     }
 }
@@ -67,6 +68,9 @@ struct FindSheet: View {
             ScrollViewReader { scroll in
                 List {
                     if !search.hits.isEmpty {
+                        if let failure = search.failure {
+                            Label(failure, systemImage: "exclamationmark.triangle").font(.callout)
+                        }
                         Section(search.hits.count == DocumentAnalysis.hitLimit ? "仅显示前 \(search.hits.count) 处" : "找到 \(search.hits.count) 处") {
                             ForEach(search.hits.enumerated(), id: \.element.id) { index, hit in
                                 Button {
@@ -100,7 +104,7 @@ struct FindSheet: View {
                 }
                 .overlay {
                     if search.busy && search.hits.isEmpty { ProgressView() }
-                    else if let failure = search.failure { ContentUnavailableView(failure, systemImage: "doc.text") }
+                    else if let failure = search.failure, search.hits.isEmpty { ContentUnavailableView(failure, systemImage: "doc.text") }
                     else if !search.query.isEmpty && search.hits.isEmpty { ContentUnavailableView.search(text: search.query) }
                 }
             }

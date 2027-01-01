@@ -5,7 +5,7 @@ import PapersCore
 struct PDFHit: Identifiable, Sendable {
     let page: Int
     let range: NSRange
-    let before, match, after: String
+    let snippet: SearchEvidence.Snippet
     var id: String { "\(page)-\(range.location)" }
 }
 
@@ -70,7 +70,7 @@ actor DocumentAnalysis {
         try Task.checkCancellation()
         guard let document = PDFDocument(url: url), let page = document.page(at: index - 1),
               let text = page.string else { return nil }
-        let matches = PDFTextSearch(quote.text).ranges(in: text, limit: spread ? 12 : 2)
+        let matches = try PDFTextSearch(quote.text).matches(in: text, limit: spread ? 12 : 2).map(\.range)
         if !spread { return matches.count == 1 ? matches.first : nil }
         guard matches.count < 12 else { return nil }
         let bounds = page.bounds(for: .cropBox)
@@ -92,17 +92,10 @@ actor DocumentAnalysis {
         var count = 0
         for index in 0..<document.pageCount {
             try Task.checkCancellation()
-            autoreleasepool {
+            try autoreleasepool {
                 guard let page = document.page(at: index)?.string else { return }
-                let text = page as NSString
-                for range in search.ranges(in: page, limit: Self.hitLimit - count) {
-                    let start = max(0, range.location - 42)
-                    let end = min(text.length, NSMaxRange(range) + 66)
-                    let context = text.rangeOfComposedCharacterSequences(for: NSRange(location: start, length: end - start))
-                    let before = NSRange(location: context.location, length: range.location - context.location)
-                    let after = NSRange(location: NSMaxRange(range), length: NSMaxRange(context) - NSMaxRange(range))
-                    hits.append(PDFHit(page: index + 1, range: range, before: text.substring(with: before),
-                                       match: text.substring(with: range), after: text.substring(with: after)))
+                for match in try search.matches(in: page, limit: Self.hitLimit - count) {
+                    hits.append(PDFHit(page: index + 1, range: match.range, snippet: match.snippet))
                     count += 1
                 }
             }

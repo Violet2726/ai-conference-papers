@@ -577,7 +577,7 @@ function paperPdf(prose = false) {
           (i + 1) +
           ' documents the temperature trace for a second observation of the sample.) Tj',
       ).join(' ')
-    : ''
+    : '0 -16 Td (Robust inter-) Tj 0 -11 Td (pretability with PMI-) Tj 0 -11 Td (based metrics) Tj'
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R /Dests << /figure [4 0 R /XYZ 20 410 null] >> /Outlines 9 0 R >>',
     '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 310 480] /Resources << /Font << /F1 6 0 R >> >> >>',
@@ -855,8 +855,20 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
   await field.press('Shift+Enter')
   await expect(counter).toHaveText('1 / 2')
   await expect(page.getByLabel('PDF 页码')).toHaveValue('1')
+  await field.fill('other')
+  await field.fill('interpretability with PMI-based')
+  await expect(counter).toHaveText('1 / 1')
+  // Highlight only the printed runs, including both original hyphens.
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        Array.from(CSS.highlights.get('paper-active') ?? [], (range) => range.toString()).join(''),
+      ),
+    )
+    .toBe('inter-pretability with PMI-based')
   await field.fill('missing anchor')
   await expect(counter).toHaveText('无匹配')
+  expect(await page.evaluate(() => CSS.highlights.has('paper-active'))).toBe(false)
   await field.press('Escape')
   await expect(field).toHaveCount(0)
   await expect(reader.getByRole('button', { name: '在 PDF 中查找' })).toBeFocused()

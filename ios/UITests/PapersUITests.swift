@@ -364,6 +364,7 @@ final class PapersUITests: XCTestCase {
         type("typically", in: find, app: app)
         let hit = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pdfHit-'")).firstMatch
         XCTAssertTrue(hit.waitForExistence(timeout: 15))
+        XCTAssertTrue(hit.label.contains("typically"), hit.label)
         capture("Find")
         hit.tap()
         let quote = app.buttons["excerpt"]

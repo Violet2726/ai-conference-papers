@@ -2,8 +2,7 @@
 import { ref, watch, onBeforeUnmount, onMounted } from 'vue'
 import { ChevronDown, ChevronUp, Search, X } from '@lucide/vue'
 import type { PDFDocumentProxy, TextLayer } from 'pdfjs-dist'
-import type { EventBus, PDFFindController } from 'pdfjs-dist/web/pdf_viewer.mjs'
-import { loadModule } from '../ui/assets.ts'
+import { pdfSearch, type Hit } from './pdf-find.ts'
 import { t } from '../ui/preferences.ts'
 
 const props = defineProps<{ doc: PDFDocumentProxy; page: number; layer: TextLayer | undefined }>()
@@ -13,10 +12,11 @@ const query = ref('')
 const current = ref(0),
   total = ref(0),
   pending = ref(false),
+  truncated = ref(false),
   unavailable = ref(false)
-let events: EventBus | undefined, find: PDFFindController | undefined
-let dest = false,
-  closed = false
+const scan = pdfSearch(props.doc, () => props.page)
+const hits: Hit[] = []
+let dest = false
 const focus = () => {
   field.value?.focus({ preventScroll: true })
   field.value?.select()
@@ -29,135 +29,108 @@ function clear() {
 function paint() {
   clear()
   const layer = props.layer
-  if (!find || !layer || !query.value.trim() || closed) return
-  const index = props.page - 1
-  const offsets: number[] = find.pageMatches?.[index] ?? []
-  const sizes: number[] = find.pageMatchesLength?.[index] ?? []
-  const selected = find.selected
-  const active = selected?.pageIdx === index ? selected.matchIdx : -1
-  const others: Range[] = []
-  let selectedRange: Range | undefined
-  // PDF.js reports offsets in the original concatenated text items, not
-  // DOM innerText. Walk both ordered lists once, including ligatures and EOLs.
+  if (!layer || !hits.length) return
   const strings = layer.textContentItemsStr
   const nodes = layer.textDivs
+  const active = hits[current.value - 1]
+  const selected: Range[] = [],
+    others: Range[] = []
   let i = 0,
     base = 0
-  for (let n = 0; n < offsets.length; n++) {
-    const from = offsets[n]!,
-      to = from + sizes[n]!
-    while (i < strings.length && base + strings[i]!.length <= from) base += strings[i++]!.length
-    const first = nodes[i]?.firstChild,
-      start = from - base
-    while (i < strings.length && base + strings[i]!.length < to) base += strings[i++]!.length
-    const last = nodes[i]?.firstChild
-    if (
-      !first ||
-      !last ||
-      first.nodeType !== 3 ||
-      last.nodeType !== 3 ||
-      !first.isConnected ||
-      !last.isConnected
-    )
-      continue
-    const range = new Range()
-    range.setStart(first, start)
-    range.setEnd(last, to - base)
-    if (n === active) selectedRange = range
-    else others.push(range)
+  for (const hit of hits) {
+    if (hit.page !== props.page) continue
+    while (i < strings.length && base + strings[i]!.length <= hit.from) base += strings[i++]!.length
+    // Column layout can move adjacent text runs to different DOM parents
+    // or reorder them visually. Never highlight unrelated text in between.
+    for (let k = i, offset = base; k < strings.length && offset < hit.to; k++) {
+      const end = offset + strings[k]!.length
+      const node = nodes[k]?.firstChild
+      if (end > offset && node?.nodeType === 3 && node.isConnected && node.nodeValue === strings[k]) {
+        const range = new Range()
+        range.setStart(node, Math.max(0, hit.from - offset))
+        range.setEnd(node, Math.min(end, hit.to) - offset)
+        if (hit === active) selected.push(range)
+        else others.push(range)
+      }
+      offset = end
+    }
   }
   if (CSS.highlights) {
-    const normal = new Highlight()
-    for (const r of others) normal.add(r)
-    CSS.highlights.set('paper-find', normal)
-    if (selectedRange) CSS.highlights.set('paper-active', new Highlight(selectedRange))
+    for (const [key, ranges] of [
+      ['paper-find', others],
+      ['paper-active', selected],
+    ] as const) {
+      if (!ranges.length) continue
+      const highlight = new Highlight()
+      for (const range of ranges) highlight.add(range)
+      CSS.highlights.set(key, highlight)
+    }
   }
-  if (dest && selectedRange) {
-    const bounds = selectedRange.getClientRects()[0]
+  if (dest && selected.length) {
+    const bounds = selected[0]!.getClientRects()[0]
     if (bounds) {
       dest = false
       emit('reveal', bounds)
     }
   }
 }
-function search(again = false, previous = false) {
-  const term = query.value.trim()
-  if (!again) {
-    current.value = total.value = 0
-    clear()
-  }
-  if (!term) {
-    pending.value = false
-    events?.dispatch('findbarclose', {})
-    return
-  }
-  pending.value = true
-  events?.dispatch('find', {
-    query: term,
-    type: again ? 'again' : '',
-    caseSensitive: false,
-    entireWord: false,
-    highlightAll: true,
-    findPrevious: previous,
-    matchDiacritics: false,
-  })
+function select(index: number) {
+  const hit = hits[index]
+  if (!hit) return
+  current.value = index + 1
+  dest = true
+  if (hit.page === props.page) paint()
+  else emit('goto', hit.page)
 }
-watch(query, () => search())
-watch(() => props.layer, paint, { flush: 'post' })
-onMounted(async () => {
-  focus()
+function step(previous = false) {
+  if (hits.length) select((current.value - 1 + (previous ? -1 : 1) + hits.length) % hits.length)
+}
+async function search(term: string, signal: AbortSignal) {
   try {
-    const lib = await loadModule(() => import('pdfjs-dist/web/pdf_viewer.mjs'))
-    if (closed) return
-    events = new lib.EventBus()
-    const links = new lib.PDFLinkService({ eventBus: events })
-    links.setDocument(props.doc)
-    links.setViewer({
-      get currentPageNumber() {
-        return props.page
-      },
-      set currentPageNumber(n: number) {
-        if (closed || !query.value.trim()) return
-        dest = true
-        if (n !== props.page) emit('goto', n)
-      },
-    })
-    find = new lib.PDFFindController({ linkService: links, eventBus: events })
-    find.onIsPageVisible = (n: number) => props.page === n
-    find.setDocument(props.doc)
-    const count = ({ matchesCount }: { matchesCount: { current: number; total: number } }) => {
-      current.value = matchesCount.current
-      total.value = matchesCount.total
+    for await (const group of scan(term, signal)) {
+      if (signal.aborted) return
+      hits.push(...group.hits)
+      total.value = hits.length
+      truncated.value = group.truncated
+      if (!current.value) select(0)
+      else if (group.hits[0]?.page === props.page) paint()
     }
-    events.on('updatetextlayermatches', ({ pageIndex }: { pageIndex: number }) => {
-      if (pageIndex === -1 || pageIndex === props.page - 1) paint()
-    })
-    events.on('updatefindmatchescount', count)
-    events.on(
-      'updatefindcontrolstate',
-      (event: { state: number; matchesCount: { current: number; total: number } }) => {
-        pending.value = event.state === lib.FindState.PENDING
-        if (!pending.value) count(event)
-      },
-    )
-    if (query.value.trim()) search()
+    if (signal.aborted || !hits.length) return
+    // Search from the visible page for a quick first result. Number the
+    // final results from page one without moving the reader a second time.
+    const active = hits[current.value - 1]!
+    hits.sort((a, b) => a.page - b.page)
+    current.value = hits.indexOf(active) + 1
   } catch {
-    unavailable.value = true
-    pending.value = false
+    if (!signal.aborted) unavailable.value = true
+  } finally {
+    if (!signal.aborted) pending.value = false
   }
-})
-onBeforeUnmount(() => {
-  closed = true
+}
+watch(query, (value, _, cancel) => {
+  const text = value.trim()
   clear()
-  // PDF.js clears the pending extraction queue on a null document.
-  find?.setDocument(null!)
+  hits.length = 0
+  current.value = total.value = 0
+  dest = truncated.value = unavailable.value = false
+  pending.value = !!text
+  if (!text) return
+  const task = new AbortController()
+  const delay = setTimeout(() => void search(text, task.signal), 180)
+  cancel(() => {
+    clearTimeout(delay)
+    task.abort()
+  })
 })
+watch(() => props.layer, paint, { flush: 'post' })
+onMounted(focus)
+onBeforeUnmount(clear)
 </script>
 <template>
   <form
     role="search"
     class="pdf-find"
-    @submit.prevent="search(true)"
+    @submit.prevent="step()"
     @keydown.esc.prevent.stop="emit('close')"
   >
     <label>
@@ -176,21 +149,35 @@ onBeforeUnmount(() => {
           (e) => {
             if (!e.isComposing) {
               e.preventDefault()
-              search(true, e.shiftKey)
+              step(e.shiftKey)
             }
           }
         "
       />
-      <span role="status" aria-live="polite">
+      <span
+        role="status"
+        aria-live="polite"
+        :title="
+          truncated
+            ? t(
+                '仅列出前一万处匹配，请缩小查找范围',
+                'Showing the first 10,000 matches. Try a longer phrase.',
+              )
+            : undefined
+        "
+      >
         {{
-          unavailable
-            ? t('查找不可用', 'Unavailable')
-            : !query.trim()
-              ? ''
-              : pending
-                ? '…'
-                : total
-                  ? current + ' / ' + total
+          !query.trim()
+            ? ''
+            : total
+              ? current +
+                ' / ' +
+                total +
+                (unavailable ? t('（部分）', ' (partial)') : truncated ? '+' : pending ? '…' : '')
+              : unavailable
+                ? t('查找不可用', 'Unavailable')
+                : pending
+                  ? '…'
                   : t('无匹配', 'No results')
         }}
       </span>
@@ -200,7 +187,7 @@ onBeforeUnmount(() => {
       class="icon"
       :aria-label="t('上一个匹配', 'Previous match')"
       :disabled="!total"
-      @click="search(true, true)"
+      @click="step(true)"
     >
       <ChevronUp />
     </button>
@@ -209,7 +196,7 @@ onBeforeUnmount(() => {
       class="icon"
       :aria-label="t('下一个匹配', 'Next match')"
       :disabled="!total"
-      @click="search(true)"
+      @click="step()"
     >
       <ChevronDown />
     </button>

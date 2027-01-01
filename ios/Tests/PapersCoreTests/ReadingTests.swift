@@ -84,21 +84,40 @@ import Testing
     #expect(ReadingViewport(page: 1, widthRatio: 19).widthRatio == 12)
 }
 
-@Test func pdfMatchesUseOriginalUTF16OffsetsAcrossLineBreaksAndLigatures() {
+@Test func pdfMatchesUseOriginalUTF16OffsetsAcrossLineBreaksAndLigatures() throws {
     // Strings split across real lines on ACL 2023 short.133.
     let page = "🧠 Open-\ndomain re-\ntriever, signiﬁcant and typi-\ncally.\n检索\n增强。"
-    func selected(_ term: String) -> [String] {
-        PDFTextSearch(term).ranges(in: page, limit: 4).map { (page as NSString).substring(with: $0) }
+    func selected(_ term: String) throws -> [String] {
+        try PDFTextSearch(term).matches(in: page, limit: 4).map { (page as NSString).substring(with: $0.range) }
     }
-    #expect(selected("retriever") == ["re-\ntriever"])
-    #expect(selected("open-domain") == ["Open-\ndomain"])
-    #expect(selected("significant") == ["signiﬁcant"])
-    #expect(selected("and typically") == ["and typi-\ncally"])
-    #expect(selected("检索增强") == ["检索\n增强"])
-    #expect(selected("🧠").first?.utf16.count == 2)
-    #expect(PDFTextSearch("x2").ranges(in: "x²", limit: 1).isEmpty)
-    #expect(PDFTextSearch("alpha").ranges(in: "alpha alpha alpha", limit: 2).count == 2)
-    #expect(PDFTextSearch(" ").ranges(in: " ", limit: 1).isEmpty)
+    #expect(try selected("retriever") == ["re-\ntriever"])
+    #expect(try selected("open-domain") == ["Open-\ndomain"])
+    #expect(try selected("significant") == ["signiﬁcant"])
+    #expect(try selected("and typically") == ["and typi-\ncally"])
+    #expect(try selected("检索增强") == ["检索\n增强"])
+    #expect(try selected("🧠").first?.utf16.count == 2)
+    #expect(try PDFTextSearch("x2").matches(in: "x²", limit: 1).isEmpty)
+    #expect(try PDFTextSearch("alpha").matches(in: "alpha alpha alpha", limit: 2).count == 2)
+    #expect(try PDFTextSearch(" ").matches(in: " ", limit: 1).isEmpty)
+}
+
+@Test func pdfPreviewsReadThroughWrapsButKeepThePrintedSelection() throws {
+    let quote = "inter-\npretability. We analyze an alternative PMI-\nbased"
+    let query = "interpretability. We analyze an alternative PMI-based"
+    let page = "🧠 A useful example of a method for testing and measuring " + quote + " metric"
+    let results = try PDFTextSearch(query).matches(in: page, limit: 3)
+    let first = try #require(results.first)
+    #expect(results.count == 1)
+    #expect(first.snippet.hit == query)
+    #expect(first.snippet.before.hasPrefix("…"))
+    #expect(first.snippet.before.hasSuffix("measuring "))
+    #expect(first.snippet.after == " metric")
+    #expect((page as NSString).substring(with: first.range) == quote)
+    let wrapped = "Open-\ndomain systems typi-\ncally search 检\n索."
+    let hit = try #require(PDFTextSearch("typically").matches(in: wrapped, limit: 1).first)
+    #expect(hit.snippet.before == "Open-domain systems ")
+    #expect(hit.snippet.hit == "typically")
+    #expect(try PDFTextSearch("检索").matches(in: wrapped, limit: 1).first?.snippet.hit == "检索")
 }
 
 @Test func jumpHistoryRestoresColumnZoomAndDropsSupersededBranch() {
