@@ -4,10 +4,51 @@ from scisvc.errors import ServiceError
 from scisvc.paragraph_validation import validate_paragraph
 from scisvc.protection import protect, restore
 from scisvc.quality.language import required_han_count
-from scisvc.quality.numbers import _validate_preserved_numbers, numeric_tokens
+from scisvc.quality.numbers import _validate_preserved_numbers, missing_count, numeric_tokens
 from scisvc.quality.rich_text import visible_prose
 from scisvc.text_normalization import without_engine_apparatus
 from scisvc.translation.contents import _render_dotted_leaders
+
+
+@pytest.mark.parametrize(
+    ("source", "target"),
+    [
+        ("We tested 24 noisy channels.", "我们测试了有噪声的信道。24"),
+        ("We used 42 layers. Our results:", "我们使用了多层。结果如下：42"),
+        ("The loss fell by 8% on the test set.", "测试集损失下降了。8%。"),
+        ("A total of 1.5 million pairs were labelled.", "标注了样本对。150 万"),
+        ("We evaluated 23 tasks in <b>23</b> groups.", "在不同组评估了 23 项任务。<b>23</b>"),
+    ],
+)
+def test_terminal_quantity_cannot_pay_for_a_missing_modifier(source, target):
+    with pytest.raises(ServiceError, match="detached a quantity") as error:
+        _validate_preserved_numbers(source, target)
+    assert error.value.details == {"detached_quantity": True}
+
+
+@pytest.mark.parametrize(
+    ("source", "target"),
+    [
+        ("We tested 24 noisy channels.", "测试的含噪信道数为 24。"),
+        ("We tested 24 noisy channels.", "测试的含噪信道数：24"),
+        ("We used 42 layers. Our results:", "我们使用了 42 层。结果如下："),
+        ("Was it successful? 13", "成功了吗？13"),
+        ("See the appendix. 20", "见附录。20"),
+        ("We compared 8 samples. 8", "我们比较了 8 个样本。8"),
+        ("The new score is 0.23.", "新得分为 0.23。"),
+        ("A total of 1.5 million pairs were labelled.", "共标注 150 万个样本对。"),
+    ],
+)
+def test_terminal_results_footnotes_and_decimals_are_not_detached(source, target):
+    _validate_preserved_numbers(source, target)
+
+
+def test_no_count_guess_for_years_labels_scores_or_exact_copies():
+    assert not missing_count("In [[V1]] the result changed.", "结果发生变化。", {"[[V1]]": "2022"})
+    assert not missing_count("See [[V1]].", "见。", {"[[V1]]": "13"})
+    assert not missing_count("The mean is [[V1]].", "平均值为。", {"[[V1]]": "7"})
+    assert not missing_count("In [[V1]] cells", "在8个细胞内", {"[[V1]]": "8"})
+    assert missing_count("In [[V1]] cells", "在[[V8]]组细胞内", {"[[V1]]": "8"})
 
 
 def test_digit_led_identifiers_move_whole_and_keep_the_numeric_tail():

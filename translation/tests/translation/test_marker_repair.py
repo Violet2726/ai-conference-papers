@@ -375,6 +375,32 @@ def test_internal_tags_values_and_blank_prose_cannot_be_inferred_from_edges(
         restore_model_text(translator, candidate, *protect(source))
 
 
+@pytest.mark.parametrize(
+    ("candidate", "issue"),
+    [("我们比较了多种热处理方案。", "missing"), ("我们比较了多种热处理方案。[[V1]]", "detached")],
+)
+def test_count_needs_its_clause_and_classifier_with_one_correction(monkeypatch, candidate, issue):
+    from scisvc.translation.paragraphs import validate_candidate
+
+    source = "We compared 73 different heat treatments."
+    protected, markers = protect(source)
+    calls = []
+
+    def completion(messages, **options):
+        calls.append(messages)
+        # A misattached count already has exactly one marker. An omitted
+        # count cannot recover its classifier by inserting a marker alone.
+        assert "measure word" in messages[0]["content"]
+        assert "73" not in str(messages)
+        return json.dumps({"translation": "我们比较了 [[V1]] 种不同的热处理方案。"})
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    assert validate_candidate(translator, source, protected, candidate, markers) == (
+        "我们比较了 73 种不同的热处理方案。"
+    )
+    assert len(calls) == 1, issue
+
+
 def test_marker_repair_restores_missing_marker_without_rewriting_translation(monkeypatch):
     source_request, markers = protect("The values are 95% and 30%.")
     first, second = markers

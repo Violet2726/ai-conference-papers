@@ -9,6 +9,7 @@ from scisvc.quality.rich_text import flatten_rich_text
 from scisvc.text_shape import (
     DOTTED_LEADERS_PATTERN,
     IDENTIFIER_WITH_DIGIT_PATTERN,
+    MARKER_PATTERN,
     METRIC_AT,
     NUMBER_PATTERN,
     RICH_TAG_PATTERN,
@@ -143,6 +144,44 @@ _PERCENT_OF = re.compile(r"百分之\s*([-+−]?\d[\d,]*(?:\.\d+)?)")
 
 
 _PERMILLE_OF = re.compile(r"千分之\s*([-+−]?\d[\d,]*(?:\.\d+)?)")
+
+
+_NUMBER_TAIL = re.compile(
+    rf"([。！？!?：:]|\.(?=\s))\s*+({NUMBER_PATTERN.pattern})\s*+(?:[万亿]\s*+)?[。.]?\s*+\Z"
+)
+_FOLLOWING_PROSE = re.compile(r"\s+(?:[万亿]\s+)?[A-Za-z][A-Za-z-]+\b")
+
+
+def missing_count(source: str, candidate: str, missing: dict[str, str]) -> bool:
+    """Would inserting a bare integer require translating the noun phrase again?"""
+    values = {
+        key
+        for key, value in missing.items()
+        if value.isdecimal() and not re.fullmatch(r"(?:19|20)\d\d", value)
+    }
+    if not values:
+        return False
+    spelled = set(NUMBER_PATTERN.findall(MARKER_PATTERN.sub(" ", candidate)))
+    return any(
+        marker[0] in values
+        and missing[marker[0]] not in spelled
+        and _FOLLOWING_PROSE.match(source, marker.end())
+        for marker in MARKER_PATTERN.finditer(source)
+    )
+
+
+def _detached_quantity(source: str, translated: str) -> bool:
+    """A preserved number can be dumped after the last complete sentence.
+
+    Require evidence that *every* instance modifies prose. The same value
+    could otherwise be a separate answer, a footnote or a reference year.
+    A colon can introduce a result unless it ends the source fragment.
+    """
+    tail = _NUMBER_TAIL.search(translated)
+    if not tail or (tail[1] in ":：" and not source.rstrip().endswith((":", "："))):
+        return False
+    matches = [m for m in NUMBER_PATTERN.finditer(source) if m[0] == tail[2]]
+    return bool(matches) and all(_FOLLOWING_PROSE.match(source, m.end()) for m in matches)
 
 
 def _numeric_attachments(text: str) -> Counter:
@@ -451,6 +490,13 @@ def _validate_preserved_numbers(source: str, translated: str) -> None:
             ),
         }
         raise error
+    if _detached_quantity(source_text, translated_text):
+        raise ServiceError(
+            "PROTECTED_CONTENT_MISMATCH",
+            "The translation detached a quantity from the prose it modifies.",
+            422,
+            details={"detached_quantity": True},
+        )
     _validate_numeric_attachments(source_text, translated_text, excused_month_numbers)
     _validate_part_whole_relations(source_text, translated_text)
     source_urls = Counter(URL_PATTERN.findall(source))

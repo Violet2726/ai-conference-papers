@@ -11,6 +11,7 @@ from scisvc.errors import ServiceError
 from scisvc.json_input import model_json
 from scisvc.protection import ACRONYM, restore
 from scisvc.quality.claims import NEUTRAL_IMPROVEMENT, reversed_condition
+from scisvc.quality.numbers import missing_count
 from scisvc.text_shape import ENGINE_PLACEHOLDER_PATTERN, MARKER_PATTERN, RICH_TAG_PATTERN
 from scisvc.translation.markers import (
     _drop_literal_marker_duplicates,
@@ -24,7 +25,7 @@ from scisvc.translation.markers import (
     restore_spelled_identifiers,
     unwrap_marker_echoes,
 )
-from scisvc.translation.pieces import value_feedback
+from scisvc.translation.pieces import QUANTITY_FEEDBACK, value_feedback
 from scisvc.translation.prompts import (
     _MARKER_CONTRACT,
     ACADEMIC_TRANSLATION_PROMPT,
@@ -103,6 +104,16 @@ def _restore_markers(
     # clause with its label instead of paying for a marker-only insertion.
     if any(t[2:].partition("_")[0].lower() in REFERENCE_LABEL_WORDS for t in missing):
         raise ServiceError("PROTECTED_CONTENT_MISMATCH", "Missing reference in prose.", 422)
+    # An omitted count before prose can require a classifier and a new
+    # word order. A frozen insertion cannot add either. Leave year-shaped
+    # values, citations, stand-alone results and spelled copies alone.
+    if missing_count(source_request, candidate, missing):
+        raise ServiceError(
+            "PROTECTED_CONTENT_MISMATCH",
+            "A quantity is missing from its clause.",
+            422,
+            details={"detached_quantity": True, "missing_marker_count": len(missing)},
+        )
     repaired = session._completion(
         [
             {
@@ -335,6 +346,7 @@ def repair_translation(
         "protected source from scratch; never return an empty string or skip "
         "content. "
         + _MARKER_CONTRACT
+        + (QUANTITY_FEEDBACK if details.get("detached_quantity") else "")
         + (
             " The candidate omits whole sentences: the source has "
             f"{validation_details['source_sentences']} prose sentences but the "

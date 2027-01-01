@@ -103,6 +103,7 @@ def validate_candidate(
         return _restore_source_surface(
             source, space_rich_boundaries(translated), session.document_text
         )
+    validation_details: dict[str, object] | None = None
     try:
         translated, candidate = restore_model_text(
             session, candidate, protected_source, markers, formulas=formulas
@@ -110,6 +111,7 @@ def validate_candidate(
     except ServiceError as error:
         if error.code not in {"MODEL_OUTPUT_INVALID", "PROTECTED_CONTENT_MISMATCH"}:
             raise
+        validation_details = error.details
         translated = ""
 
     def checked(text: str) -> str:
@@ -137,7 +139,6 @@ def validate_candidate(
             return reduced
         return text
 
-    validation_details: dict[str, object] | None = None
     if translated:
         try:
             translated = checked(translated)
