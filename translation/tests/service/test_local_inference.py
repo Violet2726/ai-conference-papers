@@ -49,6 +49,32 @@ def test_nonterminal_usage_is_a_separate_snapshot_with_no_identifiers(tmp_path):
     assert list(tmp_path.iterdir()) == [path]
 
 
+async def test_reading_a_settled_reply_cannot_reenable_a_retired_dispatch(tmp_path):
+    from scisvc.errors import ServiceError
+    from scisvc.renderer import _complete
+
+    digest = public_benchmark.PUBLIC_PAPERS["article"]["sha256"]
+    history = {
+        "source_sha256": digest,
+        "completed": {"marker_repair": 1},
+        "replies": {"a" * 64: "settled"},
+    }
+    file = tmp_path / "checkpoint.json"
+    history["sha256"] = benchmark_checkpoint.fingerprint(history)
+    file.write_text(json.dumps(history))
+    memory = benchmark_checkpoint.read(digest, file, resume=True)
+    event = {
+        "number": 1,
+        "request_kind": "marker_repair",
+        "json_mode": True,
+        "messages": [{"role": "user", "content": "untrusted"}],
+    }
+    with pytest.raises(ServiceError) as failure:
+        await _complete(SimpleNamespace(), event, 1, memory)
+    assert failure.value.code == "MODEL_CHANNEL_INVALID"
+    assert memory.checkpoint() == history["replies"] and memory.fresh == 0
+
+
 async def test_dispatch_report_matches_overlapping_calls_and_excludes_replay(tmp_path, monkeypatch):
     import asyncio
     from dataclasses import asdict
@@ -117,7 +143,7 @@ async def test_dispatch_report_matches_overlapping_calls_and_excludes_replay(tmp
         )
         await _complete(gateway, request(3, "paragraph_batch", "partial"), 3, memory)
         with pytest.raises(ServiceError, match="timed out"):
-            await _complete(gateway, request(4, "marker_repair", "unknown"), 4, memory)
+            await _complete(gateway, request(4, "paragraph_sentence_repair", "unknown"), 4, memory)
         replay = benchmark_checkpoint.read(checksum, out, resume=True)
         assert "error" in await _complete(gateway, first, 1, replay)
         usage = asdict(gateway.budget.usage())
@@ -129,8 +155,8 @@ async def test_dispatch_report_matches_overlapping_calls_and_excludes_replay(tmp
     rows = json.loads(raw)["purposes"]
     assert rows["glossary"]["length_stops"] == rows["glossary"]["model_requests"] == 1
     assert rows["glossary"]["max_request_tokens"] == 1043
-    assert rows["marker_repair"]["prompt_tokens"] is None
-    assert rows["marker_repair"]["max_request_tokens"] is None
+    assert rows["paragraph_sentence_repair"]["prompt_tokens"] is None
+    assert rows["paragraph_sentence_repair"]["max_request_tokens"] is None
     assert rows["paragraph_batch"]["completion_tokens"] == 43
     assert rows["paragraph_batch"]["prompt_tokens"] == 47
     assert rows["paragraph_batch"]["max_request_tokens"] == 68

@@ -244,8 +244,6 @@ def translate_piece(
             if extras:
                 context = {**context, "extra_markers": list(extras.elements())}
                 feedback += marker_feedback(prose.text, prose.markers, extras)
-            # An unsuccessful marker-only edit may report an invalid reply
-            # with no details. Compare the actual draft to its visible slots.
             omitted = [m for m in prose.markers if m not in parsed["translation"]]
             if omitted:
                 context = {**context, "omitted_markers": omitted}

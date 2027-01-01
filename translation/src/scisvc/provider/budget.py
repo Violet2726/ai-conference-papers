@@ -71,7 +71,6 @@ class RequestBudget:
                 "paragraph_continuation",
                 "paragraph_fallback",
                 "paragraph_repair",
-                "marker_repair",
                 "paragraph_sentence_repair",
                 "paragraph_short_line_repair",
             }

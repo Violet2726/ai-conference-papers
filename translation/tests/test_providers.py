@@ -77,7 +77,7 @@ def test_output_cap_right_sizes_short_requests_and_respects_ceiling():
     # A short title fragment no longer reserves the full 16,384 ceiling.
     assert budget.estimate(short, "title_fragment")[1] == 1024
     assert budget.estimate(short, "paragraph_batch")[1] == 4096
-    assert budget.estimate(short, "marker_repair")[1] == 4096
+    assert budget.estimate(short, "paragraph_repair")[1] == 4096
     long = [{"role": "user", "content": "x" * 9000}]
     assert budget.estimate(long, "paragraph_batch")[1] == 9032
     huge = [{"role": "user", "content": "x" * 100000}]

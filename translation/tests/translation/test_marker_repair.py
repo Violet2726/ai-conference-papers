@@ -443,11 +443,12 @@ def test_internal_tags_values_and_blank_prose_cannot_be_inferred_from_edges(
     monkeypatch, source, candidate
 ):
     def completion(*_args, **_kwargs):
-        raise ServiceError("MODEL_UNAVAILABLE", "Offline", 503)
+        pytest.fail("unverified markers must fail local restoration")
 
     translator = _translator_with_completion(monkeypatch, completion)
-    with pytest.raises(ServiceError, match="Offline"):
+    with pytest.raises(ServiceError) as failure:
         restore_model_text(translator, candidate, *protect(source))
+    assert failure.value.code == "PROTECTED_CONTENT_MISMATCH"
 
 
 @pytest.mark.parametrize(
@@ -476,64 +477,30 @@ def test_count_needs_its_clause_and_classifier_with_one_correction(monkeypatch, 
     assert len(calls) == 1, issue
 
 
-def test_marker_repair_restores_missing_marker_without_rewriting_translation(monkeypatch):
-    source_request, markers = protect("The values are 95% and 30%.")
-    first, second = markers
-    candidate = f"数值分别为 {second}和。"
-    repaired = f"数值分别为 {second}和{first}。"
-    calls = []
-
-    def completion(messages, *, json_mode=False):
-        calls.append((messages, json_mode))
-        request = json.loads(messages[-1]["content"])
-        assert request["expected_markers"] == [first, second]
-        assert "exact order" not in messages[0]["content"]
-        return json.dumps({"output": repaired}, ensure_ascii=False)
-
-    translator = _translator_with_completion(monkeypatch, completion)
-    translated, candidate_after_repair = restore_model_text(
-        translator, candidate, source_request, markers
-    )
-
-    assert len(calls) == 1 and calls[0][1] is True
-    assert translated == "数值分别为 30%和95%。"
-    assert candidate_after_repair == repaired
-
-
-def test_marker_repair_cannot_rewrite_translated_prose(monkeypatch):
-    source_request, markers = protect("The values are 95% and 30%.")
-    first, second = markers
-    candidate = f"数值范围是 {second}。"
-
-    def completion(_messages, *, json_mode=False):
-        assert json_mode is True
-        return json.dumps({"output": f"数值范围是 {first} 到 {second}。"}, ensure_ascii=False)
-
-    translator = _translator_with_completion(monkeypatch, completion)
-    with pytest.raises(ServiceError) as error:
-        restore_model_text(translator, candidate, source_request, markers)
-
-    assert error.value.code == "MODEL_OUTPUT_INVALID"
-
-
 @pytest.mark.parametrize(
-    ("candidate", "proposal"),
+    ("source", "draft"),
     [
-        ("若温度 < 0，改善幅度为。", "若温度 > 0，改善幅度为[[V1]]。"),
-        ("基线为 −2，改善幅度为。", "基线为 +2，改善幅度为[[V1]]。"),
-        ("阈值为 0.25，改善幅度为。", "阈值为 025，改善幅度为[[V1]]。"),
-        ("第一组提高 12%，第二组没有。", "第一组提高，第二组没有[[V1]]。"),
+        ("The values are 95% and 30%.", "数值分别为[[V2]]和。"),
+        ("The gain was 12%.", "若温度 < 0，改善幅度为。"),
+        ("The gain was 12%.", "基线为 −2，改善幅度为。"),
+        ("The gain was 12%.", "阈值为 0.25，改善幅度为。"),
+        ("The gain was 12%.", "第一组提高 12%，第二组没有。"),
+        ("We used the GPU.", "我们使用了。"),
+        ("A result (Smith et al., 2024).", "一个结果。"),
+        ("Only <style id='2'>validation</style> data.", "仅使用验证数据。"),
     ],
 )
-def test_marker_repair_preserves_mathematical_relations_and_literal_placement(
-    monkeypatch, candidate, proposal
+def test_an_unlocated_value_or_style_is_never_inserted_into_frozen_prose(
+    monkeypatch, source, draft
 ):
-    def completion(_messages, *, json_mode):
-        return json.dumps({"output": proposal}, ensure_ascii=False)
-
-    session = _translator_with_completion(monkeypatch, completion)
-    with pytest.raises(ServiceError, match="changed translated text"):
-        restore_model_text(session, candidate, "The gain was [[V1]].", {"[[V1]]": "12%"})
+    marked, slots = protect(source)
+    assert slots
+    session = _translator_with_completion(monkeypatch, lambda *_a, **_k: pytest.fail("dispatch"))
+    for _ in range(2):
+        with pytest.raises(ServiceError) as error:
+            restore_model_text(session, draft, marked, slots)
+        assert error.value.code == "PROTECTED_CONTENT_MISMATCH"
+        assert not session.translations.pairs()
 
 
 def test_spelled_identifier_keeps_original_punctuation_without_a_paid_edit(monkeypatch):
@@ -563,11 +530,6 @@ def test_single_paragraph_fallback_uses_the_same_bounded_repair(monkeypatch):
             request_kinds.append("paragraph_fallback")
             return f"数值分别为{markers[0]}和。"
 
-        if "source_request" in request:
-            request_kinds.append("marker_repair")
-            assert json_mode is True
-            return json.dumps({"output": request["candidate"]}, ensure_ascii=False)
-
         request_kinds.append("paragraph_repair")
         assert json_mode is True
         markers = re.findall(r"\[\[V[1-9][0-9]*\]\]", request["protected_source"])
@@ -579,7 +541,7 @@ def test_single_paragraph_fallback_uses_the_same_bounded_repair(monkeypatch):
     translator = _translator_with_completion(monkeypatch, completion)
     translated = translator.do_translate("The values are 95% and 30%.")
 
-    assert request_kinds == ["paragraph_fallback", "marker_repair", "paragraph_repair"]
+    assert request_kinds == ["paragraph_fallback", "paragraph_repair"]
     assert translated == "数值分别为 95% 和 30%。"
 
 
@@ -602,30 +564,27 @@ def test_empty_paragraph_repair_retries_once_before_failing_closed(monkeypatch):
     assert translated == "证据仍不确定，且无法确立因果关系。"
 
 
-@pytest.mark.parametrize("move", [False, True])
-def test_missing_marker_repair_preserves_existing_concept_positions(monkeypatch, move):
+def test_recover_the_missing_predicate_with_its_subject_in_one_revision(monkeypatch):
+    from scisvc.translation.paragraphs import validate_candidate
+
     markers = {"[[V1]]": "{v1}", "[[label_V2]]": "{v2}", "[[sample_V3]]": "{v3}"}
     source = "Model [[V1]] predicts a label [[label_V2]] for each sample [[sample_V3]]."
-    candidate = "模型为每个样本[[sample_V3]]预测标签[[label_V2]]。"
-    proposed = (
-        "模型[[V1]]为每个样本预测标签[[label_V2]][[sample_V3]]。"
-        if move
-        else "模型[[V1]]为每个样本[[sample_V3]]预测标签[[label_V2]]。"
-    )
+    candidate = "每个样本[[sample_V3]]有一个标签[[label_V2]]。"
+    calls = []
 
-    def complete(messages, *, json_mode):
-        assert json_mode
-        return json.dumps({"output": proposed}, ensure_ascii=False)
+    def complete(messages, **options):
+        calls.append(options["request_kind"])
+        request = json.loads(messages[-1]["content"])
+        assert request["protected_source"] == source
+        assert request["missing_markers"] == ["[[V1]]"]
+        return json.dumps(
+            {"translation": "模型[[V1]]为每个样本[[sample_V3]]预测标签[[label_V2]]。"}
+        )
 
     session = _translator_with_completion(monkeypatch, complete)
-    if move:
-        with pytest.raises(ServiceError, match="moved an existing marker"):
-            restore_model_text(session, candidate, source, markers)
-    else:
-        assert (
-            restore_model_text(session, candidate, source, markers)[0]
-            == "模型{v1}为每个样本{v3}预测标签{v2}。"
-        )
+    text = validate_candidate(session, restore(source, markers), source, candidate, markers)
+    assert text == "模型{v1}为每个样本{v3}预测标签{v2}。"
+    assert calls == ["paragraph_repair"]
 
 
 def test_extra_marker_must_be_retranslated_with_its_clause(monkeypatch):
@@ -904,15 +863,14 @@ def test_compound_names_leave_no_ambiguous_standalone_copies():
     assert bind("QA-Ben。", "[[V1]]-Bench.", short, short) is None
 
 
-def test_piece_retry_reports_the_slots_missing_before_a_failed_marker_edit(monkeypatch):
+def test_piece_retry_reports_the_slots_missing_from_the_first_translation(monkeypatch):
     from scisvc.translation.sentence_repair import translate_piece
 
     requests = []
 
     def complete(messages, **opts):
         data = json.loads(messages[-1]["content"])
-        if opts["request_kind"] == "marker_repair":
-            return json.dumps({"output": "改写了整个句子。"})
+        assert opts["request_kind"] == "paragraph_sentence_repair"
         requests.append(data)
         if len(requests) == 1:
             return json.dumps({"translation": "我们通过 [[input_V3]] 预测目标。"})
@@ -1091,70 +1049,3 @@ def test_unmatched_style_anchor_keeps_strict_marker_recovery(candidate):
     }
     missing = {m: v for m, v in markers.items() if m not in candidate}
     assert restore_boundary_styles(candidate, source, missing, markers) is None
-
-
-@pytest.mark.parametrize(
-    ("output", "code"),
-    [
-        ("我们测量输出[[V1]]和输入[[V2]]。", "MODEL_OUTPUT_INVALID"),
-        ("我们测量输入[[V1]]和输出。", "PROTECTED_CONTENT_MISMATCH"),
-    ],
-)
-def test_marker_edit_rejection_applies_only_to_the_exact_failed_proposal(monkeypatch, output, code):
-    calls = []
-
-    def complete(messages, **kwargs):
-        assert kwargs["request_kind"] == "marker_repair"
-        calls.append(messages)
-        return json.dumps({"output": output})
-
-    session = _translator_with_completion(monkeypatch, complete)
-    source = "We measure input [[V1]] and output [[V2]]."
-    draft = "我们测量输入[[V1]]和输出。"
-    slots = {"[[V1]]": "{v1}", "[[V2]]": "{v2}"}
-    glyphs = {"{v1}": "x", "{v2}": "y"}
-
-    def rejected(worker=session, candidate=draft, src=source, marks=slots, formulas=glyphs):
-        with pytest.raises(ServiceError) as caught:
-            restore_model_text(worker, candidate, src, marks, formulas=formulas)
-        return caught.value
-
-    first = rejected()
-    second = rejected()
-    assert len(calls) == 1
-    assert first is not second and first.code == second.code == code
-    assert first.details == second.details
-    if first.details:
-        first.details.clear()
-        assert rejected().details == second.details
-        second.details.clear()
-        assert rejected().details
-    assert not session.translations.pairs()
-    rejected(candidate=draft.replace("测量", "记录"))
-    rejected(src=source.replace("measure", "record"))
-    rejected(marks={**slots, "[[V2]]": "{v3}"})
-    rejected(marks=dict(reversed(slots.items())))
-    rejected(formulas={**glyphs, "{v2}": "z"})
-    rejected(worker=_translator_with_completion(monkeypatch, complete))
-    assert len(calls) == 7
-    session.fatal_provider_error = ServiceError("PROVIDER_TIMEOUT", "uncertain", 502)
-    assert rejected() is session.fatal_provider_error
-    assert len(calls) == 7
-
-
-def test_broken_envelope_is_not_a_rejected_marker_edit(monkeypatch):
-    calls = []
-
-    def complete(messages, **kwargs):
-        calls.append(messages)
-        if len(calls) == 1:
-            return "not JSON"
-        return json.dumps({"output": "损失为[[V1]]。"})
-
-    session = _translator_with_completion(monkeypatch, complete)
-    args = (session, "损失为。", "Loss is [[V1]].", {"[[V1]]": "13%"})
-    with pytest.raises(ServiceError) as exc:
-        restore_model_text(*args)
-    assert exc.value.code == "MODEL_OUTPUT_INVALID"
-    assert restore_model_text(*args)[0] == "损失为13%。"
-    assert len(calls) == 2

@@ -139,8 +139,8 @@ def render_inline_values(source: str, translated: str, formulas: dict[str, str] 
     if labels:
         translated = _drop_literal_marker_duplicates(translated, labels, source)
 
-    # A marker-only correction can leave the original spelling of a
-    # variable glued to its restored glyph. The source must not have
+    # A draft can repeat a variable beside its restored glyph.
+    # The source must not have
     # that standalone letter, and a product, word or spaced symbol is
     # not evidence of a duplicate.
     for slot, value in formulas.items():

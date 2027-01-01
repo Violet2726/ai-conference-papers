@@ -340,22 +340,18 @@ def test_glued_marker_spacing_is_restored_from_source_layout(monkeypatch):
     assert translator.repair_diagnostics == []
 
 
-def test_paragraph_repair_missing_marker_uses_marker_repair(monkeypatch):
+def test_a_single_clause_still_missing_a_value_after_revision_cannot_be_delivered(monkeypatch):
     source = "Accuracy reaches 86.7% and the error falls to 4.6 points."
     prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
         [{"id": 0, "input": source, "layout_label": "plain text"}]
     )
 
-    def completion(messages, *, json_mode=False):
-        if not json_mode:
+    calls = []
+
+    def completion(messages, **options):
+        calls.append(options["request_kind"])
+        if not options["json_mode"]:
             return json.dumps({0: ""}, ensure_ascii=False)
-        if "Repair protected markers only" in messages[0]["content"]:
-            request = json.loads(messages[-1]["content"])
-            first, second = request["expected_markers"]
-            return json.dumps(
-                {"output": f"准确率达到 {first}，误差降至 {second} 个百分点。"},
-                ensure_ascii=False,
-            )
         request = json.loads(messages[-1]["content"])
         first = request["expected_markers"][0]
         return json.dumps(
@@ -364,9 +360,11 @@ def test_paragraph_repair_missing_marker_uses_marker_repair(monkeypatch):
         )
 
     translator = _translator_with_completion(monkeypatch, completion)
-    result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
-    assert result == [{"id": 0, "output": "准确率达到 86.7%，误差降至 4.6 个百分点。"}]
-    assert translator.repair_diagnostics == []
+    with pytest.raises(ServiceError) as error:
+        translator.do_llm_translate(prompt, {"request_json_mode": True})
+    assert error.value.code == "PROTECTED_CONTENT_MISMATCH"
+    assert calls == ["paragraph_batch", "paragraph_repair"]
+    assert not translator.translations.pairs()
 
 
 def test_single_sentence_repair_failure_still_fails_closed(monkeypatch):

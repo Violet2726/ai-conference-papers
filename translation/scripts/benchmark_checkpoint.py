@@ -10,6 +10,9 @@ from scripts.test_support import PUBLIC_PAPERS
 
 PUBLIC_SAMPLES = {sample["sha256"] for sample in PUBLIC_PAPERS.values()}
 DISPATCH_REPORT = "usage-by-purpose.json"
+# Historical bills and settled replies may include retired request types.
+# Neither a worker nor the live usage observer can issue them.
+RECORDED_PURPOSES = PURPOSES | {"marker_repair"}
 
 
 def _replace(output: Path, data: dict) -> None:
@@ -67,7 +70,7 @@ def _measure(checksum: str, output: Path):
 def check_usage(output: Path, checksum: str, usage: dict) -> None:
     report = json.loads((output / DISPATCH_REPORT).read_bytes())
     rows = report["purposes"]
-    if report["source_sha256"] != checksum or not rows.keys() <= PURPOSES:
+    if report["source_sha256"] != checksum or not rows.keys() <= RECORDED_PURPOSES:
         raise ValueError("Unexpected dispatch report")
     for key in ("model_requests", "unreported_requests", "prompt_tokens", "completion_tokens"):
         values = [row[key] for row in rows.values() if row[key] is not None]
@@ -90,7 +93,7 @@ def read(checksum: str, file: Path, *, resume: bool = False) -> SavedCompletions
     completed = history.get("completed") if isinstance(history, dict) else None
     if (
         not isinstance(completed, dict)
-        or not completed.keys() <= PURPOSES
+        or not completed.keys() <= RECORDED_PURPOSES
         or any(type(n) is not int or n < 1 for n in completed.values())
         or checksum not in PUBLIC_SAMPLES
         or history.get("source_sha256") != checksum

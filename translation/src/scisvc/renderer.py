@@ -26,7 +26,6 @@ PURPOSES = frozenset(
         "title_fragment",
         "paragraph_fallback",
         "paragraph_repair",
-        "marker_repair",
         "paragraph_continuation",
         "paragraph_sentence_repair",
         "paragraph_short_line_repair",

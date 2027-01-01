@@ -216,7 +216,7 @@ class ModelGateway:
                     "paragraph_short_line_repair",
                 }
                 else "low"
-                if request_kind in {"marker_repair", "glossary", "title_fragment"}
+                if request_kind in {"glossary", "title_fragment"}
                 else "none"
             )
         if json_mode and self.provider.json_mode:

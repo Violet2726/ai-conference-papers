@@ -69,8 +69,6 @@ def test_structured_placeholders_moved_between_rows_are_repaired_in_place(monkey
     def completion(messages, *, json_mode=False):
         if json_mode:
             request = json.loads(messages[-1]["content"])
-            if "source_request" in request:
-                return json.dumps({"output": request["candidate"]}, ensure_ascii=False)
             markers = re.findall(r"\[\[V[1-9][0-9]*\]\]", request["protected_source"])
             prefix = "第一段" if "We use" in request["protected_source"] else "第二段"
             suffix = " 这里" if prefix == "第一段" else ""

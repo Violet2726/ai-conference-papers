@@ -116,15 +116,20 @@ def test_a_failed_nested_dispatch_cannot_become_a_new_piece_or_row(short_line, c
 
     gateway = Mock(spec=Completions)
     stopped = ServiceError(code, "Stopped", 502)
+    # A complete marker inventory with an inverted condition reaches
+    # the nested semantic review on both recovery paths.
     gateway.complete.side_effect = [
-        (json.dumps({"translation": "我们评估该方法。"}), Counters(17, 6)),
+        (json.dumps({"translation": "给定[[V1]]，[[V2]]的概率会变化。"}), Counters(17, 6)),
         stopped,
     ]
     session = BoundedOpenAITranslator("test", "en", "zh-CN", gateway)
-    prompt, markers = "We evaluate [[V1]].", {"[[V1]]": "ABC"}
+    prompt = "The probability of [[V1]] given [[V2]] changes."
+    markers = {"[[V1]]": "{v1}", "[[V2]]": "{v2}"}
     with pytest.raises(ServiceError) as raised:
         if short_line:
-            repair_short_line(session, "We evaluate ABC.", prompt, markers)
+            repair_short_line(
+                session, "The probability of {v1} given {v2} changes.", prompt, markers
+            )
         else:
             translate_piece(
                 session,
@@ -144,7 +149,7 @@ def test_a_failed_nested_dispatch_cannot_become_a_new_piece_or_row(short_line, c
     assert later.value is stopped
     assert [call.kwargs["request_kind"] for call in gateway.complete.call_args_list] == [
         "paragraph_short_line_repair" if short_line else "paragraph_sentence_repair",
-        "marker_repair",
+        "paragraph_repair",
     ]
     assert session.token_count.value == 23
 

@@ -139,9 +139,6 @@ def validate_candidate(
                 layout_label=layout_label,
                 validation_details=validation_details,
             )
-            # The repair candidate is model output like any other: route
-            # it through marker repair instead of failing the paragraph
-            # when the model drops or duplicates a protected marker.
             translated, candidate = restore_model_text(
                 session, repaired, protected_source, markers, formulas=formulas
             )
@@ -218,7 +215,7 @@ def validate_candidate(
                     "marker_count": len(markers),
                 }
             )
-    # A marker or structural repair can preserve every literal while
+    # A structural repair can preserve every literal while
     # assigning it to the wrong subject. Review the accepted candidate.
     # An ellipsis alone is reviewable, not proof of an omission. In
     # quoted model answers the source itself may end mid-sentence.

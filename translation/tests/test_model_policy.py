@@ -114,15 +114,12 @@ async def test_declared_reasoning_effort_is_task_adaptive_for_any_model_name():
             "paragraph_fallback",
             "paragraph_repair",
             "paragraph_sentence_repair",
+            "paragraph_short_line_repair",
         ):
             await gateway.complete(
                 [{"role": "user", "content": "Translate the academic content."}],
                 request_kind=request_kind,
             )
-        await gateway.complete(
-            [{"role": "user", "content": "Restore the supplied markers."}],
-            request_kind="marker_repair",
-        )
         await gateway.complete(
             [{"role": "user", "content": "Check the connection."}],
             request_kind="provider_check",
@@ -135,7 +132,7 @@ async def test_declared_reasoning_effort_is_task_adaptive_for_any_model_name():
             "medium",
             "medium",
             "medium",
-            "low",
+            "medium",
             "none",
         ]
     finally:

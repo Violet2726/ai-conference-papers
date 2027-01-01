@@ -323,12 +323,6 @@ class LocalOpenAIModel:
         if "previous candidate failed" in system.casefold():
             repair = json.loads(user)
             return json.dumps({"translation": repair["candidate"]}, ensure_ascii=False)
-        if "Repair protected markers only" in system:
-            repair = json.loads(user)
-            candidate = repair["candidate"]
-            if isinstance(candidate, dict):
-                return json.dumps(candidate, ensure_ascii=False)
-            return json.dumps({"output": candidate}, ensure_ascii=False)
         if "paper terminology glossary" in system:
             terms = []
             if "Bayesian method" in user:
