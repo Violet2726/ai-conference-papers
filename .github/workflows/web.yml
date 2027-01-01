@@ -128,6 +128,11 @@ jobs:
         run: |
           npm run db:apply
           npm run typecheck -w cloud
+          # Account-only changes skip the production browser job. The
+          # Playwright specs are part of the root TypeScript project.
+          if [ "${{ inputs.web }}" != true ]; then
+            node_modules/.bin/tsc --noEmit
+          fi
           npm test -w cloud
           cd web
           ../node_modules/.bin/vite build

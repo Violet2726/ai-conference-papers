@@ -82,6 +82,8 @@ jobs:
         run: |
           npm ci
           npm run identity -w cloud
+          # PDF-only runs still compile the Playwright integration tests.
+          node_modules/.bin/tsc --noEmit
           cd web
           ../node_modules/.bin/vite build
           ../node_modules/.bin/playwright install --with-deps chromium
