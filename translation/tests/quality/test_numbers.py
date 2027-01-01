@@ -411,3 +411,13 @@ def test_compact_label_tuples_keep_their_delimiters_together():
     assert "(A, B, AB)" in slots.values() and "[u, v]" in slots.values()
     assert "AB" not in masked
     assert not protect("Some labels (large, small) are prose.")[1]
+
+
+def test_identical_digits_cannot_mask_a_change_to_the_measured_quantity():
+    source = "We report Hits@10 and MRR@k in the same column."
+    _validate_preserved_numbers(source, "同一列中列出了 MRR@k 和 Hits@10。")
+    for changed in ("同一列中列出了 Hits@10 和 MRR。", "我们列出了 Errors@10 和 MRR@k。"):
+        with pytest.raises(ServiceError) as error:
+            _validate_preserved_numbers(source, changed)
+        assert error.value.code == "PROTECTED_CONTENT_MISMATCH"
+        assert "Hits" not in str(error.value.details)

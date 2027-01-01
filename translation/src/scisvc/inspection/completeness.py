@@ -112,6 +112,8 @@ def review_reason(code: str, details: object, required: bool) -> str | None:
     if {
         "missing_identifiers",
         "unexpected_identifiers",
+        "missing_identifier_count",
+        "unexpected_identifier_count",
         "missing_url_count",
         "unexpected_url_count",
     }.intersection(details):

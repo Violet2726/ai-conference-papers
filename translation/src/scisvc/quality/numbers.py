@@ -9,6 +9,7 @@ from scisvc.quality.rich_text import flatten_rich_text
 from scisvc.text_shape import (
     DOTTED_LEADERS_PATTERN,
     IDENTIFIER_WITH_DIGIT_PATTERN,
+    METRIC_AT,
     NUMBER_PATTERN,
     RICH_TAG_PATTERN,
     SPLIT_IDENTIFIER,
@@ -315,8 +316,8 @@ def _validate_preserved_numbers(source: str, translated: str) -> None:
             "The translation changed a template field.",
             422,
             details={
-                "missing_identifiers": (expected - actual).total(),
-                "unexpected_identifiers": (actual - expected).total(),
+                "missing_identifier_count": (expected - actual).total(),
+                "unexpected_identifier_count": (actual - expected).total(),
             },
         )
     source_text = separate_model_name(DOTTED_LEADERS_PATTERN.sub(" ", flatten_rich_text(source)))
@@ -327,6 +328,18 @@ def _validate_preserved_numbers(source: str, translated: str) -> None:
     translated_text = separate_model_name(
         DOTTED_LEADERS_PATTERN.sub(" ", flatten_rich_text(translated))
     )
+    expected_metrics = Counter(METRIC_AT.findall(source_text))
+    actual_metrics = Counter(METRIC_AT.findall(translated_text))
+    if expected_metrics != actual_metrics:
+        raise ServiceError(
+            "PROTECTED_CONTENT_MISMATCH",
+            "The translation changed an evaluation metric or cutoff.",
+            422,
+            details={
+                "missing_identifier_count": (expected_metrics - actual_metrics).total(),
+                "unexpected_identifier_count": (actual_metrics - expected_metrics).total(),
+            },
+        )
     source_text = _PERMILLE_OF.sub(r"\1‰", _PERCENT_OF.sub(r"\1%", source_text))
     translated_text = _PERMILLE_OF.sub(r"\1‰", _PERCENT_OF.sub(r"\1%", translated_text))
     # A footnote marker glued to the first word ("3Analogously") is

@@ -8,7 +8,7 @@ from collections import defaultdict
 from collections.abc import Iterable
 
 from scisvc.literals import specimen
-from scisvc.protection import ACRONYM, DIMENSION, MEASUREMENT
+from scisvc.protection import ACRONYM, DIMENSION, MEASUREMENT, METRIC_RUN
 from scisvc.quality.claims import conditional_roles
 from scisvc.text_shape import (
     ENGINE_PLACEHOLDER_PATTERN,
@@ -127,6 +127,7 @@ def readings(markers: dict[str, str], formulas: dict[str, str]) -> dict[str, str
         value = RICH_TAG_PATTERN.sub("", raw).strip()
         if (
             ACRONYM.fullmatch(value)
+            or METRIC_RUN.fullmatch(value)
             or DIMENSION.fullmatch(value)
             or specimen(token[2:].partition("_")[0], raw)
         ):
@@ -180,6 +181,10 @@ def marker_guidance(groups: Iterable[dict[str, str]]) -> str:
                 )
             elif _PERCENT.fullmatch(plain):
                 kinds["percentage or rate, including its unit"].append(token)
+            elif METRIC_RUN.fullmatch(plain):
+                kinds["evaluation metrics with cutoffs, distinct from the measured scores"].append(
+                    token
+                )
             elif _RATIO.fullmatch(plain):
                 kinds["fraction or split ratio"].append(token)
             elif ACRONYM.fullmatch(plain):

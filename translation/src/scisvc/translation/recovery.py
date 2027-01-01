@@ -15,7 +15,7 @@ from scisvc.text_shape import ENGINE_PLACEHOLDER_PATTERN, MARKER_PATTERN, RICH_T
 from scisvc.translation.markers import (
     _drop_literal_marker_duplicates,
     _duplicated_literals,
-    _space_glued_markers,
+    normalize_marker_context,
     preserves_marker_positions,
     resolve_acronym_copies,
     restore_boundary_styles,
@@ -23,6 +23,7 @@ from scisvc.translation.markers import (
     restore_spelled_identifiers,
     unwrap_marker_echoes,
 )
+from scisvc.translation.pieces import value_feedback
 from scisvc.translation.prompts import (
     _MARKER_CONTRACT,
     ACADEMIC_TRANSLATION_PROMPT,
@@ -52,7 +53,7 @@ def restore_model_text(
             revised = _review_condition(session, source_request, candidate, markers, pair)
             if revised != candidate and not reversed_condition(source_request, revised):
                 return restore(
-                    _space_glued_markers(revised, source_request, markers), markers
+                    normalize_marker_context(revised, source_request, markers), markers
                 ), revised
         except ServiceError as error:
             if error.code not in {"MODEL_OUTPUT_INVALID", "PROTECTED_CONTENT_MISMATCH"}:
@@ -72,7 +73,7 @@ def _restore_markers(
     candidate = resolve_acronym_copies(candidate, source_request, markers)
     candidate = unwrap_marker_echoes(candidate, source_request, markers)
     candidate = _drop_literal_marker_duplicates(candidate, markers, source_request)
-    candidate = _space_glued_markers(candidate, source_request, markers)
+    candidate = normalize_marker_context(candidate, source_request, markers)
     try:
         return restore(candidate, markers), candidate
     except ServiceError:
@@ -88,7 +89,7 @@ def _restore_markers(
         candidate, source_request, missing, markers, formulas=formulas
     )
     if spelled is not None:
-        spelled = _space_glued_markers(spelled, source_request, markers)
+        spelled = normalize_marker_context(spelled, source_request, markers)
         return restore(spelled, markers), spelled
     framed = restore_boundary_styles(candidate, source_request, missing)
     if framed is not None:
@@ -148,7 +149,7 @@ def _restore_markers(
     # A repair may place a missing slot directly beside the original
     # acronym. Apply the same adjacency proof as for an initial reply.
     output = _drop_literal_marker_duplicates(output, markers, source_request)
-    output = _space_glued_markers(output, source_request, markers)
+    output = normalize_marker_context(output, source_request, markers)
     return restore(output, markers), output
 
 
@@ -267,13 +268,7 @@ def repair_translation(
     split_residual_source = (
         len(source_words) == 2 and "".join(source_words).casefold() in untranslated_fragments
     )
-    added_values = sorted(
-        set(details.get("unexpected_numeric_tokens") or {})
-        | set(details.get("unexpected_identifiers") or {})
-    )
-    missing_count = sum((details.get("missing_numeric_tokens") or {}).values()) + sum(
-        (details.get("missing_identifiers") or {}).values()
-    )
+    added_values, missing_count, unexpected = value_feedback(details)
     system_prompt = (
         f"Translate academic writing faithfully from {session.lang_in} to {session.lang_out}. "
         + ACADEMIC_TRANSLATION_PROMPT
@@ -377,6 +372,12 @@ def repair_translation(
             "numbering or identifier completed from memory; translate "
             "only what the protected source contains."
             if added_values
+            else ""
+        )
+        + (
+            " Remove the added identifier. Keep metric names, cutoffs and template fields "
+            "inside their original markers."
+            if unexpected
             else ""
         )
         + (

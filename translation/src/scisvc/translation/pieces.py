@@ -229,6 +229,20 @@ def _clause_pieces(protected_source: str, markers: dict[str, str]) -> list[str]:
     return _merge_tag_unbalanced_pieces(pieces, markers)
 
 
+def value_feedback(details: dict) -> tuple[list[str], int, int]:
+    """Only values introduced in prose may be named. Opaque identifiers are counts."""
+    added = sorted(
+        set(details.get("unexpected_numeric_tokens") or {})
+        | set(details.get("unexpected_identifiers") or {})
+    )
+    missing = (
+        sum((details.get("missing_numeric_tokens") or {}).values())
+        + sum((details.get("missing_identifiers") or {}).values())
+        + details.get("missing_identifier_count", 0)
+    )
+    return added, missing, details.get("unexpected_identifier_count", 0)
+
+
 def _piece_failure_feedback(error: ServiceError) -> str:
     """Name what the deterministic check rejected, for one piece retry.
 
@@ -237,15 +251,9 @@ def _piece_failure_feedback(error: ServiceError) -> str:
     matching the whole-paragraph repair contract.
     """
     details = error.details or {}
-    added = sorted(
-        set(details.get("unexpected_numeric_tokens") or {})
-        | set(details.get("unexpected_identifiers") or {})
-    )
-    missing = (
-        sum((details.get("missing_numeric_tokens") or {}).values())
-        + sum((details.get("missing_identifiers") or {}).values())
-        + int(details.get("missing_marker_count") or 0)
-        + int(details.get("missing_url_count") or 0)
+    added, missing, unexpected = value_feedback(details)
+    missing += int(details.get("missing_marker_count") or 0) + int(
+        details.get("missing_url_count") or 0
     )
     parts = [
         " The previous attempt at this part failed a deterministic "
@@ -258,6 +266,11 @@ def _piece_failure_feedback(error: ServiceError) -> str:
             + ", ".join(added)
             + ". Remove every added value; translate only what the "
             "protected source contains."
+        )
+    if unexpected:
+        parts.append(
+            " It introduced a different identifier. Remove the extra content and use only "
+            "the exact protected markers for metric names, cutoffs and template fields."
         )
     if missing:
         parts.append(

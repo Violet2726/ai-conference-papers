@@ -20,7 +20,7 @@ from scisvc.quality.measurements import bind_timings, timing_alignment
 from scisvc.quality.rich_text import fit_formula_styles, space_rich_boundaries
 from scisvc.translation.contents import _render_dotted_leaders
 from scisvc.translation.markers import (
-    _space_glued_markers,
+    normalize_marker_context,
 )
 from scisvc.translation.pieces import (
     _split_pieces,
@@ -73,7 +73,7 @@ def validate_candidate(
             return rejoin_line_break_hyphens(source)
         try:
             translated = restore(
-                _space_glued_markers(candidate, protected_source, markers), markers
+                normalize_marker_context(candidate, protected_source, markers), markers
             ).strip()
         except ServiceError:
             return rejoin_line_break_hyphens(source)
@@ -269,7 +269,7 @@ def validate_candidate(
                         "bound_rates": bool(grouped),
                     },
                 )
-            revised = restore(_space_glued_markers(revision, prompt, slots), slots)
+            revised = restore(normalize_marker_context(revision, prompt, slots), slots)
             revised = fit_formula_styles(source, revised)
             validate_paragraph(
                 source,

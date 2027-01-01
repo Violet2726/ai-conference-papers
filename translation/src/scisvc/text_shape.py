@@ -329,6 +329,16 @@ SPLIT_IDENTIFIER = re.compile(
 )
 
 
+# A ranking measure and its cutoff are one quantity. Do not read the
+# numeric part as a score or the slash between cutoffs as a fraction.
+_CUTOFF = r"\d{1,6}(?:\.\d{1,5})?"
+METRIC_AT = re.compile(
+    r"(?<![A-Za-z0-9_.+/@-])[A-Za-z][A-Za-z0-9_-]{0,23}@"
+    rf"(?:[kKnN]|{_CUTOFF}(?:[/:]{_CUTOFF}){{0,5}})"
+    r"(?![A-Za-z0-9_@]|\.[A-Za-z0-9]|[/:]\d)"
+)
+
+
 # A digit-led name needs evidence beyond a number glued to prose:
 # a capitalized component with a numeric suffix, or a named multiplier.
 # Protecting only the leading number leaves the suffix out of both checks.

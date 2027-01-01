@@ -268,3 +268,39 @@ def test_partial_translation_of_split_word_gets_whole_row_repair(monkeypatch):
     assert translated == "在"
     assert calls == [False, True]
     assert "two layout-split glyphs" in repair_prompts[0]
+
+
+@pytest.mark.parametrize(
+    ("source", "draft"),
+    [
+        ("Read {field_name} in this record.", "读取记录中的 {wrong_name}。"),
+        ("Measure Hits@10 on both tasks.", "在两个任务上衡量 Errors@10。"),
+    ],
+)
+def test_count_only_identifier_errors_can_reach_both_repair_paths(monkeypatch, source, draft):
+    from scisvc.inspection.completeness import review_reason
+    from scisvc.quality.numbers import _validate_preserved_numbers
+    from scisvc.translation.pieces import _piece_failure_feedback
+
+    with pytest.raises(ServiceError) as failure:
+        _validate_preserved_numbers(source, draft)
+    error = failure.value
+    assert review_reason(error.code, error.details, True) == "identifier_fidelity"
+    assert all(type(value) is int for value in error.details.values())
+    feedback = _piece_failure_feedback(error)
+    assert "dropped 1 value" in feedback and "identifier" in feedback
+    prompts = []
+
+    def complete(messages, **kwargs):
+        prompts.append(messages)
+        return '{"translation": "保留 [[V1]]。"}'
+
+    translator = _translator_with_completion(monkeypatch, complete)
+    result = repair_translation(
+        translator, "Keep [[V1]].", "原候选", {"[[V1]]": "NAME"}, validation_details=error.details
+    )
+    assert result == "保留 [[V1]]。" and len(prompts) == 1
+    system = prompts[0][0]["content"]
+    assert "drops 1 value" in system and "identifier" in system
+    for raw in ("wrong_name", "field_name", "Errors", "Hits"):
+        assert raw not in feedback and raw not in system

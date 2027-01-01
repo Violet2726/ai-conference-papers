@@ -18,6 +18,7 @@ from scisvc.text_shape import (
     FORMULA_PATTERN,
     IDENTIFIER_WITH_DIGIT_PATTERN,
     MARKER_PATTERN,
+    METRIC_AT,
     NUMBER_PATTERN,
     NUMERIC_CITATION,
     OPTIMIZER_PATTERN,
@@ -59,7 +60,10 @@ _AUTHOR = r"[A-Z][\w'’.-]+(?:\s+(?:et al\.|(?:&|and)\s+[A-Z][\w'’.-]+))*(?:\
 
 
 _NARRATIVE_AUTHOR_YEAR_CITATION = re.compile(
-    rf"\b{_AUTHOR}\s+\({CITATION_YEAR}(?:\s*;\s*(?:[a-z]|{CITATION_YEAR}))*\)"
+    # The year can start at the very next glyph of a linked "et al." run.
+    # Without this author signal, keep the space requirement for a name
+    # so that a function call with a year-shaped argument remains distinct.
+    rf"\b{_AUTHOR}(?:\s+|(?<=et al\.))\({CITATION_YEAR}(?:\s*;\s*(?:[a-z]|{CITATION_YEAR}))*\)"
 )
 
 
@@ -229,6 +233,14 @@ def _typeset_literals(text: str, formulas: dict[str, str] | None):
 
 _CODE_NAME = re.compile(r"\b[A-Za-z][a-zA-Z0-9]*(?:_[A-Za-z0-9]+)+\b")
 
+# Protect comma-separated metric lists together. After two explicit
+# cutoffs a trailing abbreviation is part of the same list. A conjunction,
+# prose or the next measurement still separates independent claims.
+METRIC_RUN = re.compile(
+    rf"{METRIC_AT.pattern}(?:,\s*{METRIC_AT.pattern}"
+    rf"(?:,\s*(?:{METRIC_AT.pattern}|[a-z]?[A-Z]{{2,10}}(?![A-Za-z0-9_@-]))){{0,6}})?"
+)
+
 _VALUES = (
     ENGINE_PLACEHOLDER_PATTERN,
     TEMPLATE_FIELD_PATTERN,
@@ -363,7 +375,7 @@ def _protected_spans(
     spans.extend(
         (visible_offsets[a], visible_offsets[b - 1] + 1) for a, b in paired_series(visible_text)
     )
-    for pattern in (_CURRENCY, MEASUREMENT, _SECTION, SIMPLE_TUPLE, _CODE_NAME):
+    for pattern in (_CURRENCY, MEASUREMENT, _SECTION, SIMPLE_TUPLE, _CODE_NAME, METRIC_RUN):
         spans.extend(
             (visible_offsets[m.start()], visible_offsets[m.end() - 1] + 1)
             for m in pattern.finditer(visible_text)

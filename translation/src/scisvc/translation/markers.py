@@ -274,6 +274,45 @@ def unwrap_marker_echoes(candidate: str, source: str, markers: dict[str, str]) -
     return _WRAPPED_MARKER.sub(replace, candidate)
 
 
+_REFERENCE_EN = re.compile(rf"\b(Table|Fig(?:ure)?\.?)\s*({MARKER_PATTERN.pattern})")
+_REFERENCE_ZH = re.compile(
+    rf"(^|[\s，。；：、(（,;:如见在于从由据按与和及或对看将]|参照)"
+    rf"(图|表格?)(\s*)({MARKER_PATTERN.pattern})"
+)
+
+
+def _restore_reference_kind(candidate: str, source: str, markers: dict[str, str]) -> str:
+    """Bind an explicit table or figure label to its own numbered slot."""
+    if not ("图" in candidate or "表" in candidate) or not _REFERENCE_EN.search(source):
+        return candidate
+    labels: dict[str, tuple[str, str]] = {}
+    kinds: dict[str, set[str]] = {}
+    for kind, token in _REFERENCE_EN.findall(source):
+        number = RICH_TAG_PATTERN.sub("", markers.get(token, "")).strip()
+        if re.fullmatch(r"[1-9][0-9]{0,3}", number):
+            label = "表" if kind == "Table" else "图"
+            labels[token] = label, number
+            kinds.setdefault(number, set()).add(label)
+
+    def corrected(match: re.Match[str]) -> str:
+        prefix, actual, gap, token = match.groups()
+        if token not in labels:
+            return match[0]
+        label, number = labels[token]
+        # With both Figure N and Table N, interchanged markers are also
+        # possible. Do not guess which link or occurrence was intended.
+        if actual.startswith(label) or len(kinds[number]) != 1:
+            return match[0]
+        return prefix + label + gap + token
+
+    return _REFERENCE_ZH.sub(corrected, candidate)
+
+
+def normalize_marker_context(candidate: str, source: str, markers: dict[str, str]) -> str:
+    candidate = _restore_reference_kind(candidate, source, markers)
+    return _space_glued_markers(candidate, source, markers)
+
+
 def _space_glued_markers(candidate: str, protected_source: str, markers: dict[str, str]) -> str:
     """Restore source separation the model dropped around a marker.
 
@@ -371,6 +410,24 @@ def restore_spelled_identifiers(
     formulas: dict[str, str] | None = None,
 ) -> str | None:
     """Rebind exact source spellings in place without changing visible content."""
+    # A short styled heading can spell the same acronym as the body. Its
+    # position before the original period and style switch disambiguates
+    # the two copies. Do not use location alone to recover a missing value.
+    lead = re.match(rf"({MARKER_PATTERN.pattern})\.\s*({MARKER_PATTERN.pattern})", source)
+    if lead and lead[1] in missing and lead[2] in candidate:
+        heading, switch = lead.groups()
+        title = re.fullmatch(r"<style id=['\"]\d+['\"]>([A-Z]{2,})", missing[heading])
+        if title and re.fullmatch(r"</style><style id=['\"]\d+['\"]>", markers.get(switch, "")):
+            name = title[1]
+            if re.match(rf"{name}[.。]\s*{re.escape(switch)}", candidate):
+                remaining = {k: v for k, v in missing.items() if k != heading}
+                rebound = heading + candidate[len(name) :]
+                if not remaining:
+                    return rebound
+                if all(v == name for v in remaining.values()):
+                    candidate = rebound
+                    missing = remaining
+                    markers = {k: v for k, v in markers.items() if k != heading}
     if len(missing) == 1:
         token, raw = next(iter(missing.items()))
         if formulas and (

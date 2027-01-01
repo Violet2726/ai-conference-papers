@@ -422,3 +422,53 @@ def test_coordinated_labels_keep_their_count_scope_and_conjunction():
     for ordinary in ("L1, K4 and L2", "A1, A2 and A3.2", "T1, T2 or T3-test", "CNN, RNN and LSTM"):
         masked, _ = protect(ordinary, translate_counts=True)
         assert " and " in masked or " or " in masked
+
+
+def test_metric_series_keep_cutoffs_and_adjacent_abbreviations_in_one_slot():
+    from scisvc.translation.roles import marker_guidance, readings
+
+    for printed in (
+        "Hits@10/5",
+        "Precision@k",
+        "nDCG@10, R@K, MRR",
+        "P@5, P@10, mAP, FPR",
+        "IoU@0.5:0.95",
+    ):
+        source = f"We report {printed} in the appendix."
+        masked, markers = protect(source)
+        assert masked == "We report [[V1]] in the appendix."
+        assert markers == {"[[V1]]": printed}
+        assert restore(masked, markers) == source
+        assert readings(markers, {})["[[V1]]"] == printed
+        guidance = marker_guidance([markers])
+        assert "metric" in guidance and printed not in guidance
+
+
+def test_metric_protection_does_not_consume_conditions_scores_or_email():
+    source = "With a small batch, R@1, R@5 improve by 18–25% over BT, unlike R@10."
+    marked, markers = protect(source)
+    assert "improve by" in marked and "over" in marked and "unlike" in marked
+    assert list(markers.values()) == ["R@1, R@5", "18–25%", "BT", "R@10"]
+    assert restore(marked, markers) == source
+    from scisvc.text_shape import METRIC_AT
+
+    for address in ("abc@k.ac.uk", "abc@1.org", "https://host.org/path/R@10", "a@34b"):
+        assert not METRIC_AT.search(address)
+    styled = "Test Pr<style id='4'>ecision</style>@10, R@10 here."
+    masked, markers = protect(styled)
+    assert masked == "Test [[V1]] here."
+    assert restore(masked, markers) == styled
+
+
+def test_narrative_citation_keeps_its_author_and_year_across_a_tight_style_boundary():
+    for value in (
+        "Rivers et al.(2024b)",
+        "Rivers et al. (2024b)",
+        "<style id='1'>Rivers et al.</style><style id='3'>(2024b)</style>",
+    ):
+        source = f"We follow {value} and train jointly."
+        masked, markers = protect(source)
+        assert masked == "We follow [[V1]] and train jointly."
+        assert restore(masked, markers) == source
+    masked, markers = protect("The function evaluates At(2019) as an input.")
+    assert "At(" in masked and "2019" in markers.values()

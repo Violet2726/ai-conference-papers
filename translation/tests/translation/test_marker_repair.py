@@ -12,6 +12,26 @@ from scisvc.translation.recovery import repair_translation, restore_model_text
 from tests.translation.support import _batch_context, _batch_texts, _translator_with_completion
 
 
+@pytest.mark.parametrize(
+    ("source", "draft", "expected"),
+    [
+        ("Table[[V1]]", "如图 [[V1]] 所示", "如表 [[V1]] 所示"),
+        ("Fig. [[V1]]", "见表格[[V1]]", "见图[[V1]]"),
+        ("Figure [[V1]]", "表 [[V1]]", "图 [[V1]]"),
+        ("Table [[V1]]", "见表格 [[V1]]", "见表格 [[V1]]"),
+        ("Table [[V1]]", "散点图 [[V1]]", "散点图 [[V1]]"),
+        ("Table [[V1]]", "如图 [[V2]]", "如图 [[V2]]"),
+        ("Table [[V1]], Figure [[V2]]", "图 [[V1]]、表 [[V2]]", "图 [[V1]]、表 [[V2]]"),
+        ("In [[V1]] cases", "图 [[V1]]", "图 [[V1]]"),
+    ],
+)
+def test_numbered_reference_uses_its_own_source_kind(source, draft, expected):
+    from scisvc.translation.markers import normalize_marker_context
+
+    markers = {"[[V1]]": "</style><style id='3'> 7</style><style id='5'>", "[[V2]]": "7"}
+    assert normalize_marker_context(draft, source, markers) == expected
+
+
 def test_glued_identifier_validates_against_restored_source(monkeypatch):
     # CLIP gen-0423 BiT paragraph: extraction glued "theImageNet-1k";
     # protection saw the vocabulary-restored "the ImageNet-1k" and
@@ -555,3 +575,38 @@ def test_literal_example_spelling_keeps_its_layout_after_reordering():
     assert (
         restore_spelled_identifiers(f"bank {score}", source + " or bank", missing, markers) is None
     )
+
+
+def test_first_styled_abbreviation_has_a_distinct_position_from_its_body_copy(monkeypatch):
+    source = "<style id='2'>ABC.</style><style id='3'> We train ABC jointly.</style>"
+    marked, markers = protect(source)
+    session = _translator_with_completion(monkeypatch, lambda *a, **kw: pytest.fail("model call"))
+    for draft in (
+        "ABC。[[V2]]我们联合训练ABC。[[V4]]",
+        "ABC.[[V2]]我们联合训练 [[V3]]。[[V4]]",
+    ):
+        text, candidate = restore_model_text(session, draft, marked, markers)
+        assert candidate.startswith("[[V1]]")
+        assert candidate.count("[[V3]]") == 1
+        assert text.startswith("<style id='2'>ABC") and text.endswith("。</style>")
+        assert text.count("ABC") == 2
+
+
+def test_abbreviation_rebinding_cannot_guess_the_heading_or_drop_a_citation():
+    from scisvc.translation.markers import restore_spelled_identifiers as bind
+
+    source = "<style id='2'>ABC.</style><style id='3'> We train ABC jointly.</style>"
+    marked, markers = protect(source)
+    for draft in (
+        "ABC。我们联合训练ABC。[[V4]]",
+        "ABC。[[V2]]我们联合训练ABC并比较ABC。[[V4]]",
+        "ABC。[[V2]]我们联合训练ABC-2。[[V4]]",
+        "ABC。[[V2]]我们联合训练。[[V4]]",
+        "ABC-2。[[V2]]我们联合训练ABC。[[V4]]",
+    ):
+        missing = {k: v for k, v in markers.items() if k not in draft}
+        assert bind(draft, marked, missing, markers) is None
+    citation = {**markers, "[[V5]]": "(Doe et al., 2024)"}
+    draft = "ABC。[[V2]]我们联合训练ABC。[[V4]]"
+    missing = {k: v for k, v in citation.items() if k not in draft}
+    assert bind(draft, marked + " [[V5]]", missing, citation) is None
