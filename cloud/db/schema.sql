@@ -90,10 +90,6 @@ CREATE INDEX IF NOT EXISTS expiring_files ON files(expires_at) WHERE expires_at 
 -- the deadline for this generation to run, even if the producer disappeared.
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS wake_at timestamptz;
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS image text;
--- Store the logical payload length, independent of TOAST compression.
--- A sync page can then skip large notes without first reading every body.
-ALTER TABLE library ADD COLUMN IF NOT EXISTS payload_bytes integer
-  GENERATED ALWAYS AS (octet_length(value::text)) STORED;
 -- A bounded inbox for the current attempt only. Settlement consumes it in the
 -- same transaction as publishing the verified files or advancing the segment.
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS result bytea CHECK (
@@ -139,4 +135,29 @@ CREATE TABLE IF NOT EXISTS operations (
 );
 -- A resolved negative receipt prevents late arrival of the same POST.
 ALTER TABLE operations ALTER COLUMN resource DROP NOT NULL;
+
+-- Even ADD COLUMN IF NOT EXISTS requests ACCESS EXCLUSIVE on a current
+-- table. Check first. A legacy rewrite must never queue behind a reader
+-- and then hold up every later sync. Acquire its lock last, until commit.
+DO $library_size$
+BEGIN
+  IF EXISTS (
+    SELECT FROM pg_attribute
+    WHERE attrelid = 'library'::regclass AND attname = 'payload_bytes' AND NOT attisdropped
+  ) THEN
+    IF NOT EXISTS (
+      SELECT FROM pg_attribute a JOIN pg_attrdef d ON a.attrelid=d.adrelid AND a.attnum=d.adnum
+      WHERE a.attrelid = 'library'::regclass AND a.attname = 'payload_bytes'
+        AND a.attgenerated = 's' AND a.atttypid = 'integer'::regtype
+        AND pg_get_expr(d.adbin, d.adrelid) = 'octet_length((value)::text)'
+    ) THEN
+      RAISE EXCEPTION 'Unexpected library.payload_bytes definition';
+    END IF;
+    RETURN;
+  END IF;
+  LOCK TABLE library IN ACCESS EXCLUSIVE MODE NOWAIT;
+  ALTER TABLE library ADD COLUMN payload_bytes integer
+    GENERATED ALWAYS AS (octet_length(value::text)) STORED;
+END
+$library_size$;
 COMMIT;
