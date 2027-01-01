@@ -147,11 +147,7 @@ if previous:
         raise ValueError("expected two different releases and a pinned catalog")
 before = snapshot()
 if not previous:
-    # Only the throwaway simulator's clipboard, after the real UIKit menu
-    # action. Never print its contents or include it in a public artifact.
-    copied = simulator("pbpaste")
-    math = before[0]["papers/icml-2023-23694"]["value"]["note"]
-    verify_formula_note(copied, math)
+    verify_formula_note(before[0]["papers/icml-2023-23694"]["value"]["note"])
 simulator("install", product)
 if installed(destination) != candidate:
     raise ValueError("different simulator product installed")

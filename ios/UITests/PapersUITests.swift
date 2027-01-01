@@ -1,3 +1,4 @@
+import CryptoKit
 import UIKit
 import XCTest
 
@@ -141,7 +142,12 @@ final class PapersUITests: XCTestCase {
         paste(in: note, app: app)
         let pasted = app.textViews.matching(NSPredicate(format: "identifier == 'note' AND value == %@", first)).firstMatch
         XCTAssertTrue(pasted.waitForExistence(timeout: 10))
-        capture("Pasted formula")
+        // Record the bytes UIKit actually pasted while this action owns
+        // the clipboard. Other tests can legitimately copy a different item.
+        let observed = try XCTUnwrap(pasted.value as? String)
+        XCTAssertTrue(observed.utf8.elementsEqual(first.utf8))
+        let digest = SHA256.hash(data: Data(observed.utf8)).map { String(format: "%02x", $0) }.joined()
+        capture("Pasted formula_\(digest)")
         let done = app.buttons["finishNote"]
         XCTAssertTrue(done.wait(for: \.isEnabled, toEqual: true, timeout: 12))
         done.tap()

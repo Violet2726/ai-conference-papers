@@ -1,5 +1,6 @@
 """Gate delivery on actual UI tests, including their final checkpoints."""
 
+import hashlib
 import json
 import os
 import re
@@ -32,6 +33,7 @@ HISTORICAL = {
     )
 }
 BASELINE = json.loads(Path(__file__).with_name("baseline.json").read_bytes())
+FORMULA = r"$\{(x_1, y_1), \ldots, (x_n, y_n)\}$"
 
 EXTRA = {
     "PapersUITests/testSharedSearchLink()": ("Verified link",),
@@ -41,7 +43,7 @@ EXTRA = {
         "Inline notation",
         "Formula detail",
         "Formula actions",
-        "Pasted formula",
+        "Pasted formula_" + hashlib.sha256(FORMULA.encode()).hexdigest(),
         "Formula excerpt",
         "Literal abstract",
         "Restored notation",
@@ -50,13 +52,13 @@ EXTRA = {
 }
 
 
-def verify_formula_note(copied: str, stored: str) -> None:
-    """Check both edits before installing over the simulator's library."""
-    # Match the published expression independently of TextKit. A pasted
-    # attachment or an equally truncated pair must not count as a match.
-    source = r"$\{(x_1, y_1), \ldots, (x_n, y_n)\}$"
-    if copied != source or stored != f"{source}\n\n〔原文摘要〕\n{source}":
-        raise ValueError("Incomplete formula copy, paste or attributed excerpt")
+def verify_formula_note(stored: str) -> None:
+    """Check both committed edits independently of UIKit and the test order."""
+    pasted, _, excerpt = stored.partition("\n\n")
+    if pasted != FORMULA:
+        raise ValueError("Stored formula paste differs from the published expression")
+    if excerpt != f"〔原文摘要〕\n{FORMULA}":
+        raise ValueError("Stored formula excerpt is incomplete or missing its attribution")
 
 
 def _cases(nodes):

@@ -1,5 +1,6 @@
 """Keep release independence and the joint acceptance edges explicit."""
 
+import hashlib
 import json
 import re
 import shutil
@@ -286,19 +287,34 @@ def test_upgrade_requires_both_literal_paste_and_source_excerpt():
     copied = r"$\{(x_1, y_1), \ldots, (x_n, y_n)\}$"
     excerpt = "〔原文摘要〕\n" + copied
     stored = copied + "\n\n" + excerpt
-    verify_formula_note(copied, stored)
-    for clipboard, note in (
-        (copied, excerpt),
-        (copied, copied),
-        (copied, stored.replace("原文", "译文")),
-        (copied, stored.replace("\n\n", "\n")),
-        (copied, stored.replace(copied, "\ufffc", 1)),
-        ("$x$", stored),
-        ("$x$", stored.replace(copied, "$x$")),
+    verify_formula_note(stored)
+    for note in (
+        excerpt,
+        copied,
+        stored.replace("原文", "译文"),
+        stored.replace("\n\n", "\n"),
+        stored.replace(copied, "\ufffc", 1),
+        stored.replace(copied, "$x$"),
+        stored.replace(copied, "$x$", 1),
+        stored + "\n",
     ):
         with pytest.raises(ValueError) as exc:
-            verify_formula_note(clipboard, note)
-        assert clipboard not in str(exc.value)
+            verify_formula_note(note)
+        assert note not in str(exc.value)
+
+
+def test_paste_evidence_belongs_to_the_math_action_even_after_another_copy(tmp_path):
+    _, rows = _capture_run(tmp_path, REQUIRED)
+    formula = rb"$\{(x_1, y_1), \ldots, (x_n, y_n)\}$"
+    key = "Pasted formula_" + hashlib.sha256(formula).hexdigest()
+    original = json.dumps(rows)
+    assert key in original
+    verify(tmp_path, translated=False)
+    for content in (formula[:-1], b"https://example.org/", b""):
+        other = "Pasted formula_" + hashlib.sha256(content).hexdigest()
+        (tmp_path / "manifest.json").write_text(original.replace(key, other))
+        with pytest.raises(ValueError, match="Pasted formula"):
+            verify(tmp_path, translated=False)
 
 
 def test_select_only_failed_or_uncertain_recordings_without_changing_exports(tmp_path):
