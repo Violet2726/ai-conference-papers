@@ -779,6 +779,15 @@ button.row-note:hover {
 }
 .rich .tex.wide {
   overflow: auto hidden;
+  overscroll-behavior-x: contain;
+}
+@media screen and (forced-colors: none) {
+  .rich .tex.math-track {
+    padding-bottom: 0.36em;
+    background:
+      linear-gradient(var(--dim) 0 0) var(--math-position) bottom / var(--math-window) 2px no-repeat,
+      linear-gradient(var(--line) 0 0) left bottom / 100% 2px no-repeat;
+  }
 }
 .row-actions {
   display: flex;

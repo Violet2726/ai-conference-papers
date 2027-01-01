@@ -46,22 +46,53 @@ function prepare(el: HTMLElement, pending: Pending[]) {
   }
 }
 
+// Overlay scrollbars disappear at rest. Reserve a narrow strip outside
+// the glyphs to show how much of the expression is currently visible.
+function position(frame: HTMLElement) {
+  const range = frame.scrollWidth - frame.clientWidth
+  const progress = range > 0 ? Math.min(1, Math.abs(frame.scrollLeft) / range) : 0
+  frame.style.setProperty('--math-position', progress * 100 + '%')
+}
+
 export function typeset(el: HTMLElement) {
   let pending: Pending[] = []
   prepare(el, pending)
   if (!pending.length) return
   const life = new AbortController()
+  el.addEventListener(
+    'scroll',
+    ({ target }) => {
+      if (target instanceof HTMLElement && target.classList.contains('math-track')) position(target)
+    },
+    { capture: true, passive: true, signal: life.signal },
+  )
   // KaTeX uses offset boxes for scripts and accents. Their scrollWidth
   // includes invisible spacers. Compare the actual typeset width instead.
   const observer = new ResizeObserver((entries) => {
     for (const { target } of entries) {
       const frame = target.closest<HTMLElement>('.tex')!
       const content = frame.firstElementChild as HTMLElement
-      const wide = content.offsetWidth > frame.clientWidth
-      if (wide === frame.classList.contains('wide')) continue
+      const wide = frame.clientWidth > 0 && content.offsetWidth > frame.clientWidth
+      if (!wide && !frame.classList.contains('wide')) continue
       frame.classList.toggle('wide', wide)
-      if (wide && !frame.closest('a, button')) frame.tabIndex = 0
-      else frame.removeAttribute('tabindex')
+      if (wide && !frame.closest('a, button')) {
+        frame.tabIndex = 0
+        frame.setAttribute('role', 'group')
+        frame.setAttribute('aria-labelledby', 'scrollable-formula')
+      } else {
+        frame.removeAttribute('tabindex')
+        frame.removeAttribute('role')
+        frame.removeAttribute('aria-labelledby')
+      }
+      const overlay = wide && frame.offsetHeight === frame.clientHeight
+      frame.classList.toggle('math-track', overlay)
+      if (overlay) {
+        frame.style.setProperty('--math-window', (frame.clientWidth / frame.scrollWidth) * 100 + '%')
+        position(frame)
+      } else {
+        frame.style.removeProperty('--math-window')
+        frame.style.removeProperty('--math-position')
+      }
     }
   })
   void Promise.all([import('katex'), import('katex/dist/katex.min.css')])

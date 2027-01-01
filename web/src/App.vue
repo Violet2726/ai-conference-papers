@@ -166,6 +166,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', keyboard))
     @close="documentView = undefined"
   />
   <a class="skip" href="#content" @click.prevent="skip">{{ t('跳到主要内容', 'Skip to content') }}</a>
+  <span id="scrollable-formula" hidden>{{ t('公式，可横向滚动', 'Formula, scroll horizontally') }}</span>
   <div class="app-shell" :class="{ 'single-reader': reading && !split, 'search-page': inSearch }">
     <header v-if="!small || !inSearch || !info" class="app-top">
       <div class="bar-width">

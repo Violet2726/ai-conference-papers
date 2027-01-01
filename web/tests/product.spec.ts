@@ -1392,17 +1392,47 @@ test('small math shares the text baseline and only oversized formulas scroll', a
   await page.setViewportSize({ width: 390, height: 844 })
   await checkSubscript(page.locator('#reader-title'))
   await lookup(page, 'iclr-2025-h6ktwCPYxE')
+  // Match touch devices where an idle native scrollbar is invisible.
+  await page.addStyleTag({ content: '.tex { scrollbar-width: none }' })
   await title(page).first().click()
   const paragraph = page.locator('.reader p.abstract')
   const wide = paragraph.locator('.tex.wide').first()
   await expect(wide).toBeVisible()
   await expect(wide).toHaveCSS('overflow-x', 'auto')
+  await expect(wide).toHaveAccessibleName('公式，可横向滚动')
+  await expect(wide.locator('.katex-mathml math')).toHaveCount(1)
+  const source = await wide.getAttribute('title')
+  const indicator = () =>
+    wide.evaluate((el) => {
+      const css = getComputedStyle(el)
+      return [
+        css.backgroundImage.includes('gradient'),
+        parseFloat(css.backgroundPositionX),
+        parseFloat(css.backgroundSize),
+        el.clientWidth / el.scrollWidth,
+      ]
+    })
+  const [visible, start, size, fraction] = await indicator()
+  expect(visible).toBe(true)
+  expect(start).toBe(0)
+  expect(size).toBeCloseTo(Number(fraction) * 100, 1)
   expect(await paragraph.evaluate((p) => p.scrollWidth - p.clientWidth)).toBeLessThanOrEqual(2)
   await wide.focus()
   await page.keyboard.press('ArrowRight')
   await expect.poll(() => wide.evaluate((x) => x.scrollLeft)).toBeGreaterThan(0)
+  await expect.poll(async () => (await indicator())[1]).toBeGreaterThan(0)
+  await wide.evaluate((el) => (el.scrollLeft = el.scrollWidth))
+  await expect.poll(async () => (await indicator())[1]).toBeCloseTo(100, 0)
+  expect(await copyRange(wide)).toBe(source)
+  await page.evaluate(() => window.getSelection()?.removeAllRanges())
+  await btn(page, 'A+ 放大正文').click()
+  await expect.poll(async () => (await indicator())[2]).toBeLessThan(Number(size))
+  await expect(wide).toHaveAttribute('title', source!)
+  await verifyAccessibility(page)
+  await btn(page, 'A− 缩小正文').click()
   await page.setViewportSize({ width: 1600, height: 920 })
   await expect(paragraph.locator('.tex.wide')).toHaveCount(0)
+  await expect(paragraph.getByRole('group', { name: '公式，可横向滚动' })).toHaveCount(0)
   await expect(paragraph.locator('.tex')).toHaveCount(11)
 })
 
