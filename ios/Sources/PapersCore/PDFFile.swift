@@ -108,6 +108,34 @@ public struct PDFFile: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
+public extension LibrarySnapshot {
+    /// Page numbers can travel between renditions. Only a visit to the
+    /// exact file can make that file the next reading shortcut.
+    func lastVisit(_ file: PDFFile) -> Int {
+        guard let id = file.origin.paper, let saved = entries[id]?.pdfPosition,
+              saved.at > file.visited, saved.sha256 == file.source,
+              saved.first == file.origin.first, saved.last == file.origin.last,
+              (file.start...file.end).contains(saved.page) else { return file.visited }
+        if let copy = saved.copy {
+            guard copy.id == file.origin.task, copy.kind == file.origin.kind.rawValue else { return file.visited }
+        } else if file.origin.kind != .original { return file.visited }
+        return saved.at
+    }
+
+    func mostRecentlyRead(in files: [PDFFile]) -> PDFFile? {
+        var recent: PDFFile?
+        var latest = 0
+        for file in files {
+            let stamp = lastVisit(file)
+            if stamp > latest {
+                latest = stamp
+                recent = file
+            }
+        }
+        return recent
+    }
+}
+
 public extension String {
     var isDigest: Bool { utf8.count == 64 && utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) } }
 }

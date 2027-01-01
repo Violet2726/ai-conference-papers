@@ -73,7 +73,7 @@ struct DownloadsView: View {
                 || file.origin.paper?.localizedStandardContains(needle) == true
         }.sorted {
             switch order {
-            case .recent: return ($0.visited, $0.added) > ($1.visited, $1.added)
+            case .recent: return (workspace.data.lastVisit($0), $0.added) > (workspace.data.lastVisit($1), $1.added)
             case .added: return $0.added > $1.added
             case .title: return $0.origin.title.localizedStandardCompare($1.origin.title) == .orderedAscending
             case .size: return $0.bytes > $1.bytes
@@ -181,12 +181,9 @@ struct PaperDocuments: View {
     private var documents: [PDFFile] { workspace.documents.filter { $0.origin.paper == paper.id } }
     private var original: PDFFile? { documents.first { $0.origin.kind == .original } }
     private var preferred: PDFFile? {
-        if let position = workspace.data.entries[paper.id]?.pdfPosition {
-            if let copy = position.copy,
-               let match = documents.first(where: { $0.origin.task == copy.id && $0.origin.kind.rawValue == copy.kind &&
-                   $0.source == position.sha256 }) { return match }
-            if let match = documents.first(where: { $0.digest == position.sha256 }) { return match }
-        }
+        if let recent = workspace.data.mostRecentlyRead(in: documents) { return recent }
+        if let source = workspace.data.entries[paper.id]?.pdfPosition?.sha256,
+           let match = documents.first(where: { $0.digest == source }) { return match }
         return original ?? documents.first
     }
 
@@ -200,7 +197,7 @@ struct PaperDocuments: View {
                     Button {
                         open = first
                     } label: {
-                        Label(first.visited == 0 ? "阅读" + first.origin.kind.label : "继续阅读", systemImage: "book")
+                        Label(workspace.data.lastVisit(first) == 0 ? "阅读" + first.origin.kind.label : "继续阅读", systemImage: "book")
                     }.buttonStyle(.borderedProminent).accessibilityIdentifier("openPDF")
                 } else if let url = secure(paper.pdf_url) {
                     Button { download(url) } label: {

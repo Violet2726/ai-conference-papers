@@ -13,16 +13,32 @@ struct PDFHit: Identifiable, Sendable {
 actor DocumentAnalysis {
     let url: URL
     private var layouts = [Int: [ReadingRegion]]()
+    private var thumbnails: CGPDFDocument?
     var outline: DocumentContents?
     var landmarks = [ReadingLandmark.Side?: DocumentContents]()
 
     init(url: URL) { self.url = url }
 
+    /// Keep the drawing handle only while the page browser is in use.
+    /// Library rows perform one-shot renders and retain no open document.
+    func browse(_ active: Bool) {
+        thumbnails = active ? CGPDFDocument(url as CFURL) : nil
+    }
+
+    func thumbnail(_ index: Int, pixels: Int, equation: ReadingLandmark.EquationWindow? = nil) throws -> CGImage {
+        try Task.checkCancellation()
+        guard let document = thumbnails ?? CGPDFDocument(url as CFURL), let page = document.page(at: index),
+              let image = try ReadingLandmark.thumbnail(of: page, pixels: pixels, equation: equation)
+        else { throw PDFError.unreadable }
+        return image
+    }
+
     func regions(_ index: Int, spread: Bool, translated: Bool) throws -> [ReadingRegion] {
+        try Task.checkCancellation()
         let key = index * 2 + (translated ? 1 : 0)
         if let saved = layouts[key] { return saved }
-        guard let pdf = CGPDFDocument(url as CFURL), let page = pdf.page(at: index),
-              let doc = PDFDocument(url: url), let text = doc.page(at: index - 1) else { throw PDFError.unreadable }
+        guard let doc = PDFDocument(url: url), let text = doc.page(at: index - 1),
+              let page = text.pageRef else { throw PDFError.unreadable }
         let box = page.getBoxRect(.cropBox)
         let rotated = page.rotationAngle % 180 != 0
         let width = rotated ? box.height : box.width

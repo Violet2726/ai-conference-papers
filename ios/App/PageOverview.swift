@@ -2,18 +2,6 @@ import SwiftUI
 import CoreGraphics
 import PapersCore
 
-/// Rendering is serialized with analysis of this document. No PDFKit page or
-/// document is transferred between the main thread and the analysis actor.
-extension DocumentAnalysis {
-    func thumbnail(_ index: Int, pixels: Int, equation: ReadingLandmark.EquationWindow? = nil) throws -> CGImage {
-        try Task.checkCancellation()
-        guard let document = CGPDFDocument(url as CFURL), let page = document.page(at: index),
-              let image = try ReadingLandmark.thumbnail(of: page, pixels: pixels, equation: equation)
-        else { throw PDFError.unreadable }
-        return image
-    }
-}
-
 struct PagePreview: View {
     let document: DocumentAnalysis
     let page: Int
@@ -52,23 +40,25 @@ struct ContinueReading: View {
     @State private var open: PDFFile?
     private var current: PDFFile? {
         guard workspace.tracking else { return nil }
-        return workspace.documents.filter { $0.visited > 0 }.max { $0.visited < $1.visited }
+        return workspace.data.mostRecentlyRead(in: workspace.documents)
     }
 
     var body: some View {
         if let current {
+            let entry = current.origin.paper.flatMap { workspace.data.entries[$0] }
+            let page = current.startPosition(in: entry).page
             Section("继续阅读") {
                 Button { open = current } label: {
                     HStack(alignment: .center, spacing: 14) {
                         PagePreview(document: DocumentAnalysis(url: workspace.pdfs.url(current)),
-                                    page: current.page, size: 80)
+                                    page: page, size: 80)
                             .id(current.id).frame(width: 58)
                         VStack(alignment: .leading, spacing: 6) {
                             Text(verbatim: current.origin.title).lineLimit(2).font(.headline)
                                 .multilineTextAlignment(.leading).foregroundStyle(.primary)
-                            Text("\(current.origin.kind.label) · 第 \(current.page) / \(current.pages) 页")
+                            Text("\(current.origin.kind.label) · 第 \(page) / \(current.pages) 页")
                                 .font(.subheadline).foregroundStyle(.secondary)
-                            ProgressView(value: Double(current.page), total: Double(current.pages))
+                            ProgressView(value: Double(page), total: Double(current.pages))
                                 .accessibilityHidden(true)
                         }
                     }.contentShape(Rectangle()).padding(.vertical, 5)
@@ -137,7 +127,14 @@ struct PageOverview: View {
                     }
                 }
             }
-        }.presentationDetents([.large, .medium]).onAppear { number = String(session.page) }
+        }
+        .presentationDetents([.large, .medium])
+        .onAppear { number = String(session.page) }
+        .task { await session.analysis.browse(true) }
+        .onDisappear { Task { await session.analysis.browse(false) } }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+            Task { await session.analysis.browse(false) }
+        }
     }
 
     private var picker: some View {
