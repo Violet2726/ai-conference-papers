@@ -2,6 +2,7 @@
 
 import json
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -32,6 +33,7 @@ def test_release_can_ship_without_rebuilding_an_installed_client():
 
 def test_changes_follow_implementations_and_consumers():
     assert plan(["ios/App/PapersApp.swift"]) == {"iphone"}
+    assert plan(["ios/Scripts/acceptance.sh"]) == {"python", "iphone"}
     assert plan(["ios/App/CatalogSeed.json"]) == {"iphone", "interop", "accounts", "wasm"}
     assert plan(["documents/new-interface"]) == {*ALL, "wasm"}
     assert plan(["README.md"]) == set()
@@ -202,6 +204,38 @@ def _capture_run(tmp_path, required):
     data = {"testNodes": [dict(nodeType="Test Plan", children=tests)]}
     (tmp_path / "Tests.json").write_text(json.dumps(data))
     return summary, rows
+
+
+@pytest.mark.parametrize(("failure", "cleanup"), [(0, 0), (0, 13), (65, 0), (65, 13)])
+def test_apple_cleanup_preserves_status_and_reports_independent_failures(failure, cleanup):
+    script = """
+        set -euo pipefail
+        phase='Native UI tests'
+        source Scripts/acceptance.sh
+        udid=private-simulator-id
+        xcrun() {
+            [[ "$1" == simctl && "$2" == delete && "$3" == "$udid" ]] || return 91
+            echo removed
+            return "$cleanup_result"
+        }
+        cleanup_result=$2
+        exit "$1"
+    """
+    result = subprocess.run(
+        ["bash", "-c", script, "probe", str(failure), str(cleanup)],
+        cwd=Path(__file__).resolve().parents[1] / "ios",
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == (failure or cleanup)
+    assert result.stdout == "removed\n"
+    expected = []
+    if failure:
+        expected.append("::error title=iOS acceptance failed::Native UI tests (exit 65)")
+    if cleanup:
+        expected.append("::error title=iOS acceptance failed::Simulator cleanup (exit 13)")
+    assert result.stderr.splitlines() == expected
 
 
 def test_upgrade_requires_both_literal_paste_and_source_excerpt():
