@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from collections import Counter
 from typing import TYPE_CHECKING
@@ -29,6 +28,7 @@ if TYPE_CHECKING:
     from scisvc.translation.translator import BoundedOpenAITranslator
 
 from scisvc.translation.recovery import marker_feedback, restore_model_text
+from scisvc.translation.reuse import repair_key
 from scisvc.translation.roles import marker_guidance
 
 
@@ -142,13 +142,9 @@ def translate_piece(
     # the layout engine's fallback. Reuse only validated pieces with
     # identical instructions, layout, glyphs, neighbours and vocabulary.
     # The assembled paragraph still passes the complete validation below.
-    key = hashlib.sha256(
-        json.dumps(
-            [piece, piece_markers, neighbours, opening, closing, layout_label, formulas, context],
-            ensure_ascii=False,
-            sort_keys=True,
-        ).encode()
-    ).digest()
+    key = repair_key(
+        piece, piece_markers, neighbours, opening, closing, layout_label, formulas, context
+    )
     if saved := session.translations.piece(key):
         return saved
     feedback = ""

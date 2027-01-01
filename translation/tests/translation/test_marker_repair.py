@@ -1055,3 +1055,70 @@ def test_unmatched_style_anchor_keeps_strict_marker_recovery(candidate):
     }
     missing = {m: v for m, v in markers.items() if m not in candidate}
     assert restore_boundary_styles(candidate, source, missing, markers) is None
+
+
+@pytest.mark.parametrize(
+    ("output", "code"),
+    [
+        ("我们测量输出[[V1]]和输入[[V2]]。", "MODEL_OUTPUT_INVALID"),
+        ("我们测量输入[[V1]]和输出。", "PROTECTED_CONTENT_MISMATCH"),
+    ],
+)
+def test_marker_edit_rejection_applies_only_to_the_exact_failed_proposal(monkeypatch, output, code):
+    calls = []
+
+    def complete(messages, **kwargs):
+        assert kwargs["request_kind"] == "marker_repair"
+        calls.append(messages)
+        return json.dumps({"output": output})
+
+    session = _translator_with_completion(monkeypatch, complete)
+    source = "We measure input [[V1]] and output [[V2]]."
+    draft = "我们测量输入[[V1]]和输出。"
+    slots = {"[[V1]]": "{v1}", "[[V2]]": "{v2}"}
+    glyphs = {"{v1}": "x", "{v2}": "y"}
+
+    def rejected(worker=session, candidate=draft, src=source, marks=slots, formulas=glyphs):
+        with pytest.raises(ServiceError) as caught:
+            restore_model_text(worker, candidate, src, marks, formulas=formulas)
+        return caught.value
+
+    first = rejected()
+    second = rejected()
+    assert len(calls) == 1
+    assert first is not second and first.code == second.code == code
+    assert first.details == second.details
+    if first.details:
+        first.details.clear()
+        assert rejected().details == second.details
+        second.details.clear()
+        assert rejected().details
+    assert not session.translations.pairs()
+    rejected(candidate=draft.replace("测量", "记录"))
+    rejected(src=source.replace("measure", "record"))
+    rejected(marks={**slots, "[[V2]]": "{v3}"})
+    rejected(marks=dict(reversed(slots.items())))
+    rejected(formulas={**glyphs, "{v2}": "z"})
+    rejected(worker=_translator_with_completion(monkeypatch, complete))
+    assert len(calls) == 7
+    session.fatal_provider_error = ServiceError("PROVIDER_TIMEOUT", "uncertain", 502)
+    assert rejected() is session.fatal_provider_error
+    assert len(calls) == 7
+
+
+def test_broken_envelope_is_not_a_rejected_marker_edit(monkeypatch):
+    calls = []
+
+    def complete(messages, **kwargs):
+        calls.append(messages)
+        if len(calls) == 1:
+            return "not JSON"
+        return json.dumps({"output": "损失为[[V1]]。"})
+
+    session = _translator_with_completion(monkeypatch, complete)
+    args = (session, "损失为。", "Loss is [[V1]].", {"[[V1]]": "13%"})
+    with pytest.raises(ServiceError) as exc:
+        restore_model_text(*args)
+    assert exc.value.code == "MODEL_OUTPUT_INVALID"
+    assert restore_model_text(*args)[0] == "损失为13%。"
+    assert len(calls) == 2

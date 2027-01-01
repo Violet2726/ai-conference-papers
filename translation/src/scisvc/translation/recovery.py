@@ -30,6 +30,7 @@ from scisvc.translation.prompts import (
     _MARKER_CONTRACT,
     ACADEMIC_TRANSLATION_PROMPT,
 )
+from scisvc.translation.reuse import repair_key
 from scisvc.translation.roles import marker_guidance
 from scisvc.vocabulary import REFERENCE_LABEL_WORDS
 
@@ -113,6 +114,13 @@ def _restore_markers(
             422,
             details={"detached_quantity": True, "missing_marker_count": len(missing)},
         )
+    # The paragraph and layout fallbacks may regenerate precisely the
+    # same draft. Move on to the next repair strategy if a frozen edit
+    # already failed for this text, marker order, payload and glyphs.
+    key = repair_key(source_request, candidate, list(markers.items()), formulas)
+    if rejected := session.translations.rejected_edit(key):
+        session.check_repairable(rejected)
+        raise rejected
     repaired = session._completion(
         [
             {
@@ -154,17 +162,21 @@ def _restore_markers(
         ) from None
 
     output = parsed["output"]
-    if not preserves_marker_positions(candidate, output, missing):
-        raise ServiceError(
-            "MODEL_OUTPUT_INVALID",
-            "The marker repair changed translated text or moved an existing marker.",
-            422,
-        )
-    # A repair may place a missing slot directly beside the original
-    # acronym. Apply the same adjacency proof as for an initial reply.
-    output = _drop_literal_marker_duplicates(output, markers, source_request)
-    output = normalize_marker_context(output, source_request, markers)
-    return restore(output, markers), output
+    try:
+        if not preserves_marker_positions(candidate, output, missing):
+            raise ServiceError(
+                "MODEL_OUTPUT_INVALID",
+                "The marker repair changed translated text or moved an existing marker.",
+                422,
+            )
+        # A repair may place a missing slot directly beside the original
+        # acronym. Apply the same adjacency proof as for an initial reply.
+        output = _drop_literal_marker_duplicates(output, markers, source_request)
+        output = normalize_marker_context(output, source_request, markers)
+        return restore(output, markers), output
+    except ServiceError as error:
+        session.translations.reject_edit(key, error)
+        raise
 
 
 def _review_condition(

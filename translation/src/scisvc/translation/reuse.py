@@ -1,8 +1,11 @@
 """Reuse validated rows and title fragments within one paper only."""
 
+import hashlib
+import json
 import re
 import threading
 from collections.abc import Callable
+from dataclasses import replace
 
 from scisvc.classification.rows import layout_label, terminal_formula_prose_source
 from scisvc.classification.surface import rejoin_line_break_hyphens
@@ -12,6 +15,12 @@ from scisvc.text_shape import NUMERIC_CITATION
 from scisvc.translation.roles import formula_values
 
 _LIMIT = 20_000
+_REPAIR_WINDOW = 128
+
+
+def repair_key(*inputs) -> bytes:
+    """Bind a local repair to all its evidence without storing the prompt."""
+    return hashlib.sha256(json.dumps(inputs, ensure_ascii=False, sort_keys=True).encode()).digest()
 
 
 def _title_key(text: str) -> str:
@@ -55,6 +64,25 @@ class DocumentTranslations:
         # Valid fragments of an incomplete row are not glossary evidence.
         # Keep only a short window for this document's fallback callbacks.
         self._pieces: dict[bytes, str] = {}
+        self._rejected_edits: dict[bytes, ServiceError] = {}
+
+    def rejected_edit(self, key: bytes) -> ServiceError | None:
+        with self._lock:
+            if error := self._rejected_edits.get(key):
+                return replace(
+                    error, details=None if error.details is None else error.details.copy()
+                )
+        return None
+
+    def reject_edit(self, key: bytes, error: ServiceError) -> None:
+        # Only a local structural verdict. Never retain a response,
+        # traceback, provider error or a decision from a different job.
+        with self._lock:
+            if key not in self._rejected_edits and len(self._rejected_edits) >= _REPAIR_WINDOW:
+                self._rejected_edits.pop(next(iter(self._rejected_edits)))
+            self._rejected_edits[key] = replace(
+                error, details=None if error.details is None else error.details.copy()
+            )
 
     def piece(self, key: bytes) -> str | None:
         with self._lock:
@@ -62,7 +90,7 @@ class DocumentTranslations:
 
     def remember_piece(self, key: bytes, translated: str) -> None:
         with self._lock:
-            if key not in self._pieces and len(self._pieces) >= 128:
+            if key not in self._pieces and len(self._pieces) >= _REPAIR_WINDOW:
                 self._pieces.pop(next(iter(self._pieces)))
             self._pieces[key] = translated
 
