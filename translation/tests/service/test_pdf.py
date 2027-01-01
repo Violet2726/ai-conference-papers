@@ -233,6 +233,82 @@ def test_reference_text_survives_the_engine(live, paper):
         assert "".join(paper["title_zh"].split())[:10] in text
 
 
+def test_printed_attributions_and_short_cells_survive_both_editions(live):
+    client, user, _, model, _ = live
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=500, height=700)
+        page.insert_text((30, 38), "A Bayesian Method for Robust Classification", fontsize=16)
+        names = [
+            "Ana Garcia",
+            "University of Edinburgh",
+            "Jean Morel",
+            "School of Materials Science",
+        ]
+        for i, line in enumerate(names):
+            y = 65 + i * 18
+            page.insert_text((30, y), line, fontsize=9)
+            if i % 2 == 0:
+                page.draw_circle((105, y - 4), 4, fill=(0.1, 0.6, 0.2), color=None)
+        page.insert_text((30, 151), "Abstract", fontsize=12)
+        page.insert_textbox(
+            (30, 169, 468, 230),
+            "We study uncertainty in classification and show that it does not establish "
+            "causality in the observed experiment.",
+            fontsize=10,
+        )
+        for y in [250, 267, 348]:
+            page.draw_line((65, y), (382, y), width=0.65)
+        rows = [
+            ("System", "Normalized", "Score"),
+            ("A", "Yes", "9.12"),
+            ("B", "No", "8.93"),
+            ("C", "Yes", "8.13"),
+            ("D", "No", "9.56"),
+        ]
+        for i, row in enumerate(rows):
+            for x, value in zip([78, 184, 313], row, strict=True):
+                page.insert_text((x, 262 + i * 19), value, fontsize=10)
+        # Deliberately supply no translations of binary labels or attribution.
+        for label, target in zip(rows[0], ["系统", "标准化", "分数"], strict=True):
+            model._register_reference(label, target)
+        page.draw_rect((30, 590, 68, 616), fill=(0.25,), color=None)
+        page.insert_text(
+            (75, 600),
+            "© 2026 Ana Garcia and Jean Morel\nLicensed under CC BY 4.0\n"
+            "International Conference on Materials (2026).\nEditors: Ana Garcia and Jean Morel.",
+            fontsize=9,
+        )
+        page.insert_text(
+            (75, 655), "Proceedings in Materials Science\nExample University Press", fontsize=9
+        )
+        uid = upload(client, user, doc.tobytes()).json()["upload_id"]
+        kinds = ["monolingual", "bilingual"]
+        response = client.post(
+            "/v1/translations", headers=headers(user), json=pdf(uid, pages="all", outputs=kinds)
+        )
+        assert response.status_code == 202
+        task = wait(client, user, response.json()["id"], timeout=120)
+        assert task["status"] == "succeeded", task
+        assert not model.unmatched_sources
+        for kind in kinds:
+            data = client.get(
+                f"/v1/translations/{task['id']}/artifacts/{kind}", headers=headers(user)
+            ).content
+            with pymupdf.open(stream=data, filetype="pdf") as output:
+                target = output[0]
+                dx = page.rect.width if kind == "bilingual" else 0
+                for top, bottom in [(50, 126), (582, 682)]:
+                    src = page.get_pixmap(clip=(0, top, 500, bottom), dpi=144)
+                    dst = target.get_pixmap(clip=(dx, top, dx + 500, bottom), dpi=144)
+                    assert src.digest == dst.digest
+                for i, expected in enumerate(["是", "否", "是", "否"], 1):
+                    y = 262 + i * 19
+                    value = target.get_text(clip=(dx + 174, y - 13, dx + 243, y + 5))
+                    assert value.strip() == expected
+                    score = target.get_text(clip=(dx + 300, y - 13, dx + 366, y + 5))
+                    assert score.strip() == rows[i][2]
+
+
 def test_cancel_during_pdf_model_call_settles_before_terminal_status(live, monkeypatch):
     client, user, _, model, settings = live
     dispatched, release = threading.Event(), threading.Event()

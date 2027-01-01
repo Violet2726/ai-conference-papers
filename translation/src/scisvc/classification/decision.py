@@ -167,7 +167,9 @@ def classify_row(text: str, layout_label: str = "") -> RowClassification:
         return RowClassification("annotation")
     if layout_label in {"fallback_line", "table_cell"}:
         label = ENGINE_PLACEHOLDER_PATTERN.sub("_", RICH_TAG_PATTERN.sub("", text)).strip()
-        if _IDENTIFIER_LABEL.fullmatch(label):
+        # Short language codes, units and method IDs cannot safely be
+        # expanded in isolation. Verified cell values route before this.
+        if re.fullmatch(r"[A-Za-z]{2}", label) or _IDENTIFIER_LABEL.fullmatch(label):
             return RowClassification("no_prose")
     if _is_prompt_schema_example(plain):
         return RowClassification("no_prose")

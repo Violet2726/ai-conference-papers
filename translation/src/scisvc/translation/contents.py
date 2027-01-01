@@ -13,6 +13,8 @@ from scisvc.classification.surface import (
 )
 from scisvc.text_shape import DOTTED_LEADERS_PATTERN, LAYOUT_TOKEN_PATTERN, PAIRED_TAG_PATTERN
 
+BINARY_VALUES = {"Yes": "是", "No": "否"}
+
 
 def contents_rows(words):
     """Find a column of single-line entries anchored to printed page numbers.

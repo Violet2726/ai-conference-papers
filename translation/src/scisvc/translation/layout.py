@@ -735,7 +735,7 @@ class TextBoxLayoutModel:
                     replace_region(result, [(GRID_LAYOUT, panel)], source_words)
             clear_table_edges(result, source_words)
             if self._table_labels is not None:
-                self._table_labels.update(label_candidates(result, source_words))
+                self._table_labels(label_candidates(result, source_words))
             split_contents(result, source_words)
             if self._display_breaks is not None:
                 self._display_breaks.update(display_boundaries(result, source_words))

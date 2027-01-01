@@ -12,6 +12,7 @@ from statistics import median
 from scisvc.classification.decision import classify_row
 from scisvc.protection import MEASUREMENT
 from scisvc.text_shape import AUTHOR_YEAR_CELL, CAPTION_PREFIX
+from scisvc.translation.contents import BINARY_VALUES
 from scisvc.translation.geometry import background_rects, horizontal_rules, layout_class
 
 # In the engine a figure still accepts fallback lines. A form/table region
@@ -500,11 +501,39 @@ def split_caption_numbers(result, lines) -> None:
             box, top = following, cut
 
 
+def _binary_cells(table, words):
+    """Require both values below a header in the same uninterrupted column."""
+    left, top, right, bottom = table
+    body = [w for w in words if left <= w[0] < w[2] <= right and top < (w[1] + w[3]) / 2 < bottom]
+    if not BINARY_VALUES.keys() <= {w[4] for w in body}:
+        return
+    gap = median(w[3] - w[1] for w in body) / 3
+    cuts = _column_gutters(body, gap)
+    if not cuts:
+        return
+    columns = {}
+    for word in body:
+        columns.setdefault(bisect_left(cuts, word[0]), []).append(word)
+    for column in columns.values():
+        header, *data = sorted(column, key=lambda w: w[1])
+        if (
+            header[4] not in BINARY_VALUES
+            and {w[4] for w in data} == BINARY_VALUES.keys()
+            and all(b[1] - a[1] > 2 * gap for a, b in pairwise([header, *data]))
+        ):
+            yield from (tuple(w[5:7]) for w in data)
+
+
 def label_candidates(result, words):
     """Only short, freestanding labels in detected tables, never prose fragments."""
     tables = [b.xyxy for b in result.boxes if result.names[int(b.cls)] in {"table", "table_cell"}]
     if not tables:
         return
+    binary = set()
+    if BINARY_VALUES.keys() <= {w[4] for w in words}:
+        for box in result.boxes:
+            if result.names[int(box.cls)] == "table":
+                binary.update(_binary_cells(box.xyxy, words))
     for _, line in groupby(words, key=lambda w: w[5:7]):
         spans = list(line)
         text = " ".join(w[4] for w in spans)
@@ -515,7 +544,7 @@ def label_candidates(result, words):
             x <= left < r <= right and top < (y + b) / 2 < bottom
             for x, top, right, bottom in tables
         ):
-            yield text
+            yield text, tuple(spans[0][5:7]) in binary
 
 
 def align_tables(result, words, blocks, stacked=(), rules=(), glyphs=()) -> None:

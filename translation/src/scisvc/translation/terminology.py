@@ -36,6 +36,7 @@ from scisvc.text_shape import (
     RICH_TAG_PATTERN,
     UNMAPPED_CID_PATTERN,
 )
+from scisvc.translation.contents import BINARY_VALUES
 from scisvc.translation.roles import readings
 from scisvc.translation.term_candidates import _mine_term_candidates, row_terms
 
@@ -61,6 +62,7 @@ class DocumentGlossary:
         self._term_chunk_hashes: set[str] = set()
         self._terms: list[dict[str, str]] = []
         self.labels: Counter[str] = Counter()
+        self._binary_cells = 0
         self._table: dict[str, str] = {}
         self._lock = threading.Lock()
         self.status = "not_run"
@@ -104,6 +106,12 @@ class DocumentGlossary:
             return "" if supported[term] else match[0]
 
         return _GLOSS.sub(collapse, draft)
+
+    def collect_labels(self, candidates) -> None:
+        for text, binary in candidates:
+            if binary:
+                self._binary_cells += 1
+            self.labels[text] += 1
 
     def collect(self, source_text: str) -> None:
         source_text = self.session._restore_input_spaces(source_text)
@@ -155,6 +163,7 @@ class DocumentGlossary:
                 for word, count in self.labels.items()
                 if count > 1
                 and word not in self._table
+                and word not in BINARY_VALUES
                 and not word.isupper()
                 and _term_evidence(word) == word
                 and not classify_row(word, "table_cell").preserve
@@ -294,6 +303,12 @@ class DocumentGlossary:
 
     def label(self, source: str) -> str | None:
         """Reuse an exact isolated label only if it passes the normal translation gate."""
+        if source in BINARY_VALUES and self._binary_cells:
+            # The callback omits geometry. If another column uses the
+            # same spelling (e.g. a number header), keep both readings.
+            if self._binary_cells != sum(self.labels[t] for t in BINARY_VALUES):
+                return source
+            return BINARY_VALUES[source]
         if self.labels[source] < 2:
             return None
         self.build()

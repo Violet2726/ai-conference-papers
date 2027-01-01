@@ -128,7 +128,7 @@ def _engine_config(
             fixed_layout=translator.document_vocabulary.fixed_layout
             if translator is not None
             else (),
-            table_labels=translator.terminology.labels if translator is not None else None,
+            table_labels=translator.terminology.collect_labels if translator is not None else None,
             display_breaks=translator.display_breaks if translator is not None else None,
             bibliography=translator.document_bibliography_rows if translator is not None else None,
             running_labels=translator.document_labels if translator is not None else None,
@@ -146,9 +146,9 @@ def _engine_config(
         add_formula_placehold_hint=True,
         report_interval=0.5,
         ocr_mode="auto",
-        # Admit short prose labels; the row classifier and completeness
-        # gate still preserve identifiers and reject untranslated words.
-        min_text_length=3,
+        # Even one half of a binary table column can be two characters.
+        # Unresolved short identifiers stay with the printed source.
+        min_text_length=2,
         split_strategy=TrackingTranslationConfig.create_max_pages_per_part_split_strategy(
             PART_PAGES
         ),

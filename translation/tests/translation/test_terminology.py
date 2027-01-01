@@ -520,6 +520,39 @@ def test_repeated_table_labels_are_validated_and_isolated_from_prose(monkeypatch
     assert session.terminology.adherence() is None
 
 
+def test_only_a_complete_binary_column_establishes_both_short_labels(monkeypatch):
+    from types import SimpleNamespace
+
+    from scisvc.classification.decision import classify_row
+    from scisvc.translation.grids import label_candidates
+
+    def collect(column, *, heading="Active"):
+        session = _translator_with_completion(monkeypatch, lambda *_a, **_kw: pytest.fail())
+        table = SimpleNamespace(cls=0, xyxy=[0, 0, 175, 100])
+        result = SimpleNamespace(names={0: "table"}, boxes=[table])
+        words = [
+            (x, y, x + 32, y + 10, text, row, col, 0)
+            for row, label in enumerate([heading, *column])
+            for y in [5 + 16 * row]
+            for col, (x, text) in enumerate([(10, str(row)), (80, label)])
+        ]
+        session.terminology.collect_labels(label_candidates(result, words))
+        return session.terminology
+
+    terms = collect(["Yes", "No", "No"])
+    assert (terms.label("Yes"), terms.label("No")) == ("是", "否")
+    assert terms.label("No.") is None and terms.label("NO") is None
+    assert terms.context("No further attempts were made.") == {}
+    terms.collect_labels([("No", False)])
+    assert (terms.label("Yes"), terms.label("No")) == ("Yes", "No")
+    assert collect(["Yes", "Pending", "No"]).label("No") is None
+    assert collect(["Yes", "Yes"], heading="No").label("No") is None
+    assert collect(["NO", "YES"]).label("NO") is None
+    for code in ("Id", "No", "en", "hi", "ms", "LR", "zh"):
+        for label in ("fallback_line", "table_cell"):
+            assert classify_row(code, label).preserve
+
+
 def test_factor_context_keeps_relative_values_distinct_from_a_decay_coefficient(monkeypatch):
     t = _translator_with_completion(monkeypatch, lambda *a, **kw: "[]")
 
