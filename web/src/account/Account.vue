@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
+import type { RecordValue } from '../../../contracts/library.ts'
+import type { Resolution } from '../library/exchange.ts'
 import { CloudCheck, CloudOff, RefreshCw, LogOut, Languages, UserRound } from '@lucide/vue'
 import { discardAccountCache } from '../library/database.ts'
 import { t, language, download } from '../ui/preferences.ts'
@@ -24,11 +26,21 @@ import {
   lastSync,
   importAnonymous,
   resolveConflict,
+  type Dispute,
 } from '../library/sync.ts'
 import { pending } from '../library/notes.ts'
 import { selected, sheet } from '../workspace.ts'
 import Modal from '../ui/Modal.vue'
 import Login from './Login.vue'
+import ConflictReview from './ConflictReview.vue'
+const newer = ref(new Map<string, RecordValue>())
+function choose(item: Dispute, action: Resolution) {
+  return run(async () => {
+    const value = await resolveConflict(item, action)
+    if (value === undefined) newer.value.delete(item.mutation)
+    else newer.value.set(item.mutation, value)
+  })
+}
 const confirming = ref<'everywhere' | 'erase' | ''>('')
 const erasureCode = ref('')
 const importing = ref(false)
@@ -61,6 +73,13 @@ async function run(action: () => Promise<void>) {
   try {
     await action()
   } catch (e) {
+    if (e instanceof Error && e.message === 'DISPUTE_CHANGED') {
+      error.value = t(
+        '其他窗口已处理这条冲突，已刷新书库。',
+        'Another window updated this conflict. The list has been refreshed.',
+      )
+      return
+    }
     if (e instanceof Error && e.message === 'INVALID_CODE') {
       error.value = t('验证码错误或已过期，请重新获取。', 'Check the code or request another.')
       return
@@ -254,21 +273,14 @@ function openTranslation() {
             )
           }}
         </p>
-        <div class="notice" v-for="item in conflicts" :key="item.mutation">
-          <strong>{{ t('同时编辑了同一条记录', 'Conflicting edits') }} · {{ item.key }}</strong>
-          <p>{{ t('本机', 'This device') }}</p>
-          <pre>{{ item.value?.note ?? item.value ?? t('已删除', 'Deleted') }}</pre>
-          <p>{{ t('云端', 'Cloud') }}</p>
-          <pre>{{ item.remote?.note ?? item.remote ?? t('已删除', 'Deleted') }}</pre>
-          <div class="row">
-            <button class="button" @click="run(() => resolveConflict(item, false))">
-              {{ t('保留云端版本', 'Keep cloud') }}
-            </button>
-            <button class="button" @click="run(() => resolveConflict(item, true))">
-              {{ t('使用本机版本', 'Use local') }}
-            </button>
-          </div>
-        </div>
+        <ConflictReview
+          v-for="item in conflicts"
+          :key="item.mutation"
+          :item="item"
+          :latest="newer.get(item.mutation)"
+          :busy="busy"
+          @choose="choose(item, $event)"
+        />
         <label class="choice">
           <input
             type="checkbox"
@@ -414,13 +426,5 @@ function openTranslation() {
 .account-head p {
   font-size: var(--label);
   color: var(--dim);
-}
-pre {
-  white-space: pre-wrap;
-  max-height: 10rem;
-  overflow: auto;
-  background: var(--paper);
-  padding: 8px;
-  font: inherit;
 }
 </style>

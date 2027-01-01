@@ -209,9 +209,30 @@ struct Reconciliation: Decodable {
     }
 }
 
-public struct LibraryConflict: Codable, Identifiable, Sendable {
+public struct LibraryConflict: Codable, Identifiable, Equatable, Sendable {
     public let id, table, key: String
     public let local, remote: LibraryValue?
+
+    func applying(_ choice: LibraryStore.Resolution, to current: LibraryValue?, at: Int) throws -> Reconciliation {
+        struct Review: Encodable {
+            let dispute: LibraryConflict
+            let current: LibraryValue?
+            let choice: LibraryStore.Resolution
+            let at: Int
+
+            private enum Keys: CodingKey { case table, local, remote, current, choice, at }
+            func encode(to encoder: Encoder) throws {
+                var c = encoder.container(keyedBy: Keys.self)
+                try c.encode(dispute.table, forKey: .table)
+                try c.encode(dispute.local, forKey: .local)
+                try c.encode(dispute.remote, forKey: .remote)
+                try c.encode(current, forKey: .current)
+                try c.encode(choice.rawValue, forKey: .choice)
+                try c.encode(at, forKey: .at)
+            }
+        }
+        return try checkSync("resolve_conflict", Review(dispute: self, current: current, choice: choice, at: at))
+    }
 }
 
 public struct LibrarySnapshot: Sendable {

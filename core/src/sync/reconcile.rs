@@ -23,6 +23,95 @@ pub struct Decision {
     changed: bool,
 }
 
+#[derive(Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum Choice {
+    UseLocal,
+    CombineNotes,
+}
+
+#[derive(Deserialize)]
+struct Resolution {
+    table: Table,
+    choice: Choice,
+    at: u64,
+    // A missing field must never become an instruction to delete an edit.
+    #[serde(deserialize_with = "Option::deserialize")]
+    local: Option<Record>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    remote: Option<Record>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    current: Option<Record>,
+}
+
+fn note(record: &Record) -> Result<&str> {
+    record
+        .get("note")
+        .and_then(Value::as_str)
+        .ok_or_else(invalid)
+}
+
+/// Call with the original dispute and the current row inside one host transaction.
+/// A text conflict owns just the note. Restores and deletes own the entire record.
+pub fn resolve(input: &[u8]) -> Result<Decision> {
+    let Resolution {
+        table,
+        choice,
+        at,
+        local,
+        remote,
+        mut current,
+    } = serde_json::from_slice(input).map_err(|_| invalid())?;
+    if at > SAFE || (local.is_none() && remote.is_none()) {
+        return Err(invalid());
+    }
+    let stale = |value| Decision {
+        value,
+        conflict: true,
+        changed: false,
+    };
+    if let (Table::Papers, Some(here), Some(then), Some(now)) =
+        (table, &local, &remote, &mut current)
+    {
+        let before = note(now)?;
+        if note(then)? != before {
+            return Ok(stale(current));
+        }
+        let mine = note(here)?;
+        let text = match choice {
+            Choice::UseLocal => mine.to_owned(),
+            Choice::CombineNotes if !mine.is_empty() && !before.is_empty() && mine != before => {
+                format!("{before}\n\n{mine}")
+            }
+            _ => return Err(invalid()),
+        };
+        let version = |r: &Record| r.get("version").and_then(Value::as_u64).ok_or_else(invalid);
+        let revision = version(here)?.max(version(now)?);
+        if revision >= SAFE || text.encode_utf16().count() > 64000 {
+            return Err(invalid());
+        }
+        now.insert("note".into(), text.into());
+        now.insert("version".into(), (revision + 1).into());
+        now.insert("modified".into(), at.into());
+        return Ok(Decision {
+            value: current,
+            conflict: false,
+            changed: true,
+        });
+    }
+    if current != remote {
+        return Ok(stale(current));
+    }
+    if choice != Choice::UseLocal {
+        return Err(invalid());
+    }
+    Ok(Decision {
+        changed: current != local,
+        value: local,
+        conflict: false,
+    })
+}
+
 fn number(r: &Record, name: &str) -> u64 {
     r.get(name).and_then(Value::as_u64).unwrap_or_default()
 }

@@ -9,6 +9,7 @@ import { validateRecord } from '../../../contracts/backup.ts'
 import { Core } from '../../../paperdata/reader/core.ts'
 
 type Decision = { value: RecordValue; conflict: boolean; changed: boolean }
+export type Resolution = 'use_local' | 'combine_notes' | 'keep_current'
 const encode = (data: object) => new TextEncoder().encode(JSON.stringify(data))
 
 export function reconcile(
@@ -19,6 +20,21 @@ export function reconcile(
   remote: RecordValue,
 ) {
   return core.scalar<Decision>({ op: 'reconcile' }, encode({ table, base, local, remote }))
+}
+
+export function resolve(
+  core: Core,
+  table: Restorable,
+  local: RecordValue,
+  remote: RecordValue,
+  current: RecordValue,
+  choice: Exclude<Resolution, 'keep_current'>,
+  at: number,
+) {
+  return core.scalar<Decision>(
+    { op: 'resolve_conflict' },
+    encode({ table, local, remote, current, choice, at }),
+  )
 }
 
 // Compile and check the entire page before opening an IndexedDB transaction.

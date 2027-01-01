@@ -34,6 +34,7 @@ enum Command {
     },
     SyncPage,
     Reconcile,
+    ResolveConflict,
     Landmarks {
         page: usize,
         page_height: f64,
@@ -213,6 +214,7 @@ impl Session {
             } => response(crate::reading::find::search(&text, limit, body, previews)?),
             Command::SyncPage => response(crate::sync::page(body)?),
             Command::Reconcile => response(crate::sync::merge(body)?),
+            Command::ResolveConflict => response(crate::sync::resolve(body)?),
             Command::PaperId { text } => response(identity::paper_id(&text)),
             Command::ReviewIds { ids } => response(identity::review_ids(ids)?),
             Command::CiteKey { text } => response(crate::citation::key(&text)),

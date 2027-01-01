@@ -7,6 +7,81 @@ fn merge(input: Value) -> Value {
     serde_json::from_slice(&output).unwrap()
 }
 
+fn resolve(input: Value) -> Value {
+    let data = serde_json::to_vec(&input).unwrap();
+    let output = Session::default().run(br#"{"op":"resolve_conflict"}"#, &data);
+    serde_json::from_slice(&output).unwrap()
+}
+
+#[test]
+fn resolving_a_note_rechecks_the_field_and_preserves_later_reading_and_tags() {
+    let mut edit = json!({
+        "table":"papers","local":{"version":7,"note":"local","tags":["old"]},
+        "remote":{"version":3,"note":"web"},"current":{"version":4,"note":"web","tags":["new"],"opened":91},
+        "at":98,"choice":"combine_notes"
+    });
+    for (choice, note) in [("combine_notes", "web\n\nlocal"), ("use_local", "local")] {
+        edit["choice"] = json!(choice);
+        assert_eq!(
+            resolve(edit.clone())["result"],
+            json!({
+                "conflict":false,"changed":true,
+                "value":{"version":8,"note":note,"tags":["new"],"opened":91,"modified":98}
+            })
+        );
+        for stale in [Value::Null, json!({"note":"newer","version":5})] {
+            let mut request = edit.clone();
+            request["current"] = stale.clone();
+            assert_eq!(
+                resolve(request)["result"],
+                json!({"conflict":true,"changed":false,"value":stale})
+            );
+        }
+    }
+}
+
+#[test]
+fn only_replace_or_delete_the_reviewed_record() {
+    for table in ["papers", "queries", "translations"] {
+        let saved = json!({"title":"A","at":5});
+        let new = json!({"title":"B","at":6});
+        for (local, remote) in [(Value::Null, saved.clone()), (saved.clone(), Value::Null)] {
+            let mut edit = json!({
+                "table":table,"local":local,"remote":remote,"current":remote,"at":9,"choice":"use_local"
+            });
+            assert_eq!(
+                resolve(edit.clone())["result"],
+                json!({"value":local,"conflict":false,"changed":true})
+            );
+            edit["current"] = new.clone();
+            assert_eq!(
+                resolve(edit.clone())["result"],
+                json!({"value":new,"conflict":true,"changed":false})
+            );
+            for key in ["local", "remote", "current"] {
+                let mut missing = edit.clone();
+                missing.as_object_mut().unwrap().remove(key);
+                assert_eq!(resolve(missing)["code"], "INVALID_SYNC");
+            }
+        }
+    }
+}
+
+#[test]
+fn combining_notes_obeys_utf16_and_wire_integer_limits() {
+    let mut edit = json!({
+        "table":"papers","local":{"version":1,"note":"📝".repeat(31998)},
+        "remote":{"version":3,"note":"📝"},"current":{"version":3,"note":"📝"},
+        "at":8,"choice":"combine_notes"
+    });
+    assert_eq!(resolve(edit.clone())["result"]["changed"], true);
+    edit["local"]["note"] = json!("📝".repeat(31999));
+    assert_eq!(resolve(edit.clone())["code"], "INVALID_SYNC");
+    edit["local"]["note"] = json!("A");
+    edit["local"]["version"] = json!(9_007_199_254_740_991_u64);
+    assert_eq!(resolve(edit)["code"], "INVALID_SYNC");
+}
+
 #[test]
 fn competing_notes_never_hide_independent_tag_or_reading_changes() {
     for local in ["", "initial", "a", "b"] {

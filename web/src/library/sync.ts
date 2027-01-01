@@ -3,7 +3,8 @@ import { accountCall, account, expired, owner, restoreAccount } from '../account
 import { announce, connect, queueEdit, restore, subscribe, type PendingEdit } from './database.ts'
 import { type Batch, type Restorable } from '../../../contracts/library.ts'
 import type { Edit, Remote, RecordValue, SyncBatch, SyncResult } from '../../../contracts/library.ts'
-import { prepare } from './exchange.ts'
+import { prepare, resolve, type Resolution } from './exchange.ts'
+import { Core } from '../../../paperdata/reader/core.ts'
 import { validateRecord } from '../../../contracts/backup.ts'
 export const syncing = ref(false),
   offline = ref(false),
@@ -205,33 +206,71 @@ export function startSync() {
   })
   void syncNow()
 }
-export async function resolveConflict(item: Dispute, keepLocal: boolean) {
+// A newer value (including a tombstone) is returned for review. Only a
+// committed resolution removes the dispute or queues an outgoing mutation.
+export async function resolveConflict(
+  item: Dispute,
+  choice: Resolution,
+): Promise<RecordValue | undefined> {
+  const reviewed = JSON.stringify(item)
   const db = await connect()
-  if (!db) return
+  if (!db || !owner) throw new Error('SYNC_STORAGE')
   const { table, key } = item
+  const core = choice === 'keep_current' ? undefined : await Core.open()
+  if (core) {
+    for (const value of [item.value, item.remote])
+      if (value !== null && (await validateRecord(table, value)).key !== key)
+        throw new Error('INVALID_SYNC')
+  }
   const tx = db.transaction(stores, 'readwrite')
-  tx.objectStore('disputes').delete(item.mutation)
-  if (keepLocal) {
-    const store = tx.objectStore(table)
-    const current = store.get(key)
-    current.onsuccess = () => {
-      let value = item.value
-      if (value && table === 'papers' && current.result)
-        value = {
-          ...current.result,
-          note: value.note,
-          modified: Date.now(),
-          version: current.result.version + 1,
-        }
-      if (value) store.put(value, key)
-      else store.delete(key)
-      queueEdit(tx, table, key, value ?? undefined)
+  const disputes = tx.objectStore('disputes')
+  const stored = disputes.get(item.mutation)
+  const store = tx.objectStore(table)
+  const current = store.get(key)
+  let obsolete = false,
+    changed = false,
+    latest: RecordValue | undefined
+  current.onsuccess = () => {
+    const row: Dispute | undefined = stored.result
+    if (!row || JSON.stringify(row) !== reviewed) {
+      obsolete = true
+      return
     }
+    if (core && choice !== 'keep_current') {
+      const decision = resolve(
+        core,
+        table,
+        row.value,
+        row.remote,
+        current.result ?? null,
+        choice,
+        Date.now(),
+      )
+      if (decision.conflict) {
+        latest = decision.value
+        return
+      }
+      if (decision.changed) {
+        const value = decision.value
+        if (value === null) store.delete(key)
+        else store.put(value, key)
+        queueEdit(tx, table, key, value)
+        changed = true
+      }
+    }
+    disputes.delete(item.mutation)
   }
   await done(tx)
-  announce({ collection: table, key })
+  if (obsolete) {
+    await input(db)
+    throw new Error('DISPUTE_CHANGED')
+  }
+  if (latest !== undefined) return latest
   conflicts.value = conflicts.value.filter((c) => c.mutation !== item.mutation)
-  await syncNow()
+  if (changed) {
+    announce({ collection: table, key })
+    await syncNow()
+  }
 }
 
 export async function importAnonymous() {

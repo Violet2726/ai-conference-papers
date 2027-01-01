@@ -257,11 +257,16 @@ private func remote(_ entry: LibraryEntry, _ revision: Int) -> SyncResult.Remote
     try await db.apply(.init(cursor: 2, more: false, changes: [change], conflicts: [change], accepted: []),
                        sent: sent, owner: owner)
     let dispute = try #require(try await db.snapshot().conflicts.first)
+    let different = LibraryConflict(id: dispute.id, table: dispute.table, key: dispute.key,
+                                    local: nil, remote: dispute.remote)
+    await #expect(throws: LibraryError.conflict) { try await db.resolve(different, choosing: .keepCurrent) }
+    await #expect(throws: LibraryError.conflict) { try await db.resolve(different, choosing: .useLocal) }
     try await db.change(card: paper, snapshot: web.snapshot) {
         try $0.setTag("核对", included: true, at: 4)
         try $0.updateNote("其他改动", replacing: "核对数据", version: 2, at: 4)
     }
     await #expect(throws: LibraryError.conflict) { try await db.resolve(dispute, choosing: .combineNotes) }
+    await #expect(throws: LibraryError.conflict) { try await db.resolve(dispute, choosing: .useLocal) }
     #expect(try await db.snapshot().conflicts.count == 1)
     try await db.change(card: paper, snapshot: web.snapshot) {
         try $0.updateNote("核对数据", replacing: "其他改动", version: 3, at: 5)
@@ -272,6 +277,34 @@ private func remote(_ entry: LibraryEntry, _ revision: Int) -> SyncResult.Remote
     #expect(state.entries[paper.id]?.tags == ["核对"])
     #expect(state.entries[paper.id]?.version == 5)
     #expect(state.conflicts.isEmpty && state.pending == 1)
+    let reboot = try LibraryStore(directory: directory, owner: owner)
+    await #expect(throws: LibraryError.conflict) { try await reboot.resolve(dispute, choosing: .useLocal) }
+    let recovered = try await reboot.verify()
+    #expect(recovered.conflicts.isEmpty && recovered.entries[paper.id] == state.entries[paper.id])
+    #expect(try await reboot.batch().edits.first?.base == 2)
+}
+
+@Test func restoringAfterAWebDeletionUsesTheLatestRevisionOnlyOnce() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let (catalog, paper, db) = try await stores(directory)
+    let snapshot = catalog.info.snapshot
+    try await db.change(card: paper, snapshot: snapshot) { $0.note = "original"; $0.version = 1 }
+    let initial = try await db.batch()
+    try await db.apply(receipt(initial, revision: 1), sent: initial, owner: owner)
+    try await db.change(card: paper, snapshot: snapshot) { $0.note = "local"; $0.version = 2 }
+    let sent = try await db.batch()
+    let tombstone = SyncResult.Remote(table: "papers", key: paper.id, mutation: UUID().uuidString.lowercased(),
+                                      value: nil, revision: 2)
+    try await db.apply(.init(cursor: 2, more: false, changes: [tombstone], conflicts: [tombstone], accepted: []),
+                       sent: sent, owner: owner)
+    let dispute = try #require(try await db.snapshot().conflicts.first)
+    try await db.resolve(dispute, choosing: .useLocal)
+    #expect(try await db.snapshot().entries[paper.id]?.note == "local")
+    let restored = try await db.batch()
+    #expect(restored.edits.first?.base == 2)
+    #expect(restored.edits.first?.mutation != sent.edits.first?.mutation)
+    await #expect(throws: LibraryError.conflict) { try await db.resolve(dispute, choosing: .useLocal) }
 }
 
 @Test func inconsistentChangeCannotAcknowledgeOrReplaceAPendingNote() async throws {

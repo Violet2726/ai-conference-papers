@@ -106,10 +106,63 @@ test('independent devices sync notes, recover offline edits and share a masked m
     await phone.goto('/')
     await button(phone, '我的').click()
     await expect(phone.getByText('同时编辑了同一条记录', { exact: false })).toBeVisible()
+    const editor = await phone.context().newPage()
+    await openPaper(editor)
+    await expect(editor.locator('#paper-notes')).toHaveValue('desktop edited')
+    await editor.locator('#paper-notes').fill('third edit')
+    await expect.poll(note).toBe('third edit')
     await button(phone, '使用本机版本').click()
-    await expect.poll(note).toBe('phone offline')
+    await expect(phone.getByText('third edit', { exact: true })).toBeVisible()
+    await expect(phone.getByText('phone offline', { exact: true })).toBeVisible()
+    await expect(button(phone, '使用本机版本')).toBeDisabled()
+    await expect(button(phone, '把本机笔记接在云端笔记后')).toBeDisabled()
+    expect(await phone.evaluate(() => document.body.scrollWidth <= innerWidth)).toBeTruthy()
+    await button(phone, '保留当前书库内容').click()
+    await expect(phone.getByText('同时编辑了同一条记录', { exact: false })).toHaveCount(0)
+    expect(await note()).toBe('third edit')
     await desktop.evaluate(() => window.dispatchEvent(new Event('focus')))
-    await expect(desktop.locator('#paper-notes')).toHaveValue('phone offline')
+    await expect(desktop.locator('#paper-notes')).toHaveValue('third edit')
+    await editor.close()
+    // Resolve two independent conflicts after reloading from IndexedDB.
+    // A second tab must not be able to submit the same local text twice.
+    const combined = 'desktop again\n\nnew phone draft'
+    for (const [local, remote, action, expected] of [
+      ['new phone draft', 'desktop again', '把本机笔记接在云端笔记后', combined],
+      ['phone offline', 'other device', '使用本机版本', 'phone offline'],
+    ] as const) {
+      await button(phone, '关闭').last().click()
+      await openPaper(phone)
+      await phone.context().route('**/api/account?path=library', (r) => r.abort())
+      await phone.locator('#paper-notes').fill(local)
+      await expect(phone.getByText('已存本机，同步失败')).toBeVisible()
+      await desktop.locator('#paper-notes').fill(remote)
+      await expect.poll(note).toBe(remote)
+      await phone.context().unroute('**/api/account?path=library')
+      await phone.goto('/')
+      await button(phone, '我的').click()
+      await expect(phone.getByText(local, { exact: true })).toBeVisible()
+      await expect(phone.getByText(remote, { exact: true })).toBeVisible()
+      if (expected === combined) {
+        const other = await phone.context().newPage()
+        await other.goto('/')
+        await button(other, '我的').click()
+        await expect(button(other, action)).toBeEnabled()
+        await phone.context().setOffline(true)
+        await button(phone, action).click()
+        await expect(button(phone, action)).toHaveCount(0)
+        await button(other, '使用本机版本').click()
+        await expect(other.getByText(/其他窗口已处理这条冲突/)).toBeVisible()
+        await other.close()
+        await phone.context().setOffline(false)
+        await phone.evaluate(() => window.dispatchEvent(new Event('online')))
+      } else {
+        await button(phone, action).click()
+      }
+      await expect.poll(note).toBe(expected)
+      await desktop.evaluate(() => window.dispatchEvent(new Event('focus')))
+      await expect(desktop.locator('#paper-notes')).toHaveValue(expected)
+      await expect(button(desktop, '移除标签 review')).toBeAttached()
+    }
     // Simulate the server reporting an older restore. Reloading the client
     // must not bypass the review or discard the original pending mutation.
     let rejected: string | undefined

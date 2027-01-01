@@ -42,6 +42,16 @@ public actor LibraryStore {
         return item
     }
 
+    private func decodeDispute(_ data: Data, slot: String) throws -> LibraryConflict {
+        let item = try decoder.decode(LibraryConflict.self, from: data)
+        let values = [item.local, item.remote].compactMap { $0 }
+        guard slot == "dispute/" + item.id, UUID(uuidString: item.id) != nil, !values.isEmpty,
+              values.allSatisfy({ $0.table == item.table && $0.key == item.key }) else {
+            throw LibraryError.invalid
+        }
+        return item
+    }
+
     private func row(_ table: String, _ key: String) throws -> Row {
         var item = Row(table: table, key: key)
         try db.scan("WHERE slot=?", key: item.slot) { slot, data, pending in
@@ -141,9 +151,8 @@ public actor LibraryStore {
             return true
         }
         try db.scan("WHERE slot LIKE 'dispute/%'") { slot, data, pending in
-            let dispute = try decoder.decode(LibraryConflict.self, from: data)
-            guard slot == "dispute/" + dispute.id, !pending else { throw LibraryError.invalid }
-            result.conflicts.append(dispute)
+            guard !pending else { throw LibraryError.invalid }
+            result.conflicts.append(try decodeDispute(data, slot: slot))
             return true
         }
         cached = result
@@ -310,33 +319,25 @@ public actor LibraryStore {
         }
     }
 
-    public enum Resolution: Sendable { case keepCurrent, useLocal, combineNotes }
+    public enum Resolution: String, Sendable {
+        case keepCurrent, useLocal = "use_local", combineNotes = "combine_notes"
+    }
 
     public func resolve(_ dispute: LibraryConflict, choosing action: Resolution) throws {
         try transaction {
             let slot = "dispute/" + dispute.id
-            guard try db.get(slot) != nil else { throw LibraryError.conflict }
+            guard let data = try db.get(slot) else { throw LibraryError.conflict }
+            let stored = try decodeDispute(data, slot: slot)
+            guard stored == dispute else { throw LibraryError.conflict }
             if action != .keepCurrent {
                 var current = try row(dispute.table, dispute.key)
-                let prior = current
-                if case .paper(let local) = dispute.local, case .paper(var currentEntry) = current.value {
-                    guard case .paper(let previous) = dispute.remote, previous.note == currentEntry.note else {
-                        throw LibraryError.conflict
-                    }
-                    if action == .combineNotes {
-                        guard !local.note.isEmpty, !currentEntry.note.isEmpty, currentEntry.note != local.note else {
-                            throw LibraryError.conflict
-                        }
-                        currentEntry.note += "\n\n" + local.note
-                    } else { currentEntry.note = local.note }
-                    currentEntry.version = max(currentEntry.version, local.version) + 1
-                    currentEntry.modified = Int(Date().timeIntervalSince1970 * 1000)
-                    current.edit(.paper(currentEntry), sync: true)
-                } else {
-                    guard action == .useLocal, current.value == dispute.remote else { throw LibraryError.conflict }
-                    current.edit(dispute.local, sync: true)
+                let result = try stored.applying(action, to: current.value, at: Int(Date().timeIntervalSince1970 * 1000))
+                guard !result.conflict else { throw LibraryError.conflict }
+                if result.changed {
+                    let prior = current
+                    current.edit(result.value, sync: true)
+                    try write(current, over: prior)
                 }
-                try write(current, over: prior)
             }
             try db.delete(slot)
             cached?.conflicts.removeAll { $0.id == dispute.id }

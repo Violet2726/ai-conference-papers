@@ -3,11 +3,30 @@ import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { mergePdfPositions } from '../../contracts/position.ts'
 import { Core } from '../../paperdata/reader/core.ts'
-import { reconcile, prepare } from '../src/library/exchange.ts'
+import { reconcile, prepare, resolve } from '../src/library/exchange.ts'
 import type { SyncBatch, SyncResult, Remote } from '../../contracts/library.ts'
 
 const hash = (s: string) => createHash('sha256').update(s).digest('hex')
 const core = await Core.open()
+
+test('a reviewed draft can only replace the note that the reader saw', () => {
+  const local = { version: 7, note: 'local', tags: ['old'] }
+  const remote = { version: 3, note: 'web' }
+  const current = { ...remote, version: 4, opened: 91, tags: ['new'] }
+  const choose = resolve.bind(null, core, 'papers', local, remote)
+  assert.deepEqual(choose(current, 'combine_notes', 98), {
+    value: { ...current, note: 'web\n\nlocal', modified: 98, version: 8 },
+    changed: true,
+    conflict: false,
+  })
+  assert.equal(choose(current, 'use_local', 98).value?.version, 8)
+  for (const row of [null, { ...current, note: 'third edit' }]) {
+    assert.deepEqual(choose(row, 'use_local', 98), { value: row, changed: false, conflict: true })
+    assert.equal(choose(row, 'combine_notes', 98).conflict, true)
+  }
+  assert.equal(resolve(core, 'papers', null, remote, current, 'use_local', 98).conflict, true)
+  assert.equal(resolve(core, 'papers', local, null, current, 'use_local', 98).conflict, true)
+})
 
 test('three-way merge preserves notes, labels, reading and tombstones', () => {
   const base = { note: 'base', version: 1, saved: 0, read: false, opened: 0, tags: ['n'] }

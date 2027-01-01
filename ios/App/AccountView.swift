@@ -226,11 +226,20 @@ private struct ConflictView: View {
     @State private var error: String?
     @State private var choosing = false
 
+    private var current: LibraryValue? {
+        switch item.table {
+        case "papers": workspace.data.entries[item.key].map(LibraryValue.paper)
+        case "queries": workspace.data.queries.first { $0.id == item.key }.map(LibraryValue.query)
+        case "translations": workspace.data.translations.first { $0.key == item.key }.map(LibraryValue.translation)
+        default: nil
+        }
+    }
+
     private func describe(_ value: LibraryValue?) -> String {
         switch value {
-        case .paper(let entry): entry.card.title + "\n\n" + entry.note
+        case .paper(let entry): entry.card.title + "\n\n" + (entry.note.isEmpty ? "空笔记" : entry.note)
         case .translation(let t): t.title + "\n\n" + t.abstract
-        case .query(let q): q.query.q
+        case .query(let q): q.query.title
         case nil: "已删除"
         }
     }
@@ -238,25 +247,36 @@ private struct ConflictView: View {
         List {
             Section("本机修改") { Text(verbatim: describe(item.local)) }
             Section("冲突时的云端版本") { Text(verbatim: describe(item.remote)) }
-            if case .paper(let past) = item.remote,
-               let current = workspace.data.entries[item.key], current.note != past.note {
+            if stale {
                 Section("书库随后又有修改") {
-                    Text(verbatim: current.note)
-                    Text("可复制所需内容并到笔记中编辑，确认后保留当前书库内容。").font(.footnote)
+                    Text(verbatim: describe(current))
+                    Text("请先复制需要保留的内容。").font(.footnote)
                         .foregroundStyle(.secondary)
                 }
             }
             if let error { Text(error).foregroundStyle(.red) }
             Section {
-                if item.canCombine {
+                if !stale && item.canCombine {
                     Button("把本机笔记接在云端笔记后") { resolve(.combineNotes) }
                 }
-                Button("采用本机修改") { resolve(.useLocal) }
+                if !stale {
+                    if item.local == nil {
+                        Button("确认删除记录", role: .destructive) { resolve(.useLocal) }
+                    } else {
+                        Button("采用本机修改") { resolve(.useLocal) }
+                    }
+                }
                 Button("保留当前书库内容") { resolve(.keepCurrent) }
             }.disabled(choosing)
         }
         .textSelection(.enabled)
         .navigationTitle("对照修改").navigationBarTitleDisplayMode(.inline)
+    }
+    private var stale: Bool {
+        if case .paper = item.local, case .paper(let then) = item.remote, case .paper(let now) = current {
+            return then.note != now.note
+        }
+        return current != item.remote
     }
     private func resolve(_ action: LibraryStore.Resolution) {
         guard !choosing else { return }
@@ -267,6 +287,10 @@ private struct ConflictView: View {
                 try await workspace.store.resolve(item, choosing: action)
                 try await workspace.changed()
                 dismiss()
+            } catch LibraryError.conflict {
+                try? await workspace.reload()
+                if !workspace.data.conflicts.contains(item) { dismiss() }
+                else { error = "书库记录已更新，请重新核对。" }
             } catch { self.error = error.localizedDescription }
         }
     }
