@@ -19,6 +19,7 @@ def test_release_can_ship_without_rebuilding_an_installed_client():
 
 def test_changes_follow_implementations_and_consumers():
     assert plan(["ios/App/PapersApp.swift"]) == {"iphone"}
+    assert plan(["ios/App/CatalogSeed.json"]) == {"iphone", "interop", "accounts", "wasm"}
     assert plan(["documents/new-interface"]) == {*ALL, "wasm"}
     assert plan(["README.md"]) == set()
     assert plan([], live=True) == {"pdf", "wasm"}

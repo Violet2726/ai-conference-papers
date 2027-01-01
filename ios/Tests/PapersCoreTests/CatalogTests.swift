@@ -78,6 +78,25 @@ func sdkParity(_ name: String) async throws {
     }
 }
 
+// The website and the candidate in paperdata/ can advance independently.
+// Exercise the exact transport and manifest policy used by a clean installation.
+@Test func bundledCatalog() async throws {
+    let cache = TemporaryCatalog()
+    defer { withExtendedLifetime(cache) {} }
+    let file = root.appending(path: "App/CatalogSeed.json")
+    let db = try Catalog(directory: cache.url, seed: file)
+    #expect(!db.info.synthetic)
+    #expect(db.info.records > 0)
+    guard ProcessInfo.processInfo.environment["ACP_CHECK_PUBLIC_CATALOG"] == "true" else { return }
+    let pin = try await db.publication(false)
+    try #require(pin.snapshot == db.info.snapshot && pin.release == db.info.release,
+                 "The installed seed must address the public catalog at first launch.")
+    let published = try await CatalogTransport.web.read("snapshots/" + pin.snapshot + "/manifest.json", 2 << 20, false)
+    let bundled = try Data(contentsOf: file)
+    #expect(published == bundled)
+    print("Verified public startup catalog \(pin.release), \(pin.snapshot) against the device seed.")
+}
+
 @Test func releaseIntegrityAndEvidence() async throws {
     let db = try testCatalog()
     try await db.verify()

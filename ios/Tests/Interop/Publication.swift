@@ -37,16 +37,25 @@ extension Exchange {
             try await traffic.record(path, body, range)
             return body
         }
-        let catalog = try Catalog(directory: root, manifest: manifest, transport: measured)
         let q = Query("C++")
-        let online = try await catalog.search(q, limit: SearchPage.firstBatch, explaining: true)
-        guard online.total > 0, !online.items.isEmpty, !online.evidence.isEmpty,
-              await traffic.partial > 0, await traffic.whole == 0 else { throw CatalogError.integrity }
-        print("Cold search read \(await traffic.received) bytes, including \(await traffic.partial) ranges.")
-        let next = try await catalog.search(online.query, offset: online.items.count,
-                                            limit: SearchPage.nextBatch, explaining: true)
+        let online: SearchPage, next: SearchPage
+        do {
+            let cold = try Catalog(directory: root, manifest: manifest, transport: measured)
+            online = try await cold.search(q, limit: SearchPage.firstBatch, explaining: true)
+            guard online.total > 0, !online.items.isEmpty, !online.evidence.isEmpty,
+                  await traffic.partial > 0, await traffic.whole == 0 else { throw CatalogError.integrity }
+            print("Cold search read \(await traffic.received) bytes, including \(await traffic.partial) ranges.")
+            next = try await cold.search(online.query, offset: online.items.count,
+                                         limit: SearchPage.nextBatch, explaining: true)
+        }
+        // Immutable cache entries must not select a catalog. Only the installed
+        // app's seed or a committed receipt can do that.
+        let seed = try CatalogManifest(Data(contentsOf: URL(fileURLWithPath: "App/CatalogSeed.json")))
+        let catalog = try Catalog(directory: root, manifest: seed, transport: measured)
         let plan = try await catalog.plan(.latest)
-        guard plan.info.snapshot == manifest.info.snapshot else { throw CatalogError.integrity }
+        guard catalog.info.snapshot == seed.info.snapshot, plan.info.snapshot == manifest.info.snapshot,
+              plan.changesVersion == (seed.info.snapshot != manifest.info.snapshot) else { throw CatalogError.integrity }
+        print("Installing \(plan.info.release) from the \(seed.info.release) app seed.")
         let all = Set(plan.info.editions.map(\.key))
         let estimate = plan.estimate(all)
         let before = await traffic.received
@@ -58,7 +67,8 @@ extension Exchange {
         print("Verified \(state.offlineBytes) bytes across \(all.count) editions. Read \(transferred) additional bytes.")
         // Reopen the installed selection with all network access disabled.
         let offline = CatalogTransport(site: false) { _, _, _, _ in throw CatalogDeliveryError.offline }
-        let fresh = try Catalog(directory: root, manifest: manifest, transport: offline)
+        let fresh = try Catalog(directory: root, manifest: seed, transport: offline)
+        guard fresh.info.snapshot == manifest.info.snapshot else { throw CatalogError.integrity }
         try await fresh.verify()
         let repeated = try await fresh.search(q, explaining: true)
         guard online.total == repeated.total, online.items + next.items == repeated.items,

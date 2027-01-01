@@ -30,9 +30,12 @@ def snapshot(version):
     directory = root.parent / "Catalog"
     receipt = json.loads((directory / "selection.json").read_bytes())
     current = receipt["current"]
-    manifest = json.loads(base64.b64decode(current["manifest"], validate=True))
-    if receipt.get("pending") or current["snapshot"] != json.loads(Path("../paperdata/pin.json").read_bytes())["snapshot"]:
+    seed = Path("App/CatalogSeed.json").read_bytes()
+    if (receipt.get("pending") or current["snapshot"] != hashlib.sha256(seed).hexdigest()
+            or base64.b64decode(current["manifest"], validate=True) != seed
+            or (app / "CatalogSeed.json").read_bytes() != seed):
         raise ValueError("incomplete catalog transition")
+    manifest = json.loads(seed)
     if sorted(current["editions"]) != sorted(e["key"] for e in manifest["editions"]):
         raise ValueError("missing downloaded editions")
     total = 0

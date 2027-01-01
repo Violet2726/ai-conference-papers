@@ -36,6 +36,8 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install uv==0.14.0
       - name: Verify the native SDK, offline storage and Swift integration
+        env:
+          ACP_CHECK_PUBLIC_CATALOG: ${{ inputs.deliver }}
         run: Scripts/test-core.sh --extended
       - name: Build and inspect unsigned iPhone application
         if: inputs.deliver

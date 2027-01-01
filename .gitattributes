@@ -3,3 +3,4 @@
 contracts/catalog/*.json linguist-generated=true
 paperdata/release/**/*.gz binary linguist-generated=true
 paperdata/release/manifest.json -text linguist-generated=true
+ios/App/CatalogSeed.json -text linguist-generated=true

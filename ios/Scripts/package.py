@@ -13,7 +13,7 @@ from math_package import DIGEST, FONT, METRICS, PACKAGE, RESOURCES, REVISION, no
 app, out = map(Path, sys.argv[1:3])
 commit, build = sys.argv[3:5]
 info = plistlib.loads((app / "Info.plist").read_bytes())
-pin = json.loads(Path("../paperdata/pin.json").read_bytes())
+seed = Path("App/CatalogSeed.json").read_bytes()
 expected = {
     "CFBundleIdentifier": "io.github.violet2726.papers",
     "CFBundleVersion": build,
@@ -33,10 +33,10 @@ if not any(t.get("CFBundleTypeRole") == "Viewer" and "com.adobe.pdf" in t.get("L
 if (app / "embedded.mobileprovision").exists() or (app / "_CodeSignature").exists():
     raise ValueError("unexpected provisioning material")
 manifest = (app / "CatalogSeed.json").read_bytes()
-if hashlib.sha256(manifest).hexdigest() != pin["snapshot"]:
+if manifest != seed:
     raise ValueError("wrong catalog seed")
 meta = json.loads(manifest)
-if meta["release"] != pin["release"] or meta["synthetic"] or meta["contract"] != 5:
+if not meta["release"] or meta["synthetic"] or meta["contract"] != 5:
     raise ValueError("unexpected catalog")
 if (app / "NOTICES.txt").read_bytes() != notices():
     raise ValueError("wrong dependency notices")
@@ -65,7 +65,7 @@ with ipa.open("rb") as f:
 receipt = dict(file=ipa.name, sha256=sha, bytes=ipa.stat().st_size, commit=commit, build=int(build),
                version=version, bundle=info["CFBundleIdentifier"], platform="iphoneos", arch="arm64",
                minimumOS=info["MinimumOSVersion"], sdk=info["DTSDKName"], signed=False,
-               snapshot=pin["snapshot"], papers=meta["records"], catalogBundled=False,
+               snapshot=hashlib.sha256(manifest).hexdigest(), papers=meta["records"], catalogBundled=False,
                swiftMath=REVISION, mathFontSha256=DIGEST,
                coreVersion=tomllib.loads(Path("../core/Cargo.toml").read_text())["package"]["version"], seedBytes=len(manifest))
 (out / "manifest.json").write_text(json.dumps(receipt, indent=2) + "\n")

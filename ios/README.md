@@ -29,7 +29,7 @@
 | [云端](../cloud/) | 邮箱认证、书库同步、模型、任务和私有文件 API |
 | [翻译引擎](../translation/) | 翻译、PDF 解析与排版、质量检查和任务产物 |
 
-[目录指纹](../paperdata/pin.json)用于校验首次安装所附的清单。设备包静态链接核心，不含完整目录、检索索引或论文文件。客户端读取 Web 同源的 `catalog.json` 与 `snapshots/<sha256>/`。目录版本可独立于应用更新。原始目录分块可直接读取。站点在 `catalog.json` 声明数据包版本后，相邻的缺失分块合并为一次请求，查询或中断恢复只取缺少的字节范围。下载内容以 SHA-256 去重，已选与待完成的范围各自保留引用。清理临时缓存会保留两者。旧快照的阅读位置与摘要译文不会直接套在新内容上。
+[首次安装清单](App/CatalogSeed.json)对应公开站点已提供的版本。[仓库目录](../paperdata/pin.json)可以是尚未上线的候选版本。设备包静态链接核心，不含完整目录、检索索引或论文文件。客户端读取 Web 同源的 `catalog.json` 与 `snapshots/<sha256>/`。目录版本可独立于应用更新。原始目录分块可直接读取。站点在 `catalog.json` 声明数据包版本后，相邻的缺失分块合并为一次请求，查询或中断恢复只取缺少的字节范围。下载内容以 SHA-256 去重，已选与待完成的范围各自保留引用。清理临时缓存会保留两者。旧快照的阅读位置与摘要译文不会直接套在新内容上。
 
 个人书库和 PDF 独立于只读应用包。每个账号有自己的数据库、待同步修改、回执和文件目录。原文和译文按源文件 SHA-256、页码范围及任务区分。模型密钥、会话、私有文件、配对材料均不可提交。
 
@@ -47,6 +47,8 @@ ios/Scripts/test-core.sh --extended
 Apple 目标的 `Scripts/build-core.sh` 会执行 [math_package.py](Scripts/math_package.py)，用锁定提交准备 SwiftMath 本地包。首次需要访问 GitHub，随后从本机的 Git 对象重建。只分发原样的 Latin Modern Math 字体、度量与许可，依赖声明随应用的 `NOTICES.txt` 提供。升级前重跑[全目录排版检验](../tools/math/)，同时核对字体指纹、开源署名、IPA 及模拟器截图。iosMath 仅用于对照。Linux 宿主、SDK、Web 不依赖这两个 Apple 库。
 
 上述命令从每届抽样，比对 Swift 与 SDK 的检索范围、顺序、字段、原文位置和统计。省略 `--extended` 时使用公共查询集。Linux 宿主测试不包含 UIKit、PDFKit 或设备打包。
+
+设备交付时，宿主测试会用应用的 URLSession 客户端读取公开站点的指纹和清单，逐字节核对启动资源。可运行 `ACP_CHECK_PUBLIC_CATALOG=true ios/Scripts/test-core.sh --extended` 复核。候选目录完成授权发布后，再将同版本 `paperdata/release/manifest.json` 原样复制到 `ios/App/CatalogSeed.json` 并重验。构建不会自动替换这份资源。模拟器仅按内容哈希预热一部分对象，目录选择、清单和其余下载仍由应用核验。
 
 确认静态目录预览发布后，用 `ios/Scripts/test-web.sh --publication https://预览域名` 检查与当前提交一致的清单、在线范围请求、全部届次安装、离线重开和缩减范围。此命令只读取公共资源，不需要账号或数据库，使用临时目录并在退出后清理。
 

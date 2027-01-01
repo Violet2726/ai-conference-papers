@@ -17,6 +17,7 @@ RULES = [
     ((".github/workflows/system.",), "pdf"),
     ((".github/", "tools/impact.py", "tests/test_impact.py"), " ".join(ALL)),
     (("ios/Scripts/verify_captures.",), "python iphone"),
+    (("ios/App/CatalogSeed.json",), "iphone interop"),
     (("ios/App/FormulaLayout.", "ios/Scripts/math_package."), "iphone math"),
     (("ios/Tests/Interop/", "ios/Scripts/test-web."), "interop"),
     (("ios/Tests/", "ios/Scripts/oracle.", "ios/Scripts/sample.", "ios/Scripts/test-core."), "swift"),
