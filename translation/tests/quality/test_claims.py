@@ -401,9 +401,9 @@ def test_elapsed_time_follows_the_method_even_when_all_units_are_preserved():
     from scisvc.quality.measurements import timing_roles
 
     source = "The time was 3 hours per run using NodeB and 14 minutes per step with A2."
-    assert timing_roles(
-        "It took [[V7]] hours per run using NodeB and [[V9]] min/step with [[V10]]."
-    ) == {
+    marked = "It took [[V7]] hours per run using NodeB and [[V9]] min/step with [[V10]]."
+    assert not timing_roles(marked)
+    assert timing_roles(marked, {"[[V7]]": "3", "[[V9]]": "14", "[[V10]]": "A2"}) == {
         "NodeB": "V7 hours per run",
         "V10": "V9 min per step",
     }

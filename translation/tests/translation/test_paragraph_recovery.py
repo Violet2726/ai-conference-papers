@@ -1109,6 +1109,26 @@ def test_recovered_markers_do_not_hide_reassigned_measurements(monkeypatch):
     )
 
 
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [("GPU", "GPU"), ("[2]", "[4]"), ("7", "12"), ("CPU", "{v3}")],
+)
+def test_opaque_slots_cannot_prove_distinct_timing_subjects(first, second):
+    from scisvc.quality.measurements import timing_alignment
+    from scisvc.translation.translator import BoundedOpenAITranslator
+
+    session = BoundedOpenAITranslator("test", "en", "zh-CN", None)
+    source = f"Training takes 2 seconds per step on {first} and 4 seconds per batch on {second}."
+    text, markers = session._protect_engine_input(source)
+    # The layout, the model and the final reviewer must all abstain.
+    assert "[[Rate_" not in text
+    assert "time_by_method" not in session.terminology.context(text, markers)
+    assert (
+        timing_alignment(source, f"使用 {first} 时，每个批次 4 秒。用 {second} 时，每步 2 秒。")
+        is None
+    )
+
+
 def test_indivisible_rates_preserve_surrounding_claim_and_reject_ambiguous_groups():
     from scisvc.protection import restore
     from scisvc.quality.measurements import timing_alignment, timing_roles
@@ -1149,4 +1169,5 @@ def test_indivisible_rates_preserve_surrounding_claim_and_reject_ambiguous_group
         assert bind_measurements(ambiguous, markers, 1) == (ambiguous, markers)
     for key, value in (("[[V4]]", "kg"), ("[[V1]]", "1–2"), ("[[V2]]", "Algo-B")):
         changed = markers | {key: value}
+        assert not timing_roles(source, changed)
         assert bind_measurements(source, changed, 1) == (source, changed)

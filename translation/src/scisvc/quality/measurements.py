@@ -81,35 +81,50 @@ def _units(text: str) -> dict[str, set[str]]:
 # Keep a timing and its method together even when Chinese puts the
 # method first. Parse only explicit rates sharing the same construction.
 _TIME_UNIT = r"hours?|hrs?|h|minutes?|mins?|seconds?|secs?|ms|μs|ns|s"
+_AMOUNT = r"\d+(?:\.\d+)?"
+_METHOD = r"[a-zA-Z][a-zA-Z0-9_-]{1,47}"
 _DURATION = re.compile(
-    rf"(?<![A-Za-z0-9.,])({MARKER_PATTERN.pattern}|\d+(?:\.\d+)?)\s*"
+    rf"(?<![A-Za-z0-9.,])({MARKER_PATTERN.pattern}|{_AMOUNT})\s*"
     rf"({_TIME_UNIT}|{MARKER_PATTERN.pattern})\s*"
-    r"(?:per\s+|/\s*)([a-zA-Z]{2,24})\s+(?:with|using|for|on)\s*"
-    rf"({MARKER_PATTERN.pattern}|[a-zA-Z][a-zA-Z0-9_-]{{1,47}})(?![a-zA-Z0-9_-])"
+    r"(?:per\s+|/\s*)([a-zA-Z]{2,24})\s+(?:with|using|for|on)\s+"
+    rf"({MARKER_PATTERN.pattern}|{_METHOD})(?![a-zA-Z0-9_-])"
 )
 
 
-def _rates(source: str, markers: dict[str, str] | None = None) -> dict[str, tuple[str, str, str]]:
-    rates = {}
-    for value, unit, basis, name in _DURATION.findall(source):
-        if MARKER_PATTERN.fullmatch(unit) and not re.fullmatch(
-            _TIME_UNIT, (markers or {}).get(unit, "")
+def _rates(
+    source: str, markers: dict[str, str] | None = None
+) -> list[tuple[re.Match[str], str, str, str, str]]:
+    """Resolve the evidence once. Keep the original spans for opaque prompt labels."""
+    if "per" not in source and "/" not in source:
+        return []
+    spans = list(_DURATION.finditer(source))
+    if len(spans) < 2:
+        return []
+    slots = markers or {}
+    methods = set()
+    rates = []
+    for span in spans:
+        amount, unit, basis, name = (slots.get(s, s) for s in span.groups())
+        if (
+            not re.fullmatch(_AMOUNT, amount)
+            or not re.fullmatch(_TIME_UNIT, unit)
+            or not re.fullmatch(_METHOD, name)
+            or not any(c.isupper() for c in name)
+            or name in methods
         ):
-            continue
-        if not any(c.isupper() for c in name):
-            continue
-        if name in rates:
-            return {}
-        rates[name] = (value, unit, basis)
-    return rates if len(rates) > 1 else {}
+            return []
+        methods.add(name)
+        rates.append((span, amount, unit, basis, name))
+    return rates
 
 
 def timing_roles(source: str, markers: dict[str, str] | None = None) -> dict[str, str]:
     """Describe pairings using only the public text and opaque marker IDs."""
-    return {
-        name.strip("[]"): f"{value.strip('[]')} {unit.strip('[]')} per {basis}"
-        for name, (value, unit, basis) in _rates(source, markers).items()
-    }
+    roles = {}
+    for span, *_ in _rates(source, markers):
+        value, unit, basis, name = span.groups()
+        roles[name.strip("[]")] = f"{value.strip('[]')} {unit.strip('[]')} per {basis}"
+    return roles
 
 
 _BASIS = {
@@ -131,42 +146,26 @@ def timing_phrases(source: str, markers: dict[str, str]) -> list[tuple[int, int,
     or formula cannot supply a rate. Never infer a shared unit, a
     multi-word subject or a denominator from context.
     """
-    if len(markers) < 2 or ("per" not in source and "/" not in source):
+    rates = _rates(source, markers)
+    if not rates:
         return []
-    spans = list(_DURATION.finditer(source))
-    if len(spans) < 2 or not re.match(r"\s*(?:[.;)](?=\s|$)|$)", source[spans[-1].end() :]):
-        return []
-    # A preceding quantity could share this unit, e.g. "2 to 3 seconds".
-    # Do not detach a bound from a range or an arithmetic expression.
-    lead = re.split(r"[.;:!?\n]", source[: spans[0].start()])[-1].strip()
-    if MARKER_PATTERN.search(lead) or (lead and not lead[-1].isalpha()):
-        return []
-    methods = set()
     phrases = []
     end = 0
-    for span in spans:
+    for span, value, unit, basis, name in rates:
         gap = source[end : span.start()]
-        if end and not re.fullmatch(r"\s*(?:,|,?\s*(?:and|or|versus))\s*", gap):
+        if not end:
+            # A preceding quantity could share this unit, e.g. "2 to 3 seconds".
+            lead = re.split(r"[.;:!?\n]", gap)[-1].strip()
+            if MARKER_PATTERN.search(lead) or (lead and not lead[-1].isalpha()):
+                return []
+        elif not re.fullmatch(r"\s*(?:,|,?\s*(?:and|or|versus))\s*", gap):
             return []
-        number, scale, basis, subject = span.groups()
-        value = markers.get(number, "")
-        unit = markers.get(scale, scale)
-        name = markers.get(subject, subject)
-        if (
-            not re.fullmatch(r"\[\[V[1-9]\d*\]\]", number)
-            or not re.fullmatch(r"\d+(?:\.\d+)?", value)
-            or not re.fullmatch(_TIME_UNIT, unit)
-            or basis not in _BASIS
-            or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{1,47}", name)
-            or not any(c.isupper() for c in name)
-            or name in methods
-        ):
+        if not re.fullmatch(r"\[\[V[1-9]\d*\]\]", span[1]) or basis not in _BASIS:
             return []
-        methods.add(name)
         reading = f"{name}（{_BASIS[basis][0]} {value} {_UNITS[unit]}）"
         phrases.append((span.start(), span.end(), "Rate", reading))
         end = span.end()
-    return phrases
+    return phrases if re.match(r"\s*(?:[.;)](?=\s|$)|$)", source[end:]) else []
 
 
 def timing_alignment(source: str, target: str) -> bool | None:
@@ -175,7 +174,10 @@ def timing_alignment(source: str, target: str) -> bool | None:
     Abstain on joint subjects, conversions and sentences which merely list
     names before a sequence of numbers. Textual order alone proves nothing.
     """
-    rates = _rates(RICH_TAG_PATTERN.sub("", source))
+    rates = {
+        name: (value, unit, basis)
+        for _, value, unit, basis, name in _rates(RICH_TAG_PATTERN.sub("", source))
+    }
     if not rates or any(name not in target for name in rates):
         return None
     target = RICH_TAG_PATTERN.sub("", target)
