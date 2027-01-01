@@ -255,6 +255,7 @@ def evaluate_coverage(
         started = time.perf_counter()
         final_text = {kind: pages.texts for kind, pages in outputs.items()}
         coverage = DocumentCoverage()
+        adherence = translator.terminology.adherence(coverage.terminology_rows)
         tracking, tracking_flags, error = inspect_translation_tracking(
             work_dir,
             required=True,
@@ -272,6 +273,8 @@ def evaluate_coverage(
             document_vocabulary=translator.document_vocabulary,
         )
         tracking["tracking_validation_seconds"] = round(time.perf_counter() - started, 3)
+        tracking["glossary_adherence"] = adherence
+        tracking["glossary_status"] = translator.terminology.status
         if error:
             raise invalid(error)
         flags.update(tracking_flags)

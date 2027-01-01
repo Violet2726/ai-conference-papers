@@ -2,6 +2,8 @@
 
 from scisvc.models import QualityReview, QualityReviewReason, TerminologyTerm
 
+TERMINOLOGY_REVIEW_LIMIT = 10
+
 # Large unverified passages or tables warrant attention even on very dense pages.
 # Count the maximum extent for a page across outputs to avoid counting it twice.
 ALIGNMENT_REVIEW_CHAR_SHARE = 0.025
@@ -159,15 +161,12 @@ def quality_review_from_metrics(metrics: dict) -> QualityReview:
         ]
         count = adherence.get("low_adherence_term_count")
         if low_terms or (isinstance(count, int) and count > 0):
-            reasons.append(
-                QualityReviewReason(
-                    code="terminology_inconsistent",
-                    terminology_term_count=(
-                        count if isinstance(count, int) and count > 0 else len(low_terms)
-                    ),
-                    terminology_terms=low_terms[:10],
-                )
+            suggestion = reason("terminology_inconsistent", metrics.get("terminology_pages") or [])
+            suggestion.terminology_term_count = (
+                count if isinstance(count, int) and count > 0 else len(low_terms)
             )
+            suggestion.terminology_terms = low_terms[:TERMINOLOGY_REVIEW_LIMIT]
+            reasons.append(suggestion)
     if "upstream_fallback_used" in flags:
         reasons.append(reason("upstream_fallback_used", metrics["translated_fallback_pages"]))
     if "pdf_links_not_fully_preserved" in flags:

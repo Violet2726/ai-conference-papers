@@ -136,6 +136,7 @@ class DocumentCoverage:
     suspect: set[tuple[int, int]] = field(default_factory=set)
     absent: set[tuple[int, int]] = field(default_factory=set)
     locations: dict[str, set[int]] = field(default_factory=lambda: defaultdict(set))
+    terminology_rows: set[tuple[str, str]] = field(default_factory=set)
     unlocated: set[str] = field(default_factory=set)
     first_issue: dict | None = None
     _keys: list[str] = field(default_factory=list)

@@ -66,8 +66,12 @@ class DocumentGlossary:
     def entries(self) -> list[dict[str, str]]:
         return [dict(term) for term in self._terms]
 
-    def adherence(self) -> dict[str, object] | None:
-        return _glossary_adherence(self._terms, self.session.translations.pairs())
+    def adherence(
+        self, differing_rows: set[tuple[str, str]] | None = None
+    ) -> dict[str, object] | None:
+        return _glossary_adherence(
+            self._terms, self.session.translations.pairs(), differing_rows=differing_rows
+        )
 
     def collapse_glosses(self, source: str, draft: str) -> str:
         """Remove a redundant English gloss introduced by the translator.

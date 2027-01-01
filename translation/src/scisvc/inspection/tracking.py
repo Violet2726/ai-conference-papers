@@ -252,6 +252,7 @@ def reconcile_pages(ctx: InspectionContext, counts: RowCounts) -> Verdict:
             "unlocated_warning": "possible_untranslated" in evidence.unlocated,
             "unlocated_reasons": sorted(evidence.unlocated),
             "identifier_fidelity_pages": sorted(evidence.locations["identifier_fidelity"]),
+            "terminology_pages": sorted(evidence.locations["terminology"]),
             "incomplete_clause_pages": sorted(counts.incomplete_clause_pages),
             "claim_direction_pages": sorted(
                 counts.claim_direction_pages | evidence.locations["claim_direction"]

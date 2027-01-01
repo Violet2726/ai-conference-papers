@@ -98,8 +98,8 @@ class QualityReviewReason(ApiModel):
     # terms were rendered in a minority of their recurring source
     # rows, and the worst of them (bounded), so a reader can see
     # which terminology drifted instead of a bare adherence ratio.
-    # The validated-row corpus carries no page attribution, so this
-    # reason names terms, not pages.
+    # Pages identify exact disagreeing row pairs located in the final
+    # tracking records. Unlocated mentions still contribute to the counts.
     terminology_term_count: int | None = None
     terminology_terms: list[TerminologyTerm] = []
 

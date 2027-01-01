@@ -174,13 +174,17 @@ def source_phrases(source: str, terms: Iterable[str]) -> dict[str, str]:
     return {form: owner for form, owner in owners.items() if form in found}
 
 
+def term_pair(src: str, dst: str) -> tuple[str, str]:
+    return _plain_row_text(src), _plain_row_text(dst)
+
+
 def term_rows(glossary: list[dict[str, str]], rows: list[tuple[str, str]]):
     """Use the same alignment for late glossary decisions and final review."""
     mentions: dict[str, list[tuple[str, str]]] = {item["src"]: [] for item in glossary}
     for src, dst in rows:
         if src == dst:
             continue
-        pair = _plain_row_text(src), _plain_row_text(dst)
+        pair = term_pair(src, dst)
         for term in set(source_phrases(pair[0], mentions).values()):
             mentions[term].append(pair)
     return mentions

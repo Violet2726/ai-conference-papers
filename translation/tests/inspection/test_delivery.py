@@ -5,8 +5,9 @@ import json
 import pytest
 
 from scisvc.errors import ServiceError
-from scisvc.inspection.completeness import _pages_for_fragment
+from scisvc.inspection.completeness import DocumentCoverage, _pages_for_fragment
 from scisvc.inspection.tracking import inspect_translation_tracking
+from scisvc.quality.adherence import _glossary_adherence
 from scisvc.renderer import quality
 
 SOURCE = (
@@ -158,8 +159,59 @@ def test_template_damage_is_localized_and_reviewed_as_an_identifier(tmp_path):
     assert "sample_weight" not in report.model_dump_json()
 
 
+def test_glossary_review_links_only_observed_disagreements_in_a_page_range(tmp_path):
+    terms = [{"src": "kernel", "tgt": "核函数"}, {"src": "kernel size", "tgt": "卷积核尺寸"}]
+    translated = [
+        ("We compute the kernel.", "我们计算核函数。"),
+        ("We use a smaller kernel size.", "我们采用较小的卷积核尺寸。"),
+        (
+            "The <style id='2'>kernel</style> is normalized.",
+            "<style id='2'>内核</style>经过归一化。",
+        ),
+        ("We select another kernel.", "我们选择另一种核。"),
+        ("We fit the kernel.", "我们拟合内核。"),
+    ]
+    coverage = DocumentCoverage()
+    adherence = _glossary_adherence(terms, translated, differing_rows=coverage.terminology_rows)
+    # Page 4 has the same source but different output. Page 5 is a repeat.
+    # A cache entry alone gives us no page for the last translation.
+    tracked = [*translated[:3], (translated[3][0], "我们选择另一个核函数。"), translated[2]]
+
+    def visible(value):
+        return value.replace("<style id='2'>", "").replace("</style>", "")
+
+    pages = [
+        {
+            "paragraph": [
+                {
+                    "pdf_unicode": visible(src),
+                    "input": src,
+                    "output": dst,
+                }
+            ]
+        }
+        for src, dst in tracked
+    ]
+    (tmp_path / "translate_tracking.json").write_text(json.dumps({"page": pages}))
+    stats, _, error = inspect_translation_tracking(
+        tmp_path,
+        required=True,
+        expected_pages=5,
+        coverage=coverage,
+        final_translation_pages={"monolingual": [visible(dst) for _, dst in tracked]},
+    )
+    assert not error
+    stats["glossary_adherence"] = adherence
+    stats["page_mapping"] = [dict(output_page=i, source_page=i) for i in range(1, 6)]
+    report = quality(stats, 10, 5)
+    reason = next(r for r in report.reasons if r.code == "terminology_inconsistent")
+    assert reason.output_pages == [3, 5] and reason.source_pages == [13, 15]
+    (term,) = reason.terminology_terms
+    assert (term.src, term.source_rows, term.rendered_rows) == ("kernel", 4, 1)
+    assert "normalized" not in report.model_dump_json()
+
+
 def test_a_cross_column_issue_without_a_location_is_not_assigned_a_page():
-    from scisvc.inspection.completeness import DocumentCoverage
 
     coverage = DocumentCoverage()
     coverage.index(["Ambiguous", "Ambiguous"], [(1, []), (2, [])])

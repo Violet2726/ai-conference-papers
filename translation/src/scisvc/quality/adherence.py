@@ -3,7 +3,8 @@
 import re
 
 from scisvc.classification.rows import normalize_text
-from scisvc.glossary import _HAN, _term_occurs, attested_rendering, term_rows
+from scisvc.glossary import _HAN, _term_occurs, attested_rendering, term_pair, term_rows
+from scisvc.quality.report import TERMINOLOGY_REVIEW_LIMIT
 
 # When does low adherence ask a human to look? A faithful row may
 # pronominalise a repeated mention or use a synonym, so the aggregate
@@ -103,7 +104,10 @@ def _inflected_phrase(term, glossary, mentions):
 
 
 def _glossary_adherence(
-    glossary: list[dict[str, str]], rows: list[tuple[str, str]]
+    glossary: list[dict[str, str]],
+    rows: list[tuple[str, str]],
+    *,
+    differing_rows: set[tuple[str, str]] | None = None,
 ) -> dict[str, object] | None:
     """Measure how often validated rows use the glossary rendering.
 
@@ -165,6 +169,16 @@ def _glossary_adherence(
             term["src"],
         )
     )
+    if differing_rows is not None and low_adherence_terms:
+        # Match only complete validated pairs for the terms shown to the reader.
+        # A cache hit or an occurrence of the word alone gives no page evidence.
+        differing = {
+            pair
+            for item in low_adherence_terms[:TERMINOLOGY_REVIEW_LIMIT]
+            for pair in mentions[item["src"]]
+            if not _term_occurs(pair[1], item["tgt"])
+        }
+        differing_rows.update(row for row in rows if term_pair(*row) in differing)
     return {
         "terms_evaluated": terms_evaluated,
         "terms_without_translated_source_rows": len(glossary) - terms_evaluated,

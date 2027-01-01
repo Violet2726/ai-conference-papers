@@ -250,6 +250,12 @@ def inspect_row(
         counts.any_row_needs_translation = True
         if page is not None:
             counts.coverage.record(page, source, checked_output)
+            if (
+                isinstance(structured_source, str)
+                and isinstance(output, str)
+                and (structured_source, output) in counts.coverage.terminology_rows
+            ):
+                counts.coverage.locations["terminology"].add(page)
             # Slots are still addressable in the engine row. Flattening it
             # before comparing conditional roles would erase both variables.
             if needs_claim_review(validation_source, validation_output) or (

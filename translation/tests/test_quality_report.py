@@ -167,11 +167,8 @@ def test_quality_review_checked_and_retained_only():
 
 
 def test_quality_review_names_low_adherence_terminology():
-    # Adherence was measured into metrics and then ignored; a term
-    # rendered a different way in most of its rows now asks for a
-    # look, naming the term and its counts. It is a review prompt
-    # only -- the task still succeeded and no page is blamed, since
-    # the row corpus carries no page attribution.
+    # Without a matching tracked pair, keep the suggestion and counts
+    # without inventing a page.
     review = quality_review_from_metrics(
         {
             "glossary_adherence": {
