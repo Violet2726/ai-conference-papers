@@ -135,12 +135,17 @@ _FENCES = str.maketrans("（）［］【】", "()[][]")
 _ASIDE = re.compile(r"[(\[]([^()\[\]\r\n。！？；，、：,;.:!?]+)[)\]]")
 
 
-def _enclosed_styles(text: str):
-    """Index single-run, single-formula phrases by their printed boundaries."""
+def enclosed_phrases(text: str):
+    """Yield simple matching parentheses or brackets without crossing a clause."""
     # One code point per delimiter keeps the original string offsets valid.
     for region in _ASIDE.finditer(text.translate(_FENCES)):
-        if region[0][0] + region[0][-1] not in ("()", "[]"):
-            continue
+        if region[0][0] + region[0][-1] in ("()", "[]"):
+            yield region
+
+
+def _enclosed_styles(text: str):
+    """Index single-run, single-formula phrases by their printed boundaries."""
+    for region in enclosed_phrases(text):
         body = region[1]
         tags = RICH_TAG_PATTERN.findall(body)
         glyphs = ENGINE_PLACEHOLDER_PATTERN.findall(body)
@@ -156,6 +161,8 @@ def _enclosed_edge(source: str, translated: str) -> str:
     originals = dict(_enclosed_styles(source))
     if not originals:
         return translated
+    parts = []
+    cursor = 0
     for key, (start, end) in _enclosed_styles(translated):
         if key not in originals:
             continue
@@ -179,10 +186,14 @@ def _enclosed_edge(source: str, translated: str) -> str:
             fixed = opening + after.replace(opening, "")
         else:
             continue
-        adjusted = translated[:start] + fixed + translated[end:]
-        if _rich_tags_balanced(adjusted):
-            return adjusted
-    return translated
+        # Each phrase is disjoint. Check the complete result once, since a
+        # second unmatched edge would invalidate a partial reconstruction.
+        parts.extend((translated[cursor:start], fixed))
+        cursor = end
+    if not parts:
+        return translated
+    adjusted = "".join([*parts, translated[cursor:]])
+    return adjusted if _rich_tags_balanced(adjusted) else translated
 
 
 def fit_formula_styles(source: str, translated: str) -> str:

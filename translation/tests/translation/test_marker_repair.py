@@ -991,3 +991,67 @@ def test_abbreviation_rebinding_cannot_guess_the_heading_or_drop_a_citation():
     draft = "ABC。[[V2]]我们联合训练ABC。[[V4]]"
     missing = {k: v for k, v in citation.items() if k not in draft}
     assert bind(draft, marked + " [[V5]]", missing, citation) is None
+
+
+@pytest.mark.parametrize(("opening", "closing"), [("(", ")"), ("（", "）"), ("【", "】")])
+@pytest.mark.parametrize("missing", [(2,), (3,), (2, 3)])
+def test_restore_style_edges_only_at_matching_named_formula_anchors(
+    monkeypatch, opening, closing, missing
+):
+    from scisvc.quality.rich_text import fit_formula_styles
+
+    left, right = ("[", "]") if opening == "【" else ("(", ")")
+    source = f"Use [[V1]]-regular [[V2]]{left}with a [[V3]]Gaussian kernel of width [[V4]]{right}."
+    markers = {
+        "[[V1]]": "{v1}<style id='2'>",
+        "[[V2]]": "</style>",
+        "[[V3]]": "<style id='4'>",
+        "[[V4]]": "</style>{v5}",
+    }
+    full = f"使用[[V1]]正则[[V2]]{opening}具有宽度为[[V4]]的[[V3]]Gaussian核{closing}。"
+    draft = full
+    for index in missing:
+        draft = draft.replace(f"[[V{index}]]", "")
+    session = _translator_with_completion(
+        monkeypatch, lambda *args, **kw: pytest.fail("model call")
+    )
+    restored, fixed = restore_model_text(session, draft, source, markers)
+    assert fixed == full
+    raw = restore(source, markers)
+    translated = fit_formula_styles(raw, restored)
+    assert translated == (
+        f"使用{{v1}}<style id='2'>正则</style>{opening}具有宽度为{{v5}}的"
+        f"<style id='4'>Gaussian核</style>{closing}。"
+    )
+    validate_paragraph(raw, translated, layout_label="plain text")
+    assert restore_model_text(session, full, source, markers) == (restored, fixed)
+
+
+@pytest.mark.parametrize(
+    "candidate",
+    [
+        "使用[[V1]]正则（宽度为[[V4]]的核）。",
+        "使用[[V1]]正则（宽度为[[V4]]的Kernelized核）。",
+        "使用[[V1]]正则（宽度为[[V4]]的Kernel-Net核）。",
+        "使用[[V1]]正则（宽度为[[V4]]的Kernel 核和 Kernel 模型）。",
+        "使用[[V1]]正则（宽度为[[V4]]的Kernel核】。",
+        "使用[[V1]]正则【宽度为[[V4]]的Kernel核】。",
+        "使用[[V1]]正则（宽度为[[V4]]。另一个Kernel核）。",
+        "使用[[V1]]正则（宽度为[[V4]]）的Kernel核。",
+        "使用[[V1]]正则（Kernel核）且宽度为[[V4]]。",
+        "使用（宽度为[[V4]]的Kernel核）和[[V1]]正则。",
+        "使用[[V1]]正则。另见（宽度为[[V4]]的Kernel核）。",
+        "使用[[V1]]（宽度为[[V4]]的Kernel核）。",
+        "使用[[V1]]正则（宽度为[[V4]]的Kernel核）和[[V4]]。",
+    ],
+)
+def test_unmatched_style_anchor_keeps_strict_marker_recovery(candidate):
+    source = "Use [[V1]]-regular [[V2]](with a [[V3]]Kernel of width [[V4]])."
+    markers = {
+        "[[V1]]": "{v1}<style id='2'>",
+        "[[V2]]": "</style>",
+        "[[V3]]": "<style id='4'>",
+        "[[V4]]": "</style>{v5}",
+    }
+    missing = {m: v for m, v in markers.items() if m not in candidate}
+    assert restore_boundary_styles(candidate, source, missing, markers) is None

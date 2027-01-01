@@ -10,6 +10,7 @@ from scisvc.literals import specimen
 from scisvc.protection import ACRONYM
 from scisvc.quality.changes import shared_gain_clauses
 from scisvc.quality.results import misplaced_results
+from scisvc.quality.rich_text import enclosed_phrases
 from scisvc.text_shape import (
     ENGINE_PLACEHOLDER_PATTERN,
     IDENTIFIER_WITH_DIGIT_PATTERN,
@@ -620,12 +621,77 @@ def restore_spelled_identifiers(
     return candidate
 
 
+_NAME_ANCHOR = re.compile(r"(?<![A-Za-z0-9_-])[A-Z][A-Za-z]{3,}(?![A-Za-z0-9_-])")
+
+
+def _named_phrases(text: str, markers: dict[str, str]):
+    # Hide the brackets of the control syntax without changing offsets.
+    visible = MARKER_PATTERN.sub(lambda m: " " * len(m[0]), text)
+    for region in enclosed_phrases(visible):
+        names = list(_NAME_ANCHOR.finditer(region[1]))
+        if len(names) != 1:
+            continue
+        slots = MARKER_PATTERN.findall(text, *region.span(1))
+        # Style tags can cross their sibling formula in the new word
+        # order. Only the formula itself identifies the phrase.
+        values = [s for s in slots if not RICH_TAG_PATTERN.fullmatch(markers[s])]
+        if len(values) == 1 and ENGINE_PLACEHOLDER_PATTERN.fullmatch(
+            RICH_TAG_PATTERN.sub("", markers[values[0]])
+        ):
+            yield (
+                (region[0][0], names[0][0], values[0]),
+                (region.start(), region.start(1) + names[0].start()),
+            )
+
+
+def _preceding_style(prefix: str, markers: dict[str, str]) -> str | None:
+    tags = MARKER_PATTERN.findall(prefix)
+    if tags and re.search(r"""<style id=['"]\d+['"]>$""", markers[tags[-1]]):
+        run = prefix.rpartition(tags[-1])[2].strip()
+        if re.fullmatch(r"[^。！？；，,;.?!()\[\]（）]+", run):
+            return tags[-1]
+    return None
+
+
+def _named_styles(candidate, source, missing, markers) -> str | None:
+    """Project layout edges at a shared name and its enclosing printed boundary."""
+    if (
+        not 1 <= len(missing) <= 2
+        or not all(RICH_TAG_PATTERN.fullmatch(tag) for tag in missing.values())
+        or Counter(MARKER_PATTERN.findall(source)) != Counter(markers.keys())
+        or Counter(MARKER_PATTERN.findall(candidate)) != Counter(markers.keys() - missing.keys())
+    ):
+        return None
+    spans = dict(_named_phrases(candidate, markers))
+    for key, (fence, word) in _named_phrases(source, markers):
+        if key not in spans:
+            continue
+        target_fence, target_word = spans[key]
+        insertions = {}
+        for token, tag in missing.items():
+            if tag == "</style>" and source.endswith(token, 0, fence):
+                # The preceding run must still end at this same aside.
+                left = _preceding_style(source[: fence - len(token)], markers)
+                if not left or left != _preceding_style(candidate[:target_fence], markers):
+                    return None
+                insertions[target_fence] = token
+            elif tag.startswith("<style ") and source.endswith(token, 0, word):
+                insertions[target_word] = token
+        if len(insertions) == len(missing):
+            for cut, token in sorted(insertions.items(), reverse=True):
+                candidate = candidate[:cut] + token + candidate[cut:]
+            return candidate
+    return None
+
+
 def restore_boundary_styles(
     candidate: str, source: str, missing: dict[str, str], markers: dict[str, str]
 ) -> str | None:
-    """Reattach pure layout at an endpoint or an independently anchored run-in heading."""
+    """Reattach pure layout only at independently anchored edges."""
     if not candidate.strip():
         return None
+    if fixed := _named_styles(candidate, source, missing, markers):
+        return fixed
     switch = ""
     for token, tag in missing.items():
         if (

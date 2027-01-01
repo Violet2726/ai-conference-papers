@@ -370,6 +370,26 @@ def test_styled_expression_can_reverse_order_inside_an_aside(source, candidate, 
     assert fit_formula_styles(source, fixed) == fixed
 
 
+def test_multiple_independent_formula_phrases_are_repaired_together_or_not_at_all():
+    from scisvc.quality.rich_text import fit_formula_styles
+    from scisvc.text_shape import RICH_TAG_PATTERN
+
+    source = (
+        "Compare two fields (with <style id='1'>weight</style>{v1}) "
+        "and [with <style id='2'>power</style>{v2}]."
+    )
+    candidate = (
+        "比较两个场（权重为</style>{v1}的<style id='1'>场）"
+        "和【功率为</style>{v2}的<style id='2'>场】。"
+    )
+    fixed = fit_formula_styles(source, candidate)
+    _validate_rich_tags(source, fixed)
+    assert RICH_TAG_PATTERN.sub("", fixed) == RICH_TAG_PATTERN.sub("", candidate)
+    assert fit_formula_styles(source, fixed) == fixed
+    broken = candidate.replace("【", "（")
+    assert fit_formula_styles(source, broken) == broken
+
+
 def test_enclosed_style_requires_a_unique_intact_phrase_and_sibling_formula():
     from scisvc.quality.rich_text import fit_formula_styles
 
