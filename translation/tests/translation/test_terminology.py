@@ -15,13 +15,15 @@ def test_term_chunks_cost_no_model_request_and_build_one_glossary(monkeypatch):
     def completion(messages, **kwargs):
         calls.append((messages, kwargs))
         return json.dumps(
-            [
-                {"src": "Bayesian neural networks", "tgt": "贝叶斯神经网络"},
-                {"src": "hallucinated intervention", "tgt": "虚构干预"},
-                {"src": "AdamW", "tgt": "AdamW 优化器"},
-                {"src": "image classification", "tgt": "图像分类"},
-                {"src": "image classification", "tgt": "图像分组"},
-            ],
+            {
+                "terms": [
+                    ["Bayesian neural networks", "贝叶斯神经网络"],
+                    ["hallucinated intervention", "虚构干预"],
+                    ["AdamW", "AdamW 优化器"],
+                    ["image classification", "图像分类"],
+                    ["image classification", "图像分组"],
+                ]
+            },
             ensure_ascii=False,
         )
 
@@ -40,6 +42,7 @@ def test_term_chunks_cost_no_model_request_and_build_one_glossary(monkeypatch):
     context = translator.terminology.context("Bayesian neural networks and AdamW are evaluated.")
     assert len(calls) == 1
     assert "paper terminology glossary" in calls[0][0][0]["content"]
+    assert calls[0][1]["json_mode"] is True
     assert translator.terminology.status == "complete"
     # Only evidenced, non-conflicting terms survive, and only terms
     # occurring in the request source are injected.
@@ -68,7 +71,7 @@ def test_bibliography_chunks_never_enter_glossary_prompt(monkeypatch):
     def completion(messages, **kwargs):
         calls.append(messages)
         return json.dumps(
-            [{"src": "Bayesian neural networks", "tgt": "贝叶斯神经网络"}],
+            {"terms": [["Bayesian neural networks", "贝叶斯神经网络"]]},
             ensure_ascii=False,
         )
 
@@ -119,18 +122,20 @@ def test_malformed_glossary_does_not_inject_unsupported_guidance(monkeypatch):
 def test_malformed_entries_do_not_discard_independent_attested_terms(monkeypatch):
     def completion(*args, **kwargs):
         return json.dumps(
-            [
-                {"src": "retrieval", "tgt": "检索"},
-                {"tgt": "无来源"},
-                {"src": "retrieval", "tgt": []},
-                {"src": "encoder", "tgt": "编码器"},
-                {"src": "decoder", "tgt": "解码器", "extra": True},
-                None,
-                {"src": "  ", "tgt": "空"},
-                {"src": "encoder", "tgt": "编码模块"},
-                {"src": "ranking", "tgt": "排序"},
-                {"src": "not in source", "tgt": "无依据"},
-            ]
+            {
+                "terms": [
+                    ["retrieval", "检索"],
+                    ["无来源"],
+                    ["retrieval", []],
+                    ["encoder", "编码器"],
+                    ["decoder", "解码器", True],
+                    None,
+                    ["  ", "空"],
+                    ["encoder", "编码模块"],
+                    ["ranking", "排序"],
+                    ["not in source", "无依据"],
+                ]
+            }
         )
 
     session = _translator_with_completion(monkeypatch, completion)
@@ -149,19 +154,19 @@ def test_later_part_terms_merge_into_glossary(monkeypatch):
     # part costs one further bounded build, merged with the entries
     # already injected keeping their rendering.
     responses = [
-        [{"src": "diffusion model", "tgt": "扩散模型"}],
+        [["diffusion model", "扩散模型"]],
         [
             # Same source term, different rendering: the rendering
             # already used for the first part stands.
-            {"src": "diffusion model", "tgt": "扩散式模型"},
-            {"src": "variational bound", "tgt": "变分界"},
+            ["diffusion model", "扩散式模型"],
+            ["variational bound", "变分界"],
         ],
     ]
     prompts = []
 
     def completion(messages, **kwargs):
         prompts.append(messages[1]["content"])
-        return json.dumps(responses[len(prompts) - 1], ensure_ascii=False)
+        return json.dumps({"terms": responses[len(prompts) - 1]}, ensure_ascii=False)
 
     translator = _translator_with_completion(monkeypatch, completion)
     translator.terminology.collect("The diffusion model generates samples.")
@@ -199,7 +204,7 @@ def test_glossary_build_retries_until_term_chunks_arrive(monkeypatch):
     def completion(messages, **kwargs):
         calls.append(messages)
         return json.dumps(
-            [{"src": "Bayesian neural networks", "tgt": "贝叶斯神经网络"}],
+            {"terms": [["Bayesian neural networks", "贝叶斯神经网络"]]},
             ensure_ascii=False,
         )
 
@@ -220,11 +225,13 @@ def test_glossary_build_retries_until_term_chunks_arrive(monkeypatch):
 def test_retained_name_uses_document_spelling_without_hiding_untranslated_prose(monkeypatch):
     def completion(messages, **kwargs):
         return json.dumps(
-            [
-                {"src": "river stone", "tgt": "River Stone"},
-                {"src": "Better Accuracy", "tgt": "Better Accuracy"},
-                {"src": "Two Views", "tgt": "两种视图"},
-            ]
+            {
+                "terms": [
+                    ["river stone", "River Stone"],
+                    ["Better Accuracy", "Better Accuracy"],
+                    ["Two Views", "两种视图"],
+                ]
+            }
         )
 
     translator = _translator_with_completion(monkeypatch, completion)
@@ -308,7 +315,7 @@ def test_glossary_prompt_carries_mined_candidates(monkeypatch):
 
     def completion(messages, **kwargs):
         prompts.append(messages[1]["content"])
-        return json.dumps([{"src": "tractable", "tgt": "可计算"}], ensure_ascii=False)
+        return json.dumps({"terms": [["tractable", "可计算"]]}, ensure_ascii=False)
 
     translator = _translator_with_completion(monkeypatch, completion)
     for paragraph in (
@@ -332,7 +339,7 @@ def test_later_part_glossary_failure_keeps_existing_entries(monkeypatch):
     def completion(messages, **kwargs):
         calls.append(messages)
         if len(calls) == 1:
-            return json.dumps([{"src": "diffusion model", "tgt": "扩散模型"}], ensure_ascii=False)
+            return json.dumps({"terms": [["diffusion model", "扩散模型"]]}, ensure_ascii=False)
         return "not JSON"
 
     translator = _translator_with_completion(monkeypatch, completion)
@@ -357,10 +364,12 @@ def test_glossary_merge_respects_total_cap(monkeypatch):
     def completion(messages, **kwargs):
         prompts.append(messages[1]["content"])
         return json.dumps(
-            [
-                {"src": "variational bound", "tgt": "变分界"},
-                {"src": "score matching", "tgt": "分数匹配"},
-            ],
+            {
+                "terms": [
+                    ["variational bound", "变分界"],
+                    ["score matching", "分数匹配"],
+                ]
+            },
             ensure_ascii=False,
         )
 
@@ -388,7 +397,7 @@ def test_acknowledged_glossary_truncation_keeps_agreed_terms_without_repeating(m
     def completion(messages, **_):
         calls.append(messages)
         if len(calls) == 1:
-            return '[{"src":"recurrence relation","tgt":"递推关系"}]'
+            return '{"terms":[["recurrence relation","递推关系"]]}'
         raise ServiceError("MODEL_OUTPUT_TRUNCATED", "Too long", 422)
 
     session = _translator_with_completion(monkeypatch, completion)
@@ -450,7 +459,7 @@ def test_glossary_matches_a_regular_inflection_only_in_its_phrase():
 
 def test_a_late_glossary_uses_the_aligned_reading_already_in_the_document(monkeypatch):
     def complete(messages, **kwargs):
-        return json.dumps([{"src": "Cross-domain retrieval", "tgt": "跨域检索"}])
+        return json.dumps({"terms": [["Cross-domain retrieval", "跨域检索"]]})
 
     session = _translator_with_completion(monkeypatch, complete)
     session.translations.remember("4.2. Cross-domain retrieval", "title", "4.2. 跨领域检索")
@@ -468,7 +477,7 @@ def test_repeated_table_labels_are_validated_and_isolated_from_prose(monkeypatch
 
     def complete(messages, **kw):
         requests.append(kw["request_kind"])
-        return json.dumps([{"src": "Batch size", "tgt": "批量大小"}])
+        return json.dumps({"terms": [["Batch size", "批量大小"]]})
 
     session = _translator_with_completion(monkeypatch, complete)
     session.terminology.collect("Training procedure.")

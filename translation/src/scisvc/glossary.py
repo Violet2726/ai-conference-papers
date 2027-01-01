@@ -121,7 +121,7 @@ def term_rows(glossary: list[dict[str, str]], rows: list[tuple[str, str]]):
 
 
 def _supported_glossary_terms(
-    candidates: list[dict], source: str, *, limit: int = 60
+    candidates: list[dict], source: str, *, limit: int = GLOSSARY_BUILD_LIMIT
 ) -> list[dict[str, str]]:
     """Keep only unambiguous renderings attested by this paper."""
     accepted: dict[str, dict[str, str]] = {}

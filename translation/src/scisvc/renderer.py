@@ -36,7 +36,7 @@ PURPOSES = frozenset(
 
 # An explicit length stop on the optional glossary is a settled dispatch.
 # Save its outcome, never the partial text. The marker cannot be a valid
-# glossary (a JSON array). Prose cannot use this path.
+# glossary (an object with a single "terms" array). Prose cannot use this path.
 _NO_GLOSSARY = encode({"error": "MODEL_OUTPUT_TRUNCATED"})
 
 

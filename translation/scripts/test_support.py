@@ -331,10 +331,10 @@ class LocalOpenAIModel:
         if "paper terminology glossary" in system:
             terms = []
             if "Bayesian method" in user:
-                terms.append({"src": "Bayesian method", "tgt": "贝叶斯方法"})
+                terms.append(["Bayesian method", "贝叶斯方法"])
             if "calibration quality" in user:
-                terms.append({"src": "calibration quality", "tgt": "校准质量"})
-            return json.dumps(terms, ensure_ascii=False)
+                terms.append(["calibration quality", "校准质量"])
+            return json.dumps({"terms": terms}, ensure_ascii=False)
         if "\n## Here is the input:\n" in user:
             texts = json.loads(user.rsplit("\n## Here is the input:\n", 1)[1])
             return json.dumps(
