@@ -12,9 +12,15 @@ from scisvc.classification.people import has_readable_prose, is_affiliation_line
 from scisvc.protection import protect
 from scisvc.text_shape import MARKER_PATTERN
 
-PUBLIC_PAPERS = json.loads(
+READER_PAPERS = json.loads(
     (Path(__file__).resolve().parents[2] / "tests/translation-papers.json").read_bytes()
 )
+HOLDOUT_PAPERS = json.loads(
+    (Path(__file__).resolve().parents[1] / "tests/fixtures/holdout.json").read_bytes()
+)
+if READER_PAPERS.keys() & HOLDOUT_PAPERS.keys():
+    raise ValueError("Benchmark names must be unique")
+PUBLIC_PAPERS = READER_PAPERS | HOLDOUT_PAPERS
 
 
 def paper_pdf() -> bytes:

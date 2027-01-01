@@ -2,6 +2,8 @@
 # Opt-in end-to-end inference test using only pinned public inputs. The model
 # is a test dependency, never an application default or a translation rule.
 set -euo pipefail
+: "${1:?Choose a new directory for the evaluation artifacts}"
+if [[ -e "$1" ]]; then echo "Evaluation directory already exists." >&2; exit 64; fi
 root="$(mktemp -d)"
 server=
 cleanup() {
@@ -21,20 +23,6 @@ fetch() {
 fetch llama.tar.gz 62927c0cfcea705df8f2186c2ccf180957b825a90ab811f158c3c24f7a341894 \
   https://github.com/ggml-org/llama.cpp/releases/download/b13852/llama-b13852-bin-ubuntu-x64.tar.gz
 selection="${2:-article}"
-corpus=../tests/translation-papers.json
-sample=$(jq -ce --arg id "$selection" '.[$id] // error("Unknown paper")' "$corpus")
-paper=$(jq -er .paper <<<"$sample")
-url=$(jq -er .url <<<"$sample")
-title=$(jq -er .title <<<"$sample")
-authors=$(jq -er .authors <<<"$sample")
-year=${paper#*-}
-year=${year%%-*}
-pages=()
-if jq -e '.pages != "all"' <<<"$sample" >/dev/null; then
-  pages=(--pages "$(jq -er .pages.first <<<"$sample")" "$(jq -er .pages.last <<<"$sample")")
-fi
-fetch paper.pdf "$(jq -er .sha256 <<<"$sample")" "${url%/}.pdf"
-
 case "${3:-qwen3}" in
   qwen3)
     model=Qwen3-4B-Instruct-2507-Q4_K_M
@@ -66,21 +54,5 @@ for _ in {1..240}; do
   sleep 1
 done
 curl -fs --noproxy '*' http://127.0.0.1:18847/health >/dev/null
-out="$1"
-mkdir -p "$out"
-cat > "$out/SOURCES.txt" <<ATTRIBUTION
-Unreviewed automatic Chinese translations for evaluation. Errors may be present.
-$title
-$authors
-© $year Association for Computational Linguistics. $url
-CC BY 4.0 https://creativecommons.org/licenses/by/4.0/
-Changes include machine translation, reflow and a side-by-side layout.
-checkpoint.json contains unreviewed model replies for the credited paper, keyed by
-digest for offline diagnosis. It includes rejected translations and incomplete phrases.
-The summary sources and their authors are listed in references.json in test order.
-$model, llama.cpp b13852. No model weights included.
-ATTRIBUTION
-.venv/bin/python -c 'import json; from scripts.test_support import reference_papers; print(json.dumps([{k:p[k] for k in ("paper_id","authors","source_url","title","abstract")} for p in reference_papers()], ensure_ascii=False,indent=2))' >"$out/references.json"
-.venv/bin/python -m scripts.live_acceptance --port 18847 --model "$model" --output "$out" \
-  --pdf "$root/paper.pdf" --assets "$SCISVC_TEST_ASSETS" --bwrap "$SCISVC_TEST_BWRAP" \
-  --paper-id "$paper" "${pages[@]}" --confirm-rights --record-benchmark
+.venv/bin/python -m scripts.public_benchmark --sample "$selection" --model "$model" --output "$1" \
+  --assets "$SCISVC_TEST_ASSETS" --bwrap "$SCISVC_TEST_BWRAP"

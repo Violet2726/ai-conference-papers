@@ -71,7 +71,7 @@ def session(args):
                 proc.kill()
 
 
-def evaluate_pdf(data, quality, requested):
+def evaluate_pdf(data, quality, requested, kind):
     import pymupdf
 
     with pymupdf.open(stream=data, filetype="pdf") as doc:
@@ -82,17 +82,20 @@ def evaluate_pdf(data, quality, requested):
         ]
         counts = []
         for page in doc:
+            target = page.rect
+            if kind == "bilingual":
+                target.x0 = target.width / 2
             preview = page.get_pixmap(
-                matrix=pymupdf.Matrix(0.5, 0.5), colorspace=pymupdf.csGRAY, alpha=False
+                matrix=pymupdf.Matrix(0.5, 0.5), colorspace=pymupdf.csGRAY, alpha=False, clip=target
             )
             assert preview.width and preview.height and not preview.is_unicolor
-            text = page.get_text()
+            text = page.get_text(clip=target)
             counts.append(
                 {
                     "source": requested[page.number],
                     "characters": len(text),
                     "han": len(re.findall(r"[\u3400-\u9fff]", text)),
-                    "links": len(page.get_links()),
+                    "links": sum(target.intersects(link["from"]) for link in page.get_links()),
                 }
             )
         assert sum(row["han"] for row in counts) > 0
@@ -171,7 +174,7 @@ def translate(client, order, output, prefix):
                 if pages == "all"
                 else range(pages["first"], pages["last"] + 1)
             )
-            info["pages"] = evaluate_pdf(data, task["quality"], requested)
+            info["pages"] = evaluate_pdf(data, task["quality"], requested, kind)
         report["files"][kind] = info
     receipt.write_text(json.dumps(report, ensure_ascii=False, indent=2))
     print(
@@ -187,7 +190,7 @@ def translate(client, order, output, prefix):
     return True
 
 
-def run(args):
+def run(args) -> bool:
     args.output.mkdir(parents=True, exist_ok=True)
     results = []
     with session(args) as client:
@@ -232,8 +235,7 @@ def run(args):
             )
             results.append(translate(client, order, args.output, "paper"))
             client.delete("/v1/uploads/" + upload["upload_id"]).raise_for_status()
-    if not results or not all(results):
-        raise SystemExit("At least one live model request failed. Inspect the per-task reports.")
+    return bool(results) and all(results)
 
 
 if __name__ == "__main__":
@@ -262,4 +264,5 @@ if __name__ == "__main__":
         parser.error(
             "Pass a valid model port, plus PDF, assets and bwrap paths for the PDF engine."
         )
-    run(params)
+    if not run(params):
+        raise SystemExit("At least one live model request failed. Inspect the per-task reports.")

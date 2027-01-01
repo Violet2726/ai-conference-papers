@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from scisvc.config import Settings
 from scisvc.renderer import PURPOSES, PageSelection, SavedCompletions, render
 from scisvc.sandbox import Sandbox
+from scripts.edition_checks import compare_editions
 from scripts.live_acceptance import evaluate_pdf
 from scripts.test_support import PUBLIC_PAPERS
 
@@ -104,8 +105,11 @@ async def replay(args):
             reused=gateway.count,
             unused=len(memory.previous),
             quality=quality,
+            page_checks=compare_editions(
+                args.pdf, files["monolingual"], files["bilingual"], selection.first
+            ),
             outputs={
-                kind: evaluate_pdf(file.read_bytes(), quality, requested)
+                kind: evaluate_pdf(file.read_bytes(), quality, requested, kind)
                 for kind, file in files.items()
             },
         )

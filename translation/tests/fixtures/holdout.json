@@ -1,0 +1,24 @@
+{
+  "segmented": {
+    "paper": "10.21105/joss.03859",
+    "title": "piecewise-regression (aka segmented regression) in Python",
+    "authors": "Charlie Pilgrim",
+    "url": "https://joss.theoj.org/papers/10.21105/joss.03859",
+    "copyright": "© 2021 Charlie Pilgrim",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "sha256": "c57bb1e2b6b7ce287c3a7518b71cbfacac7445b62d91193562f9d969f99ab2df",
+    "source_pages": 4,
+    "pages": "all"
+  },
+  "ensembles": {
+    "paper": "acl-2025-short.4",
+    "title": "Rethinking KenLM: Good and Bad Model Ensembles for Efficient Text Quality Filtering in Large Web Corpora",
+    "authors": "Yungi Kim, Hyunsoo Ha, Sukyung Lee, Jihoo Kim, Seonghoon Yang and Chanjun Park",
+    "url": "https://aclanthology.org/2025.acl-short.4/",
+    "copyright": "© 2025 Association for Computational Linguistics",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "sha256": "cf7f54af85c81ec956690b95845a51aca0e4d95ed1596215c71958d70813445f",
+    "source_pages": 6,
+    "pages": "all"
+  }
+}

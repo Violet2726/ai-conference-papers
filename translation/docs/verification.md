@@ -84,6 +84,32 @@ The two-page study is separate. Generating it makes no translation request. For 
 
 Hold the original SHA-256, page range, requested files, model profile, reasoning settings and caller limits fixed. Alternate engine versions over several fresh runs. Count rejected attempts separately and report the median and spread of successful runs, requested and reused responses, repairs and actual provider usage. A checkpoint replay measures recovery. Keep it outside the fresh-run timing series. Account exports can be compared locally with the [cloud comparison tool](../../cloud/tools/compare-translations.ts). Keep exports private.
 
+### Evaluating unfamiliar layouts
+
+The [second set](../tests/fixtures/holdout.json) was selected after freezing the engine at `63a74d06`. It is separate from the reader regressions. The JOSS article was the first result for “uncertainty regression” in Crossref journal 2475-9066. The ACL short paper was selected from numbers 1–100 using one plus the full hexadecimal commit ID modulo 100. The manifest pins both publisher files and credits. Never use these questions in model prompts. Once results inform a change, treat the set as regression evidence and select new material for the next independent evaluation.
+
+With the Linux engine assets available, run each model into a fresh directory. Each run uses one local model process and a separate service session for each PDF. The scripts download pinned test binaries and weights.
+
+~~~sh
+scripts/live_regression.sh "$HOME/papers-study/qwen" holdout qwen3
+scripts/live_regression.sh "$HOME/papers-study/gemma" holdout gemma4
+~~~
+
+Before seeing translations, record the evidence to inspect in both files. Keep translation review separate from timing and coverage.
+
+| Case | Physical page | Check in the source and each translated edition |
+| --- | --- | --- |
+| Segmented regression | 1 | Three breakpoints in simulated data, test for at least one breakpoint, and the strict inequality for the p-value. Check the separate license column. |
+| Segmented regression | 2 | First slope and change of slope, noise and step function, nonlinear problem and linear approximation. Check both equations, the plot and its caption. |
+| Segmented regression | 3–4 | Bootstrap restarts to escape local optima, minimization of the information criterion with a complexity penalty, and intact links and references. |
+| Model ensembles | 1–2 | Which model assigns low perplexity to which data, normalization, sign of the combination, and the distinction between parameters and tokens. |
+| Model ensembles | 3 | Match both recall improvements to their respective cutoffs, comparator and table rows. |
+| Model ensembles | 4–6 | Processing times, total and additional costs, recall, example text, stated limitations and citations. |
+
+Check the text, rendered figures, math and working link destinations at reading size. `paper.json` counts characters and links on the translated side of each spread. `page-checks.json` compares each half with the corresponding publisher or monolingual page. It records word boundaries and grayscale differences at 72 dpi without annotations. A blank half, mismatched text or inconsistent dimensions fails the public study. Review even a small nonzero pixel delta in context. A comparison cannot detect a shared error in two translations.
+
+Compare `usage` and elapsed seconds in each receipt, together with completed calls by purpose in `checkpoint.json`. A repair is a new generation and may occur with zero transport retries. Keep different machines, cache states and replay timings separate. Record the reviewer type and disagreements. A single fresh run per cell is descriptive evidence only.
+
 ### Offline replay of public responses
 
 Download a trusted `public-model-evaluation` artifact and verify its archive digest against the Actions record. Obtain the corresponding publisher PDF separately. Use a fresh output path.
