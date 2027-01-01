@@ -69,6 +69,33 @@ import Testing
     #expect(layout.quote(NSRange(location: first.location, length: 2)) == #"$11.25%$\(x_i\)"#)
 }
 
+@Test func reflowPreservesTheExactSelectionAcrossInlineAndLiteralFormulas() throws {
+    let raw = #"👩🏽‍🔬 é $x_1$ + \(\beta\) then $x_1$ 完成"#
+    let math = try MathText(raw)
+    try #require(math.formulas.count == 3)
+    let body = raw as NSString
+    let first = body.range(of: "x_1")
+    let last = body.range(of: "x_1", options: .backwards)
+    let middle = math.formulas[1].range
+    let between = NSRange(location: first.location, length: last.upperBound - first.location)
+    for ranges in [[first, last], [between], [first, middle], [middle], [math.formulas[0].range]] {
+        let eligible = math.attachmentCandidates(limit: 48, preserving: ranges)
+        let folded = math.projection(attachments: eligible)
+        for range in ranges {
+            let selection = try #require(folded.visibleRange(range))
+            #expect(folded.originalRange(selection) == range)
+            #expect(folded.quote(selection)?.utf8.elementsEqual(body.substring(with: range).utf8) == true)
+        }
+    }
+    #expect(math.attachmentCandidates(limit: 48, preserving: [between]) == IndexSet(integer: 1))
+    #expect(math.attachmentCandidates(limit: 2, preserving: [first]) == IndexSet(integer: 1))
+    #expect(math.attachmentCandidates(limit: 48, preserving: [middle]).count == 3)
+    #expect(math.attachmentCandidates(limit: 0, preserving: []).isEmpty)
+    for bad in [NSRange(location: NSNotFound, length: 2), NSRange(location: 2, length: Int.max)] {
+        #expect(math.attachmentCandidates(limit: 48, preserving: [bad]).isEmpty)
+    }
+}
+
 @Test func rotorNavigatesLiteralUTF16RangesWithoutWrappingOrLosingUnsupportedFormulas() throws {
     let raw = #"👩🏽‍🔬 é $x_1$\(β\) then $\unknown{2}$."#
     let math = try MathText(raw)

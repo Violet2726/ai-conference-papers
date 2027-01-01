@@ -56,10 +56,13 @@ private struct SelectableParagraph: UIViewRepresentable {
     @AppStorage("article.spacious") private var spacious = false
     @AppStorage("article.math") private var math = true
 
+    private static let inlineLimit = 48
+
     @MainActor final class TextView: UITextView {
         var projection: MathText.Projection?
         var document: MathText?
         var allowsFormulaTap = false
+        private var rotorSpan: NSRange?
 
         private func textRange(for span: NSRange) -> UITextRange? {
             guard let start = position(from: beginningOfDocument, offset: span.location),
@@ -67,7 +70,8 @@ private struct SelectableParagraph: UIViewRepresentable {
             return textRange(from: start, to: end)
         }
 
-        func installFormulaRotor(_ literal: MathText?) {
+        func installFormulaRotor(_ literal: MathText?, keepFocus: Bool) {
+            if !keepFocus || literal == nil { rotorSpan = nil }
             guard let literal, !literal.formulas.isEmpty else {
                 accessibilityCustomRotors = nil
                 return
@@ -83,8 +87,17 @@ private struct SelectableParagraph: UIViewRepresentable {
                 }
                 guard let span = literal.formulaRange(relativeTo: focus, forward: search.searchDirection == .next),
                       let target = textRange(for: span) else { return nil }
+                rotorSpan = span
                 return UIAccessibilityCustomRotorItemResult(targetElement: self, targetRange: target)
             }]
+        }
+
+        func formulaForBrowsing() -> FormulaSelection? {
+            guard let document, !document.formulas.isEmpty else { return nil }
+            if let rotorSpan, let focused = formula(in: rotorSpan) { return focused }
+            if selectedRanges.count == 1, let range = selectedRanges.first,
+               let selected = formula(in: range) { return selected }
+            return FormulaSelection(document: document, index: 0)
         }
 
         /// A nearest insertion point can belong to either side of a large
@@ -93,7 +106,7 @@ private struct SelectableParagraph: UIViewRepresentable {
             guard let document, bounds.contains(point) else { return nil }
             // Include literal expressions that wrapped because they did
             // not fit inline. Never make a rectangle across multiple lines.
-            for (index, item) in document.formulas.prefix(48).enumerated() {
+            for (index, item) in document.formulas.prefix(SelectableParagraph.inlineLimit).enumerated() {
                 let visible = projection?.visibleRange(item.range) ?? item.range
                 guard let glyph = textRange(for: visible) else { continue }
                 if visible.length == 1 {
@@ -272,7 +285,16 @@ private struct SelectableParagraph: UIViewRepresentable {
         let value = NSMutableAttributedString(string: text, attributes: [
             .font: font, .foregroundColor: UIColor.label, .paragraphStyle: style
         ])
-        let parsed = view.document?.source.utf8.elementsEqual(text.utf8) == true ? view.document : try? MathText(text)
+        let sameSource = coordinator.last?.text.utf8.elementsEqual(text.utf8) == true
+        let parsed = sameSource ? view.document : try? MathText(text)
+        let selected: [NSRange] = sameSource ? view.selectedRanges.compactMap { range in
+            guard range.length > 0 else { return nil }
+            if let previous = view.projection { return previous.originalRange(range) }
+            let length = text.utf16.count
+            guard range.location >= 0, range.location <= length,
+                  range.length <= length - range.location else { return nil }
+            return range
+        } : []
         if voiceOver, let parsed {
             // Operators and delimiters are significant in LaTeX. Leave
             // punctuation settings untouched for the surrounding prose.
@@ -280,7 +302,8 @@ private struct SelectableParagraph: UIViewRepresentable {
                 value.addAttribute(.accessibilitySpeechPunctuation, value: true, range: formula.range)
             }
         }
-        let projection = typeset(parsed, into: value, font: font, style: style, width: available, traits: view.traitCollection)
+        let projection = typeset(parsed, into: value, font: font, style: style, width: available,
+                                 traits: view.traitCollection, preserving: selected)
         let scalars = text.unicodeScalars
         for match in matches where match.field == "abstract" {
             guard let lower = match.start, let upper = match.end, lower >= 0, upper > lower, upper <= scalars.count else { continue }
@@ -292,18 +315,16 @@ private struct SelectableParagraph: UIViewRepresentable {
                                  .underlineStyle: NSUnderlineStyle.single.rawValue,
                                  .underlineColor: UIColor.secondaryLabel], range: range)
         }
-        let selected = coordinator.last?.text.utf8.elementsEqual(text.utf8) == true
-            ? view.selectedRanges.filter { $0.length > 0 }.map { view.projection?.originalRange($0) ?? $0 } : []
         view.projection = projection
         view.document = parsed
         view.allowsFormulaTap = available > 0 && parsed?.formulas.isEmpty == false
         view.attributedText = value
-        view.installFormulaRotor(voiceOver ? parsed : nil)
+        view.installFormulaRotor(voiceOver ? parsed : nil, keepFocus: sameSource)
         view.accessibilityCustomActions = nil
         if let parsed, !parsed.formulas.isEmpty {
-            view.accessibilityCustomActions = [UIAccessibilityCustomAction(name: "浏览公式") { [weak coordinator] _ in
-                guard let coordinator else { return false }
-                coordinator.inspect(FormulaSelection(document: parsed, index: 0))
+            view.accessibilityCustomActions = [UIAccessibilityCustomAction(name: "浏览公式") { [weak coordinator, weak view] _ in
+                guard let coordinator, let selection = view?.formulaForBrowsing() else { return false }
+                coordinator.inspect(selection)
                 return true
             }]
         }
@@ -315,14 +336,16 @@ private struct SelectableParagraph: UIViewRepresentable {
     }
 
     private func typeset(_ parsed: MathText?, into value: NSMutableAttributedString, font: UIFont, style: NSParagraphStyle,
-                         width: CGFloat, traits: UITraitCollection) -> MathText.Projection? {
+                         width: CGFloat, traits: UITraitCollection, preserving selections: [NSRange]) -> MathText.Projection? {
         guard width > 0, let parsed, !parsed.formulas.isEmpty else { return nil }
         let color = UIColor.label.resolvedColor(with: traits)
         let scale = UIGraphicsImageRendererFormat(for: traits).scale
         var rendered = IndexSet()
         // Bound bitmap memory for very large text and model-generated input.
         var pixels = FormulaLayout.pixelBudget
-        for (index, formula) in parsed.formulas.prefix(48).enumerated().reversed() {
+        let candidates = parsed.attachmentCandidates(limit: Self.inlineLimit, preserving: selections)
+        for index in candidates.reversed() {
+            let formula = parsed.formulas[index]
             guard let formulaLayout = FormulaLayout(formula.latex, display: formula.display,
                                                    pointSize: font.pointSize, color: color, available: width) else { continue }
             guard let raster = formulaLayout.raster(scale: scale, budget: &pixels) else { continue }

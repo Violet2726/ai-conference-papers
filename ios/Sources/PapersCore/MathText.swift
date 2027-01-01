@@ -86,6 +86,30 @@ public struct MathText: Sendable {
             : formulas.last { $0.range.upperBound <= focus.location }?.range
     }
 
+    /// A one-character attachment cannot represent a selection endpoint
+    /// inside its source. Keep that expression literal across a reflow,
+    /// even when a smaller font would now let the image fit.
+    public func attachmentCandidates(limit: Int, preserving selections: [NSRange]) -> IndexSet {
+        let count = min(formulas.count, max(0, limit))
+        var candidates = IndexSet(integersIn: 0..<count)
+        guard count > 0, !selections.isEmpty else { return candidates }
+        let length = source.utf16.count
+        var endpoints = IndexSet()
+        for span in selections {
+            guard span.location >= 0, span.location <= length,
+                  span.length >= 0, span.length <= length - span.location else { return [] }
+            if span.length == 0 { continue }
+            endpoints.insert(span.location)
+            endpoints.insert(span.upperBound)
+        }
+        for (index, item) in formulas.prefix(count).enumerated() {
+            if endpoints.intersects(integersIn: (item.range.location + 1)..<item.range.upperBound) {
+                candidates.remove(index)
+            }
+        }
+        return candidates
+    }
+
     /// Only successfully rendered expressions collapse into a single
     /// attachment. An unsupported or oversized expression stays selectable.
     public func projection(attachments: IndexSet) -> Projection {
