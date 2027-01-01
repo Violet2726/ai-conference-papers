@@ -32,28 +32,41 @@ function readStatus(tx: IDBTransaction) {
     pendingCount.value = count.result
     conflicts.value = disputes.result
   })
+  return review
 }
 async function localStatus(db: IDBDatabase) {
   const tx = db.transaction(statusTables)
   readStatus(tx)
   await done(tx)
 }
-async function input(db: IDBDatabase) {
-  const tx = db.transaction([...statusTables, 'remote'])
-  readStatus(tx)
-  const cursor = tx.objectStore('sync').get('cursor')
+// One write at most can win a given base revision. Remember only IDs,
+// never old note bodies, when a reply may be lost between edits.
+type Submissions = { base: number; ids: Set<string> }
+async function input(db: IDBDatabase, reviewed: boolean) {
+  const tx = db.transaction([...statusTables, 'remote'], 'readwrite', { durability: 'strict' })
+  const review = readStatus(tx)
+  const sync = tx.objectStore('sync')
+  const cursor = sync.get('cursor')
   const edits: Edit[] = []
   let size = 0
   const req = tx.objectStore('outbox').openCursor()
   req.onsuccess = () => {
     const c = req.result
-    if (!c || edits.length === 100) return
+    if (!c || edits.length === 100 || (review.result === true && !reviewed)) return
     const row: PendingEdit = c.value
     size += new TextEncoder().encode(JSON.stringify(row)).length + 40
     if (size > 1400000 && edits.length) return
+    const submitted = sync.get(c.key)
     const shadow = tx.objectStore('remote').get(c.key)
     shadow.onsuccess = () => {
-      edits.push({ ...row, base: shadow.result?.revision ?? 0 })
+      const base: number = shadow.result?.revision ?? 0
+      const prior: Submissions | undefined = submitted.result
+      const ids = prior?.base === base ? prior.ids : new Set<string>()
+      if (!ids.has(row.mutation)) {
+        ids.add(row.mutation)
+        sync.put({ base, ids }, c.key)
+      }
+      edits.push({ ...row, base })
       c.continue()
     }
   }
@@ -72,7 +85,7 @@ async function input(db: IDBDatabase) {
 async function apply(db: IDBDatabase, sent: SyncBatch, result: SyncResult) {
   const page = await prepare(sent, result)
   if (!page) return
-  const tx = db.transaction(stores, 'readwrite')
+  const tx = db.transaction(stores, 'readwrite', { durability: 'strict' })
   const out = tx.objectStore('outbox'),
     remote = tx.objectStore('remote')
   const sync = tx.objectStore('sync')
@@ -83,6 +96,7 @@ async function apply(db: IDBDatabase, sent: SyncBatch, result: SyncResult) {
     const { table, key } = row,
       id = [table, key]
     const shadow = remote.get(id),
+      submitted = sync.get(id),
       pending = out.get(id)
     pending.onsuccess = () => {
       const prior: Remote | undefined = shadow.result,
@@ -91,14 +105,18 @@ async function apply(db: IDBDatabase, sent: SyncBatch, result: SyncResult) {
       remote.put(row, id)
       let value = row.value
       if (edit) {
-        const submitted = sent.edits.find((e) => e.key === key && e.table === table)
+        const attempts: Submissions | undefined = submitted.result
+        sync.delete(id)
         if (edit.mutation === row.mutation) {
           out.delete(id)
           return
         }
-        // A newer local edit may have arrived while the response was in flight.
-        if (submitted?.mutation === row.mutation) return
-        const merged = page.reconcile(table, prior?.value ?? null, edit.value, row.value)
+        // This can also be a conflict with our own earlier upload after
+        // a restart. Keep the newer draft queued on the confirmed base.
+        const ids = attempts?.base === (prior?.revision ?? 0) ? attempts.ids : undefined
+        if (ids?.has(row.mutation)) return
+        ids?.delete(edit.mutation)
+        const merged = page.reconcile(table, prior?.value ?? null, edit.value, row.value, !!ids?.size)
         value = merged.value
         if (merged.conflict)
           tx.objectStore('disputes').put({ ...edit, remote: row.value }, edit.mutation)
@@ -131,13 +149,17 @@ async function reviewRequired(db: IDBDatabase, required: boolean) {
 async function run(reviewed: boolean) {
   const db = await connect()
   if (!db) throw new Error('SYNC_STORAGE')
+  // Show drafts for the cached owner even when the account service is
+  // unreachable. Record upload IDs only after the session check succeeds.
+  if (!account.value || expired.value || offline.value) {
+    await localStatus(db)
+    await restoreAccount()
+  }
   let more = true
   do {
     dirty = false
-    const batch = await input(db)
-    // These drafts belong to the cached owner. A failed session check must
-    // not hide them, and no batch leaves the device before that check.
-    if (!account.value || expired.value) await restoreAccount()
+    const batch = await input(db, reviewed)
+    if (expired.value) await restoreAccount()
     if (syncReset.value && !reviewed) throw new Error('SYNC_RESET')
     const result = await accountCall<SyncResult>('library', batch).catch(async (error: unknown) => {
       if (error instanceof Error && error.message === 'SYNC_RESET') {

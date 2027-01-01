@@ -200,12 +200,15 @@ struct Reconciliation: Decodable {
     let value: LibraryValue?
     let conflict, changed: Bool
 
-    static func resolve(table: String, base: LibraryValue?, local: LibraryValue?, remote: LibraryValue?) throws -> Self {
+    static func resolve(table: String, base: LibraryValue?, local: LibraryValue?,
+                        remote: LibraryValue?, unconfirmed: Bool = false) throws -> Self {
         struct Edit: Encodable {
             let table: String
             let base, local, remote: LibraryValue?
+            let unconfirmed: Bool
         }
-        return try checkSync("reconcile", Edit(table: table, base: base, local: local, remote: remote))
+        return try checkSync("reconcile", Edit(table: table, base: base, local: local,
+                                               remote: remote, unconfirmed: unconfirmed))
     }
 }
 

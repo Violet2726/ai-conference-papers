@@ -38,6 +38,12 @@ test('three-way merge preserves notes, labels, reading and tombstones', () => {
     changed: true,
   })
   assert.equal(reconcile(core, 'papers', base, { ...local, note: 'different' }, remote).conflict, true)
+  const undo = { ...local, version: 3 }
+  assert.deepEqual(reconcile(core, 'papers', base, undo, remote, true), {
+    value: { ...remote, read: true, tags: ['n', 'b', 'a'] },
+    conflict: true,
+    changed: true,
+  })
   assert.equal(reconcile(core, 'papers', base, local, null).value, null)
 })
 

@@ -83,6 +83,29 @@ fn combining_notes_obeys_utf16_and_wire_integer_limits() {
 }
 
 #[test]
+fn an_unconfirmed_upload_can_hide_a_local_undo_behind_a_later_edit() {
+    let base = json!({"version":1,"note":"published"});
+    let restored = json!({"version":3,"note":"published"});
+    let different = json!({"version":2,"note":"withdrawn"});
+    for (local, unconfirmed) in [
+        (&restored, true),
+        (&restored, false),
+        (&base, true),
+        (&different, true),
+    ] {
+        let result = merge(json!({
+            "table":"papers","base":base,"local":local,"remote":different,"unconfirmed":unconfirmed
+        }));
+        assert_eq!(
+            result["result"],
+            json!({
+                "conflict":local == &restored && unconfirmed,"changed":false,"value":different
+            })
+        );
+    }
+}
+
+#[test]
 fn competing_notes_never_hide_independent_tag_or_reading_changes() {
     for local in ["", "initial", "a", "b"] {
         for remote in ["", "initial", "a", "b"] {

@@ -94,6 +94,33 @@ test('independent devices sync notes, recover offline edits and share a masked m
         await sql`select value->>'note' note from library where owner=${owner} and collection='papers'`
       )[0]?.note
     await expect.poll(note).toBe('desktop')
+    // PostgreSQL commits one edit but the client never sees the reply.
+    // An undo reaches IndexedDB before a reload, with no connectivity.
+    const library = '**/api/account?path=library'
+    let committed = false,
+      reverted = false
+    await desktop.route(library, async (route) => {
+      const batch = route.request().postDataJSON()
+      if (!committed) {
+        if (!batch.edits.some((e: { value?: { note?: string } }) => e.value?.note === 'withdrawn'))
+          return route.fallback()
+        await sync(owner, batch)
+        committed = true
+      } else if (batch.edits.some((e: { value?: { note?: string } }) => e.value?.note === 'desktop')) {
+        reverted = true
+      }
+      await route.abort()
+    })
+    await desktop.locator('#paper-notes').fill('withdrawn')
+    await expect.poll(note).toBe('withdrawn')
+    await expect(desktop.getByText('已存本机，同步失败')).toBeVisible()
+    await desktop.locator('#paper-notes').fill('desktop')
+    await expect.poll(() => reverted).toBeTruthy()
+    await desktop.unroute(library)
+    await desktop.reload()
+    await expect.poll(note).toBe('desktop')
+    await expect(desktop.locator('#paper-notes')).toHaveValue('desktop')
+    await expect(desktop.getByText('已同步', { exact: true })).toBeVisible()
     const phone = await device(390)
     await openPaper(phone)
     await expect(phone.locator('#paper-notes')).toHaveValue('desktop')

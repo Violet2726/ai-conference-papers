@@ -67,6 +67,69 @@ private func remote(_ entry: LibraryEntry, _ revision: Int) -> SyncResult.Remote
     await #expect(throws: LibraryError.wrongAccount) { try await db.apply(receipt(sent, revision: 1), sent: sent, owner: "other") }
 }
 
+@Test(arguments: [false, true])
+func lostReplyMustNotUndoTheReadersLaterEdits(anotherWriter: Bool) async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let (catalog, paper, db) = try await stores(directory)
+    let pin = catalog.info.snapshot
+    try await db.change(card: paper, snapshot: pin) {
+        try $0.updateNote("original", replacing: "", version: 0, at: 10)
+    }
+    let initial = try await db.batch()
+    try await db.apply(receipt(initial, revision: 1), sent: initial, owner: owner)
+    try await db.change(card: paper, snapshot: pin) {
+        try $0.updateNote("withdrawn", replacing: "original", version: 1, at: 20)
+        try $0.setTag("temporary", included: true, at: 20)
+    }
+    // The server commits, the response never arrives. A later attempt
+    // with different contents never reaches the server at all.
+    let submitted = try await db.batch()
+    let first = try #require(submitted.edits.first)
+    try await db.change(card: paper, snapshot: pin) {
+        try $0.updateNote("original", replacing: "withdrawn", version: 2, at: 30)
+        try $0.setTag("temporary", included: false, at: 30)
+    }
+    _ = try await db.batch()
+    try await db.change(card: paper, snapshot: pin) { $0.read = true }
+    let reopened = try LibraryStore(directory: directory, owner: owner)
+    let retry = try await reopened.batch()
+    // A subsequent edit on another device would hide the original
+    // mutation ID. In that case the two notes must be reviewable.
+    var posted = try #require(first.value)
+    if anotherWriter, case .paper(var item) = posted {
+        item.opened = 40
+        posted = .paper(item)
+    }
+    let remote = SyncResult.Remote(table: first.table, key: first.key,
+                                   mutation: anotherWriter ? UUID().uuidString.lowercased() : first.mutation,
+                                   value: posted, revision: anotherWriter ? 3 : 2)
+    try await reopened.apply(.init(cursor: remote.revision, more: false, changes: [remote], conflicts: [remote],
+                                    accepted: []), sent: retry, owner: owner)
+    let snapshot = try await reopened.snapshot()
+    let entry = try #require(snapshot.entries[paper.id])
+    if anotherWriter {
+        let conflict = try #require(snapshot.conflicts.first)
+        #expect(conflict.local == retry.edits.first?.value && conflict.remote == posted)
+        #expect(entry.read && entry.opened == 40)
+        try await reopened.resolve(conflict, choosing: .useLocal)
+        let resolved = try await reopened.snapshot()
+        #expect(resolved.entries[paper.id]?.note == "original")
+        #expect(resolved.entries[paper.id]?.opened == 40)
+        return
+    }
+    #expect(entry.note == "original" && entry.version == 3)
+    #expect(entry.tags == nil && entry.read)
+    #expect(snapshot.pending == 1 && snapshot.conflicts.isEmpty)
+    let next = try await reopened.batch()
+    #expect(next.edits.first?.base == 2)
+    #expect(next.edits.first?.mutation == retry.edits.first?.mutation)
+    try await reopened.apply(receipt(next, revision: 3), sent: next, owner: owner)
+    #expect(try await LibraryStore(directory: directory, owner: owner).verify().pending == 0)
+    let disk = try PrivateDatabase(directory.appending(path: owner + ".sqlite"))
+    #expect(try disk.get("local/sent/papers/" + paper.id) == nil)
+}
+
 @Test func twoWritersPreserveTagsProgressAndConflictingNotes() async throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }

@@ -18,8 +18,9 @@ export function reconcile(
   base: RecordValue,
   local: RecordValue,
   remote: RecordValue,
+  unconfirmed = false,
 ) {
-  return core.scalar<Decision>({ op: 'reconcile' }, encode({ table, base, local, remote }))
+  return core.scalar<Decision>({ op: 'reconcile' }, encode({ table, base, local, remote, unconfirmed }))
 }
 
 export function resolve(

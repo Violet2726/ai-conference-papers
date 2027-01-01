@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Keep later edits on iPhone and Web when a sync reply is lost, including edits that undo a note. If another device also changed the note, core 2.10.1 keeps both versions for review. Web editors also check the saved text when version numbers match.
 - Reopen saved PDF passages on iPhone and the Web. Core 2.10.0 checks the source, printed page and translation task before either reader tries to highlight a quotation. Repeated phrases use their printed position.
 - Review concurrent edits on both clients with core 2.9.0. Appending a draft keeps newer tags and reading progress. A stale window cannot overwrite a newer note or restore a record twice.
 - Verify selected papers in one core 2.8.0 operation across Python, Web and iOS. Public review links and files accept mixed-case venue names while preserving the exact case of publication identifiers. Large SDK selections no longer require one lookup per paper.

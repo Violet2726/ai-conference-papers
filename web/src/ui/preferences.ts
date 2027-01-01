@@ -189,8 +189,8 @@ export function issue(e: unknown) {
       )
     case 'CONFLICT':
       return t(
-        '另一标签页已修改这条笔记。当前草稿已保留，请核对两个版本。',
-        'Another tab changed the note. Your draft is preserved. Review both versions.',
+        '这条笔记已更新。当前草稿已保留，请核对两个版本。',
+        'The saved note changed. Your draft is preserved. Review both versions.',
       )
     case 'INVALID_BACKUP':
       return t('备份格式或内容校验失败。未写入资料。', 'Invalid backup. No changes were made.')

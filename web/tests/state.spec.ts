@@ -321,6 +321,42 @@ test.describe('recovery and local state', () => {
     await expect(other.locator('#paper-notes')).toHaveValue('A committed')
     await other.close()
   })
+  test('an editor checks the saved note text when two devices chose the same version', async ({
+    page,
+  }) => {
+    test.skip(!sample && !full, 'known note needed')
+    await article(page)
+    const note = page.locator('#paper-notes')
+    await note.fill('original')
+    await note.blur()
+    await expect(page.locator('.notes-area small')).toHaveText('已保存在本机')
+    // The other device also edited version zero. Deliver its committed
+    // version one before this tab receives the corresponding notification.
+    await page.evaluate(
+      (id) =>
+        new Promise<void>((resolve, reject) => {
+          const req = indexedDB.open('conference-papers')
+          req.onerror = () => reject(req.error)
+          req.onsuccess = () => {
+            const db = req.result
+            const tx = db.transaction('papers', 'readwrite')
+            const papers = tx.objectStore('papers')
+            const read = papers.get(id)
+            read.onsuccess = () => papers.put({ ...read.result, note: 'remote' }, id)
+            tx.oncomplete = () => resolve()
+            tx.onabort = () => reject(tx.error)
+            db.close()
+          }
+        }),
+      firstId,
+    )
+    await note.fill('edited original')
+    await note.blur()
+    await expect(page.locator('.conflict')).toContainText('remote')
+    await expect(note).toHaveValue('edited original')
+    await control(page, '采用本机版本').click()
+    await expect(note).toHaveValue('remote')
+  })
   test('year, conference, cross-page reading, changed query and browser navigation', async ({
     page,
   }) => {

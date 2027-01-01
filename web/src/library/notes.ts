@@ -43,7 +43,7 @@ export async function flush(card: Card, pin: string): Promise<void> {
     return
   }
   d.state = 'busy'
-  const promise = saveNote(card, pin, value, d.version)
+  const promise = saveNote(card, pin, value, d.version, d.original)
     .then((row) => {
       d.version = row?.version ?? 0
       d.original = value

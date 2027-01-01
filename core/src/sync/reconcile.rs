@@ -11,6 +11,8 @@ type Record = Map<String, Value>;
 #[derive(Deserialize)]
 struct Edit {
     table: Table,
+    #[serde(default)]
+    unconfirmed: bool,
     base: Option<Record>,
     local: Option<Record>,
     remote: Option<Record>,
@@ -187,7 +189,7 @@ fn positions(remote: Option<&Value>, local: &Value) -> Result<Value> {
     Ok(Value::Object(head))
 }
 
-fn paper(base: &Record, local: &Record, next: &mut Record) -> Result<bool> {
+fn paper(base: &Record, local: &Record, next: &mut Record, unconfirmed: bool) -> Result<bool> {
     let mut conflict = false;
     if number(local, "saved") != number(base, "saved") {
         copy(local, next, "saved");
@@ -200,7 +202,11 @@ fn paper(base: &Record, local: &Record, next: &mut Record) -> Result<bool> {
     let before = base.get("note").unwrap_or(&empty);
     let note = local.get("note").unwrap_or(&empty);
     let current = next.get("note").unwrap_or(&empty);
-    if note != before && note != current {
+    // An earlier upload may have succeeded before another device edited
+    // the row. Its mutation ID is gone. Don't discard a local undo just
+    // because the text matches the last confirmed version.
+    let possible_undo = unconfirmed && number(local, "version") > number(base, "version");
+    if (note != before || possible_undo) && note != current {
         if before != current {
             conflict = true;
         } else {
@@ -250,6 +256,7 @@ fn paper(base: &Record, local: &Record, next: &mut Record) -> Result<bool> {
 pub fn merge(input: &[u8]) -> Result<Decision> {
     let Edit {
         table,
+        unconfirmed,
         base,
         local,
         remote,
@@ -267,7 +274,7 @@ pub fn merge(input: &[u8]) -> Result<Decision> {
         (Some(here), Some(next)) => {
             let base = base.unwrap_or_default();
             match table {
-                Table::Papers => paper(&base, here, next)?,
+                Table::Papers => paper(&base, here, next, unconfirmed)?,
                 Table::Queries => {
                     if here.get("pinned") != base.get("pinned").or(Some(&Value::Bool(false))) {
                         copy(here, next, "pinned");

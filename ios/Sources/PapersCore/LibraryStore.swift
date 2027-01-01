@@ -266,8 +266,38 @@ public actor LibraryStore {
         return try decoder.decode(Int.self, from: data)
     }
 
+    // Only one write based on a given revision can commit. Keep the IDs
+    // we may have sent until that revision advances, even across a relaunch.
+    // Never persist or resubmit a second copy of a superseded draft.
+    private struct Submissions: Codable {
+        let base: Int
+        var ids = Set<String>()
+    }
+
+    private func submissions(_ slot: String, base: Int) throws -> Submissions {
+        if let bytes = try db.get(slot) {
+            let prior = try decoder.decode(Submissions.self, from: bytes)
+            if prior.base == base { return prior }
+        }
+        return Submissions(base: base)
+    }
+
     public func batch() throws -> SyncBatch {
         guard owner != nil else { throw LibraryError.wrongAccount }
+        return try db.transaction {
+            let batch = try queuedBatch()
+            for edit in batch.edits {
+                let slot = "local/sent/" + edit.table + "/" + edit.key
+                var sent = try submissions(slot, base: edit.base)
+                if sent.ids.insert(edit.mutation).inserted {
+                    try db.put(slot, encoder.encode(sent))
+                }
+            }
+            return batch
+        }
+    }
+
+    private func queuedBatch() throws -> SyncBatch {
         var edits = [SyncBatch.Edit]()
         var total = 0
         try db.scan("WHERE pending=1 ORDER BY rowid LIMIT 100") { slot, data, pending in
@@ -298,10 +328,13 @@ public actor LibraryStore {
                 var current = try row(remote.table, remote.key)
                 if current.revision >= remote.revision { continue }
                 let prior = current
+                let slot = "local/sent/" + current.slot
                 if let mutation = current.mutation, mutation != remote.mutation {
-                    if !sent.edits.contains(where: { $0.mutation == remote.mutation && $0.key == remote.key && $0.table == remote.table }) {
+                    let ids = try submissions(slot, base: current.revision).ids
+                    if !ids.contains(remote.mutation) {
                         let merged = try Reconciliation.resolve(table: current.table, base: current.shadow,
-                                                                 local: current.value, remote: remote.value)
+                                                                 local: current.value, remote: remote.value,
+                                                                 unconfirmed: ids.contains { $0 != mutation })
                         if merged.conflict {
                             let item = LibraryConflict(id: mutation, table: current.table, key: current.key,
                                                        local: current.value, remote: remote.value)
@@ -311,6 +344,7 @@ public actor LibraryStore {
                         current.edit(merged.value, sync: merged.changed)
                     }
                 } else { current.edit(remote.value, sync: false) }
+                if prior.mutation != nil { try db.delete(slot) }
                 current.revision = remote.revision
                 current.shadow = remote.value
                 try write(current, over: prior)

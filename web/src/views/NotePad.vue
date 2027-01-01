@@ -54,7 +54,7 @@ const state = computed(
             : t('仅保存在当前页', 'This tab only'),
       draft: t('尚未保存', 'Unsaved'),
       busy: t('正在保存…', 'Saving…'),
-      conflict: t('另一标签页已修改', 'Changed in another tab'),
+      conflict: t('笔记有新版本', 'Note updated elsewhere'),
       error: t('保存失败', 'Not saved'),
     })[draft.value.state],
 )

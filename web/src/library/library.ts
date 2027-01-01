@@ -92,7 +92,7 @@ export async function initLibrary() {
 }
 function edit(card: Card, snapshot: string, mutate: (row: Entry) => Entry) {
   return change<Entry>('papers', card.id, (x) => {
-    const result = mutate({
+    const current = {
       ...x,
       card: minimal(card),
       snapshot,
@@ -102,7 +102,9 @@ function edit(card: Card, snapshot: string, mutate: (row: Entry) => Entry) {
       note: x?.note ?? '',
       version: x?.version ?? 0,
       modified: x?.modified ?? Date.now(),
-    })
+    }
+    const result = mutate(current)
+    if (result === current) return x
     if (
       !result.tags?.length &&
       !result.saved &&
@@ -170,17 +172,25 @@ export async function markRead(card: Card, snapshot: string) {
     error()
   }
 }
-export async function saveNote(card: Card, snapshot: string, text: string, version: number) {
+export async function saveNote(
+  card: Card,
+  snapshot: string,
+  text: string,
+  version: number,
+  original: string,
+) {
   if (text.length > 64000) fail('TOO_LARGE')
   const committed = await edit(card, snapshot, (row) => {
-    if (row.version !== version && row.note !== text) {
-      // The transaction sees the committed version even without BroadcastChannel.
+    if (row.note === text) return row
+    if (row.version !== version || row.note !== original) {
+      // Different devices can both produce the same version number.
       items.set(card.id, row)
       fail('CONFLICT')
     }
     return { ...row, note: text, version: row.version + 1, modified: Date.now() }
   })
   if (committed) items.set(card.id, committed)
+  else items.delete(card.id)
   return committed
 }
 export async function rememberQuery(q: Query, snapshot: string, pin?: boolean) {
