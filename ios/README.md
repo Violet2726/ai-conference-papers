@@ -45,7 +45,9 @@ ios/Scripts/test-core.sh --extended
 
 上述命令从每届抽样，比对 Swift 与 SDK 的检索范围、顺序、字段、原文位置和统计。省略 `--extended` 时使用公共查询集。Linux 宿主测试不包含 UIKit、PDFKit 或设备打包。
 
-在临时 PostgreSQL 上核对并发笔记、备份、引用、模型设置和译文页码时，先准备 Node 24 和 `npm ci`，按[云端测试](../cloud/README.md)设置隔离测试库，执行 `npm run build`、`ios/Scripts/build-core.sh host`、`ios/Scripts/test-web.sh`。测试会使用独立的临时客户端和回环端口。
+确认静态目录预览发布后，用 `ios/Scripts/test-web.sh --publication https://预览域名` 检查与当前提交一致的清单、在线范围请求、全部届次安装、离线重开和缩减范围。此命令只读取公共资源，不需要账号或数据库，使用临时目录并在退出后清理。
+
+在临时 PostgreSQL 上核对并发笔记、备份、引用、模型设置和译文页码时，先准备 Node 24 和 `npm ci`，按[云端测试](../cloud/README.md)设置隔离测试库，执行 `npm run build`、`ios/Scripts/test-web.sh`。测试会使用独立的临时客户端和回环端口。
 
 [集成工作流](../.github/workflows/ci.yml)按改动范围调用 [iPhone 构建](../.github/workflows/ios.yml)。Xcode 26.6 环境运行宿主测试后，`ios/Scripts/apple.sh device` 检查 iPhoneOS arm64 和最低系统版本并生成未签名 IPA，`ios/Scripts/apple.sh simulator` 独立编译 iOS 26.5 模拟器程序，验证 iPhone 17 上的交互和数据保留。目录更新触发宿主检索和下载验证，无需重打设备包。
 

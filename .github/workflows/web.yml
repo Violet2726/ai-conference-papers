@@ -141,5 +141,4 @@ jobs:
         if: inputs.interop
         run: |
           swift --version
-          ios/Scripts/build-core.sh host
           ios/Scripts/test-web.sh

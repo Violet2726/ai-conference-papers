@@ -11,7 +11,11 @@ import Foundation
     static func main() async throws {
         let directory = URL(fileURLWithPath: CommandLine.arguments[1])
         if CommandLine.arguments[2] == "website" {
-            return try await testPublication(directory, port: CommandLine.arguments[3])
+            do { return try await testPublication(directory, site: CommandLine.arguments[3]) }
+            catch {
+                print("Catalog verification failed (\(error)).")
+                exit(EXIT_FAILURE)
+            }
         }
         func read<T: Decodable>(_ file: String) throws -> T {
             try JSONDecoder().decode(T.self, from: Data(contentsOf: directory.appending(path: file)))

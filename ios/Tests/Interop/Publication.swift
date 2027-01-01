@@ -18,13 +18,20 @@ private actor Traffic {
 }
 
 extension Exchange {
-    static func testPublication(_ directory: URL, port: String) async throws {
-        guard let local = UInt16(port) else { throw CatalogError.integrity }
+    static func testPublication(_ directory: URL, site: String) async throws {
+        guard let origin = URL(string: site), let host = origin.host, !host.isEmpty,
+              origin.user == nil, origin.password == nil, origin.query == nil, origin.fragment == nil,
+              origin.path.isEmpty || origin.path == "/",
+              origin.scheme == "https" || (origin.scheme == "http" && host == "127.0.0.1")
+        else { throw CatalogError.integrity }
         let source = URL(fileURLWithPath: "../paperdata/release/manifest.json")
         let manifest = try CatalogManifest(Data(contentsOf: source))
         let root = directory.appending(path: "Catalog")
         let traffic = Traffic()
-        let http = CatalogTransport.website(URL(string: "http://127.0.0.1:\(local)/")!)
+        let http = CatalogTransport.website(origin)
+        let resource = "snapshots/" + manifest.info.snapshot + "/manifest.json"
+        let published = try await http.read(resource, 2 << 20, false)
+        guard try published == Data(contentsOf: source) else { throw CatalogError.integrity }
         let measured = CatalogTransport(site: true) { path, limit, cellular, range in
             let body = try await http.send(path, limit, cellular, range)
             try await traffic.record(path, body, range)
@@ -39,6 +46,7 @@ extension Exchange {
         let next = try await catalog.search(online.query, offset: online.items.count,
                                             limit: SearchPage.nextBatch, explaining: true)
         let plan = try await catalog.plan(.latest)
+        guard plan.info.snapshot == manifest.info.snapshot else { throw CatalogError.integrity }
         let all = Set(plan.info.editions.map(\.key))
         let estimate = plan.estimate(all)
         let before = await traffic.received
