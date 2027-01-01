@@ -352,14 +352,35 @@ def factor_comparison(source: str, candidate: str, markers: dict[str, str]) -> s
     return "".join(pieces) + candidate[end:]
 
 
+def _close_markers(candidate: str, source: str, markers: dict[str, str]) -> str:
+    """Repair a final bracket only when every complete ID is accounted for."""
+    gaps = list(UNCLOSED_MARKER.finditer(candidate))
+    if not gaps or UNCLOSED_MARKER.search(source):
+        return candidate
+    # The model can drop the last bracket or localize just that character.
+    # Consume a localized bracket only if the damaged slots explain the
+    # entire surplus. Preserve balanced prose like 【编号：[[V1]】.
+    following = Counter(candidate[m.end() : m.end() + 1] for m in gaps)
+    consume = {
+        right
+        for left, right in ("【】", "［］")
+        if following[right]
+        and right not in source
+        and candidate.count(right) - candidate.count(left) == following[right]
+    }
+    parts = []
+    pos = 0
+    for gap in gaps:
+        parts.append(candidate[pos : gap.end()] + "]")
+        pos = gap.end() + (candidate[gap.end() : gap.end() + 1] in consume)
+    closed = "".join(parts) + candidate[pos:]
+    return (
+        closed if Counter(MARKER_PATTERN.findall(closed)) == Counter(markers.keys()) else candidate
+    )
+
+
 def normalize_marker_context(candidate: str, source: str, markers: dict[str, str]) -> str:
-    # A complete ID with one missing closing bracket has exactly one
-    # spelling. Only accept an exact inventory after closing every such
-    # token. Literal examples in the paper are protected independently.
-    if UNCLOSED_MARKER.search(candidate) and not UNCLOSED_MARKER.search(source):
-        closed = UNCLOSED_MARKER.sub(lambda m: m[0] + "]", candidate)
-        if Counter(MARKER_PATTERN.findall(closed)) == Counter(markers.keys()):
-            candidate = closed
+    candidate = _close_markers(candidate, source, markers)
     candidate = _restore_reference_kind(candidate, source, markers)
     # Move only complete, plain slots. Never edit a word or numeral, move a
     # style boundary or infer the identity of a missing/duplicated marker.

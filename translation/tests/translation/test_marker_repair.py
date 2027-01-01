@@ -784,6 +784,28 @@ def test_a_dropped_final_bracket_is_recoverable_only_with_the_full_inventory(mon
             restore(bad, markers)
 
 
+@pytest.mark.parametrize(("left", "right"), [("【", "】"), ("［", "］")])
+def test_localized_closing_fence_and_real_bracketed_prose_are_distinct(monkeypatch, left, right):
+    from scisvc.translation.markers import normalize_marker_context
+
+    session = _translator_with_completion(monkeypatch, lambda *a, **kw: pytest.fail("model call"))
+    source = "Support from [[V1]] (grant [[V2]])."
+    markers = {"[[V1]]": "NRC", "[[V2]]": "A-2025-2012"}
+    draft = f"{left}资助{right}来自[[V1]]（编号：[[V2]{right}）。"
+    translated, fixed = restore_model_text(session, draft, source, markers)
+    assert translated == f"{left}资助{right}来自NRC（编号：A-2025-2012）。"
+    assert fixed == f"{left}资助{right}来自[[V1]]（编号：[[V2]]）。"
+    assert normalize_marker_context(fixed, source, markers) == fixed
+    balanced = f"来自[[V1]{left}编号：[[V2]{right}。"
+    assert restore_model_text(session, balanced, source, markers)[0] == (
+        f"来自NRC{left}编号：A-2025-2012{right}。"
+    )
+    both = f"来自[[V1]{right}（编号：[[V2]{right}）。"
+    assert restore_model_text(session, both, source, markers)[0] == "来自NRC（编号：A-2025-2012）。"
+    for bad in (both.replace("V2", "V1"), both.replace("V1", "V10"), both + "[[V1]]"):
+        assert normalize_marker_context(bad, source, markers) == bad
+
+
 def test_hyphenated_names_rebind_as_whole_values_and_never_as_substrings(monkeypatch):
     from scisvc.translation.markers import restore_spelled_identifiers as bind
 
