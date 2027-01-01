@@ -17,7 +17,7 @@ from scisvc.catalog import PaperCatalog
 from scisvc.config import Settings
 from scisvc.errors import ServiceError
 from scisvc.models import PaperSource
-from scisvc.protection import restore
+from scisvc.protection import introduced_name, restore
 from scisvc.provider.summary import prepare_summary
 from scisvc.text_shape import CODE_PATTERN, EMAIL_PATTERN, FORMULA_PATTERN, URL_PATTERN
 
@@ -25,6 +25,13 @@ from scisvc.text_shape import CODE_PATTERN, EMAIL_PATTERN, FORMULA_PATTERN, URL_
 def check_literals(row: dict, counts: Counter) -> None:
     """Read source spellings before any TeX or whitespace normalization."""
     fields = None
+    title, abstract = row["title"], row.get("abstract") or ""
+    project = introduced_name(title, abstract)
+    if project and " " not in project:
+        fields = prepare_summary(title, abstract)
+        if project not in fields["title"].markers.values():
+            raise ValueError(f"Project name not isolated in {row['id']}")
+        counts["project_names"] += 1
     for name in ("title", "abstract"):
         text = row.get(name) or ""
         if not text:
@@ -45,7 +52,7 @@ def check_literals(row: dict, counts: Counter) -> None:
             continue
         counts["fields_with_literals"] += 1
         if fields is None:
-            fields = prepare_summary(row["title"], row.get("abstract") or "")
+            fields = prepare_summary(title, abstract)
         field = fields[name]
         restored = restore(field.text, field.markers)
         for value, occurrences in expected.items():

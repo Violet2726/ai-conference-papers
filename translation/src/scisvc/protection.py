@@ -3,6 +3,7 @@
 import re
 from bisect import bisect_left
 from collections import Counter
+from collections.abc import Iterable
 from decimal import Decimal
 
 from scisvc.errors import ServiceError
@@ -267,6 +268,7 @@ _VALUES = (
 
 
 _NAME_SHAPE = r"[A-Z][a-zA-Z]{1,32}(?: [A-Z][a-zA-Z]{1,32}){1,3}"
+_PROJECT_PREFIX = re.compile(r"^([A-Za-z][A-Za-z0-9]*(?:[._-][A-Za-z0-9]+)+)(?=\s*[:(–—]|\s+-\s|$)")
 
 
 def section_model_name(text: str) -> str:
@@ -289,9 +291,37 @@ def section_model_name(text: str) -> str:
     return names.pop() if len(names) == 1 else ""
 
 
-def introduced_name(title: str, body: str) -> str:
-    """A short title prefix explicitly named by the authors in running text."""
-    match = re.match(rf"^({_NAME_SHAPE}):\s", title.strip())
+def _project_name(heading: str, body: str, monospace: Iterable[str]) -> str:
+    # A hyphenated English term is not sufficient. The same spelling
+    # must also be printed as a literal, or be the project path itself.
+    prefix = _PROJECT_PREFIX.match(heading)
+    if not prefix or len(prefix[1]) > 64:
+        return ""
+    name = prefix[1]
+    if name not in body or (heading == body.strip() and body.count(name) == 1):
+        return ""
+    if name in monospace:
+        return name
+    for code in CODE_PATTERN.finditer(body):
+        value = code[0]
+        value = value[1:-1] if value.startswith("`") else value.partition(">")[2].rpartition("<")[0]
+        if value.strip() == name:
+            return name
+    for link in URL_PATTERN.finditer(body):
+        if link[0].lower().startswith(("https://", "http://")):
+            path = link[0].partition("#")[0].partition("?")[0].rstrip("/")
+            path = path.partition("://")[2].partition("/")[2]
+            if path.rpartition("/")[2].removesuffix(".git") == name:
+                return name
+    return ""
+
+
+def introduced_name(title: str, body: str, *, monospace: Iterable[str] = ()) -> str:
+    """Require evidence outside the title before treating a prefix as a name."""
+    heading = title.strip()
+    if project := _project_name(heading, body, monospace):
+        return project
+    match = re.match(rf"^({_NAME_SHAPE}):\s", heading)
     if not match:
         return ""
     name = match[1]
@@ -360,6 +390,11 @@ def _protected_spans(
     name: str,
     bindings: dict[tuple[int, int], str] | None,
 ) -> list[tuple[int, int]]:
+    # The title delimiter separates the attested name from prose, even
+    # when no space was printed. Scan with a boundary at the same offset.
+    # protect() still slices the untouched input, including its colon.
+    if name and text.startswith(name + ":"):
+        text = text.replace(":", " ", 1)
     # Single-letter units can also be prose or variables in a markerized formula.
     visible_text, visible_offsets, visible_runs = _visible_stream(text)
     # Read delimiters once without PDF styles between an amount and its sign.
@@ -378,7 +413,11 @@ def _protected_spans(
     # the model may render as Chinese quotes around the marker.
     spans = _literal_spans(visible_text, visible_offsets, visible_runs)
     spans.extend(formula_spans)
-    if name:
+    if name and " " not in name:
+        token = rf"(?<![A-Za-z0-9./_+-]){re.escape(name)}(?![A-Za-z0-9/_+-]|\.[A-Za-z0-9])"
+        for m in re.finditer(token, visible_text):
+            spans.append((visible_offsets[m.start()], visible_offsets[m.end() - 1] + 1))
+    elif name:
         for m in re.finditer(rf"(?<![a-zA-Z]){re.escape(name)}(?![a-zA-Z])", visible_text):
             spans.append((visible_offsets[m.start()], visible_offsets[m.end() - 1] + 1))
         # Footnote markers may absorb the final word of an italicized name.

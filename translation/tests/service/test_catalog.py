@@ -52,6 +52,18 @@ def test_literal_probe_checks_the_actual_summary_fields_and_repeated_values(monk
         catalog_acceptance.check_literals(row, Counter())
 
 
+def test_project_name_does_not_absorb_the_subtitle_in_the_catalog_request(monkeypatch):
+    row = dict(id="fixture", title="Axis-3:Mapping scenes", abstract="See https://host/x/Axis-3.")
+    counts = Counter()
+    catalog_acceptance.check_literals(row, counts)
+    assert counts["project_names"] == 1
+    fields = catalog_acceptance.prepare_summary(row["title"], row["abstract"])
+    fields["title"].markers["[[V1]]"] += ":Mapping"
+    monkeypatch.setattr(catalog_acceptance, "prepare_summary", lambda *_: fields)
+    with pytest.raises(ValueError, match=r"^Project name not isolated in fixture$"):
+        catalog_acceptance.check_literals(row, Counter())
+
+
 def write_catalog(root: Path) -> str:
     entries = []
     files = []

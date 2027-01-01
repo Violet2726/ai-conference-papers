@@ -36,9 +36,10 @@ from scisvc.classification.surface import (
 )
 from scisvc.inspection.pages import SourcePages, hidden_blocks
 from scisvc.inspection.rendered import example_strikes
+from scisvc.protection import introduced_name, section_model_name
 from scisvc.translation.callouts import marked_examples
 from scisvc.translation.geometry import horizontal_rules
-from scisvc.translation.graphics import labels, printed_caption
+from scisvc.translation.graphics import labels, printed_caption, unpainted
 from scisvc.translation.grids import captioned_grids
 from scisvc.translation.line_edges import raised_note_starts
 from scisvc.translation.source import punctuation_text
@@ -231,6 +232,7 @@ class DocumentContext:
     references_only: bool
     starts_in_references: bool
     figures: FigureTextProvenance
+    name: str
 
     @classmethod
     def read(cls, document: pymupdf.Document, reference_prefix: int = 0) -> DocumentContext:
@@ -241,6 +243,7 @@ class DocumentContext:
         addresses = set()
         notes = set()
         parameter_counts = Counter()
+        name = ""
         for number, page in enumerate(document, 1):
             # Extract one text layer without image buffers. PyMuPDF block
             # coordinates refer to the unrotated crop box.
@@ -271,6 +274,18 @@ class DocumentContext:
                 pages.accents[number] = marks
             layouts.append((float(page.cropbox.height), blocks))
             text_blocks = layer.extractDICT()["blocks"]
+            if number == 1:
+                front = pages.texts[0]
+                literals = (
+                    span["text"].strip()
+                    for block in text_blocks
+                    for line in block.get("lines", ())
+                    for span in line["spans"]
+                    if span["flags"] & pymupdf.TEXT_FONT_MONOSPACED and not unpainted(span)
+                )
+                name = introduced_name(front, front, monospace=literals) or section_model_name(
+                    front
+                )
             for marker, body in raised_note_starts(text_blocks):
                 if key := DocumentVocabulary.note_key(marker, body):
                     notes.add(key)
@@ -353,4 +368,5 @@ class DocumentContext:
             references_only=bool(reference_prefix and all(regions)),
             starts_in_references=bool(reference_prefix and regions[0]),
             figures=_document_figure_rows(lines, len(layouts)),
+            name=name,
         )

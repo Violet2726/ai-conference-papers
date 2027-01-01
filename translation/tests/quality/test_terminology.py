@@ -253,6 +253,36 @@ def test_author_introduced_multiword_name_survives_a_font_and_footnote_boundary(
     assert "Example Toolkit" in protect(title, name=name)[1].values()
 
 
+def test_project_prefix_needs_literal_evidence_and_preserves_the_title_boundary():
+    from scisvc.protection import introduced_name, protect, restore
+
+    title = "grid-tune (adaptive grid tuning) for ranking"
+    for text in (
+        "Every grid-tune setting is reported.",
+        "Links https://grid-tune.org/ and https://host.test/?q=/grid-tune",
+        "We use https://host.test/users/grid-tune-v2 and `grid-tune-kit`.",
+        "See https://host.test/users/Grid-Tune",
+    ):
+        assert not introduced_name(title, text)
+    for text in (
+        "The package `grid-tune` is available.",
+        'Install <code class="project">grid-tune</code>.',
+        "Code at https://host.test/users/grid-tune.git?ref=3",
+    ):
+        assert introduced_name(title, text) == "grid-tune"
+    body = "Use grid-tune, grid-tune-large and grid-tune.net with a_grid-tune option."
+    view, slots = protect(body, name="grid-tune")
+    assert view.startswith("Use [[V1]], grid-tune-large and grid-tune.net")
+    assert [s for s in slots.values() if "grid-tune" in s] == ["grid-tune"]
+    assert restore(view, slots) == body
+    for suffix in ("Mining language models", " 3D reconstruction"):
+        source = "Rank-4U:" + suffix
+        name = introduced_name(source, "See `Rank-4U` for details.")
+        view, slots = protect(source, name=name)
+        assert slots["[[V1]]"] == name and view.startswith("[[V1]]:")
+        assert restore(view, slots) == source
+
+
 def test_partial_translation_requires_independent_evidence_for_a_method_heading():
     from scisvc.protection import section_model_name
 

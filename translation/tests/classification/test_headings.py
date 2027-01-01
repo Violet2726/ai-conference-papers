@@ -146,6 +146,19 @@ def test_legal_notice_row_has_retention_evidence():
     assert not classify_row(row, "abandon").should_translate
 
 
+@pytest.mark.parametrize(
+    "font,mode,expected",
+    [("cour", 0, "tree-search"), ("helv", 0, ""), ("cour", 3, "")],
+)
+def test_title_project_name_requires_independent_visible_type_evidence(font, mode, expected):
+    with pymupdf.open() as document:
+        page = document.new_page()
+        page.insert_text((72, 80), "tree-search (a search library)", fontsize=14)
+        page.insert_text((72, 120), "Install the library")
+        page.insert_text((170, 120), "tree-search", fontname=font, render_mode=mode)
+        assert DocumentContext.read(document).name == expected
+
+
 def test_title_repeated_as_running_head_is_not_preserved_by_text_alone():
     title = "Evaluating new methods on historical data"
     with pymupdf.open() as document:
