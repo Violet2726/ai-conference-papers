@@ -93,6 +93,16 @@ public actor LibraryStore {
     }
 
     // Device-only metadata. Kept outside synchronized rows, exports and the outbox.
+    public func requiresSyncReview() throws -> Bool {
+        try db.get("local/syncReview") != nil
+    }
+
+    public func setSyncReview(_ required: Bool) throws {
+        guard owner != nil else { throw LibraryError.wrongAccount }
+        if required { try db.put("local/syncReview", Data([1])) }
+        else { try db.delete("local/syncReview") }
+    }
+
     public func comparison() throws -> LibraryCheck? {
         guard let bytes = try db.get("local/comparison") else { return nil }
         let value = try decoder.decode(LibraryCheck.self, from: bytes)

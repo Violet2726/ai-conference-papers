@@ -110,6 +110,38 @@ test('independent devices sync notes, recover offline edits and share a masked m
     await expect.poll(note).toBe('phone offline')
     await desktop.evaluate(() => window.dispatchEvent(new Event('focus')))
     await expect(desktop.locator('#paper-notes')).toHaveValue('phone offline')
+    // Simulate the server reporting an older restore. Reloading the client
+    // must not bypass the review or discard the original pending mutation.
+    let rejected: string | undefined
+    const attempts: string[] = []
+    await desktop.route('**/api/account?path=library', async (route) => {
+      const edits = route.request().postDataJSON().edits as {
+        mutation: string
+        value?: { note?: string }
+      }[]
+      const draft = edits.find((edit) => edit.value?.note === 'retained during restore')
+      if (draft) {
+        attempts.push(draft.mutation)
+        if (!rejected) {
+          rejected = draft.mutation
+          return route.fulfill({ status: 409, json: { code: 'SYNC_RESET' } })
+        }
+      }
+      return route.fallback()
+    })
+    await desktop.locator('#paper-notes').fill('retained during restore')
+    await expect(desktop.getByText('已存本机，同步失败')).toBeVisible()
+    await desktop.goto('/')
+    await desktop.reload()
+    await button(desktop, '我的账号').click()
+    await expect(desktop.getByText('云端书库版本早于本机')).toBeVisible()
+    await expect(desktop.getByText(/已暂停自动同步/)).toBeVisible()
+    expect(await note()).toBe('phone offline')
+    expect(attempts).toEqual([rejected])
+    await button(desktop, '立即同步').click()
+    await expect(desktop.getByText('已同步', { exact: true })).toBeVisible()
+    await expect.poll(note).toBe('retained during restore')
+    expect(attempts).toEqual([rejected, rejected])
     await desktop.goto('/')
     await button(desktop, '翻译与任务').click()
     await desktop

@@ -27,6 +27,7 @@ final class Workspace {
     var syncMessage: String?
     var lastSync: Date?
     var syncing = false
+    private(set) var syncRequiresReview = false
     var expired = false
     var tracking: Bool
     private var debounce: Task<Void, Never>?
@@ -47,6 +48,7 @@ final class Workspace {
         pdfs = documents
         let library = try await LibraryStore.open(root, owner: account?.id)
         store = library
+        syncRequiresReview = try await library.requiresSyncReview()
         translations = TranslationCenter(cloud: cloud, store: library)
         tracking = UserDefaults.standard.object(forKey: "history." + (account?.id ?? "device")) as? Bool ?? true
         // Publish one coherent first screen. A late empty library must not replace
@@ -65,6 +67,7 @@ final class Workspace {
         if account == nil { return "仅保存在此 iPhone" }
         if expired { return "请重新登录" }
         if syncing { return "正在同步" }
+        if syncRequiresReview { return CloudError.service("SYNC_RESET").localizedDescription }
         if let syncMessage { return syncMessage }
         if data.pending > 0 { return "\(data.pending) 项待同步" }
         if let lastSync { return "已同步 " + lastSync.formatted(date: .omitted, time: .shortened) }
@@ -109,7 +112,7 @@ final class Workspace {
 
     func changed() async throws {
         try await reload()
-        guard online, active else { return }
+        guard online, active, !syncRequiresReview || syncing else { return }
         dirty = true
         debounce?.cancel()
         debounce = Task { [weak self] in
@@ -153,8 +156,8 @@ final class Workspace {
         self.account = current
     }
 
-    func sync() async {
-        guard active, online, !syncing, let account else { return }
+    func sync(reviewed: Bool = false) async {
+        guard active, online, !syncing, let account, reviewed || !syncRequiresReview else { return }
         syncing = true
         defer { syncing = false }
         do {
@@ -171,10 +174,21 @@ final class Workspace {
             }
             try await reload()
             syncMessage = nil
+            if syncRequiresReview {
+                try await store.setSyncReview(false)
+                syncRequiresReview = false
+            }
             lastSync = Date()
         } catch {
             if error is CancellationError || !active { return }
-            if let error = error as? CloudError, error.needsLogin { expired = true }
+            if let service = error as? CloudError {
+                if service.needsLogin { expired = true }
+                if case .service("SYNC_RESET") = service {
+                    syncRequiresReview = true
+                    do { try await store.setSyncReview(true) }
+                    catch { issue = error.localizedDescription }
+                }
+            }
             syncMessage = error is URLError ? "离线 · 已保留本机修改" : error.localizedDescription
             try? await reload()
         }

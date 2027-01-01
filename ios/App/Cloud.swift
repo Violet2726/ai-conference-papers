@@ -18,6 +18,7 @@ enum CloudError: LocalizedError {
         case .service(let code):
             return switch code {
             case "CLOUD_SIGN_IN", "ACCOUNT_CHANGED": "登录已失效，本机修改已保留。请重新登录原账号。"
+            case "SYNC_RESET": "云端书库版本早于本机。已保留本机资料，请先导出备份，核对云端版本后再同步。"
             case "OTP_RATE_LIMIT": "验证码请求过于频繁，请稍后再试。"
             case "INVALID_CODE": "验证码无效或已过期。"
             case "INVALID_EMAIL": "请检查邮箱地址。"

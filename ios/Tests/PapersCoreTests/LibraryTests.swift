@@ -19,6 +19,24 @@ private func remote(_ entry: LibraryEntry, _ revision: Int) -> SyncResult.Remote
     .init(table: "papers", key: entry.id, mutation: UUID().uuidString.lowercased(), value: .paper(entry), revision: revision)
 }
 
+@Test func serverRestoreReviewFollowsTheLocalAccountAcrossRestarts() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let (catalog, paper, db) = try await stores(directory)
+    try await db.change(card: paper, snapshot: catalog.info.snapshot) { $0.note = "retain"; $0.version = 1 }
+    let sent = try await db.batch()
+    try await db.setSyncReview(true)
+    let reopened = try LibraryStore(directory: directory, owner: owner)
+    #expect(try await reopened.requiresSyncReview())
+    #expect(try await reopened.verify().pending == 1)
+    #expect(try await reopened.batch().edits.first?.mutation == sent.edits.first?.mutation)
+    let other = try LibraryStore(directory: directory, owner: UUID().uuidString.lowercased())
+    #expect(try await !other.requiresSyncReview())
+    try await reopened.setSyncReview(false)
+    #expect(try await !db.requiresSyncReview())
+    #expect(try await reopened.snapshot().entries[paper.id]?.note == "retain")
+}
+
 @Test func queuedEditsSurviveRestartAndDelayedReceipts() async throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }

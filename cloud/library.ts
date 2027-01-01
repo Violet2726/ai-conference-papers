@@ -68,6 +68,9 @@ export async function sync(owner: string, body: Record<string, unknown>): Promis
       conflicts: Remote[] = []
     if (edits.length) {
       let next = await lockAccount(sql, owner)
+      // An older server restore must not acknowledge fresh writes below
+      // the client's durable cursor. Leave its outbox intact for recovery.
+      requireThat(cursor <= next, 'SYNC_RESET', 409)
       const headers = edits.map(({ table, key, base, mutation }, ord) => ({
         table,
         key,
@@ -91,6 +94,7 @@ export async function sync(owner: string, body: Record<string, unknown>): Promis
         const edit = edits[index]!
         const { table, key, mutation, value } = edit
         const prior = row.revision ? row : undefined
+        requireThat(edit.base <= (prior?.revision ?? 0), 'SYNC_RESET', 409)
         if (prior?.mutation === mutation) {
           requireThat(isDeepStrictEqual(prior.value, value), 'IDEMPOTENCY_CONFLICT', 409)
         } else {
@@ -113,12 +117,21 @@ export async function sync(owner: string, body: Record<string, unknown>): Promis
         await sql`update accounts set revision=${next} where id=${owner}`
       }
     }
-    const { records, more } = await prefix(
+    const feed = prefix(
       sql,
       sql`
         select revision as ord,collection as "table",key,value,revision,mutation,payload_bytes as bytes
         from library where owner=${owner} and revision>${cursor} order by revision limit 101`,
     )
+    // Pipeline the watermark check with the read-only page. Writers already
+    // checked it under lock before allocating revisions.
+    const [{ records, more }, known] = await Promise.all([
+      feed,
+      !edits.length && cursor
+        ? sql`select 1 from accounts where id=${owner} and revision>=${cursor}`
+        : undefined,
+    ])
+    requireThat(!known || known.length, 'SYNC_RESET', 409)
     const page: Remote[] = []
     let size = 0
     for (const row of records) {

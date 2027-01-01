@@ -7,6 +7,7 @@ import { prepare } from './exchange.ts'
 import { validateRecord } from '../../../contracts/backup.ts'
 export const syncing = ref(false),
   offline = ref(false),
+  syncReset = ref(false),
   syncFailed = ref(false),
   lastSync = ref(0),
   pendingCount = ref(0)
@@ -23,6 +24,7 @@ function done(tx: IDBTransaction) {
 async function input(db: IDBDatabase) {
   const tx = db.transaction(['outbox', 'sync', 'remote', 'disputes'])
   const cursor = tx.objectStore('sync').get('cursor'),
+    review = tx.objectStore('sync').get('review'),
     count = tx.objectStore('outbox').count()
   const disputes = tx.objectStore('disputes').getAll()
   const edits: Edit[] = []
@@ -41,6 +43,7 @@ async function input(db: IDBDatabase) {
     }
   }
   await done(tx)
+  syncReset.value = review.result === true
   // Match the server's canonical wire record before a change can appear
   // again in the same response. Old drafts may still carry empty tag lists.
   for (const edit of edits) {
@@ -104,9 +107,16 @@ let running: Promise<void> | undefined
 let dirty = false
 function schedule(after = 700) {
   clearTimeout(timer)
+  if (syncReset.value) return
   timer = setTimeout(() => void syncNow(), after)
 }
-async function run() {
+async function reviewRequired(db: IDBDatabase, required: boolean) {
+  const tx = db.transaction('sync', 'readwrite')
+  if (required) tx.objectStore('sync').put(true, 'review')
+  else tx.objectStore('sync').delete('review')
+  await done(tx)
+}
+async function run(reviewed: boolean) {
   const db = await connect()
   if (!db) throw new Error('SYNC_STORAGE')
   if (!account.value || expired.value) await restoreAccount()
@@ -114,15 +124,24 @@ async function run() {
   do {
     dirty = false
     const batch = await input(db)
-    const result = await accountCall<SyncResult>('library', batch)
+    if (syncReset.value && !reviewed) throw new Error('SYNC_RESET')
+    const result = await accountCall<SyncResult>('library', batch).catch(async (error: unknown) => {
+      if (error instanceof Error && error.message === 'SYNC_RESET') {
+        syncReset.value = true
+        await reviewRequired(db, true)
+      }
+      throw error
+    })
     await apply(db, batch, result)
     more = result.more || batch.edits.length > 0
   } while (more || dirty)
+  if (syncReset.value) await reviewRequired(db, false)
   lastSync.value = Date.now()
+  syncReset.value = false
   offline.value = false
   syncFailed.value = false
 }
-export function syncNow() {
+export function syncNow(reviewed = false) {
   if (!owner) return Promise.resolve()
   if (running) return running
   clearTimeout(timer)
@@ -132,7 +151,9 @@ export function syncNow() {
     return Promise.resolve()
   }
   syncing.value = true
-  const task = navigator.locks ? navigator.locks.request('papers.sync.' + owner, run) : run()
+  const task = navigator.locks
+    ? navigator.locks.request('papers.sync.' + owner, () => run(reviewed))
+    : run(reviewed)
   running = task
     .catch(() => {
       syncFailed.value = navigator.onLine && !expired.value
@@ -162,7 +183,9 @@ export function startSync() {
     offline.value = true
     clearTimeout(timer)
   })
-  window.addEventListener('online', () => void syncNow())
+  window.addEventListener('online', () => {
+    if (!syncReset.value) void syncNow()
+  })
   window.addEventListener('focus', () => schedule(150))
   window.addEventListener('pageshow', (e) => {
     if (e.persisted) schedule(150)
@@ -178,7 +201,7 @@ export function startSync() {
       schedule(100)
   }, 60000)
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' || dirty) void syncNow()
+    if (!syncReset.value && (document.visibilityState === 'visible' || dirty)) void syncNow()
   })
   void syncNow()
 }

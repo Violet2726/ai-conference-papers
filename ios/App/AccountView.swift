@@ -30,14 +30,16 @@ struct AccountView: View {
                                 .disabled(name == user.name || name.utf16.count > 80 || !workspace.online)
                         }
                         LabeledContent("同步", value: workspace.syncLabel)
-                        Button("立即同步", systemImage: "arrow.triangle.2.circlepath") { run { await workspace.sync() } }
+                        Button("立即同步", systemImage: "arrow.triangle.2.circlepath") {
+                            run { await workspace.sync(reviewed: true) }
+                        }
                             .disabled(workspace.syncing || !workspace.online)
                         Toggle("默认长期保留云端 PDF", isOn: Binding(get: { user.preferences.retain ?? false }, set: { value in
                             run { try await retain(user.changingRetention(to: value)) }
                         }))
                         .disabled(!workspace.online || workspace.syncing)
                         Button("导入本机未登录时的资料") { confirmImport = true }
-                            .disabled(!workspace.online || workspace.lastSync == nil)
+                            .disabled(!workspace.online || workspace.lastSync == nil || workspace.syncRequiresReview)
                         if let importReport { Text(importReport).font(.callout).foregroundStyle(.secondary) }
                     } header: {
                         Text("AI Conference Papers")

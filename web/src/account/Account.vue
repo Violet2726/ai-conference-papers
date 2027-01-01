@@ -15,6 +15,7 @@ import {
 } from './session.ts'
 import {
   syncNow,
+  syncReset,
   syncFailed,
   syncing,
   offline,
@@ -212,26 +213,36 @@ function openTranslation() {
           <CloudCheck v-else />
           <strong role="status">
             {{
-              syncFailed
-                ? t('同步失败，已保留本机变更', 'Sync failed. Changes kept on this device.')
-                : offline
-                  ? t('等待联网同步', 'Waiting for connection')
-                  : syncing
-                    ? t('同步中…', 'Syncing…')
-                    : conflicts.length
-                      ? t('有冲突待处理', 'Changes need review')
-                      : pendingCount
-                        ? t('等待上传', 'Pending changes')
-                        : lastSync
-                          ? t('已同步', 'Synced')
-                          : t('正在连接', 'Connecting')
+              syncReset
+                ? t('云端书库版本早于本机', 'Cloud library is behind this device')
+                : syncFailed
+                  ? t('同步失败，已保留本机变更', 'Sync failed. Changes kept on this device.')
+                  : offline
+                    ? t('等待联网同步', 'Waiting for connection')
+                    : syncing
+                      ? t('同步中…', 'Syncing…')
+                      : conflicts.length
+                        ? t('有冲突待处理', 'Changes need review')
+                        : pendingCount
+                          ? t('等待上传', 'Pending changes')
+                          : lastSync
+                            ? t('已同步', 'Synced')
+                            : t('正在连接', 'Connecting')
             }}
           </strong>
-          <button class="text grow" :disabled="syncing || busy" @click="syncNow">
+          <button class="text grow" :disabled="syncing || busy" @click="syncNow(true)">
             <RefreshCw />
             {{ t('立即同步', 'Sync now') }}
           </button>
         </div>
+        <p v-if="syncReset" class="hint">
+          {{
+            t(
+              '已暂停自动同步。请在「资料与备份」导出本机资料，核对云端版本后再同步。',
+              'Automatic sync paused. Export a local backup in Data & backup and check the cloud version before syncing again.',
+            )
+          }}
+        </p>
         <p v-if="lastSync" class="hint">
           {{ t('上次同步 ', 'Last synced ') }}{{ new Date(lastSync).toLocaleString(language) }}
         </p>

@@ -80,6 +80,19 @@ test(
       const one = await sync(first, { cursor: 0, edits: [edit] })
       assert.equal(one.cursor, 1)
       assert.deepEqual(one.changes[0]?.value, value)
+      await t.test(
+        'a local cursor or base ahead of a restored server never authorizes a write',
+        async () => {
+          const later = { ...edit, base: 1, mutation: randomUUID(), value: null }
+          for (const request of [
+            { cursor: 2, edits: [] },
+            { cursor: 2, edits: [later] },
+            { cursor: 0, edits: [{ ...later, base: 2 }] },
+          ])
+            await assert.rejects(sync(first, request), /SYNC_RESET/)
+          assert.deepEqual((await sync(first, { cursor: 0, edits: [] })).changes, one.changes)
+        },
+      )
       const repeat = await sync(first, { cursor: 1, edits: [edit] })
       assert.equal(repeat.cursor, 1)
       assert.equal(repeat.changes.length, 0)
