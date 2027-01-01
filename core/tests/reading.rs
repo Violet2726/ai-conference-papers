@@ -9,6 +9,88 @@ fn find(text: &str, query: &str, limit: usize) -> Value {
     result["result"].clone()
 }
 
+fn previews(text: &str, term: &str) -> Vec<Value> {
+    preview_limit(text, term, 512)
+}
+
+fn preview_limit(text: &str, term: &str, limit: usize) -> Vec<Value> {
+    let req = json!({"op":"find_text","text":term,"limit":limit,"previews":true});
+    let raw = Session::default().run(&serde_json::to_vec(&req).unwrap(), text.as_bytes());
+    let result: Value = serde_json::from_slice(&raw).unwrap();
+    result["result"]
+        .as_array()
+        .expect("search with previews")
+        .clone()
+}
+
+#[test]
+fn previews_show_original_glyphs_and_only_join_attested_neighbours() {
+    let page = "检\n索 re-\ntriever. Ｃafe\u{301}  diﬃcult\u{ad}\nies of an Open-\ndomain retriever. x² − x";
+    let hit = &previews(page, "café difficulties")[0];
+    assert_eq!(
+        hit["snippet"],
+        json!({
+            "before":"检索 retriever. ", "hit":"Ｃafe\u{301} diﬃculties", "after":" of an Open-domain retriever. x² − x"
+        })
+    );
+    // The page still selects and copies the printed line endings.
+    let lo = hit["start_utf16"].as_u64().unwrap() as usize;
+    let hi = hit["end_utf16"].as_u64().unwrap() as usize;
+    assert_eq!(
+        String::from_utf16(&page.encode_utf16().collect::<Vec<_>>()[lo..hi]).unwrap(),
+        "Ｃafe\u{301}  diﬃcult\u{ad}\nies"
+    );
+    for (other, display) in [
+        ("", "re-triever"),
+        ("retriever re-triever", "re-triever"),
+        ("retriever", "retriever"),
+    ] {
+        let s = format!("re-\ntriever example {other}");
+        assert_eq!(
+            previews(&s, "example")[0]["snippet"]["before"],
+            format!("{display} ")
+        );
+        assert_eq!(
+            previews(&s, "re-triever")[0]["snippet"]["hit"],
+            "re-triever"
+        );
+        assert_eq!(previews(&s, "retriever")[0]["snippet"]["hit"], "retriever");
+    }
+    assert_eq!(
+        previews("x-\ny xy 3-\nD 3D α−β data", "data")[0]["snippet"]["before"],
+        "x-y xy 3-D 3D α−β "
+    );
+}
+
+#[test]
+fn full_graphemes_in_context_and_in_anchored_previews() {
+    let cluster = "👩🏾‍🔬";
+    let page = format!("{} {cluster} + 👩‍👩‍👧‍👦. {}", "北".repeat(56), "京".repeat(74));
+    let rows = previews(&page, "👩");
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["snippet"]["hit"], cluster);
+    assert_eq!(rows[0]["end_utf16"], 57 + cluster.encode_utf16().count());
+    assert_eq!(rows[1]["snippet"]["hit"], "👩‍👩‍👧‍👦");
+    let limited = preview_limit("👩‍👩‍👧‍👦👩🏾‍🔬👩", "👩", 2);
+    assert_eq!(limited.len(), 2);
+    assert_eq!(limited[1]["snippet"]["hit"], cluster);
+    assert!(
+        rows[0]["snippet"]["before"]
+            .as_str()
+            .unwrap()
+            .starts_with('…')
+    );
+    assert!(rows[1]["snippet"]["after"].as_str().unwrap().ends_with('…'));
+    let text = format!("a{}{}", "\u{301}".repeat(100000), "d".repeat(512));
+    let matches = previews(&text, "d");
+    assert_eq!(matches.len(), 512);
+    assert!(
+        matches
+            .iter()
+            .all(|m| m["snippet"]["before"].as_str().unwrap().len() < 512)
+    );
+}
+
 #[test]
 fn decide_each_line_end_inside_a_single_match() {
     let text = "🧠 inter-\r\npretability. We analyze an alternative PMI-\nbased";

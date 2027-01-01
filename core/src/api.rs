@@ -29,6 +29,8 @@ enum Command {
     FindText {
         text: String,
         limit: usize,
+        #[serde(default)]
+        previews: bool,
     },
     SyncPage,
     Reconcile,
@@ -201,9 +203,11 @@ impl Session {
             }
             Command::MathSpans { text } => response(crate::math::spans(&text)),
             Command::ReadingSpans { text } => response(crate::math::reading(&text)),
-            Command::FindText { text, limit } => {
-                response(crate::reading::find::search(&text, limit, body)?)
-            }
+            Command::FindText {
+                text,
+                limit,
+                previews,
+            } => response(crate::reading::find::search(&text, limit, body, previews)?),
             Command::SyncPage => response(crate::sync::page(body)?),
             Command::Reconcile => response(crate::sync::merge(body)?),
             Command::PaperId { text } => response(identity::paper_id(&text)),

@@ -8,6 +8,8 @@ use unicode_normalization::{
     char::{decompose_canonical, is_combining_mark},
 };
 
+mod preview;
+
 #[derive(Serialize)]
 pub struct Hit {
     start_utf16: u32,
@@ -15,6 +17,8 @@ pub struct Hit {
     /// Gaps to elide in a reading preview only. The selection is continuous.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     omit_utf16: Vec<[u32; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    snippet: Option<preview::Snippet>,
 }
 
 struct Unit {
@@ -153,7 +157,7 @@ fn candidates<'a>(page: &'a [Unit], term: &[Unit]) -> impl Iterator<Item = usize
     })
 }
 
-pub fn search(query: &str, limit: usize, body: &[u8]) -> Result<Vec<Hit>> {
+pub fn search(query: &str, limit: usize, body: &[u8], previews: bool) -> Result<Vec<Hit>> {
     if body.len() > 1 << 20 || limit > 65536 {
         return Err(fail("INVALID_ARGUMENT"));
     }
@@ -166,6 +170,16 @@ pub fn search(query: &str, limit: usize, body: &[u8]) -> Result<Vec<Hit>> {
     let page = units(text);
     let mut gaps = Vec::new();
     let mut previous = 0;
+    // Charge the limit once per selectable grapheme even if a single
+    // cluster contains the query twice. Stop scanning at the last match.
+    let align = previews && !text.is_ascii();
+    let mut boundaries = unicode_segmentation::UnicodeSegmentation::graphemes(text, true).scan(
+        0u32,
+        |offset, glyph| {
+            *offset += glyph.encode_utf16().count() as u32;
+            Some(*offset)
+        },
+    );
     // Bound even adversarial runs differing only in hyphenation. Never return a
     // partial result as though all occurrences had been examined.
     let mut work = (1 << 22) + 64 * page.len();
@@ -207,13 +221,21 @@ pub fn search(query: &str, limit: usize, body: &[u8]) -> Result<Vec<Hit>> {
                 start_utf16: start,
                 end_utf16: end,
                 omit_utf16: std::mem::take(&mut gaps),
+                snippet: None,
             });
             // A single printed glyph may have expanded to several letters.
-            previous = end;
+            previous = if align {
+                boundaries.find(|&edge| edge >= end).unwrap_or(end)
+            } else {
+                end
+            };
             if hits.len() == limit {
                 break;
             }
         }
+    }
+    if previews && !hits.is_empty() {
+        preview::attach(text, &page, &mut hits);
     }
     Ok(hits)
 }
