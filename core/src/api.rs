@@ -156,6 +156,7 @@ pub struct Session {
 
 struct Engine {
     catalog: Catalog,
+    ids: crate::records::PaperIds,
     lists: Lists,
     pages: crate::records::Pages,
     scores: Scores,
@@ -251,6 +252,7 @@ impl Session {
                 let catalog = Catalog::open(body, &snapshot, synthetic)?;
                 self.engine = Some(Engine {
                     catalog,
+                    ids: crate::records::PaperIds::default(),
                     pages: crate::records::Pages::default(),
                     lists: Lists::new(16 << 20),
                     scores: Scores::new(12 << 20),
@@ -420,6 +422,15 @@ impl Engine {
             Command::Records { role, ordinals } => {
                 let rows = self.pages.select(&mut self.catalog, &role, &ordinals)?;
                 self.catalog.trim();
+                #[derive(Deserialize)]
+                struct Identity {
+                    id: String,
+                }
+                for (row, n) in rows.iter().zip(ordinals) {
+                    let identity: Identity = serde_json::from_str(row.get())
+                        .map_err(|_| crate::error::damaged(&role))?;
+                    self.ids.remember(&identity.id, n as u32)?;
+                }
                 response(rows)
             }
             Command::Blocks { role, pages } => {
@@ -482,7 +493,7 @@ impl Engine {
                 if keys.len() > 5000 || keys.iter().any(|k| k.len() > 16384) {
                     return Err(fail("INVALID_ARGUMENT"));
                 }
-                let hits = self.catalog.lookup(&keys)?;
+                let hits = self.ids.lookup(&mut self.catalog, keys)?;
                 self.catalog.trim();
                 response(hits)
             }
@@ -490,6 +501,9 @@ impl Engine {
                 self.prepare(query, "")?;
                 let review = self.catalog.review(self.last.as_ref().unwrap(), ids)?;
                 self.catalog.trim();
+                for (id, &ordinal) in review.matched.iter().zip(&review.ordinals) {
+                    self.ids.remember(id, ordinal)?;
+                }
                 response(review)
             }
             Command::Rank {
@@ -553,6 +567,7 @@ impl Engine {
                     .map(|(paper, id)| {
                         let record: Record = serde_json::from_str(paper.get())
                             .map_err(|_| crate::error::damaged(&role))?;
+                        self.ids.remember(&record.id, id as u32)?;
                         Ok(Hit {
                             paper,
                             has_abstract: columns.abstract_words[id] > 0,

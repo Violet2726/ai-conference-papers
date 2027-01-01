@@ -44,42 +44,25 @@ function missingDetails(error: unknown) {
   throw error
 }
 
-// One complete selection fits between membership verification and opening
-// its cards. Each missing ID would otherwise revisit a lookup bucket.
-const knownLimit = 5000
-
 export class Engine {
   readonly store: Store
   readonly core: Promise<Core>
-  private readonly knownIDs = new Map<string, number>()
 
   constructor(store: Store, module?: WebAssembly.Module) {
     this.store = store
     this.core = Core.open(store, module)
   }
 
-  private remember(id: string, n: number) {
-    this.knownIDs.delete(id)
-    if (this.knownIDs.size >= knownLimit) this.knownIDs.delete(this.knownIDs.keys().next().value!)
-    this.knownIDs.set(id, n)
-  }
-
   private async resolve(ids: string[], signal?: AbortSignal) {
-    const output = ids.map((id) => this.knownIDs.get(id))
-    const missing = ids.flatMap((_, i) => (output[i] === undefined ? [i] : []))
+    const output: (number | undefined)[] = []
     const core = await this.core
-    for (let start = 0; start < missing.length; start += 5000) {
-      const positions = missing.slice(start, start + 5000)
-      const keys = positions.map((i) => 'id:' + ids[i])
-      const result = await core.request<number[][]>({ op: 'lookup', keys }, signal)
-      for (const [i, ordinals] of result.entries()) {
+    for (let start = 0; start < ids.length; start += 5000) {
+      const keys = ids.slice(start, start + 5000).map((id) => 'id:' + id)
+      const groups = await core.request<number[][]>({ op: 'lookup', keys }, signal)
+      ensure(groups.length === keys.length, 'identity')
+      for (const ordinals of groups) {
         if (ordinals.length > 1) fail('AMBIGUOUS_ID')
-        const pos = positions[i]!
-        const n = ordinals[0]
-        if (n !== undefined) {
-          this.remember(ids[pos]!, n)
-          output[pos] = n
-        }
+        output.push(ordinals[0])
       }
     }
     return output
@@ -173,10 +156,9 @@ export class Engine {
         signal,
       )
       ensure(rows.length === ordinals.length, role)
-      rows.forEach(({ paper, hasAbstract, titleHits, topicHits, authorHits }, j) => {
+      rows.forEach(({ paper, hasAbstract, titleHits, topicHits, authorHits }) => {
         if (role === 'details') checkPaper(paper)
         else checkCard(paper)
-        this.remember(paper.id, ordinals[j]!)
         hits.push({ card: minimal(paper), hasAbstract, titleHits, topicHits, authorHits })
       })
     }
@@ -297,8 +279,6 @@ export class Engine {
       Report & { ordinals: number[] }
     >({ op: 'review', query: queryFrom(doc.query), ids: doc.ids }, signal)
     ensure(matched.length === ordinals.length, 'identity')
-    for (let i = 0; i < Math.min(matched.length, knownLimit); i++)
-      this.remember(matched[i]!, ordinals[i]!)
     return { count, matched, missing, duplicate, outside }
   }
 

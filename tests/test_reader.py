@@ -28,6 +28,53 @@ def test_transport_covers_every_original_block_exactly_once():
             )
 
 
+@pytest.mark.parametrize("fields", [["title"], ["title", "match"]])
+def test_follow_up_reads_use_verified_identities_only_in_the_open_snapshot(monkeypatch, fields):
+    with Catalog.open() as db:
+        requests = []
+        read = db._store.raw
+
+        def observe(block):
+            if block["role"] == "identifiers":
+                requests.append(block["path"])
+            return read(block)
+
+        monkeypatch.setattr(db._store, "raw", observe)
+        page = db.search(Query("retrieval augmented generation"), fields=fields, limit=10)
+        ids = [item.id for item in page.items]
+        assert len(ids) == 10
+        requests.clear()
+        # Mutable SDK return values cannot teach the shared reader other IDs.
+        page.items[0]["id"] = "acl-2025-other"
+        selection = [ids[4], ids[1], ids[4], ids[0]]
+        batch = db.get_many(selection, fields=["title", "authors"])
+        assert [item.record.id for item in batch.items] == selection
+        assert not requests
+        assert db.get(ids[0], fields=["title"]).id == ids[0]
+        assert not requests
+        # A second, independently indexed route and a miss must not
+        # displace any known entry, even if it repeats across the gap.
+        other = "acl-2023-short.133"
+        routes = db._reader.call(
+            "lookup",
+            keys=[
+                "id:" + ids[0],
+                "doi:10.18653/v1/2023.acl-short.133",
+                "id:acl-2023-no-such-paper",
+                "id:" + ids[0],
+                "id:" + other,
+            ],
+        )
+        assert requests and routes[2] == []
+        assert routes[0] == routes[3] and routes[1] == routes[4]
+        records = db._reader.call("records", role="cards", ordinals=[routes[0][0], routes[1][0]])
+        assert [row["id"] for row in records] == [ids[0], other]
+        db.close()
+        requests.clear()
+        assert db.get(ids[0], fields=["title"]).id == ids[0]
+        assert requests
+
+
 @pytest.mark.parametrize("role", ["cards", "details"])
 def test_only_requested_rows_cross_the_binding_in_order(role):
     with Catalog.open() as db:

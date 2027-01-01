@@ -14,8 +14,8 @@ use std::collections::{BTreeSet, HashSet};
 #[derive(Default, Serialize)]
 pub struct Review {
     count: usize,
-    matched: Vec<String>,
-    ordinals: Vec<u32>,
+    pub(crate) matched: Vec<String>,
+    pub(crate) ordinals: Vec<u32>,
     duplicate: Vec<String>,
     missing: Vec<String>,
     outside: Vec<String>,

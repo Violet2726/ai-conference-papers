@@ -4,7 +4,81 @@
 use crate::catalog::{Catalog, PAGE};
 use crate::error::{Result, damaged, fail, require};
 use serde_json::value::RawValue;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+/// A published paper ID has one ordinal for the lifetime of an open snapshot.
+/// Only learn from verified rows and exact ID lookups. Title, DOI and URL
+/// routes may be ambiguous and must always go through the identifier index.
+#[derive(Default)]
+pub struct PaperIds {
+    seen: HashMap<String, (u32, u64)>,
+    clock: u64,
+}
+
+impl PaperIds {
+    pub fn remember(&mut self, id: &str, n: u32) -> Result<()> {
+        // Unusually long IDs still work through the index. Keep a complete
+        // 5,000-paper selection between verifying it and turning its pages.
+        if id.len() > 128 {
+            return Ok(());
+        }
+        self.clock += 1;
+        if let Some((previous, used)) = self.seen.get_mut(id) {
+            if *previous != n {
+                return Err(damaged("identifiers"));
+            }
+            *used = self.clock;
+            return Ok(());
+        }
+        if self.seen.len() == 8192 {
+            self.seen.retain(|_, (_, used)| self.clock - *used <= 5000);
+        }
+        self.seen.insert(id.to_owned(), (n, self.clock));
+        Ok(())
+    }
+
+    pub fn lookup(&mut self, catalog: &mut Catalog, keys: Vec<String>) -> Result<Vec<Vec<u32>>> {
+        let mut rows = vec![vec![]; keys.len()];
+        let mut missing = Vec::new();
+        let mut positions = Vec::new();
+        for (i, key) in keys.into_iter().enumerate() {
+            if let Some((n, used)) = key.strip_prefix("id:").and_then(|id| self.seen.get_mut(id)) {
+                self.clock += 1;
+                *used = self.clock;
+                rows[i].push(*n);
+            } else {
+                missing.push(key);
+                positions.push(i);
+            }
+        }
+        for ((i, key), hits) in positions
+            .into_iter()
+            .zip(&missing)
+            .zip(catalog.lookup(&missing)?)
+        {
+            if let (Some(id), &[n]) = (key.strip_prefix("id:"), hits.as_slice()) {
+                self.remember(id, n)?;
+            }
+            rows[i] = hits;
+        }
+        Ok(rows)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn recently_verified_selection_survives_bounded_id_history() {
+    let mut ids = PaperIds::default();
+    for i in 0..20_000 {
+        ids.remember(&format!("conf-2025-{i}"), i).unwrap();
+    }
+    assert!(ids.seen.len() <= 8192 && !ids.seen.contains_key("conf-2025-0"));
+    for i in 15_000..20_000 {
+        assert_eq!(ids.seen[&format!("conf-2025-{i}")].0, i);
+    }
+    assert!(ids.remember("conf-2025-19999", 1).is_err());
+    assert_eq!(ids.seen["conf-2025-19999"].0, 19999);
+}
 
 const CACHE_BYTES: usize = 8 << 20;
 const _: () = assert!(PAGE <= u32::BITS as usize);
