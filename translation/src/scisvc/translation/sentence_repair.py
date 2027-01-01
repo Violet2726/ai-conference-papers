@@ -11,6 +11,7 @@ from scisvc.errors import ServiceError
 from scisvc.json_input import model_json
 from scisvc.paragraph_validation import validate_paragraph
 from scisvc.protection import restore
+from scisvc.quality.rich_text import fit_formula_styles
 from scisvc.text_shape import MARKER_PATTERN
 from scisvc.translation.markers import model_prose
 from scisvc.translation.pieces import (
@@ -89,7 +90,8 @@ def repair_short_line(
         translated, _candidate = restore_model_text(
             session, parsed["translation"], protected_source, markers
         )
-        translated = _complete_terminal_math_quantifier(source, translated.strip())
+        translated = fit_formula_styles(source, translated.strip())
+        translated = _complete_terminal_math_quantifier(source, translated)
         validate_paragraph(
             source,
             translated,
@@ -203,9 +205,10 @@ def translate_piece(
             piece_translation, _piece_candidate = restore_model_text(
                 session, prose.wrap(parsed["translation"]), piece, piece_markers, formulas=formulas
             )
-            piece_translation = piece_translation.strip()
+            piece_source = restore(piece, piece_markers)
+            piece_translation = fit_formula_styles(piece_source, piece_translation.strip())
             validate_paragraph(
-                opening + restore(piece, piece_markers) + closing,
+                opening + piece_source + closing,
                 opening + piece_translation + closing,
                 layout_label=layout_label,
             )

@@ -344,6 +344,59 @@ def test_reordering_an_expression_subject_keeps_its_sibling_glyph_and_does_not_c
         assert fit_formula_styles(src, damaged) == damaged
 
 
+@pytest.mark.parametrize(
+    ("source", "candidate", "expected"),
+    [
+        (
+            "A field (with <style id='4'>coefficient</style>{v3}) is given.",
+            "给定一个场（系数为</style>{v3} 的<style id='4'>向量场）。",
+            "给定一个场（系数为{v3} 的<style id='4'>向量场</style>）。",
+        ),
+        (
+            "Consider the case [{v3}<style id='4'>-level</style> tree].",
+            "考虑【级别</style>为{v3}<style id='4'>的树】。",
+            "考虑【<style id='4'>级别</style>为{v3}的树】。",
+        ),
+    ],
+)
+def test_styled_expression_can_reverse_order_inside_an_aside(source, candidate, expected):
+    from scisvc.quality.rich_text import fit_formula_styles
+    from scisvc.text_shape import RICH_TAG_PATTERN
+
+    fixed = fit_formula_styles(source, candidate)
+    assert fixed == expected
+    assert RICH_TAG_PATTERN.sub("", fixed) == RICH_TAG_PATTERN.sub("", candidate)
+    _validate_rich_tags(source, fixed)
+    assert fit_formula_styles(source, fixed) == fixed
+
+
+def test_enclosed_style_requires_a_unique_intact_phrase_and_sibling_formula():
+    from scisvc.quality.rich_text import fit_formula_styles
+
+    source = "A field (with <style id='4'>coefficient</style>{v3}) is given."
+    candidate = "给定一个场（系数为</style>{v3} 的<style id='4'>向量场）。"
+    for damaged in (
+        candidate.replace("{v3}", "{v8}"),
+        candidate.replace("{v3}", ""),
+        candidate.replace("</style>", ""),
+        candidate.replace("id='4'", "id='7'"),
+        candidate.replace("向量场", ""),
+        candidate.replace("）", "]"),
+        candidate.replace("（", ""),
+        candidate.replace(" 的", "。这是"),
+        candidate.replace(" 的", "，得到"),
+    ):
+        assert fit_formula_styles(source, damaged) == damaged
+        with pytest.raises(ServiceError):
+            _validate_rich_tags(source, damaged)
+    for ambiguous in ("{v3}", "{v9}", "<a href='a'>x</a>", "<i>x</i>"):
+        src = source.replace("with", ambiguous)
+        out = candidate.replace(" 的", ambiguous)
+        assert fit_formula_styles(src, out) == out
+    src = source.replace("coefficient", "coefficient{v3}").replace("</style>{v3}", "</style>")
+    assert fit_formula_styles(src, candidate) == candidate
+
+
 def test_invented_parentheses_do_not_double_wrap_a_citation_or_render_an_empty_pair():
     from scisvc.translation.markers import unwrap_marker_echoes
 

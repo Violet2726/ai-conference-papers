@@ -131,6 +131,60 @@ def _rich_tags_balanced(text: str) -> bool:
     return not stack
 
 
+_FENCES = str.maketrans("（）［］【】", "()[][]")
+_ASIDE = re.compile(r"[(\[]([^()\[\]\r\n。！？；，、：,;.:!?]+)[)\]]")
+
+
+def _enclosed_styles(text: str):
+    """Index single-run, single-formula phrases by their printed boundaries."""
+    # One code point per delimiter keeps the original string offsets valid.
+    for region in _ASIDE.finditer(text.translate(_FENCES)):
+        if region[0][0] + region[0][-1] not in ("()", "[]"):
+            continue
+        body = region[1]
+        tags = RICH_TAG_PATTERN.findall(body)
+        glyphs = ENGINE_PLACEHOLDER_PATTERN.findall(body)
+        if len(tags) != 2 or len(glyphs) != 1 or "</style>" not in tags:
+            continue
+        tags.remove("</style>")
+        if tags[0].startswith("<style ") and not re.search(r"[<>]", RICH_TAG_PATTERN.sub("", body)):
+            yield (region[0][0], tags[0], glyphs[0]), region.span(1)
+
+
+def _enclosed_edge(source: str, translated: str) -> str:
+    """Keep a formula outside its adjacent style if a phrase reverses order."""
+    originals = dict(_enclosed_styles(source))
+    if not originals:
+        return translated
+    for key, (start, end) in _enclosed_styles(translated):
+        if key not in originals:
+            continue
+        _, opening, slot = key
+        if any(s.count(v) != 1 for s in (source, translated) for v in (opening, slot)):
+            continue
+        a, b = originals[key]
+        before, after = source[a:b].strip(), translated[start:end]
+        close = "</style>"
+        if after.index(opening) < after.index(close):
+            continue
+        # Move just the displaced edge to the corresponding fence. The
+        # expression, text, punctuation and order of ink never change.
+        if before.endswith(close + slot) and close + slot in after:
+            if not after.partition(opening)[2].strip():
+                continue
+            fixed = after.replace(close, "") + close
+        elif before.startswith(slot + opening) and slot + opening in after:
+            if not after.partition(close)[0].strip():
+                continue
+            fixed = opening + after.replace(opening, "")
+        else:
+            continue
+        adjusted = translated[:start] + fixed + translated[end:]
+        if _rich_tags_balanced(adjusted):
+            return adjusted
+    return translated
+
+
 def fit_formula_styles(source: str, translated: str) -> str:
     """Move only the edge of a style run that a reordered formula crossed.
 
@@ -143,6 +197,16 @@ def fit_formula_styles(source: str, translated: str) -> str:
         return translated
     if _rich_tags_balanced(translated):
         return translated
+    if (
+        Counter(ENGINE_PLACEHOLDER_PATTERN.findall(source))
+        == Counter(ENGINE_PLACEHOLDER_PATTERN.findall(translated))
+        and Counter(RICH_TAG_PATTERN.findall(source))
+        == Counter(RICH_TAG_PATTERN.findall(translated))
+        and _rich_tags_balanced(source)
+    ):
+        enclosed = _enclosed_edge(source, translated)
+        if enclosed != translated:
+            return enclosed
 
     tags = list(RICH_TAG_PATTERN.finditer(translated))
     if len(tags) < 2:
