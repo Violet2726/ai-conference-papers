@@ -9,12 +9,14 @@ import hashlib
 import json
 import os
 import threading
+from collections import Counter
 from pathlib import Path
 from uuid import uuid4
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from scripts import catalog_acceptance
 from scripts.test_support import LocalOpenAIModel, paper_pdf
 
 from scisvc.app import create_app
@@ -27,6 +29,27 @@ from tests.service.support import configure, headers, pdf, summary, wait
 PAPER = "iclr-2023--locator"
 HOST = "publisher.example"
 PUBLISHED = f"https://{HOST}/original.pdf"
+
+
+def test_literal_probe_checks_the_actual_summary_fields_and_repeated_values(monkeypatch):
+    row = dict(
+        id="fixture",
+        title=r"Estimates as $x\to0$",
+        abstract=r"See https://papers.example/Fig9, <code>Figure2</code>, $x\to0$ and $x\to0$.",
+    )
+    counts = Counter()
+    catalog_acceptance.check_literals(row, counts)
+    assert counts == {"fields": 2, "fields_with_literals": 2, "formula": 3, "code": 1, "url": 1}
+    fields = catalog_acceptance.prepare_summary(row["title"], row["abstract"])
+    assert fields["title"].markers.keys().isdisjoint(fields["abstract"].markers)
+    # One original occurrence still exists. Losing the other must fail
+    # before a model can see the input, without printing that input.
+    tokens = fields["abstract"].markers
+    first = next(key for key, value in tokens.items() if value == r"$x\to0$")
+    tokens[first] = r"$x\to1$"
+    monkeypatch.setattr(catalog_acceptance, "prepare_summary", lambda *_: fields)
+    with pytest.raises(ValueError, match=r"^Literal protection failed in fixture abstract$"):
+        catalog_acceptance.check_literals(row, Counter())
 
 
 def write_catalog(root: Path) -> str:

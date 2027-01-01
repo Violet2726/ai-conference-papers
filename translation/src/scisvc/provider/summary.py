@@ -2,6 +2,7 @@
 
 import json
 import re
+from typing import NamedTuple
 
 from scisvc.errors import ServiceError
 from scisvc.json_input import model_json
@@ -67,18 +68,28 @@ def _json_object(text: str) -> dict:
     return value
 
 
+class ProtectedField(NamedTuple):
+    source: str
+    text: str
+    markers: dict[str, str]
+
+
+def prepare_summary(title: str, abstract: str) -> dict[str, ProtectedField]:
+    """Produce the exact request fields without invoking a provider."""
+    title, abstract = _summary_text(title), _summary_text(abstract)
+    name = introduced_name(title, abstract)
+    first = ProtectedField(title, *protect(title, translate_counts=True, name=name))
+    second = ProtectedField(
+        abstract, *protect(abstract, start=len(first.markers) + 1, translate_counts=True, name=name)
+    )
+    return {"title": first, "abstract": second}
+
+
 async def translate_summary(
     gateway: ModelGateway, title: str, abstract: str
 ) -> tuple[str, str, CompletionUsage]:
-    title, abstract = _summary_text(title), _summary_text(abstract)
-    name = introduced_name(title, abstract)
-    protected_title, title_tokens = protect(title, translate_counts=True, name=name)
-    protected_abstract, abstract_tokens = protect(
-        abstract, start=len(title_tokens) + 1, translate_counts=True, name=name
-    )
-    payload = json.dumps(
-        {"title": protected_title, "abstract": protected_abstract}, ensure_ascii=False
-    )
+    fields = prepare_summary(title, abstract)
+    payload = json.dumps({k: v.text for k, v in fields.items()}, ensure_ascii=False)
     messages = [
         {
             "role": "system",
@@ -98,7 +109,7 @@ async def translate_summary(
         {"role": "user", "content": payload},
     ]
     response, _request_usage = await gateway.complete(messages, request_kind="title_abstract")
-    if len(response) > max(80000, (len(title) + len(abstract)) * 8):
+    if len(response) > max(80000, sum(len(field.source) for field in fields.values()) * 8):
         raise ServiceError(
             "MODEL_OUTPUT_TOO_LARGE",
             "The model response exceeded the translation output limit.",
@@ -107,10 +118,7 @@ async def translate_summary(
     parsed = _json_object(response)
     # Each field owns its slots. Never let a damaged abstract rewrite an
     # already validated title or pay for an extra whole-object repair.
-    for field, source, protected_source, markers in (
-        ("title", title, protected_title, title_tokens),
-        ("abstract", abstract, protected_abstract, abstract_tokens),
-    ):
+    for field, (source, protected_source, markers) in fields.items():
         candidate = parsed[field].strip()
         try:
             translated = restore(candidate, markers)

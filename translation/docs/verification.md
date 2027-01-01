@@ -59,6 +59,8 @@ Run these from the source checkout with the base environment. The CLI exercise u
 
 The catalog check needs read-only access to `paperdata/release` and an independently trusted manifest SHA-256. It reads the verified details directory one block at a time, checks every locator field against its record, distinguishes missing links and inactive publications and refuses any network request. It cannot establish that a publisher will serve a PDF.
 
+For titles and abstracts containing a recognized formula, code span, URL, DOI link or email, the same check prepares the actual summary request without a model. It verifies that each spelling survives inside protected values as many times as it appeared, including after TeX and spacing normalization. The counts use the translation parser. This check cannot establish semantic accuracy, typesetting quality or the recognition of unsupported syntax.
+
 ~~~bash
 .venv/bin/python -m scripts.catalog_acceptance --catalog "$CATALOG" --snapshot "$SNAPSHOT"
 ~~~

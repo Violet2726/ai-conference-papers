@@ -1,4 +1,4 @@
-"""Compare service locator lookups against an immutable local SDK catalog. No PDF fetching."""
+"""Check published locators and literal protection offline. No PDF or model requests."""
 
 from __future__ import annotations
 
@@ -17,6 +17,44 @@ from scisvc.catalog import PaperCatalog
 from scisvc.config import Settings
 from scisvc.errors import ServiceError
 from scisvc.models import PaperSource
+from scisvc.protection import restore
+from scisvc.provider.summary import prepare_summary
+from scisvc.text_shape import CODE_PATTERN, EMAIL_PATTERN, FORMULA_PATTERN, URL_PATTERN
+
+
+def check_literals(row: dict, counts: Counter) -> None:
+    """Read source spellings before any TeX or whitespace normalization."""
+    fields = None
+    for name in ("title", "abstract"):
+        text = row.get(name) or ""
+        if not text:
+            continue
+        counts["fields"] += 1
+        expected = Counter()
+        for kind, pattern, leads in (
+            ("formula", FORMULA_PATTERN, "$\\"),
+            ("url", URL_PATTERN, ":"),
+            ("email", EMAIL_PATTERN, "@"),
+            ("code", CODE_PATTERN, "`<"),
+        ):
+            if any(c in text for c in leads):
+                for match in pattern.finditer(text):
+                    expected[match[0]] += 1
+                    counts[kind] += 1
+        if not expected:
+            continue
+        counts["fields_with_literals"] += 1
+        if fields is None:
+            fields = prepare_summary(row["title"], row.get("abstract") or "")
+        field = fields[name]
+        restored = restore(field.text, field.markers)
+        for value, occurrences in expected.items():
+            if (
+                value in field.text
+                or restored.count(value) < occurrences
+                or sum(token.count(value) for token in field.markers.values()) < occurrences
+            ):
+                raise ValueError(f"Literal protection failed in {row['id']} {name}")
 
 
 def check(root: Path, pin: str) -> dict:
@@ -53,9 +91,11 @@ def check(root: Path, pin: str) -> dict:
     (directory,) = (f for f in manifest["files"] if f["role"] == "details")
     files = read(directory)
     eligible = {"accepted", "published"}
+    literals = Counter()
 
     for item in files:
         for row in read(item):
+            check_literals(row, literals)
             if row["pdf_url"] and row["status"] in eligible:
                 hosts[urlsplit(row["pdf_url"]).hostname] += 1
     settings = Settings(
@@ -103,13 +143,14 @@ def check(root: Path, pin: str) -> dict:
         "checked": len(seen),
         "missing_pdf": no_link,
         "resolved": sum(hosts.values()),
+        "summary_literals": literals,
         "statuses": counts,
         "peak_cached_editions": peak_cache,
         "locator_gzip_bytes": sum(f["bytes"] for f in manifest["files"] if f["role"] == "locator"),
         "network_requests": 0,
         "check_seconds": round(time.perf_counter() - loaded, 4),
         "overall_seconds": round(time.perf_counter() - started, 4),
-        "scope": "local presence and exact metadata equality only, not external PDF availability",
+        "scope": "offline metadata equality and recognized literals in summary requests",
     }
 
 
