@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import signal
 import socket
 import sys
 import tempfile
@@ -117,4 +118,13 @@ def main():
 
 
 if __name__ == "__main__":
+    # Uvicorn re-raises captured signals after graceful shutdown. The
+    # default SIGTERM action exits without unwinding TemporaryDirectory,
+    # leaving a database, uploads and provider scratch files on disk.
+    def terminate(signum, _frame):
+        raise SystemExit(128 + signum)
+
+    signal.signal(signal.SIGTERM, terminate)
+    if hasattr(signal, "SIGHUP"):
+        signal.signal(signal.SIGHUP, terminate)
     main()

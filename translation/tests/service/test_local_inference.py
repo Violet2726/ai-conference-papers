@@ -12,6 +12,20 @@ from scripts import benchmark_checkpoint, live_regression, public_benchmark
 from scripts.inference import BUILD, Download, cpu_threads
 
 
+@pytest.mark.skipif(os.name != "posix", reason="loopback studies use POSIX signals")
+def test_stopping_loopback_process_removes_private_work_directory(monkeypatch, tmp_path):
+    from scripts.live_acceptance import session
+
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    args = SimpleNamespace(port=8000, model="offline", pdf=None, record_benchmark=False)
+    # Opening an authenticated session exercises the real uvicorn
+    # shutdown path. No inference request leaves the process.
+    with session(args):
+        (store,) = tmp_path.glob("scisvc-local-*")
+        assert (store / "service.sqlite3").is_file()
+    assert not store.exists()
+
+
 def test_nonterminal_usage_is_a_separate_snapshot_with_no_identifiers(tmp_path):
     from scripts.live_acceptance import observe
 
