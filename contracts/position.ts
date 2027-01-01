@@ -42,7 +42,9 @@ export function mergePdfPositions(left: PdfPosition | undefined, right: PdfPosit
     const previous = byRange.get(key(p))
     if (!previous || p.at > previous.at) byRange.set(key(p), p)
   }
-  return latest([...byRange.values()].sort((a, b) => b.at - a.at))
+  // Match the native reader and the shared conflict resolver even when
+  // two clients recorded different scopes during the same millisecond.
+  return latest([...byRange.values()].sort((a, b) => b.at - a.at || (key(a) < key(b) ? 1 : -1)))
 }
 // One scoped location is sufficient to open this file. Never include a
 // paper's other sources or its notes in the artifact response.

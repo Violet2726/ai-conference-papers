@@ -281,14 +281,15 @@ public actor LibraryStore {
                 let prior = current
                 if let mutation = current.mutation, mutation != remote.mutation {
                     if !sent.edits.contains(where: { $0.mutation == remote.mutation && $0.key == remote.key && $0.table == remote.table }) {
-                        let merged = LibraryValue.reconcile(current.shadow, current.value, remote.value)
+                        let merged = try Reconciliation.resolve(table: current.table, base: current.shadow,
+                                                                 local: current.value, remote: remote.value)
                         if merged.conflict {
                             let item = LibraryConflict(id: mutation, table: current.table, key: current.key,
                                                        local: current.value, remote: remote.value)
                             try db.put("dispute/" + mutation, encoder.encode(item))
                             cached?.conflicts.append(item)
                         }
-                        current.edit(merged.value, sync: merged.value != remote.value)
+                        current.edit(merged.value, sync: merged.changed)
                     }
                 } else { current.edit(remote.value, sync: false) }
                 current.revision = remote.revision

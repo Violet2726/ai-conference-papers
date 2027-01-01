@@ -20,6 +20,8 @@ pub const MAX_PAYLOAD: usize = 64 << 20;
 enum Command {
     Version,
     Rules,
+    SyncPage,
+    Reconcile,
     Landmarks {
         page: usize,
         page_height: f64,
@@ -187,6 +189,8 @@ impl Session {
             Command::EquationCrop { width, height } => {
                 response(crate::equation::crop(width, height, body)?)
             }
+            Command::SyncPage => response(crate::sync::page(body)?),
+            Command::Reconcile => response(crate::sync::merge(body)?),
             Command::PaperId { text } => response(identity::paper_id(&text)),
             Command::CiteKey { text } => response(crate::citation::key(&text)),
             Command::Format {

@@ -14,7 +14,8 @@ import {
   pdfPoint,
   mergePdfPositions,
 } from '../../contracts/position.ts'
-import { reconcile } from '../../contracts/merge.ts'
+import { reconcile } from '../src/library/exchange.ts'
+import { Core } from '../../paperdata/reader/core.ts'
 import { externalLink, resolveDestination } from '../src/translation/navigation.ts'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import type { Task } from '../../contracts/translation.ts'
@@ -92,7 +93,7 @@ test('ready versions prefer complete proceedings over a new excerpt, revision or
   )
 })
 
-test('a page revision never displaces the full copy, even across concurrent offline edits', () => {
+test('a page revision never displaces the full copy, even across concurrent offline edits', async () => {
   const full = translated()
   const excerpt = { ...full, pages: { first: 5, last: 9 } }
   const fix = { ...excerpt, pages: { first: 3, last: 3 }, repair_from: full.id }
@@ -108,6 +109,7 @@ test('a page revision never displaces the full copy, even across concurrent offl
   const pc = savePdfPage(other, 'monolingual', 13, 602, progress)!
   const record = { opened: 1, pdfPosition: progress }
   const sync = reconcile(
+    await Core.open(),
     'papers',
     record,
     { ...record, pdfPosition: phone },

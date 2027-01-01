@@ -112,26 +112,6 @@ public enum LibraryValue: Sendable, Equatable, Codable {
         encoder.outputFormatting = [.withoutEscapingSlashes]
         guard try encoder.encode(self).count <= 1024 * 1024 else { throw LibraryError.recordSize }
     }
-
-    static func reconcile(_ base: Self?, _ local: Self?, _ remote: Self?) -> (value: Self?, conflict: Bool) {
-        switch (local, remote) {
-        case (.paper(let entry), .paper(let other)):
-            var initial: LibraryEntry?
-            if case .paper(let b) = base { initial = b }
-            let result = entry.merge(base: initial, remote: other)
-            return (.paper(result.value), result.conflict)
-        case (.query(let entry), .query(var other)):
-            var pinned = false
-            if case .query(let b) = base { pinned = b.pinned }
-            if entry.pinned != pinned { other.pinned = entry.pinned }
-            other.at = max(entry.at, other.at)
-            return (.query(other), false)
-        case (.translation(let entry), .translation(let other)):
-            return (remote, entry.title != other.title || entry.abstract != other.abstract)
-        case (nil, nil): return (nil, false)
-        default: return (remote, base != (remote ?? local))
-        }
-    }
 }
 
 public struct SyncBatch: Codable, Sendable {
@@ -157,7 +137,6 @@ public struct SyncResult: Codable, Sendable {
         public let table, key, mutation: String
         public var value: LibraryValue?
         public let revision: Int
-        var id: String { table + "/" + key }
     }
     public struct Receipt: Codable, Sendable {
         public let mutation: String
@@ -168,49 +147,65 @@ public struct SyncResult: Codable, Sendable {
     public let changes, conflicts: [Remote]
     public let accepted: [Receipt]
 
-    /// The Web service may stop before the end of a batch when the next
-    /// conflict would overflow the response. Keep that suffix in the outbox.
     func validated(for sent: SyncBatch) throws -> [Remote] {
-        guard changes.count <= 100, cursor == (changes.last?.revision ?? sent.cursor),
-              !more || cursor > sent.cursor else { throw LibraryError.invalid }
-        var incoming = [String: Remote]()
-        var answered = Set<String>()
-        let revisions = 1...9_007_199_254_740_991
-        for ack in accepted {
-            guard let edit = sent.edits.first(where: { $0.mutation == ack.mutation }),
-                  answered.insert(ack.mutation).inserted, revisions.contains(ack.revision),
-                  ack.revision > edit.base else { throw LibraryError.invalid }
-            let row = Remote(table: edit.table, key: edit.key, mutation: edit.mutation,
-                             value: edit.value, revision: ack.revision)
-            incoming[row.id] = row
+        struct Exchange: Encodable {
+            let sent: SyncBatch
+            let reply: SyncResult
         }
-        for remote in conflicts {
-            guard let edit = sent.edits.first(where: { $0.table == remote.table && $0.key == remote.key }),
-                  remote.mutation != edit.mutation, remote.revision > edit.base,
-                  answered.insert(edit.mutation).inserted else { throw LibraryError.invalid }
-        }
-        guard sent.edits.prefix(answered.count).allSatisfy({ answered.contains($0.mutation) }),
-              answered.count == sent.edits.count || !conflicts.isEmpty else { throw LibraryError.invalid }
-        var last = sent.cursor
-        for change in changes {
-            guard change.revision > last else { throw LibraryError.invalid }
-            last = change.revision
-        }
-        for remote in conflicts + changes {
-            guard revisions.contains(remote.revision), UUID(uuidString: remote.mutation) != nil,
-                  ["papers", "translations", "queries"].contains(remote.table),
-                  remote.table == "papers" ? isPaperID(remote.key) : hash(remote.key),
-                  remote.value == nil || (remote.value?.table == remote.table && remote.value?.key == remote.key) else {
-                throw LibraryError.invalid
+        let rows: [Remote] = try checkSync("sync_page", Exchange(sent: sent, reply: self))
+        for row in rows {
+            if let value = row.value {
+                guard value.table == row.table, value.key == row.key else { throw LibraryError.invalid }
+                try value.checked()
             }
-            try remote.value?.checked()
-            if let prior = incoming[remote.id] {
-                guard remote.revision != prior.revision || remote.mutation == prior.mutation else { throw LibraryError.invalid }
-                if remote.revision < prior.revision { continue }
-            }
-            incoming[remote.id] = remote
         }
-        return Array(incoming.values)
+        return rows
+    }
+}
+
+// A tombstone must be an explicit null. Synthesized optional decoding
+// would also delete a local record if a response omitted the value field.
+extension SyncResult.Remote {
+    private enum CodingKeys: String, CodingKey { case table, key, mutation, value, revision }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(table: c.decode(String.self, forKey: .table), key: c.decode(String.self, forKey: .key),
+                      mutation: c.decode(String.self, forKey: .mutation),
+                      value: c.decode(LibraryValue?.self, forKey: .value),
+                      revision: c.decode(Int.self, forKey: .revision))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(table, forKey: .table)
+        try c.encode(key, forKey: .key)
+        try c.encode(mutation, forKey: .mutation)
+        try c.encode(value, forKey: .value)
+        try c.encode(revision, forKey: .revision)
+    }
+}
+
+private func checkSync<T: Decodable>(_ operation: String, _ input: some Encodable) throws -> T {
+    do {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        return try CatalogEngine().call(.init(op: operation), body: encoder.encode(input))
+    } catch {
+        throw LibraryError.invalid
+    }
+}
+
+struct Reconciliation: Decodable {
+    let value: LibraryValue?
+    let conflict, changed: Bool
+
+    static func resolve(table: String, base: LibraryValue?, local: LibraryValue?, remote: LibraryValue?) throws -> Self {
+        struct Edit: Encodable {
+            let table: String
+            let base, local, remote: LibraryValue?
+        }
+        return try checkSync("reconcile", Edit(table: table, base: base, local: local, remote: remote))
     }
 }
 

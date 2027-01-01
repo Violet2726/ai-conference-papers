@@ -53,6 +53,7 @@ export type Remote = {
   mutation: string
 }
 export type Edit = { table: Restorable; key: string; value: RecordValue; base: number; mutation: string }
+export type SyncBatch = { cursor: number; edits: Edit[] }
 export type SyncResult = {
   cursor: number
   more: boolean

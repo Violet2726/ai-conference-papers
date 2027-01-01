@@ -2,8 +2,8 @@ import { ref, shallowRef } from 'vue'
 import { accountCall, account, expired, owner, restoreAccount } from '../account/session.ts'
 import { announce, connect, queueEdit, restore, subscribe, type PendingEdit } from './database.ts'
 import { type Batch, type Restorable } from '../../../contracts/library.ts'
-import type { Edit, Remote, SyncResult, RecordValue } from '../../../contracts/library.ts'
-import { reconcile } from '../../../contracts/merge.ts'
+import type { Edit, Remote, RecordValue, SyncBatch, SyncResult } from '../../../contracts/library.ts'
+import { prepare } from './exchange.ts'
 import { validateRecord } from '../../../contracts/backup.ts'
 export const syncing = ref(false),
   offline = ref(false),
@@ -46,7 +46,9 @@ async function input(db: IDBDatabase) {
   return { edits, cursor: Number(cursor.result ?? 0) }
 }
 
-async function apply(db: IDBDatabase, edits: Edit[], result: SyncResult) {
+async function apply(db: IDBDatabase, sent: SyncBatch, result: SyncResult) {
+  const page = await prepare(sent, result)
+  if (!page) return
   const tx = db.transaction(stores, 'readwrite')
   const out = tx.objectStore('outbox'),
     remote = tx.objectStore('remote')
@@ -54,16 +56,7 @@ async function apply(db: IDBDatabase, edits: Edit[], result: SyncResult) {
   const cursor = sync.get('cursor')
   cursor.onsuccess = () => sync.put(Math.max(cursor.result ?? 0, result.cursor), 'cursor')
   const touched = new Set<Restorable>()
-  const incoming = new Map<string, Remote>()
-  for (const ack of result.accepted) {
-    const sent = edits.find((e) => e.mutation === ack.mutation)!
-    incoming.set(sent.table + '/' + sent.key, { ...sent, revision: ack.revision })
-  }
-  for (const row of [...result.conflicts, ...result.changes]) {
-    const id = row.table + '/' + row.key
-    if ((incoming.get(id)?.revision ?? 0) < row.revision) incoming.set(id, row)
-  }
-  for (const row of incoming.values()) {
+  for (const row of page.rows) {
     const { table, key } = row,
       id = [table, key]
     const shadow = remote.get(id),
@@ -75,18 +68,18 @@ async function apply(db: IDBDatabase, edits: Edit[], result: SyncResult) {
       remote.put(row, id)
       let value = row.value
       if (edit) {
-        const sent = edits.find((e) => e.key === key && e.table === table)
+        const submitted = sent.edits.find((e) => e.key === key && e.table === table)
         if (edit.mutation === row.mutation) {
           out.delete(id)
           return
         }
         // A newer local edit may have arrived while the response was in flight.
-        if (sent?.mutation === row.mutation) return
-        const merged = reconcile(table, prior?.value ?? null, edit.value, row.value)
+        if (submitted?.mutation === row.mutation) return
+        const merged = page.reconcile(table, prior?.value ?? null, edit.value, row.value)
         value = merged.value
         if (merged.conflict)
           tx.objectStore('disputes').put({ ...edit, remote: row.value }, edit.mutation)
-        if (JSON.stringify(value) === JSON.stringify(row.value)) out.delete(id)
+        if (!merged.changed) out.delete(id)
         else queueEdit(tx, table, key, value ?? undefined)
       }
       if (value === null) tx.objectStore(table).delete(key)
@@ -114,7 +107,7 @@ async function run() {
     dirty = false
     const batch = await input(db)
     const result = await accountCall<SyncResult>('library', batch)
-    await apply(db, batch.edits, result)
+    await apply(db, batch, result)
     more = result.more || batch.edits.length > 0
   } while (more || dirty)
   lastSync.value = Date.now()

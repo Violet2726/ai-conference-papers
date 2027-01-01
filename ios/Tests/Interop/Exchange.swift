@@ -159,7 +159,8 @@ import Foundation
             try await library.apply(read("reply"), sent: read("batch"), owner: config.owner)
             let state = try await library.snapshot()
             guard let entry = state.entries[paper.id], state.queries.first?.pinned == true,
-                  entry.position?.ratio == 0.12, entry.pdfPosition?.page == 2 else { throw LibraryError.invalid }
+                  entry.position?.ratio == 0.12, let progress = entry.pdfPosition,
+                  progress.match(progress.sha256)?.page == 2 else { throw LibraryError.invalid }
             if let id = config.translationID, state.translations.first?.id != id { throw LibraryError.invalid }
             switch step {
             case "edit":
@@ -169,11 +170,14 @@ import Foundation
                     $0.modified = 800
                     $0.version += 1
                     $0.tags?.append("离线")
+                    $0.pdfPosition = progress.merged(with: .init(sha256: progress.sha256, page: 4, at: 770, first: 3, last: 5))
                 }
             case "merge":
                 guard let disagreement = state.conflicts.first, state.conflicts.count == 1,
                       entry.note.hasSuffix("Web"), entry.read, entry.tags?.contains("离线") == true,
                       entry.tags?.contains("网页") == true else { throw LibraryError.invalid }
+                guard progress.page == 7, progress.others?.map(\.page) == [4, 2] else { throw LibraryError.invalid }
+                try write(entry, "merged")
                 try await library.resolve(disagreement, choosing: .useLocal)
             case "done":
                 guard state.pending == 0, state.conflicts.isEmpty, entry.note.hasSuffix("iPhone"), entry.read,

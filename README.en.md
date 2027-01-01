@@ -11,7 +11,7 @@ Find a paper, inspect the matching text and its source, and read the original al
 | [Agent SDK and CLI](confpapers/AGENT.md) | Install the Python wheel for your platform and work offline. |
 | [Translation engine](translation/README.md) | Build independently in `translation/`. PDF processing is optional. |
 
-The [core](core/) runs retrieval, ranking, evidence location and layout analysis in native, WebAssembly and Python builds. [Paper data](paperdata/) compiles, verifies and publishes indexes from source records. The [cloud](cloud/) owns authentication, sync, storage and job coordination through the [API](api/). [Shared contracts](contracts/) have no UI dependencies. These components change together in one commit and [build independently](tools/impact.py).
+The [core](core/) runs retrieval, ranking, evidence location and layout analysis in native, WebAssembly and Python builds. Web and iPhone also share the same validation of sync receipts and three-way conflict resolution. [Paper data](paperdata/) compiles, verifies and publishes indexes from source records. The [cloud](cloud/) owns authentication, sync, storage and job coordination through the [API](api/). [Shared contracts](contracts/) have no UI dependencies. These components change together in one commit and [build independently](tools/impact.py).
 
 ## Offline search for agents
 

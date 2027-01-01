@@ -19,7 +19,6 @@ import { verifyBytes } from '../storage.ts'
 import { database } from '../db.ts'
 import { artifact, cancel, history, operation, removeJob, submit, taskFor } from '../jobs.ts'
 import { recoverOverdue, type Wake } from '../queue.ts'
-import { reconcile } from '../../contracts/merge.ts'
 const p = {
   id: 'm' + randomUUID().replaceAll('-', ''),
   base_url: 'https://api.example.org/v1',
@@ -188,17 +187,6 @@ test('accounting spans slices, distinguishes reused replies and preserves unknow
   assert.equal(remaining(order, { reserved: [41, 9], elapsed: 10 }, 1)?.limits.requests, 2)
   assert.equal(remaining(order, { reserved: [41, 9], elapsed: 10 }, 3), undefined)
   assert.equal(stopped(before, 'MODEL_RESULT_UNKNOWN', true).usage_state, 'unknown')
-})
-test('three-way merge preserves notes, labels, reading and tombstones', () => {
-  const base = { note: 'base', version: 1, saved: 0, read: false, opened: 0, tags: ['n'] }
-  const local = { ...base, read: true, tags: ['n', 'a'] }
-  const remote = { ...base, version: 2, note: 'new', tags: ['n', 'b'] }
-  assert.deepEqual(reconcile('papers', base, local, remote), {
-    value: { ...remote, read: true, tags: ['n', 'b', 'a'] },
-    conflict: false,
-  })
-  assert.equal(reconcile('papers', base, { ...local, note: 'different' }, remote).conflict, true)
-  assert.equal(reconcile('papers', base, local, null).value, null)
 })
 test(
   'committed outbox, fenced negative receipts, owner isolation, immutable keys and late delivery',
@@ -470,22 +458,6 @@ test('stored translations match only verified source bytes, the current engine, 
     existingResult([uploaded], { ...u, upload: { ...u.upload!, sha256: hash('new') } }),
     undefined,
   )
-})
-
-test('PDF reading positions merge independently of text scroll and notes, and clear with history', () => {
-  const base = { opened: 1, saved: 0, note: '', version: 0 }
-  const pdfPosition = { sha256: hash('pdf'), page: 7, at: 23 }
-  const remote = { ...base, note: 'newer', position: { at: 25 }, version: 1 }
-  assert.deepEqual(reconcile('papers', base, { ...base, pdfPosition }, remote).value, {
-    ...remote,
-    pdfPosition,
-  })
-  assert.deepEqual(reconcile('papers', base, { ...base, opened: 0 }, { ...remote, pdfPosition }).value, {
-    ...base,
-    opened: 0,
-    note: 'newer',
-    version: 1,
-  })
 })
 
 test('matched measurements retain failures and missing observations without mixing billing or editions', async () => {

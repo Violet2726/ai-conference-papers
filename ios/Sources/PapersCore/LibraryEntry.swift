@@ -145,45 +145,6 @@ public struct LibraryEntry: Codable, Equatable, Sendable, Identifiable {
         try c.encodeIfPresent(position, forKey: .position)
         try c.encodeIfPresent(pdfPosition, forKey: .pdfPosition)
     }
-
-    /// Three-way merge at field granularity. Keep a competing note for review.
-    func merge(base: Self?, remote: Self) -> (value: Self, conflict: Bool) {
-        var result = remote
-        var conflict = false
-        if saved != (base?.saved ?? 0) { result.saved = saved }
-        if read != (base?.read ?? false) { result.read = read }
-        if note != (base?.note ?? "") && note != remote.note {
-            if (base?.note ?? "") != remote.note { conflict = true }
-            else {
-                result.note = note
-                result.version = max(version, remote.version + 1)
-                result.modified = modified
-            }
-        }
-        let before = Set(base?.tags ?? []), local = Set(tags ?? [])
-        if before != local {
-            var labels = (remote.tags ?? []).filter { !before.contains($0) || local.contains($0) }
-            for label in tags ?? [] where !before.contains(label) && !labels.contains(label) { labels.append(label) }
-            result.tags = labels.isEmpty ? nil : labels
-        }
-        if opened != (base?.opened ?? 0) && (opened == 0 || opened > remote.opened) {
-            result.opened = opened
-            result.searchId = searchId
-            if opened == 0 {
-                result.position = nil
-                result.pdfPosition = nil
-            }
-        }
-        if result.opened > 0 {
-            if let position, position != base?.position, position.at > (remote.position?.at ?? 0) {
-                result.position = position
-            }
-            if let pdfPosition, pdfPosition != base?.pdfPosition {
-                result.pdfPosition = remote.pdfPosition?.merged(with: pdfPosition) ?? pdfPosition
-            }
-        }
-        return (result, conflict)
-    }
 }
 
 public struct SavedSearch: Codable, Sendable, Equatable, Identifiable {

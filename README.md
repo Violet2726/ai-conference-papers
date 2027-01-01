@@ -11,7 +11,7 @@
 | [Agent SDK 与 CLI](confpapers/AGENT.md) | 安装对应平台的 Python wheel，可完全离线使用。 |
 | [翻译引擎](translation/README.md) | 进入 `translation/` 独立构建，按需安装 PDF 处理能力。 |
 
-[共享引擎](core/) 在原生库、WebAssembly 和 Python 中执行相同的检索、排序、证据定位与版面计算。[论文数据](paperdata/) 负责从来源记录编译索引、验证并发布目录。[云端](cloud/) 通过 [API](api/) 提供账号、同步、存储与任务调度。[公共契约](contracts/) 不依赖客户端界面。引擎、数据、客户端和服务可以在同一提交中修改，按[实际依赖](tools/impact.py)分别构建。
+[共享引擎](core/) 在原生库、WebAssembly 和 Python 中执行相同的检索、排序、证据定位与版面计算。Web 和 iPhone 的书库同步共用同一套回执校验与冲突处理规则。[论文数据](paperdata/) 负责从来源记录编译索引、验证并发布目录。[云端](cloud/) 通过 [API](api/) 提供账号、同步、存储与任务调度。[公共契约](contracts/) 不依赖客户端界面。引擎、数据、客户端和服务可以在同一提交中修改，按[实际依赖](tools/impact.py)分别构建。
 
 ## Agent 的离线检索
 

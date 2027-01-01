@@ -255,3 +255,34 @@ private func remote(_ entry: LibraryEntry, _ revision: Int) -> SyncResult.Remote
     #expect(state.entries[paper.id]?.version == 5)
     #expect(state.conflicts.isEmpty && state.pending == 1)
 }
+
+@Test func missingPayloadIsNeverATombstone() throws {
+    let id = UUID().uuidString.lowercased()
+    let data = Data(#"{"table":"papers","key":"acl-2023-short.133","mutation":"\#(id)","revision":1}"#.utf8)
+    #expect(throws: DecodingError.self) {
+        try JSONDecoder().decode(SyncResult.Remote.self, from: data)
+    }
+    let row = SyncResult.Remote(table: "papers", key: "acl-2023-short.133", mutation: id, value: nil, revision: 1)
+    let wire = try JSONEncoder().encode(row)
+    #expect(try JSONDecoder().decode(SyncResult.Remote.self, from: wire).value == nil)
+}
+
+@Test func simultaneousScopesAreStableAcrossLocalAndRemoteReaderProgress() async throws {
+    let catalog = try testCatalog()
+    let paper = try await catalog.paper(id: "acl-2023-short.133")
+    var source = LibraryEntry(card: paper, snapshot: catalog.info.snapshot)
+    source.opened = 12
+    let hash = String(repeating: "9", count: 64)
+    let full = PDFPosition(sha256: hash, page: 7, at: 41)
+    let excerpt = PDFPosition(sha256: hash, page: 4, at: 41, first: 2, last: 5)
+    for (a, b) in [(full, excerpt), (excerpt, full)] {
+        var left = source
+        var right = source
+        left.pdfPosition = a
+        right.pdfPosition = b
+        let result = try Reconciliation.resolve(table: "papers", base: .paper(source), local: .paper(left), remote: .paper(right))
+        guard case .paper(let record) = result.value else { Issue.record("No merged record"); return }
+        #expect(record.pdfPosition == a.merged(with: b))
+        #expect(record.pdfPosition?.page == 4 && record.pdfPosition?.others == [full])
+    }
+}

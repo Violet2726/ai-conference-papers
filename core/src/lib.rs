@@ -22,6 +22,7 @@ mod reading;
 mod records;
 mod score;
 mod scripted;
+mod sync;
 mod text;
 
 mod api;

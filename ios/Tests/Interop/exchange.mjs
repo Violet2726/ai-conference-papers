@@ -15,6 +15,8 @@ const { validateBackup, backupFiles } = await import('../../../contracts/backup.
 const { features, orderFor, initial } = await load('policy')
 const { updateModel } = await load('models')
 const { sync } = await load('library')
+const { prepare } = await import('../../../web/src/library/exchange.ts')
+const { mergePdfPositions } = await import('../../../contracts/position.ts')
 const { rename, retention } = await load('auth')
 const sql = database()
 const digest = (file) => createHash('sha256').update(readFileSync(join(work, file))).digest('hex')
@@ -121,6 +123,8 @@ try {
   const reply = await sync(owner, batch)
   assert.equal(reply.accepted.length, capture ? 3 : 2)
   assert.deepEqual((await sync(owner, batch)).accepted, reply.accepted)
+  const accepted = await prepare(batch, reply)
+  assert.equal(accepted.rows.length, reply.accepted.length)
   write('reply', reply)
   swift('edit')
   if (capture) {
@@ -131,12 +135,24 @@ try {
   }
   const old = reply.changes.find((r) => r.table === 'papers')
   const value = { ...old.value, note: old.value.note + ' · Web', version: 2, read: true,
-    modified: 810, tags: [...old.value.tags, '网页'] }
+    modified: 810, tags: [...old.value.tags, '网页'],
+    pdfPosition: mergePdfPositions(old.value.pdfPosition, {
+      sha256: old.value.pdfPosition.sha256, page: 7, first: 7, last: 9, at: 770,
+    }) }
   await sync(owner, { cursor: reply.cursor, edits: [{ key: old.key, table: old.table, value, base: old.revision, mutation: randomUUID() }] })
-  const collision = await sync(owner, read('batch'))
+  const pending = read('batch')
+  const collision = await sync(owner, pending)
   assert.equal(collision.conflicts.length, 1)
   write('reply', collision)
+  const page = await prepare(pending, collision)
+  assert.equal(page.rows.length, 1)
+  const merged = page.reconcile('papers', old.value, pending.edits[0].value, page.rows[0].value)
+  assert.ok(merged.conflict && merged.changed)
+  assert.deepEqual([merged.value.pdfPosition, ...merged.value.pdfPosition.others].map(p => p.page), [7, 4, 2])
+  assert.deepEqual(merged.value.pdfPosition.others[1], old.value.pdfPosition)
   swift('merge')
+  assert.deepEqual(read('merged'), merged.value)
+  console.log('Matched WASM and native decisions on the same PostgreSQL conflict and simultaneous excerpts.')
   const final = await sync(owner, read('batch'))
   assert.equal(final.accepted.length, 1)
   assert.equal(final.changes[0].value.tags.length, 4)
