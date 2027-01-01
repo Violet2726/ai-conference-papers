@@ -40,6 +40,7 @@ RULES = [
     (("tools/accept_wheel.",), "wheels"),
     (("tools/assess.", "tools/oracle.", "tests/relevance.json"), "data"),
     (("tests/translation-papers.json",), "translation pdf interop iphone"),
+    (("tools/math/",), "math"),
     (("tools/", "tests/"), "python"),
     (("cloud/README",), ""),
     (("cloud/tests/",), "accounts"),
@@ -85,7 +86,7 @@ def plan(paths: list[str], *, live: bool = False, reader: bool = False) -> set[s
         selected.add("python")
     if "interop" in selected:
         selected.add("accounts")
-    if selected.intersection({"rust", "web", "accounts", "pdf", "data"}):
+    if selected.intersection({"rust", "web", "accounts", "pdf", "data", "math"}):
         selected.add("wasm")
     return selected
 
@@ -107,7 +108,7 @@ class Acceptance:
     model: str = ""
 
     def __post_init__(self):
-        if self.suite not in {"changed", "full", "reader", "model"}:
+        if self.suite not in {"changed", "full", "reader", "model", "math"}:
             raise ValueError("Unknown acceptance suite")
         if self.reader or self.suite in {"full", "reader"}:
             if not re.fullmatch(r"[1-9][0-9]{0,18} [1-9][0-9]{0,18}", self.reader):
@@ -121,8 +122,10 @@ class Acceptance:
                 raise ValueError("Choose one evaluation model")
 
     def jobs(self, paths: list[str]) -> set[str]:
+        if self.suite == "math":
+            return {"math", "wasm"}
         if self.suite == "full":
-            paths = ["<full>"]
+            paths = ["<full>", *paths]
         elif self.suite != "changed":
             paths = []
         return plan(paths, live=bool(self.model), reader=bool(self.reader))
@@ -136,8 +139,10 @@ def acceptance(event: str, payload: dict) -> Acceptance:
     if event == "workflow_dispatch":
         inputs = payload["inputs"]
         suite = inputs["suite"]
+        if suite == "math":
+            return Acceptance(suite)
         if suite not in {"reader", "model", "full"}:
-            raise ValueError("Select full, reader or model")
+            raise ValueError("Select full, reader, model or math")
         return Acceptance(
             suite,
             inputs.get("reader_runs", "") if suite != "model" else "",
@@ -179,12 +184,12 @@ if __name__ == "__main__":
     event = os.getenv("GITHUB_EVENT_NAME", "")
     payload = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes()) if event else {}
     checks = acceptance(event, payload)
-    paths = changes(os.getenv("BASE", "")) if checks.suite == "changed" else []
+    paths = changes(os.getenv("BASE", "")) if checks.suite == "changed" or event == "push" else []
     jobs = checks.jobs(paths)
     print("Changed paths:", len(paths), "Consumers:", " ".join(sorted(jobs)))
     if out := os.getenv("GITHUB_OUTPUT"):
         with Path(out).open("a") as f:
-            for job in [*ALL, "wasm"]:
+            for job in [*ALL, "wasm", "math"]:
                 print(f"{job}={str(job in jobs).lower()}", file=f)
             print(f"reader={checks.reader}", file=f)
             print(f"paper={checks.paper}", file=f)

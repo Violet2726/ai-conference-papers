@@ -1,0 +1,168 @@
+// Measure the same, independently verified corpus on the Web and both Apple
+// engines. Published prose never enters the report or the sample images.
+import { spawnSync } from 'node:child_process'
+import { readFileSync, mkdirSync, writeFileSync, openSync, closeSync, unlinkSync } from 'node:fs'
+import { join } from 'node:path'
+import { gunzipSync } from 'node:zlib'
+import katex from 'katex'
+import { collect } from '../../paperdata/publish.ts'
+import { mathSpans } from '../../web/src/ui/snippet.ts'
+import { presentation } from '../../web/src/ui/typeset.ts'
+
+const output = process.argv[2]!
+mkdirSync(output, { recursive: true })
+const corpus = await collect()
+const formulas = new Map<string, { latex: string; display: boolean; count: number }>()
+let papers = 0,
+  records = 0,
+  total = 0,
+  accepted = 0,
+  maxPerField = 0
+for (const entries of corpus.packs.values()) {
+  for (const entry of entries) {
+    if (entry.role !== 'details') continue
+    const file = corpus.files.get(entry.path)!
+    const data = gunzipSync(readFileSync(file.source), { maxOutputLength: entry.max_decoded_bytes })
+    for (const paper of JSON.parse(data.toString('utf8'))) {
+      records++
+      const before = total
+      for (const field of [paper.title, paper.abstract ?? '']) {
+        let count = 0
+        for (const { body, display } of mathSpans(field)) {
+          const latex = presentation(body, display)
+          const key = JSON.stringify([latex, display])
+          const row = formulas.get(key) ?? { latex, display, count: 0 }
+          row.count++
+          formulas.set(key, row)
+          count++
+          total++
+        }
+        maxPerField = Math.max(maxPerField, count)
+      }
+      if (total > before) papers++
+    }
+  }
+}
+if (records !== corpus.manifest.records || !total) throw Error('Incomplete catalog')
+const values = [...formulas.values()]
+for (const { latex, display, count } of values) {
+  try {
+    katex.renderToString(latex, {
+      displayMode: display,
+      trust: false,
+      maxExpand: 200,
+      maxSize: 12,
+      throwOnError: true,
+      strict: 'error',
+    })
+    accepted += count
+  } catch {
+    /* Literal source retained by the web client. */
+  }
+}
+const examples = [
+  'x_i^{(t+1)}',
+  String.raw`\frac{\alpha+\beta}{\sqrt{n}}`,
+  String.raw`\widetilde{\mathcal O}(d\log(1/\epsilon))`,
+  String.raw`\sum_{i=1}^{n} w_i\,\mathbf{x}_i`,
+  String.raw`\mathbb{E}_{x\sim p}[\ell(x)]`,
+  String.raw`\textbf{Multi-View}_{\text{small}}`,
+  String.raw`\begin{pmatrix}a&b\\c&d\end{pmatrix}`,
+  String.raw`\lVert A\rVert_2\leq 1`,
+  String.raw`90\%\ \pm\ 0.5\%`,
+  String.raw`\textit{résumé}\times 10^{-3}`,
+  '∑ αᵢ',
+  String.raw`\frac{missing}`,
+  String.raw`\unknown{word}`,
+]
+const cases = [...examples.map((latex) => ({ latex, display: false, count: 0 })), ...values]
+function benchmark(folder: string) {
+  const engine = folder.split('/').at(-1)!
+  const binary = join(folder, '.build/release/Probe')
+  const target = join(output, engine)
+  mkdirSync(target, { recursive: true })
+  const status: Record<string, number> = {}
+  const times: number[] = []
+  const controls: string[] = []
+  let i = 0,
+    tooWide = 0,
+    terminations = 0
+  function record(state: string, time: number, width: number) {
+    const { count } = cases[i++]!
+    if (!count) {
+      controls.push(state)
+      return
+    }
+    status[state] = (status[state] ?? 0) + count
+    if (state === 'ink') {
+      times.push(time)
+      if (width > 340) tooWide += count
+    }
+  }
+  // Observe a terminated process once per affected input. Never count it
+  // as a parse rejection, and do not run that expression a second time.
+  while (i < cases.length) {
+    const input = openSync(stream, 'r')
+    const run = spawnSync(binary, [target, String(i), String(examples.length)], {
+      stdio: [input, 'pipe', 'pipe'],
+      encoding: 'utf8',
+      timeout: 180000,
+      maxBuffer: 16 * 1024 * 1024,
+    })
+    closeSync(input)
+    if (run.error) throw run.error
+    let active = -1
+    for (const line of run.stdout.split('\n')) {
+      if (line.startsWith('BEGIN\t')) active = Number(line.split('\t')[1])
+      if (!line.startsWith('RESULT\t')) continue
+      const [, index, state, us, width] = line.split('\t')
+      if (
+        Number(index) !== i ||
+        active !== i ||
+        !state ||
+        !Number.isFinite(Number(us)) ||
+        !Number.isFinite(Number(width))
+      )
+        throw Error('Incomplete result')
+      record(state, Number(us), Number(width))
+    }
+    if (run.status === 0 && i === cases.length) break
+    if (i === cases.length || active !== i || run.status === 0 || ++terminations > 8)
+      throw Error(engine + ' could not finish the study')
+    record('terminated', 0, 0)
+  }
+  if (controls[0] !== 'ink' || !times.length) throw Error(engine + ' did not render the basic control')
+  times.sort((a, b) => a - b)
+  return {
+    engine,
+    status,
+    tooWide,
+    terminations,
+    controls,
+    uniqueInkMicroseconds: {
+      median: times[Math.floor(times.length / 2)],
+      p95: times[Math.floor(times.length * 0.95)],
+    },
+  }
+}
+const stream = join(output, 'cases.jsonl')
+writeFileSync(stream, cases.map((row) => JSON.stringify(row)).join('\n') + '\n', { flag: 'wx' })
+let engines
+try {
+  engines = process.argv.slice(3).map(benchmark)
+} finally {
+  unlinkSync(stream)
+}
+const report = {
+  ...corpus.id,
+  records,
+  papers,
+  total,
+  unique: values.length,
+  maxPerField,
+  katexParsed: accepted,
+  examples,
+  engines,
+}
+writeFileSync(join(output, 'coverage.json'), JSON.stringify(report, null, 2))
+console.log(report)

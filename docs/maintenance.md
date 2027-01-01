@@ -72,6 +72,8 @@ gh workflow run ci.yml --ref dev/monorepo -f suite=full -f reader_runs="$RANGE_R
 
 推送时也可在同一末条提交上组合 `[full-check]`、`[reader-check 节选ID 全文ID]`、`[model-check]` 与所选模型、论文标记。缺少样本、重复或冲突的选择会中止验收。普通改动按差异选取作业，查看 `scope` 摘要确认实际范围。模型和模拟器附件保留 7 天。自动核验不评定语义，必须另外复核译稿及与原文的对应关系。
 
+原生数学排版试验与应用依赖隔离。修改 `tools/math/` 或选择 `suite=math` 后，macOS 作业在临时目录编译固定提交的 SwiftMath 和 iosMath。两者分进程处理经发布工具验证的全目录公式。按正文、行间模式及公式内容去重，解析与墨迹数量按出现次数计，耗时按唯一表达式计。宽度超过 340 点表示可能需要展开查看。Web 使用 KaTeX 严格解析。非空绘制和解析成功都不能证明排版正确，需另查示例图、复制、选区和读屏行为。仅保留统计及自编示例，应用不链接试验库。
+
 ## 采集更新
 
 1. 用 `paperdata.pipeline.collect` 采集变化的届次，对照 [届次登记](../paperdata/sources/editions.json) 检查来源、输入散列、轨道、条数、DOI 和作者顺序。用 `python -m paperdata.pipeline.volumes --input work/input` 核对 ACL、PMLR 原始卷册和 SIGIR 日程。卷册有误时，在对应论文的 `articles` 条目中登记 PDF、订正后的摘要散列和逐处 `corrections`。原片段必须唯一，替换文字须能在同一篇出版稿的首页摘要中核实。保留上游文件与原始声明，核验材料不进入网页。

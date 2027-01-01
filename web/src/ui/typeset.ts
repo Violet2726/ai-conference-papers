@@ -3,7 +3,7 @@ import { mathSpans } from './snippet.ts'
 // Some catalog sources double-escape control sequences. A bare pair is
 // a hard line break in KaTeX. Restrict decoding to inline commands and
 // leave environments, explicit rows and ambiguous escapes untouched.
-function presentation(body: string, display: boolean) {
+export function presentation(body: string, display: boolean) {
   if (display || !body.includes('\\\\') || /&|\\(?:begin|end)\b|\\\\(?![a-zA-Z{}|%#,!])/.test(body))
     return body
   return body.replaceAll('\\\\', '\\')
