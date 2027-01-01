@@ -98,6 +98,17 @@ The two-page study is separate. Generating it makes no translation request. For 
 
 Hold the original SHA-256, page range, requested files, model profile, reasoning settings and caller limits fixed. Alternate engine versions over several fresh runs. Count rejected attempts separately and report the median and spread of successful runs, requested and reused responses, repairs and actual provider usage. A checkpoint replay measures recovery. Keep it outside the fresh-run timing series. Account exports can be compared locally with the [cloud comparison tool](../../cloud/tools/compare-translations.ts). Keep exports private.
 
+For a proposed automatic correction, evaluate two drafts of each source claim under the same
+conditions. Introduce one known error in one and use a faithful paraphrase in the other.
+For example, pair a spurious increase in elapsed time with a legitimate increase in speed
+for the same work. Freeze the pairs before inference. Pass each draft through
+`validate_candidate` with the original markers and a fresh session. Record the final text,
+remaining warnings, extra requests and tokens with the correction enabled and disabled.
+Count errors fixed and correct claims damaged separately, especially changes that also
+clear a warning. Use unmodified paper runs to measure how often the mechanism actually
+fires. Constructed pairs measure susceptibility, not error prevalence. The offline
+`test_opposite_verbs_alone_never_authorize_a_change_of_direction` checks the boundary.
+
 ### Local CPU studies
 
 On x86-64 Linux, use the locked PDF environment above, curl, util-linux and a private cache. Check upstream terms and available disk space for the selected [model](../scripts/inference.py). The optional weights take about 2.5 GB for `qwen3`, 3.0 GB for `qwen35`, 5.2 GB for `gemma4` and 5.7 GB for `qwen35-9b`. No application or service installation downloads them.

@@ -194,63 +194,30 @@ def _quantity_role_changed(source: str, target: str) -> bool:
     return False
 
 
-def reversed_predicate(source: str, target: str):
-    """Find one opposed movement, with aligned sentences and a unique target span.
-
-    Comparatives can switch subjects. Coupled trends, negation, uncertainty
-    and ambiguous alignment need context beyond a single verb.
-    """
-    if not (_UP_ZH.search(target) or _DOWN_ZH.search(target)):
+def neutral_improvement(source: str, target: str) -> str | None:
+    """Recover 'improve' for one aligned cost metric without inferring a sign."""
+    if not _UP_ZH.search(target):
         return None
     en = [s.strip() for s in SENTENCE.split(source) if s.strip()]
     zh = [s.strip() for s in SENTENCE.split(target) if s.strip()]
     if len(en) != len(zh):
         return None
-    found = None
+    revision = None
     for original, translated in zip(en, zh, strict=True):
-        # Reordering inside the sentence is normal, but a value or a
-        # subject moving to another sentence invalidates the alignment.
         if sorted(MARKER_PATTERN.findall(original)) != sorted(MARKER_PATTERN.findall(translated)):
             return None
-        lower = original.casefold()
-        if verb := raised_cost(lower, translated):
-            if (
-                found
-                or _UNCERTAIN.search(lower)
-                or target.count(translated) != 1
-                or len(_UP_ZH.findall(translated)) != 1
-                or _DOWN_ZH.search(translated)
-            ):
-                return None
-            # The source specifies improvement, without specifying a sign.
-            # Preserve exactly that reading. No increase/decrease inference.
-            found = (original, translated, verb, "改善")
+        if not (verb := raised_cost(original, translated)):
             continue
-        if not _opposed(lower, translated, INCREASE, DECREASE, _UP_ZH, _DOWN_ZH):
-            continue
-        verbs = [m for pattern in (INCREASE, DECREASE) for m in pattern.finditer(lower)]
-        edits = _UP_ZH.findall(translated) + _DOWN_ZH.findall(translated)
         if (
-            found
-            or len(verbs) != 1
-            or len(edits) != 1
+            revision
+            or _UNCERTAIN.search(original.casefold())
             or target.count(translated) != 1
-            or verbs[0][0] in {"higher", "lower", "growth", "reduction"}
-            or lower[: verbs[0].start()].endswith(("-", "‐", "‑"))
-            or QUALIFIED.search(lower)
-            or NEGATIVE_ZH.search(translated)
-            or _UNCERTAIN.search(lower)
-            or "随" in translated
-            or edits[0].endswith(("于", "至"))
+            or len(_UP_ZH.findall(translated)) != 1
+            or _DOWN_ZH.search(translated)
         ):
             return None
-        found = (
-            original,
-            translated,
-            edits[0],
-            _UP_ZH if INCREASE.fullmatch(verbs[0][0]) else _DOWN_ZH,
-        )
-    return found
+        revision = target.replace(translated, translated.replace(verb, "改善", 1), 1)
+    return revision
 
 
 # Only compare explicit replacements with two preserved, distinct names.

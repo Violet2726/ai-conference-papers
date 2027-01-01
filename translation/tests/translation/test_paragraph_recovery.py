@@ -559,44 +559,33 @@ def test_relative_clause_repair_keeps_the_subject_and_its_description(monkeypatc
 
 
 @pytest.mark.parametrize(
-    "reply, expected",
+    ("source", "draft"),
     [
-        ({"replacement": "减小"}, "减小"),
-        ({"replacement": "增大"}, "增大"),
-        ({"replacement": "降至"}, "增大"),
-        ({"replacement": "大幅减小"}, "增大"),
-        ({"replacement": "另一个值减少了 3 倍"}, "增大"),
-        ({"replacement": "减少", "comment": "replace whole sentence"}, "增大"),
-        ({"replacement": ""}, "增大"),
-        (None, "增大"),
+        ("We stop when the error starts to decrease.", "当误差开始增大时停止。"),
+        ("We reduce generation latency.", "我们提高生成速度。"),
+        ("This increases the processing time.", "这降低了处理速度。"),
     ],
 )
-def test_review_one_reversed_verb_without_changing_its_sentence_or_neighbours(
-    monkeypatch, reply, expected
-):
+def test_opposite_verbs_alone_never_authorize_a_change_of_direction(monkeypatch, source, draft):
     from scisvc.quality.claims import needs_claim_review
     from scisvc.translation.paragraphs import validate_candidate
 
+    # A genuine error and a valid change of measure trigger the same warning.
+    # A second model answer about a verb cannot establish which one we have.
     calls = []
 
-    def complete(messages, **opts):
-        calls.append(opts)
-        data = json.loads(messages[-1]["content"])
-        assert data == {
-            "source": "We stop when the error starts to decrease",
-            "translation": "当误差开始增大时停止",
-            "verb": "增大",
-        }
-        return json.dumps(reply) if reply is not None else "invalid"
+    def complete(*args, **kwargs):
+        calls.append(kwargs)
+        return json.dumps({"replacement": "提高" if "降低" in draft else "降低"})
 
     session = _translator_with_completion(monkeypatch, complete)
-    src = "We use 16 bins. We stop when the error starts to decrease. We then evaluate the model."
+    src = f"We use 16 bins. {source} We then evaluate the model."
     masked, markers = session._protect_engine_input(src)
-    claim = "我们使用 [[V1]] 个区间。当误差开始增大时停止。随后评估模型。"
+    claim = f"我们使用 [[V1]] 个区间。{draft}随后评估模型。"
     result = validate_candidate(session, src, masked, claim, markers)
-    assert result == f"我们使用 16 个区间。当误差开始{expected}时停止。随后评估模型。"
-    assert needs_claim_review(src, result) == (expected == "增大")
-    assert calls == [{"request_kind": "paragraph_repair", "json_mode": True}]
+    assert result == f"我们使用 16 个区间。{draft}随后评估模型。"
+    assert needs_claim_review(src, result)
+    assert not calls
 
 
 @pytest.mark.parametrize(
@@ -624,8 +613,8 @@ def test_improvement_has_a_unique_neutral_reading_without_a_second_request(
     assert not needs_claim_review(src, result)
 
 
-def test_only_one_unambiguous_unqualified_movement_is_eligible_for_review():
-    from scisvc.quality.claims import reversed_predicate
+def test_only_one_unambiguous_unqualified_improvement_can_be_restored():
+    from scisvc.quality.claims import neutral_improvement
 
     for original, candidate in (
         ("The error may decrease.", "误差可能升高。"),
@@ -649,7 +638,7 @@ def test_only_one_unambiguous_unqualified_movement_is_eligible_for_review():
             "[[V2]] 提高了词错误率。[[V1]] 并未如此。",
         ),
     ):
-        assert reversed_predicate(original, candidate) is None
+        assert neutral_improvement(original, candidate) is None
 
 
 @pytest.mark.parametrize(

@@ -14,8 +14,8 @@ from scisvc.protection import restore
 from scisvc.quality.changes import margins_confirmed, misplaced_margin
 from scisvc.quality.claims import (
     needs_claim_review,
+    neutral_improvement,
     reversed_condition,
-    reversed_predicate,
 )
 from scisvc.quality.language import incomplete_clause, unfinished_link
 from scisvc.quality.measurements import timing_alignment
@@ -40,7 +40,6 @@ if TYPE_CHECKING:
 from scisvc.translation.recovery import (
     repair_translation,
     restore_model_text,
-    review_predicate,
 )
 from scisvc.translation.sentence_repair import repair_short_line, translate_by_sentence
 
@@ -209,32 +208,29 @@ def validate_candidate(
     # An ellipsis alone is reviewable, not proof of an omission. In
     # quoted model answers the source itself may end mid-sentence.
     unfinished = candidate and unfinished_link(source, translated)
-    conflict = candidate and not unfinished and reversed_predicate(protected_source, candidate)
     # Sentence recovery discards the bad whole-paragraph candidate. Its
     # restored output still has measurable rates and the fresh translation
     # below needs only the source. Never send the rejected text for review.
     timing = timing_alignment(source, translated) is False
     results = result_alignment(source, translated) is False
     margin = misplaced_margin(source, translated)
-    if (
-        unfinished
-        or timing
-        or results
-        or margin
-        or (conflict and needs_claim_review(source, translated))
-    ):
+    reassigned = timing or results or margin
+    # Opposite verbs can express the same fact using reciprocal metrics.
+    # Only restore a literal improvement here, never guess a sign.
+    revision = None
+    if candidate and not (unfinished or reassigned):
+        revision = neutral_improvement(protected_source, candidate)
+    if unfinished or reassigned or (revision and needs_claim_review(source, translated)):
         # The first candidate passed every structural check. Try once,
         # keeping it for review if the edit loses content or introduces
         # a new warning. Never start a cascade of speculative repairs.
         try:
-            if conflict and not timing and not results and not margin:
-                revision = review_predicate(session, candidate, conflict)
-            else:
+            if revision is None:
                 revision = repair_translation(
                     session,
                     protected_source,
                     # Do not prime a new translation with the wrong assignments.
-                    "" if timing or results or margin else candidate,
+                    "" if reassigned else candidate,
                     markers,
                     layout_label=layout_label,
                     validation_details={
