@@ -4,7 +4,7 @@ import re
 from collections import Counter
 
 from scisvc.quality.measurements import _UNITS
-from scisvc.text_shape import MARKER_PATTERN, RICH_TAG_PATTERN
+from scisvc.text_shape import MARKER_PATTERN, RICH_TAG_PATTERN, source_sentences
 
 # A reported quantity and its named context are different roles. Their
 # *order* is language-dependent. Do not infer a swap from order or from
@@ -119,14 +119,26 @@ def score_bindings(text: str) -> dict[tuple[int, int], str]:
 def result_roles(source: str, markers: dict[str, str]) -> dict[str, str]:
     """Return only closed role names for plain slots. No paper text becomes an instruction."""
     roles = {}
+    scales = set()
     for match in _reports(source, markers):
         value, scale, place = match["value"], match["unit"], match["name"]
         if value not in markers or place not in markers or (scale and scale not in markers):
             continue
         roles[place] = "Setting"
-        roles[value] = "Score" if _SCORE.fullmatch(markers[value]) else "Value"
+        if score := _SCORE.fullmatch(markers[value]):
+            scales.add(score[2])
+            roles[value] = "Score"
+        else:
+            roles[value] = "Value"
         if scale:
             roles[scale] = "Measure"
+    # score_bindings already established these complete values. The noun
+    # after a conjunction can be another score, not another benchmark.
+    # Keep its type without claiming it has a particular evaluation setting.
+    if scales:
+        for token, raw in markers.items():
+            if (score := _SCORE.fullmatch(raw)) and score[2] in scales:
+                roles.setdefault(token, "Score")
     return roles
 
 
@@ -199,6 +211,58 @@ def _parallel_alignment(pairs: dict[str, str], target: str) -> bool | None:
     return [pairs[name] for name in ordered[0]] == ordered[1]
 
 
+def _score_series(source: str, target: str):
+    """Check the types of coordinated arguments when only one setting is given.
+
+    Never invent a setting for the other scores. A locative list containing
+    both the benchmark and one of its measured quantities is evidence of a
+    role error. Reordered scores alone say nothing about reordered subjects.
+    """
+    if "respectively" not in source or "在" not in target:
+        return
+    for sentence in source_sentences(source):
+        if "respectively" not in sentence:
+            continue
+        reports = list(_reports(sentence, {}))
+        if len(reports) != 1:
+            continue
+        report = reports[0]
+        unit = report["unit"]
+        if not unit or unit.lower() in _UNITS:
+            continue
+        values = [m[1] for m in _SCORE.finditer(sentence) if m[2] == unit]
+        if len(values) < 2 or len(set(values)) != len(values):
+            continue
+        name = report["name"]
+        scores = [value + unit for value in values]
+        ordered = _LIST_JOIN.pattern.join(map(re.escape, scores))
+        setting = _whole(name)
+        evidence = []
+        for clause in re.split(r"[。；;!?！？\n]", target):
+            if not setting.search(clause) or unit not in clause:
+                continue
+            compact = re.sub(r"\s+", "", clause)
+            for group in re.finditer(r"在([^在上中]{1,128})[上中]", compact):
+                items = _LIST_JOIN.split(group[1])
+                outcome = re.match(_OUTCOME, compact[group.end() :])
+                result = compact[group.end() + outcome.end() :] if outcome else ""
+                # Check complete operands as well as a number split from
+                # its unit across the predicate. A bare threshold, an input
+                # size or a score used as a baseline is not proof of this.
+                if set(scores).intersection(items) and (name in items or setting.match(result)):
+                    evidence.append(False)
+                if result and set(values).intersection(items):
+                    if re.match(rf"{re.escape(unit)}(?![A-Za-z0-9_-])", result):
+                        evidence.append(False)
+                if (
+                    items == [name]
+                    and "分别" in compact
+                    and re.search(rf"(?<![\d.+−-]){ordered}(?![a-zA-Z0-9_-])", compact)
+                ):
+                    evidence.append(True)
+        yield all(evidence) if evidence else None
+
+
 def result_alignment(source: str, target: str) -> bool | None:
     """Check both explicit pairings and individually stated settings."""
     if "在" not in target and "respectively" not in source:
@@ -209,6 +273,7 @@ def result_alignment(source: str, target: str) -> bool | None:
         _parallel_alignment({k[0]: v[0] for k, v in group}, target)
         for group in _parallel_results(source, {})
     ]
+    checks.extend(_score_series(source, target))
     location = _setting_alignment(source, target)
     if location is False or False in checks:
         return False

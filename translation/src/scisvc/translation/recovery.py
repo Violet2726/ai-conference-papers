@@ -297,7 +297,8 @@ def repair_translation(
             else ""
         )
         + (
-            " Check results_by_setting. For 'respectively', keep both lists in source order "
+            " Check results_by_setting if present. A Score is an outcome, never a Setting. "
+            "For 'respectively', keep the measurement and subject lists in source order "
             "and mark them with 分别. Otherwise write one explicit clause per setting, "
             "beginning 在 … 上. Keep names, values, qualifiers and direction together."
             if details.get("changed_results")

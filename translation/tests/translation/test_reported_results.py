@@ -97,6 +97,64 @@ def test_unscoped_repeated_measure_is_still_a_score():
     assert list(slots.values()) == ["51.9 BLEU", "WMT14", "52.2 BLEU"]
     assert restore(text, slots) == source
     assert not results_by_setting(text, slots)
+    prompt, typed = label_expressions(text, slots)
+    assert prompt == (
+        "The methods yield [[Score_V1]] on [[Setting_V2]] and [[Score_V3]], respectively."
+    )
+    assert not results_by_setting(prompt, typed)
+    assert restore(prompt, typed) == source
+
+
+def test_a_measured_score_cannot_join_the_list_of_benchmarks():
+    source = (
+        "The reference reached 75.2 mAP on DATA-X. "
+        "The alternatives obtain 71.4 mAP on DATA-X and 75.2 mAP, respectively."
+    )
+    lead = "基准在 DATA-X 上达到 75.2 mAP。"
+    bad = "两种方案分别在 DATA-X 和 75.2 mAP 上得到 71.4 mAP。"
+    assert result_alignment(source, lead + bad) is False
+    assert needs_claim_review(source, lead + bad)
+    assert result_alignment(source, lead + "在 71.4 mAP 上的结果为 DATA-X 和 75.2 mAP。") is False
+    assert (
+        result_alignment(source, lead + "在 DATA-X 上取得 71.4 mAP，在 75.2 上取得 mAP。") is False
+    )
+    assert (
+        result_alignment(source, lead + "在 DATA-X 上以 71.4 mAP 为基础，在 75.2 上继续评估。")
+        is None
+    )
+    assert (
+        result_alignment(source, lead + "在 DATA-X 上，两种方案分别得到 71.4 mAP 和 75.2 mAP。")
+        is True
+    )
+    # No claim about order when methods might have moved with their results.
+    assert result_alignment(source, lead + "在 DATA-X 上分别为 75.2 mAP 和 71.4 mAP。") is None
+    assert result_alignment(source, lead + "在 DATA-X 和 75.2 mAP 的门槛下比较两种方法。") is None
+    assert result_alignment(source, "在 DATA-X 验证时，在 71.4 mAP 上取得进一步提升。") is None
+    assert result_alignment(source, "在 DATA-XY 上得到 71.4 mAP，在 75.2 上取得 mAP。") is None
+    assert result_alignment(source, lead + "在 DATA-X 和 DATA-Y 上分别测得 71.4 和 75.2。") is None
+    assert (
+        result_alignment(source, lead + "在 DATA-X 上，分别得到 71.4 mAP 和 75.2 mAP 的提升。")
+        is not False
+    )
+
+
+def test_mixed_result_roles_require_a_verified_repair(monkeypatch):
+    source = "The systems achieved 8.2 WER on CORPUS-A and 6.4 WER, respectively."
+    seen = []
+
+    def complete(messages, **_):
+        seen.append(messages[-1]["content"])
+        return json.dumps(
+            {"translation": "两个系统在[[Setting_V2]]上分别取得[[Score_V1]]和[[Score_V3]]的成绩。"}
+        )
+
+    session = _translator_with_completion(monkeypatch, complete)
+    protected, slots = session._protect_engine_input(source)
+    candidate = "两个系统分别在[[Setting_V2]]与[[Score_V3]]上达到[[Score_V1]]。"
+    revised = validate_candidate(session, source, protected, candidate, slots)
+    assert len(seen) == 1 and candidate not in seen[0]
+    assert result_alignment(source, revised) is True
+    assert not needs_claim_review(source, revised)
 
 
 def test_complete_scores_preserve_relative_gain_roles_and_leave_other_sentences_alone():
