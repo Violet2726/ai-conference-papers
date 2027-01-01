@@ -12,7 +12,9 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 build() {
   local repo="$1" rev="$2" name="${1##*/}"
-  local pkg="$work/$name" source="$work/vendor/$name"
+  # SwiftPM uses the directory basename as the package identity. Keep the
+  # probe distinct from its dependency even with identical product names.
+  local pkg="$work/$name/Probe" source="$work/vendor/$name"
   mkdir -p "$pkg/Sources/Probe" "$source"
   git -C "$source" init -q
   git -C "$source" fetch -q --depth=1 "https://github.com/$repo.git" "$rev"
@@ -26,7 +28,7 @@ import PackageDescription
 let package = Package(
     name: "Probe",
     platforms: [.macOS(.v14)],
-    dependencies: [.package(path: "../vendor/$name")],
+    dependencies: [.package(path: "../../vendor/$name")],
     targets: [.executableTarget(name: "Probe", dependencies: [.product(name: "$name", package: "$name")])]
 )
 SWIFT

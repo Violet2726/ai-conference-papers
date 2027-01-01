@@ -78,7 +78,7 @@ const examples = [
 const cases = [...examples.map((latex) => ({ latex, display: false, count: 0 })), ...values]
 function benchmark(folder: string) {
   const engine = folder.split('/').at(-1)!
-  const binary = join(folder, '.build/release/Probe')
+  const binary = join(folder, 'Probe/.build/release/Probe')
   const target = join(output, engine)
   mkdirSync(target, { recursive: true })
   const status: Record<string, number> = {}
