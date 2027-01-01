@@ -8,7 +8,7 @@ final class ReadingSession {
     let url: URL
     let analysis: DocumentAnalysis
     let matches: DocumentMatches
-    @ObservationIgnored let view = PDFView(frame: .zero)
+    @ObservationIgnored let view = ReadingPDFView(frame: .zero)
     @ObservationIgnored private var analysisTask: Task<Void, Never>?
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var lastSaved: ReadingViewport?
@@ -16,7 +16,7 @@ final class ReadingSession {
     @ObservationIgnored private var lastWrite = 0
     @ObservationIgnored private var positioning = false
     @ObservationIgnored private var closed = false
-    @ObservationIgnored private var restoring = true
+    private(set) var restoring = true
     @ObservationIgnored private var oldWidth: CGFloat = 0
     private(set) var page: Int
     private(set) var areas: [ReadingRegion] = [.full]
@@ -79,25 +79,43 @@ final class ReadingSession {
     }
 
     func resize() {
-        guard view.bounds.width > 0, view.bounds.height > 0, abs(view.bounds.width - oldWidth) > 1 else { return }
+        guard !closed, !positioning, view.window != nil, !view.bounds.isEmpty,
+              abs(view.bounds.width - oldWidth) > 1 else { return }
         let old = oldWidth
         oldWidth = view.bounds.width
         if restoring {
-            restoring = false
+            view.autoScales = false
+            view.layoutDocumentView()
+            if let target = view.document?.page(at: page - 1) { view.go(to: target) }
             position(at: page, region: base, point: initial.point, widthRatio: initial.widthRatio)
-            if let quote = openingExcerpt {
-                openingExcerpt = nil
-                locate(quote, remember: false)
-            } else if let region = initial.region {
-                focusing = true
-                inspect(page, navigate: false, point: initial.point, restoringRegion: region)
-            } else if refocus {
-                focusing = true
-                inspect(page, navigate: true, point: initial.point)
-            }
+            DispatchQueue.main.async { [weak self] in self?.finishRestore() }
         } else {
             let point = viewport(relativeTo: old)
             position(at: page, region: focusing ? areas[area] : base, point: point?.point, widthRatio: point?.widthRatio)
+        }
+    }
+
+    private func finishRestore() {
+        guard !closed, restoring, let target = view.document?.page(at: page - 1) else { return }
+        view.layoutIfNeeded()
+        guard view.visiblePages.contains(target), viewport() != nil else {
+            // Do not overwrite the saved location with a transient first page.
+            LocalTiming.report("PDF restore failed visibility check")
+            issue = "未能定位到上次阅读的位置。请关闭后重新打开文件。"
+            return
+        }
+        restoring = false
+        LocalTiming.report("PDF restored visible page")
+        scheduleSave()
+        if let quote = openingExcerpt {
+            openingExcerpt = nil
+            locate(quote, remember: false)
+        } else if let region = initial.region {
+            focusing = true
+            inspect(page, navigate: false, point: initial.point, restoringRegion: region)
+        } else if refocus {
+            focusing = true
+            inspect(page, navigate: true, point: initial.point)
         }
     }
 
@@ -208,7 +226,11 @@ final class ReadingSession {
 
     func jump(_ index: Int, landmark: ReadingLandmark? = nil) {
         guard index > 0 && index <= file.pages else { return }
-        if let here = viewport() { trail.leave(here) }
+        guard let here = viewport() else {
+            issue = "当前阅读位置尚未就绪，请稍后再试。"
+            return
+        }
+        trail.leave(here)
         endFind()
         guard let landmark, var heading = landmark.point else { turn(to: index, last: false); return }
         // Embedded outlines often refer to only one half. Follow the

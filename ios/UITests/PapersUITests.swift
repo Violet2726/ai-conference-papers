@@ -179,6 +179,18 @@ final class PapersUITests: XCTestCase {
         XCTAssertTrue(app.buttons["tag-Agents"].waitForExistence(timeout: 10))
     }
 
+    // The toolbar can name a saved destination while PDFKit is still
+    // displaying page one. Independently inspect the page under the center.
+    private func expectVisiblePage(_ page: Int, in app: XCUIApplication,
+                                   file: StaticString = #filePath, line: UInt = #line) {
+        let viewport = app.descendants(matching: .any).matching(identifier: "pdfViewport").firstMatch
+        let actual = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == 'pdfViewport' AND value == %@", "当前可见第 \(page) 页")).firstMatch
+        XCTAssertTrue(actual.waitForExistence(timeout: 8),
+                      "Expected rendered page \(page), PDFKit reports \(String(describing: viewport.value))",
+                      file: file, line: line)
+    }
+
     func testPublishedPDFAndOfflineResume() throws {
         let app = launch()
         let field = app.searchFields.firstMatch
@@ -270,6 +282,7 @@ final class PapersUITests: XCTestCase {
         copy.tap()
         XCTAssertTrue(page.waitForExistence(timeout: 10))
         XCTAssertEqual(page.label, "跳至页码，当前第 3 页")
+        expectVisiblePage(3, in: app)
         capture("Reopened PDF")
         page.tap()
         let index = app.buttons["章节"]
@@ -283,6 +296,7 @@ final class PapersUITests: XCTestCase {
         XCTAssertTrue(back.waitForExistence(timeout: 12))
         back.tap()
         XCTAssertTrue(page.wait(for: \.label, toEqual: "跳至页码，当前第 3 页", timeout: 12))
+        expectVisiblePage(3, in: app)
         for (mode, entry, target, attachment) in [
             ("图表", "table-0", 4, "Tables"),
             ("公式", "equation-0", 2, "Equations")
@@ -296,6 +310,7 @@ final class PapersUITests: XCTestCase {
             capture(attachment)
             first.tap()
             XCTAssertTrue(page.wait(for: \.label, toEqual: "跳至页码，当前第 \(target) 页", timeout: 15))
+            expectVisiblePage(target, in: app)
             capture("Jump to \(attachment)")
             XCTAssertTrue(back.waitForExistence(timeout: 12))
             back.tap()
@@ -322,7 +337,8 @@ final class PapersUITests: XCTestCase {
             XCTAssertTrue(field.waitForExistence(timeout: 20))
             type(paper, in: field, app: app)
             let hit = app.descendants(matching: .any).matching(identifier: "hit-" + paper).firstMatch
-            XCTAssertTrue(hit.waitForExistence(timeout: 25))
+            XCTAssertTrue(hit.waitForExistence(timeout: 25), "Expected \(paper) after entering its identifier")
+            XCTAssertFalse(app.descendants(matching: .any)["searching"].exists)
             hit.tap()
             let open = app.buttons["openPDF"]
             XCTAssertTrue(open.waitForExistence(timeout: 15))
@@ -334,6 +350,7 @@ final class PapersUITests: XCTestCase {
             let current = app.buttons.matching(state).firstMatch
             XCTAssertTrue(current.waitForExistence(timeout: 25))
             XCTAssertEqual(current.label, "跳至页码，当前第 \(page) 页")
+            expectVisiblePage(page, in: app)
         }
         func choose(_ label: String) {
             let menu = app.buttons["readerEditions"]

@@ -3,24 +3,24 @@ import PapersCore
 
 /// Each drill-down keeps its own query, filters and scroll position on the same stack.
 struct LinkedSearch: View {
-    @State private var query: Query
+    @State private var search: CatalogSearch
 
     init(author: String) {
         var value = Query()
         value.author = author
         value.sort = .year
-        _query = State(initialValue: value)
+        _search = State(initialValue: CatalogSearch(value))
     }
 
     init(topic: String) {
         var value = Query()
         value.topics = [topic]
         value.sort = .year
-        _query = State(initialValue: value)
+        _search = State(initialValue: CatalogSearch(value))
     }
 
     var body: some View {
-        SearchView(query: $query, linked: true)
+        SearchView(search: search, linked: true)
             .toolbar(.hidden, for: .tabBar)
     }
 }

@@ -87,15 +87,13 @@ struct PapersTabs: View {
     @Bindable var workspace: Workspace
     let replace: (Workspace) -> Void
     @State private var selected = SectionTab.search
-    @State private var query = Query()
-    @State private var searchSession = UUID()
+    @State private var search = CatalogSearch()
 
     var body: some View {
         TabView(selection: $selected) {
             Tab("书库", systemImage: "books.vertical", value: .library) {
                 LibraryView(account: $workspace.presentAccount) { saved in
-                    query = saved
-                    searchSession = UUID()
+                    search = CatalogSearch(saved)
                     selected = .search
                 }
             }
@@ -103,12 +101,12 @@ struct PapersTabs: View {
                 TranslationsView(account: $workspace.presentAccount)
             }.badge(workspace.translations.current.count)
             Tab(value: .search, role: .search) {
-                NavigationStack { SearchView(query: $query) }
-                    .id(searchSession)
+                NavigationStack { SearchView(search: search) }
+                    .id(ObjectIdentifier(search))
             }
         }
         .onAppear { LocalTiming.report("Tabs visible") }
-        .onChange(of: workspace.pin) { searchSession = UUID() }
+        .onChange(of: workspace.pin) { search = CatalogSearch(search.query) }
         .onChange(of: selected) { LocalTiming.report("Tab changed") }
         .sheet(isPresented: $workspace.presentAccount) { AccountView(replace: replace) }
         .alert("未完成操作", isPresented: Binding(get: { workspace.issue != nil }, set: { if !$0 { workspace.issue = nil } })) {

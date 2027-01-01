@@ -186,7 +186,7 @@ private struct ReadingControls: View {
 
     var body: some View {
         PDFSurface(session: session)
-            .onGeometryChange(for: CGSize.self, of: { $0.size }) { _ in session.resize() }
+            .allowsHitTesting(!session.restoring)
             .onReceive(NotificationCenter.default.publisher(for: .PDFViewPageChanged, object: session.view)) { _ in
                 session.changePage()
             }
@@ -204,19 +204,24 @@ private struct ReadingControls: View {
                     }
                 }
                 ToolbarItem(placement: .principal) {
-                    Button { jump = true } label: {
-                        VStack(spacing: 0) {
-                            Text("\(session.page) / \(session.file.pages)").font(.headline.monospacedDigit())
-                            Text(session.file.origin.first == nil ? session.file.origin.kind.label :
-                                 "\(session.file.origin.kind.label) · 源第 \(session.sourcePage) 页")
-                                .font(.caption2).foregroundStyle(.secondary)
-                        }
-                    }.accessibilityLabel("跳至页码，当前第 \(session.page) 页")
-                        .accessibilityValue("\(session.file.origin.kind.label)，原文第 \(session.sourcePage) 页")
-                        .accessibilityIdentifier("readerPage")
+                    if session.restoring {
+                        ProgressView().accessibilityLabel("正在定位阅读位置")
+                    } else {
+                        Button { jump = true } label: {
+                            VStack(spacing: 0) {
+                                Text("\(session.page) / \(session.file.pages)").font(.headline.monospacedDigit())
+                                Text(session.file.origin.first == nil ? session.file.origin.kind.label :
+                                     "\(session.file.origin.kind.label) · 源第 \(session.sourcePage) 页")
+                                    .font(.caption2).foregroundStyle(.secondary)
+                            }
+                        }.accessibilityLabel("跳至页码，当前第 \(session.page) 页")
+                            .accessibilityValue("\(session.file.origin.kind.label)，原文第 \(session.sourcePage) 页")
+                            .accessibilityIdentifier("readerPage")
+                    }
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button("查找", systemImage: "magnifyingglass") { find = true }
+                        .disabled(session.restoring)
                         .accessibilityIdentifier("readerFind")
                     Menu("阅读选项", systemImage: "ellipsis") {
                         if session.trail.canAdvance {
@@ -236,7 +241,7 @@ private struct ReadingControls: View {
                     if let index = session.matches.current {
                         matchTools(index)
                     } else {
-                        pageTools
+                        pageTools.disabled(session.restoring)
                     }
                 }
             }

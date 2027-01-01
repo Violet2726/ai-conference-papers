@@ -3,30 +3,15 @@ import UniformTypeIdentifiers
 import PapersCore
 
 struct SearchView: View {
-    @Binding var query: Query
+    let search: CatalogSearch
     var linked = false
     private var catalog: Catalog { workspace.catalog }
     @Environment(Workspace.self) private var workspace
-    @State private var applied: Request?
-    @State private var submitted: Request?
-    @State private var entry: (query: Query, input: Query.Input)?
-    @State private var page: SearchPage?
-    @State private var rows = [Paper]()
-    @State private var evidence = [String: SearchEvidence]()
-    private struct Request: Hashable {
-        let query: Query
-        let input: Query.Input?
-        let attempt: Int
+    private var query: Query {
+        get { search.query }
+        nonmutating set { search.replace(newValue, in: catalog) }
     }
-    private var currentRequest: Request {
-        Request(query: query, input: entry?.query == query ? entry?.input : nil, attempt: retry)
-    }
-    private var resolved: Query {
-        applied == currentRequest ? page?.query ?? query : query
-    }
-    @State private var failure: String?
-    @State private var retry = 0
-    @State private var nextFailure: String?
+    private var resolved: Query { search.page?.query ?? query }
     @State private var filters = false
     @State private var help = false
     @State private var importing = false
@@ -50,8 +35,7 @@ struct SearchView: View {
                 let phrase = text.count > query.q.count + 1 && text.contains(where: \.isWhitespace)
                 var edited = query
                 edited.q = text
-                entry = (edited, phrase ? .paste : .text)
-                query = edited
+                search.replace(edited, input: phrase ? .paste : .text, in: catalog)
             }
         })
     }
@@ -64,7 +48,6 @@ struct SearchView: View {
 
     var body: some View {
         @Bindable var workspace = workspace
-        let request = currentRequest
         List {
             if query == Query() {
                 directory
@@ -77,18 +60,19 @@ struct SearchView: View {
                     }
                     .accessibilityIdentifier("clearFilters")
                 }
-                if applied != request {
-                    ProgressView().frame(maxWidth: .infinity)
-                        .accessibilityLabel("正在检索论文")
-                } else if let failure {
+                if let failure = search.failure {
                     ContentUnavailableView {
                         Label("暂时无法完成检索", systemImage: "magnifyingglass")
                     } description: { Text(failure) } actions: {
-                        Button("重试") { retry += 1 }
+                        Button("重试") { search.resume(in: catalog) }
                         if canNarrow { Button("仅搜已下载届次") { narrow() } }
                     }
-                } else if let page {
+                } else if let page = search.page {
                     results(page)
+                } else {
+                    ProgressView().frame(maxWidth: .infinity)
+                        .accessibilityLabel("正在检索论文")
+                        .accessibilityIdentifier("searching")
                 }
             }
         }
@@ -105,9 +89,9 @@ struct SearchView: View {
                 ToolbarItem(placement: .topBarLeading) { AccountButton(presented: $workspace.presentAccount) }
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
-                if applied == request, let page { PinSearch(query: page.query) }
+                if let page = search.page { PinSearch(query: page.query) }
                 Menu("检索操作", systemImage: "ellipsis") {
-                    if applied == request, page != nil {
+                    if search.page != nil {
                         Button("分享检索", systemImage: "square.and.arrow.up") { sharing = true }
                             .accessibilityIdentifier("shareSearch")
                     }
@@ -130,7 +114,7 @@ struct SearchView: View {
         }
         .sheet(isPresented: $help) { SearchGuide(info: catalog.info) }
         .sheet(isPresented: $sharing) {
-            if let page { ShareSearch(query: page.query, total: page.total, loaded: rows) }
+            if let page = search.page { ShareSearch(query: page.query, total: page.total, loaded: search.rows) }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
             switch result {
@@ -139,57 +123,11 @@ struct SearchView: View {
             }
         }
         .sheet(item: $review) { input in
-            ReviewSheet(input: input) { entry = nil; query = $0 }
+            ReviewSheet(input: input) { query = $0 }
         }
-        .onChange(of: request) { _, next in
-            if submitted != next { submitted = nil }
-            if entry?.query != next.query { entry = nil }
-        }
-        .onSubmit(of: .search) {
-            if applied == currentRequest, let page { remember(page.query) }
-            else { submitted = currentRequest }
-        }
-        .task(id: request) { await load(request) }
-    }
-
-    // Use exactly the value SwiftUI associated with the task. A live binding
-    // can already contain a later keystroke while views are being reconciled.
-    // Never clear another request's results on entry to a cancelled task.
-    private func load(_ request: Request) async {
-        guard !Task.isCancelled, request != applied || failure != nil else { return }
-        if request.query == Query() {
-            applied = nil
-            page = nil
-            rows.removeAll()
-            evidence.removeAll()
-            failure = nil
-            nextFailure = nil
-            return
-        }
-        do {
-            if !request.query.q.isEmpty { try await Task.sleep(for: .milliseconds(240)) }
-            let started = ContinuousClock.now
-            let result = try await catalog.search(request.query, limit: SearchPage.firstBatch,
-                                                  explaining: true, input: request.input)
-            try Task.checkCancellation()
-            evidence = result.evidence
-            rows = result.items
-            page = result
-            failure = nil
-            if submitted == request {
-                submitted = nil
-                remember(result.query)
-            }
-            LocalTiming.report("First results", since: started)
-        } catch {
-            guard !Task.isCancelled else { return }
-            page = nil
-            rows.removeAll()
-            evidence.removeAll()
-            failure = error.localizedDescription
-        }
-        nextFailure = nil
-        applied = request
+        .onAppear { search.resume(in: catalog) }
+        .onDisappear { search.pause() }
+        .onSubmit(of: .search) { search.submit(remember) }
     }
 
     private func remember(_ request: Query) {
@@ -276,22 +214,8 @@ struct SearchView: View {
         }
     }
 
-    private func nextPage() async {
-        guard let page, applied == currentRequest else { return }
-        let request = currentRequest, offset = rows.count
-        do {
-            let next = try await catalog.search(page.query, offset: offset,
-                                                limit: SearchPage.nextBatch, explaining: true)
-            guard !Task.isCancelled && request == currentRequest && offset == rows.count else { return }
-            guard !next.items.isEmpty else { throw CatalogError.integrity }
-            evidence.merge(next.evidence) { _, fresh in fresh }
-            rows.append(contentsOf: next.items)
-        } catch {
-            if !Task.isCancelled && request == currentRequest && rows.count == offset { nextFailure = error.localizedDescription }
-        }
-    }
-
     @ViewBuilder private func results(_ page: SearchPage) -> some View {
+        let rows = search.rows
         if rows.isEmpty {
             ContentUnavailableView(page.outsideScope ? "论文在所选范围之外" : "没有匹配的论文",
                                    systemImage: "doc.text.magnifyingglass",
@@ -299,25 +223,25 @@ struct SearchView: View {
                 .accessibilityIdentifier("noResults")
         } else {
             Section {
-                if currentRequest.input != nil, page.query.q.hasPrefix("title:\""),
+                if search.input != nil, page.query.q.hasPrefix("title:\""),
                    page.query.q != query.q.trimmingCharacters(in: .whitespacesAndNewlines) {
-                    Button { entry = nil } label: {
+                    Button { search.replace(query, in: catalog) } label: {
                         Label("按题名匹配 · 改用原输入检索", systemImage: "arrow.uturn.backward")
                             .font(.subheadline)
                     }.accessibilityIdentifier("literalSearch")
                 }
                 ForEach(rows) { paper in
-                    PaperLink(card: paper, evidence: evidence[paper.id], origin: page.query)
+                    PaperLink(card: paper, evidence: search.evidence[paper.id], origin: page.query)
                         .accessibilityIdentifier("hit-" + paper.id)
                 }
                 if rows.count < page.total {
-                    if let nextFailure {
+                    if let nextFailure = search.nextFailure {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(nextFailure).font(.callout).foregroundStyle(.secondary)
-                            Button("重新加载后续结果") { self.nextFailure = nil }
+                            Button("重新加载后续结果") { search.retryNextPage() }
                         }
                     } else {
-                        ProgressView().frame(maxWidth: .infinity).id(rows.count).task { await nextPage() }
+                        ProgressView().frame(maxWidth: .infinity).id(rows.count).task { await search.nextPage(in: catalog) }
                     }
                 }
             } header: {

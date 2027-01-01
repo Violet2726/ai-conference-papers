@@ -2,10 +2,24 @@ import PDFKit
 import SwiftUI
 import PapersCore
 
-struct PDFSurface: UIViewRepresentable {
+/// Report what PDFKit actually displays, independent of the requested
+/// destination in the navigation bar. Keep the document's accessible children.
+final class ReadingPDFView: PDFView {
+    override var accessibilityValue: String? {
+        get {
+            guard let document, !bounds.isEmpty,
+                  let center = page(for: CGPoint(x: bounds.midX, y: bounds.midY), nearest: true),
+                  visiblePages.contains(center) else { return super.accessibilityValue }
+            return "当前可见第 \(document.index(for: center) + 1) 页"
+        }
+        set { super.accessibilityValue = newValue }
+    }
+}
+
+struct PDFSurface: UIViewControllerRepresentable {
     let session: ReadingSession
 
-    func makeUIView(context: Context) -> PDFView {
+    func makeUIViewController(context: Context) -> Controller {
         let view = session.view
         view.delegate = context.coordinator
         let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.scrolled(_:)))
@@ -16,11 +30,37 @@ struct PDFSurface: UIViewRepresentable {
         tap.cancelsTouchesInView = false
         tap.delegate = context.coordinator
         view.addGestureRecognizer(tap)
-        return view
+        return Controller(session)
     }
 
-    func updateUIView(_ uiView: PDFView, context: Context) {
-        DispatchQueue.main.async { session.resize() }
+    func updateUIViewController(_ controller: Controller, context: Context) {}
+
+    /// PDFKit can still lay out page one after SwiftUI has proposed the
+    /// final width. Restore after presentation, not from updateUIView.
+    final class Controller: UIViewController {
+        let session: ReadingSession
+        private var appeared = false
+
+        init(_ session: ReadingSession) {
+            self.session = session
+            super.init(nibName: nil, bundle: nil)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func loadView() { view = session.view }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            appeared = true
+            session.resize()
+        }
+
+        override func viewDidLayoutSubviews() {
+            super.viewDidLayoutSubviews()
+            if appeared { session.resize() }
+        }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(session) }
