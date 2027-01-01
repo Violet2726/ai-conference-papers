@@ -83,4 +83,4 @@ Share a review file or append the public fragment returned by `link` to a matchi
 
 The [MIT license](LICENSE) covers the SDK and clients. The [translation engine](translation/LICENSE) uses AGPL-3.0-only. Follow `evidence.abstract.locator` to the text source. A separate `evidence.preprint` link identifies a related revision. Check the publication before citing a claim. See [coverage and limits](docs/sources.md) and [attribution](docs/data-disclaimer.md).
 
-A model host may have its own cost and terms. The SDK neither installs nor calls either product. Report corrections with the public ID, snapshot and source through the [project issue tracker](https://github.com/Violet2726/ai-conference-papers/issues).
+Hosted translation is optional and subject to the provider’s terms and fees. The SDK searches offline and sends no papers to a model. Report corrections with the public ID, snapshot and source through the [project issue tracker](https://github.com/Violet2726/ai-conference-papers/issues).

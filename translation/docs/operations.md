@@ -78,10 +78,10 @@ BWRAP_PATH=/usr/bin/bwrap
 
 ### Paper retrieval by ID
 
-Use `confpapers/data/` from a pinned `sdk` checkout with catalog contract 5. The translation API stays at `/v1`. The service reads only the manifest and the locator blocks. For a minimal copy, keep `manifest.json` byte-for-byte and all files with role `locator`, using their unchanged relative paths. The service reads no Python code from this directory. Use the snapshot from the same checkout’s `confpapers/pin.json`. Compare that value with the SHA-256 of the local manifest before enabling retrieval. Recheck both settings when replacing the catalog.
+Use `paperdata/release/` from a trusted checkout with catalog contract 5. The translation API stays at `/v1`. The service reads only the manifest and the locator blocks. For a minimal copy, keep `manifest.json` byte-for-byte and all files with role `locator`, using their unchanged relative paths. The service reads no Python code from this directory. Use the snapshot from the same checkout’s `paperdata/pin.json`. Compare that value with the SHA-256 of the local manifest before enabling retrieval. Recheck both settings when replacing the catalog.
 
 ~~~dotenv
-CATALOG_DIR=/absolute/path/to/confpapers/data
+CATALOG_DIR=/absolute/path/to/paperdata/release
 SNAPSHOT=<trusted-manifest-sha256>
 PAPER_PDF_HOST_ALLOWLIST=aclanthology.org,proceedings.mlr.press
 ~~~

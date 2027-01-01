@@ -1,21 +1,21 @@
 # AI Conference Papers
 
-[Search papers](https://ai-conference-papers-web.vercel.app/) · [Agent SDK](https://github.com/Violet2726/ai-conference-papers/tree/sdk) · [Optional translation service](https://github.com/Violet2726/ai-conference-papers/tree/services)
+[Search papers](https://ai-conference-papers-web.vercel.app/) · [Agent SDK](../README.md) · [Optional translation service](../translation/README.md)
 
-[简体中文](README.md) · [Interface and interaction](docs/design-system.md) · [Third-party notices](docs/third-party-notices.md) · [Data disclaimer](docs/data-disclaimer.md)
+[简体中文](README.md) · [Interface and interaction](docs/design-system.md) · [Third-party notices](docs/third-party-notices.md) · [Data disclaimer](../docs/data-disclaimer.md)
 
 Find AI conference papers, check their sources, compare candidates and export citations in your browser. No account, model or search backend is required. Choose English or Chinese for the interface. Titles, tracks and presentation names retain their source wording.
 
 ## Open the site
 
-Open the [website](https://ai-conference-papers-web.vercel.app/) to start. Install the offline catalog in **Settings → Offline & services** to keep reading without a connection. To run locally, use Git, Node.js 24 and Python 3.12.
+Open the [website](https://ai-conference-papers-web.vercel.app/) to start. Install the offline catalog in **Settings → Offline & services** to keep reading without a connection. To run locally, use Git, Bash, Node.js 24, [rustup](https://rustup.rs/) and Python 3.12.
 
 ~~~sh
-git clone --depth 1 --branch frontend https://github.com/Violet2726/ai-conference-papers.git papers-web
-cd papers-web
+git clone --single-branch --depth 1 --branch dev/monorepo https://github.com/Violet2726/ai-conference-papers.git papers
+cd papers
 npm ci
 npm run build
-python -B tools/serve.py --open
+python3 -B web/tools/serve.py --open
 ~~~
 
 The default address is `http://127.0.0.1:8765/`. Use Ctrl+C to stop. Open the app over loopback HTTP or HTTPS so Web Workers and browser storage are available.
@@ -24,7 +24,7 @@ The default address is `http://127.0.0.1:8765/`. Use Ctrl+C to stop. Open the ap
 - Turn on **Expand acronyms** in Filters to include attested long forms of terms such as DPO. Check the expansions above the results. To keep a literal spelling, disable expansion or quote the term in the default search.
 - Choose **Explore topics** for a research question. The result can match part of the question in the title, abstract or topic. Expand the summary below the count to inspect the searchable words and missing vocabulary. Filters still apply. Use the default search for strict conditions, quoted phrases and exclusions.
 - Choose **Author** to match a name in either order. Unaccented input can find accented spellings. Author links can open in a new tab. Search long bylines by name without losing the original author order. Check the source to distinguish namesakes. Use `author:"Wei Li"` to require the original spelling and order.
-- The [pinned catalog](data-version.json) contains 97,150 records from 42 editions of 11 conferences in 2023–2026, including 97,036 abstracts. Select an abstract count or use the abstract availability filter to restrict results. A credited arXiv link opens the corresponding conference paper. Check the linked revision before citing a preprint abstract.
+- The [pinned catalog](../paperdata/pin.json) contains 97,150 records from 42 editions of 11 conferences in 2023–2026, including 97,036 abstracts. Select an abstract count or use the abstract availability filter to restrict results. A credited arXiv link opens the corresponding conference paper. Check the linked revision before citing a preprint abstract.
 - To search specific editions, choose **Select** under Conferences or **Select editions** in the result filters. Pick ACL 2024 and ICML 2025 to restrict results to those two editions. Select a venue or year for a whole row or column. Use arrow keys to move, Space to select and Tab to leave the table. Applying a selection replaces venue and year filters and keeps the remaining conditions.
 - Focus search with Ctrl/⌘ K. With a title focused, press the arrow keys or J/K to move, Space to preview on a wide screen, Enter to read, X to compare and Escape to return. Letter shortcuts are optional. Use the highlighter beside the abstract to switch between all matches and the current match. The arrows move between them. Select a passage to add it to a note with the original TeX. Explicit HTTPS links in abstracts open in a new tab. With history enabled, switch to Conferences or Reading list and use Search to return to the same submitted query, page and paper in this tab. Select the book logo to start a new search. Removing its search leaves only the paper to reopen. Mark a paper as read when you finish it. Filter bookmarks to see the unread ones.
 - Compare up to five papers across searches. Focus on abstracts, saved translations, authors or another field. Local notes stay hidden until you choose to show them. If the table scrolls sideways, pin the first paper to keep it in view. Open a title to read in selection order and return to the comparison. Copy a plain text reference for a single paper or export BibTeX, RIS, CSL JSON, CSV or JSONL. Share a search or open a public `review` file to identify repeated, missing or out-of-scope items. A snapshot change requires an explicit rerun. Opening a review never adds items to your library automatically.
@@ -74,7 +74,7 @@ Find saved title and abstract translations offline in **Reading list → Transla
 4. Confirm the model, material and charges. Check the receipt if the response is lost. After acceptance you may close the browser. **Job history** shows page ranges, blocks processed, model usage and downloads. Review provider billing before resuming an uncertain request.
 5. Account data and history persist. PDF files expire after seven days unless you keep them. Set the default in **My account** or choose per translation. Manage independent uploads under **All jobs**.
 
-**Self-hosted** remains available with a service address and client token. For the optional cloud deployment see [the operator guide](docs/cloud.md).
+**Self-hosted** remains available with a service address and client token. For the optional cloud deployment see [the operator guide](../cloud/README.md).
 
 PDF jobs start with the operator’s request, token and time limits. Preview one or two pages first. Expand **Limits** to reduce them. If the provider has registered rates, you can also set a cost ceiling. Each model request reserves capacity in advance, so a job can stop before reported usage reaches the limit. Completed calls can still incur charges.
 
@@ -83,8 +83,7 @@ PDF jobs start with the operator’s request, token and time limits. Preview one
 **Setting up a personal service for the first time?** On Linux or WSL use [uv](https://docs.astral.sh/uv/getting-started/installation/) with Python 3.12. Only one Python version is needed.
 
 ```sh
-git clone --branch services --single-branch https://github.com/Violet2726/ai-conference-papers.git papers-service
-cd papers-service
+cd translation
 uv sync --locked --no-dev --python 3.12
 test -f .env || cp .env.example .env
 ```
@@ -92,7 +91,7 @@ test -f .env || cp .env.example .env
 Edit `.env` before starting the service.
 
 - **Reader access.** The default origin is the portable reader at `http://127.0.0.1:8765`. To allow the [hosted reader](https://ai-conference-papers-web.vercel.app/) as well, use the setting below after verifying that you trust that site. Keep only the origins you use. Omit trailing slashes.
-- **Model.** Configure `PROVIDERS` for a [local model](https://github.com/Violet2726/ai-conference-papers/blob/services/README.en.md#register-a-local-model) or [hosted model](https://github.com/Violet2726/ai-conference-papers/blob/services/docs/operations.md#optional-hosted-provider) with the actual address and model name. An empty list disables translation. Use the service token to connect. A model key, if required, is entered separately when submitting a task.
+- **Model.** Configure `PROVIDERS` for a [local model](../translation/README.en.md#register-a-local-model) or [hosted model](../translation/docs/operations.md#optional-hosted-provider) with the actual address and model name. An empty list disables translation. Use the service token to connect. A model key, if required, is entered separately when submitting a task.
 
 ```dotenv
 CORS_ORIGINS=http://127.0.0.1:8765,https://ai-conference-papers-web.vercel.app
@@ -106,36 +105,31 @@ Run the commands below once. Store the client token privately when it appears. K
 .venv/bin/scisvc serve
 ```
 
-If the check fails, open the [readiness endpoint](http://127.0.0.1:8000/readyz) on the service host. If it is ready, check the browser's local network permission, allowed origins and configured providers. PDF translation requires [additional setup](https://github.com/Violet2726/ai-conference-papers/blob/services/README.en.md#add-documents). Third-party providers may charge for requests. Check the document, provider and budget before submitting.
+If the check fails, open the [readiness endpoint](http://127.0.0.1:8000/readyz) on the service host. If it is ready, check the browser's local network permission, allowed origins and configured providers. PDF translation requires [additional setup](../translation/README.en.md#add-documents). Third-party providers may charge for requests. Check the document, provider and budget before submitting.
 
 ## Build and verify
 
-Use Git and Node.js 24 with npm. The `sdk` branch provides the Agent SDK and immutable catalog. The `services` branch exposes the optional translation API. The site runs independently of both checkouts.
+Run these commands at the repository root. The first build installs the pinned toolchain through rustup and adds its WebAssembly target. The development server listens on loopback.
 
 ```sh
 npm ci
 npm run dev
 ```
 
-The browser worker parses queries, ranks results, explains hits and renders bibliographies locally. The same module runs offline. The SDK-built WebAssembly file and license notices in `vendor/` keep Rust out of the web deployment toolchain. Update both from the `confpapers-wasm` artifact of Offline catalog at the revision in `data-version.json`. CI reproduces both files and compares them byte for byte.
+The browser worker parses queries, ranks results, explains hits and renders bibliographies locally. The same module runs offline. The build reads the [pinned snapshot](../paperdata/pin.json) in this checkout, verifies the manifest, lengths and hashes, and assembles the blocks into static packs.
 
-The first start or build fetches the pinned SDK commit with Git. Later builds reuse the local snapshot. To prepare for an offline build using an existing SDK, run `npm run catalog -- /path/to/confpapers/data` before starting. The build validates the pin, SHA-256 digests, lengths and record counts, and stages only public site files in `.catalog/`. The original input can be removed after staging. Verify the source revision and manifest before changing the pin.
+## Verification and deployment
+
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) for type, integration and format checks. For the synthetic catalog, run `npm run cases` followed by `npm run dev:demo -w web` or `npm run build:demo -w web`. Normal builds reject synthetic data.
 
 ```sh
 npm run check
 npm run build
-python3 -B tools/serve.py --check
-npm run preview
+python3 -B web/tools/serve.py --check
+npm run preview -w web
 ```
 
-Use `npm run dev:demo` or `npm run build:demo` with the three synthetic test papers. A standard build stops when the pinned catalog is unavailable.
-
-For a static site with self-hosted translation, deploy `dist/` at a dedicated HTTPS origin. Accounts and cloud jobs require the Functions in `api/` and the modules in `server/`. Follow the [deployment guide](docs/cloud.md). Preserve relative paths. Serve `.json.gz` as raw `application/gzip` and `.bin` as `application/octet-stream` with byte ranges enabled. Do not transform or apply `Content-Encoding` to either. Each SDK block appears once in the published site. Online reads request ranges of the same immutable packs that the offline installer downloads and verifies. Revalidate the HTML entry point, `catalog.json`, `offline.json` and `offline.js`. Content-addressed files can be cached long-term. Vercel builds the `frontend` branch with `npm run build`. On a cache miss, Git fetches the exact SDK commit in `data-version.json` at depth one. The build reads only the catalog, SDK pin and withdrawal list. It checks the revision, active snapshot, manifest and every browser data block.
-
-After a build, run `npx playwright install --with-deps chromium firefox webkit` followed by `npm run test:e2e -- --workers 1`. CI uses Python 3.12 to start the local server. Use `ACP_OFFLINE_ALL=1` for full offline checks in all engines. For SDK parity, point `ACP_CONTRACTS` at the directory containing the corresponding `*-expected.json` files and set `ACP_SUITE`. `ACP_DATA` and `ACP_PIN` override build inputs for controlled integration tests. For local translation tests, point `ACP_DATA` at the full catalog used for the build and `ACP_TEST_SERVICE` at the service checkout with `.venv` and `scripts.local_session`. PDF tests also use `ACP_TEST_ASSETS` and `ACP_TEST_BWRAP`. The service generates a sample that matches its fixed responses. The browser uses a temporary identity to verify upload, translation and download.
-
-See [MIT](LICENSE) and the [third-party notices](docs/third-party-notices.md) and [data use](docs/data-disclaimer.md) for code and data provenance.
-
-## Browser checks
-
-The demo and full catalog builds run independently in Chromium, Firefox and WebKit. Run `npm ci`, `npm run check` and `npm run build` with Node 24 and Python 3.12+. Install the Playwright browsers and set `ACP_OFFLINE_ALL=1` before `npm run test:e2e` for full offline coverage. The full catalog checks compare the built worker with `tests/production.json.gz` generated by the matching SDK. The frontend and services branches also run a [joint Chromium check](https://github.com/Violet2726/ai-conference-papers/blob/services/.github/workflows/system.yml) with the pinned catalog, standalone service and isolated PDF engine. Its fixed replies verify the workflow. Translation quality needs separate model and paper trials. See [verification](README.md#部署和测试).
+- Install the browser engines with `npx playwright install --with-deps chromium firefox webkit`. Run `npm run test:e2e -- --workers 1` against the built site. CI tests offline installation, reading and search with both real and demo catalogs using cases generated from this checkout.
+- Account checks use an isolated database. The [translation workflow](../.github/workflows/system.yml) sets `ACP_DATA` to `paperdata/release` and `ACP_TEST_SERVICE` to `translation` with its own Python environment. Set `ACP_TEST_ASSETS` and `ACP_TEST_BWRAP` to exercise PDF rendering. Fixed responses verify the workflow. Assess translation quality separately with real papers and models.
+- For static hosting with self-hosted translation, deploy `web/dist/` at a dedicated HTTPS origin. Accounts and cloud jobs also require `api/` and `cloud/`. Follow the [deployment guide](../cloud/README.md). Preserve relative paths. Serve `.json.gz` as raw `application/gzip` and `.bin` as `application/octet-stream` with byte ranges enabled. Do not transform either. Online reads and offline downloads share the same packs. Revalidate entry points, `catalog.json`, `offline.json` and `offline.js`. Cache fingerprinted assets long term.
+- See [MIT](LICENSE), the [third-party notices](docs/third-party-notices.md) and [data use](../docs/data-disclaimer.md) for provenance.

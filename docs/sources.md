@@ -19,14 +19,14 @@
 
 ## 字段映射和去重
 
-- **ACL** 读取 `long` 和 `short` 卷并跳过移除或撤稿的条目，取用 Anthology 编号、按署名顺序列出的作者、摘要和 DOI。卷册缺少摘要时，按论文链接、标题、论文文件及提取文本的 SHA-256 核实首页。两份摘要分别来自 [ACL 2024](https://aclanthology.org/2024.acl-long.475/) 和 [ACL 2026](https://aclanthology.org/2026.acl-long.1232/)。保留 XML 中数学表达式的边界和段间空格。[卷册登记](../sources/volumes.json)记录了对照出版稿核实的金额、百分数和[基准名称](https://aclanthology.org/2024.acl-long.814.pdf)订正。`evidence.publication` 指向采用的卷册或论文。
+- **ACL** 读取 `long` 和 `short` 卷并跳过移除或撤稿的条目，取用 Anthology 编号、按署名顺序列出的作者、摘要和 DOI。卷册缺少摘要时，按论文链接、标题、论文文件及提取文本的 SHA-256 核实首页。两份摘要分别来自 [ACL 2024](https://aclanthology.org/2024.acl-long.475/) 和 [ACL 2026](https://aclanthology.org/2026.acl-long.1232/)。保留 XML 中数学表达式的边界和段间空格。[卷册登记](../paperdata/sources/volumes.json)记录了对照出版稿核实的金额、百分数和[基准名称](https://aclanthology.org/2024.acl-long.814.pdf)订正。`evidence.publication` 指向采用的卷册或论文。
 - **AAAI** 根据 AAAI Press 年度目录选择技术和专题卷册，用 OJS 文章列表定位轨道并排除明确标注撤稿的记录。按 OJS 文章编号匹配 OAI-PMH 的作者、DOI 和采集所需字段。OAI-PMH 按月抓取，接口遇到坏记录时会切分故障窗口并尝试单篇补取。
 - **ICLR、ICML 和已出版的 NeurIPS** 以正式卷册为名单。按论文链接、OpenReview forum ID 或双方唯一的规范化标题关联日程补充字段。NeurIPS DOI 通过该卷的 Crossref 记录匹配。遇到作者占位或题名前的数学符号缺失，按会议正式 PDF 首页核实，姓名无法唯一确认时停止构建。
 - **ICLR、ICML、NeurIPS 官方日程** 的论文按 OpenReview forum ID、活动关联和标题归并。仅保留目标轨道的论文活动，同一论文的多场展示取最高报告形式。占位链接不作为 OpenReview ID。
 - **CVPR、ICCV** 以 CVF 主会目录为准。IEEE 登记按卷册、题名、作者比对，必要时交叉检查正式 PDF 首页。作者名单冲突时保留署名并留空 DOI。只有主会论文页明确失效，且会议日程和出版方列出可验证的入口时，才提供对应海报和预印本链接。
 - **KDD、ACM MM、WWW、SIGIR** 用正式卷册的 DOI 确定出版归属，结合出版方目录、官方论文名单或核实过的卷册页码区间筛选轨道。ACM 在 Crossref 的登记用于补充书目信息，必要时以同卷 DOI 关联 DBLP 书目记录。[SIGIR 2026 官方日程](https://sigir2026.org/program.html)按 DOI 核对 626 篇论文。51 场有明确主题的口头报告对应 287 篇论文。场次序号和普通海报场不作为研究方向。12 篇同时有口头报告和海报的论文按口头报告收录。
 
-采集器共用文本清理和字段构造。构建阶段与数据校验统一检查分片中的 `id`、DOI、OpenReview ID 和论文页是否重复。不同论文可能恰好同名，校验会提示同名记录。缺失的可选字段记为 `null`，字段定义见 [数据格式](schema.md)。每个分片的来源入口、日期、记录数及字段覆盖见 [届次登记](../sources/editions.json)和发行目录根清单。
+采集器共用文本清理和字段构造。构建阶段与数据校验统一检查分片中的 `id`、DOI、OpenReview ID 和论文页是否重复。不同论文可能恰好同名，校验会提示同名记录。缺失的可选字段记为 `null`，字段定义见 [数据格式](schema.md)。每个分片的来源入口、日期、记录数及字段覆盖见 [届次登记](../paperdata/sources/editions.json)和发行目录根清单。
 
 ## 当前快照的限制
 
@@ -44,7 +44,7 @@
 
 | 来源 | 条数 | 核对方式 |
 |---|---:|---|
-| [ACL 与 PMLR 卷册](../sources/volumes.json) | 20,327 | 论文链接与题名核对，逐处校正卷册中的转义错误 |
+| [ACL 与 PMLR 卷册](../paperdata/sources/volumes.json) | 20,327 | 论文链接与题名核对，逐处校正卷册中的转义错误 |
 | [项目存档](https://github.com/Violet2726/ai-conference-papers/tree/f5fbfbe3daa08740befdc80bea181b82a9ece580/data) | 40,555 | 清单和逐届文件散列，论文 ID、题名、作者与稳定标识 |
 | [OpenReview](https://openreview.net/) | 35,170 | 同一论坛编号、录用状态、题名和署名 |
 | 出版稿首页 | 30 | PDF 和校阅文本分别校验。修复截断、错贴摘要和丢失的脚注链接 |
@@ -54,6 +54,6 @@
 
 [WWW 2026 主卷目录](https://publications.hse.ru/pubs/share/direct/1152301113.pdf)的 950 篇论文逐项以 DOI 核对，另有 4 场主题演讲。按出版稿首页核对了[自拍碳足迹研究](https://www.iztok-jr-fister.eu/static/publications/357.pdf)和 [CityVerse](https://ndownloader.figshare.com/files/61572697) 的摘要与署名。[From Token to Item](https://arxiv.org/abs/2603.19693v1) 的 v1 与卷册题名和五位作者顺序一致，摘要明确标注为该版预印本。
 
-来源清单见 [abstracts.json](../sources/abstracts.json)。原题名的技术符号参与匹配。规范化空白、可辨识的编码和排版标签，数学表达以原文为准。同一篇有会议摘要和预印本时，单独记录预印本链接，检索不混用两份文本。不同版本的科学结论可能不同。
+来源清单见 [abstracts.json](../paperdata/sources/abstracts.json)。原题名的技术符号参与匹配。规范化空白、可辨识的编码和排版标签，数学表达以原文为准。同一篇有会议摘要和预印本时，单独记录预印本链接，检索不混用两份文本。不同版本的科学结论可能不同。
 
-[订正记录](../sources/decisions.json)保留日期和证据。预印本撤回只影响该预印本的关联。会议出版状态须依据独立证据判断。同名作者不会仅因书写一致而自动合并。
+[订正记录](../paperdata/sources/decisions.json)保留日期和证据。预印本撤回只影响该预印本的关联。会议出版状态须依据独立证据判断。同名作者不会仅因书写一致而自动合并。

@@ -1,6 +1,6 @@
 # AI Conference Papers · 论文翻译服务
 
-[在线检索](https://ai-conference-papers-web.vercel.app/) · [SDK 和目录](https://github.com/Violet2726/ai-conference-papers/tree/sdk) · [网页源码](https://github.com/Violet2726/ai-conference-papers/tree/frontend)
+[在线检索](https://ai-conference-papers-web.vercel.app/) · [SDK 和目录](../README.md) · [网页源码](../web/README.md)
 
 [English](README.en.md) · [接口](docs/frontend-integration.md) · [部署](docs/operations.md) · [数据与安全](docs/security.md) · [验收](docs/verification.md)
 
@@ -10,18 +10,20 @@
 
 ## 网页云端翻译
 
-在线站点用户使用邮箱登录后可直接选择“翻译 → 云端翻译”，无需在本机运行下文的服务。云端使用同一套任务管理、模型网关、预检、隔离排版和质量检查。`scisvc.cloud` 每个进程只接受一个受控操作，不开放 HTTP 监听。执行协议见[单次任务与接续](docs/cloud.md)。部署、凭据和保留期见[云端运行与发布](https://github.com/Violet2726/ai-conference-papers/blob/frontend/docs/cloud.md)。
+在线站点用户使用邮箱登录后可直接选择“翻译 → 云端翻译”，无需在本机运行下文的服务。云端使用同一套任务管理、模型网关、预检、隔离排版和质量检查。`scisvc.cloud` 每个进程只接受一个受控操作，不开放 HTTP 监听。执行协议见[单次任务与接续](docs/cloud.md)。部署、凭据和保留期见[云端运行与发布](../cloud/README.md)。
 
 ## 先试一次，无需模型
 
-首次使用时只需克隆 `services` 分支。
+已有仓库时，进入 `translation/` 即可。只安装翻译服务可使用稀疏检出。
 
 ~~~sh
-git clone --depth 1 --branch services https://github.com/Violet2726/ai-conference-papers.git papers-service
-cd papers-service
+git clone --filter=blob:none --sparse --single-branch --depth 1 --branch dev/monorepo https://github.com/Violet2726/ai-conference-papers.git papers
+cd papers
+git sparse-checkout set translation
+cd translation
 ~~~
 
-推荐在 Linux 或 WSL 用 Python 3.12 和 [uv](https://docs.astral.sh/uv/getting-started/installation/)。从本分支根目录运行。首次安装依赖需要软件包来源，可以使用已有的本地缓存。
+推荐在 Linux 或 WSL 用 Python 3.12 和 [uv](https://docs.astral.sh/uv/getting-started/installation/)。从 `translation/` 目录运行。首次安装依赖需要软件包来源，可以使用已有的本地缓存。
 
 ~~~bash
 uv sync --locked --no-dev --python 3.12

@@ -52,4 +52,4 @@ points = max(1, round(tf * idf / 1000))
 
 ## 交接
 
-公开链接采用 `/#/search?s=…&q=…&edition=…&paper=…`。多选参数用单数键重复传递。交接文件按 [Review Schema](../contracts/review.schema.json) 重新运行查询，逐项核对成员关系。仅接受当前指纹，选中顺序按 ids，全集按查询全序。文件中没有本地笔记、模型凭据或原始上传。CSL 姓名不强拆，引用键统一由 p 加原始 ID UTF-8 十六进制组成。CSV 针对电子表格防公式解释，逐字交换请用 JSONL。
+公开链接采用 `/#/search?s=…&q=…&edition=…&paper=…`。多选参数用单数键重复传递。交接文件按 [Review Schema](../contracts/catalog/review.schema.json) 重新运行查询，逐项核对成员关系。仅接受当前指纹，选中顺序按 ids，全集按查询全序。文件中没有本地笔记、模型凭据或原始上传。CSL 姓名不强拆，引用键统一由 p 加原始 ID UTF-8 十六进制组成。CSV 针对电子表格防公式解释，逐字交换请用 JSONL。

@@ -1,8 +1,8 @@
 # AI Conference Papers
 
-[在线检索](https://ai-conference-papers-web.vercel.app/) · [Agent SDK](https://github.com/Violet2726/ai-conference-papers/tree/sdk) · [可选翻译服务](https://github.com/Violet2726/ai-conference-papers/tree/services)
+[在线检索](https://ai-conference-papers-web.vercel.app/) · [Agent SDK](../README.md) · [可选翻译服务](../translation/README.md)
 
-[English](README.en.md) · [界面与交互](docs/design-system.md) · [第三方声明](docs/third-party-notices.md) · [署名与来源](docs/data-disclaimer.md)
+[English](README.en.md) · [界面与交互](docs/design-system.md) · [第三方声明](docs/third-party-notices.md) · [署名与来源](../docs/data-disclaimer.md)
 
 在浏览器中检索 AI 会议论文，核对出处，比较候选，整理阅读清单，导出文献。无需账号、模型或常驻检索服务。界面有中文与英文，论文保留来源语言。
 
@@ -10,14 +10,14 @@
 
 ## 第一次使用
 
-直接打开[在线站点](https://ai-conference-papers-web.vercel.app/)即可使用。需要断网阅读时，进入“设置 → 离线与服务”安装离线目录。也可以用 Git、Node.js 24 和 Python 3.12 在本机运行。
+直接打开[在线站点](https://ai-conference-papers-web.vercel.app/)即可使用。需要断网阅读时，进入“设置 → 离线与服务”安装离线目录。也可以用 Git、Bash、Node.js 24、[rustup](https://rustup.rs/) 和 Python 3.12 在本机运行。
 
 ~~~sh
-git clone --depth 1 --branch frontend https://github.com/Violet2726/ai-conference-papers.git papers-web
-cd papers-web
+git clone --single-branch --depth 1 --branch dev/monorepo https://github.com/Violet2726/ai-conference-papers.git papers
+cd papers
 npm ci
 npm run build
-python -B tools/serve.py --open
+python3 -B web/tools/serve.py --open
 ~~~
 
 本地地址为 `http://127.0.0.1:8765/`。按 Ctrl+C 关闭。网页使用 Worker、Web Crypto 和浏览器存储，请通过本机 HTTP 或 HTTPS 打开。直接双击 HTML 无法运行。
@@ -33,7 +33,7 @@ python -B tools/serve.py --open
 - **复核与导出**。跨检索最多选择五篇。比较时可并排查看摘要、已有的机译或本机笔记。表格放不下全部论文时，可固定首篇，逐篇对照。点题名按选择顺序阅读，回到比较后可导出公开复核文件。单篇引用可复制带出处的纯文本简引。批量导出支持 BibTeX、RIS、CSL JSON、CSV 和 JSONL。分享检索可以附上当前论文。打开 `review` 文件会先核对指纹和条件，列出重复、未收录和范围外的论文。不同快照只能主动重查，复核不会自动收藏。
 - **接收 Agent 的清单**。在“更多”中选“打开复核文件”。宽屏也可从阅读清单侧栏打开。按文件顺序核对原检索条件与标记，在清单内查找可进一步缩小范围。导出当前清单的复核文件会保留原公开条件与筛出的 ID，省略文件说明和清单内查找词。跨检索比较生成的复核文件只限定 ID。
 
-[当前目录](data-version.json)收录 2023–2026 年 11 个会议、42 届的 97,150 条书目，其中 97,036 条有摘要。会议浏览页中选择摘要数或在检索结果中勾选“有摘要”，可只读有摘要的论文。预印本摘要有单独标记，结论请核对出版稿。支持解析目录已采用的 arXiv 版本、DOI 与论文链接。
+[当前目录](../paperdata/pin.json)收录 2023–2026 年 11 个会议、42 届的 97,150 条书目，其中 97,036 条有摘要。会议浏览页中选择摘要数或在检索结果中勾选“有摘要”，可只读有摘要的论文。预印本摘要有单独标记，结论请核对出版稿。支持解析目录已采用的 arXiv 版本、DOI 与论文链接。
 
 ## 个人资料和离线使用
 
@@ -83,7 +83,7 @@ python -B tools/serve.py --open
 4. 核对模型、范围、输出和费用后提交。提交无响应时自动查回执。任务受理后可以关闭浏览器。“任务记录”显示页段、已处理块数、模型用量和质量检查结果。结果不明的模型请求不会自动重发。接续前请先检查用量。已有译稿可查看指纹并对照阅读，也可切换模型重新翻译。
 5. 账号资料、模型、摘要和任务记录长期保存。PDF 默认保留 7 天，可在“我的账号”设为默认长期保存，或在单次提交和任务详情中选择。独立上传的原件在“全部任务”下单独管理。
 
-**自托管**　选择“自托管”，按下方步骤连接。自行部署站点可参阅[云端运行与发布](docs/cloud.md)。
+**自托管**　选择“自托管”，按下方步骤连接。自行部署站点可参阅[云端运行与发布](../cloud/README.md)。
 
 PDF 任务默认采用服务公布的请求、输入输出 Token 和时间上限。先预览一两页，再决定是否处理全文。可展开「调用上限」调低额度，服务配置了计价时还可约束估算费用。预留下一次请求的额度不足时，任务可能在账面用量到达上限之前停止。已产生的费用不会因任务中止而撤销。
 
@@ -92,8 +92,7 @@ PDF 任务默认采用服务公布的请求、输入输出 Token 和时间上限
 **第一次在本机配置**　以下命令在 Linux 或 WSL 中运行。使用 [uv](https://docs.astral.sh/uv/getting-started/installation/) 安装 Python 3.12 和锁定的依赖。只需一个 Python 版本。
 
 ```sh
-git clone --branch services --single-branch https://github.com/Violet2726/ai-conference-papers.git papers-service
-cd papers-service
+cd translation
 uv sync --locked --no-dev --python 3.12
 test -f .env || cp .env.example .env
 ```
@@ -101,7 +100,7 @@ test -f .env || cp .env.example .env
 打开 `.env`，完成两项设置。
 
 - **允许网页访问**　本机服务默认允许 `http://127.0.0.1:8765`。使用[在线站点](https://ai-conference-papers-web.vercel.app/)时，确认信任该网站后，将 `CORS_ORIGINS` 改为下方值。只保留需要的来源，末尾不加斜杠。
-- **提供翻译模型**　按[本机模型示例](https://github.com/Violet2726/ai-conference-papers/blob/services/README.md#接入自己的本机模型)或[托管模型示例](https://github.com/Violet2726/ai-conference-papers/blob/services/docs/operations.md#optional-hosted-provider)填写 `PROVIDERS`，替换为实际模型名和地址。保留空列表时翻译不可用。模型密钥仅在提交任务时按需填写，不能代替客户端令牌。
+- **提供翻译模型**　按[本机模型示例](../translation/README.md#接入自己的本机模型)或[托管模型示例](../translation/docs/operations.md#optional-hosted-provider)填写 `PROVIDERS`，替换为实际模型名和地址。保留空列表时翻译不可用。模型密钥仅在提交任务时按需填写，不能代替客户端令牌。
 
 ```dotenv
 CORS_ORIGINS=http://127.0.0.1:8765,https://ai-conference-papers-web.vercel.app
@@ -115,35 +114,31 @@ CORS_ORIGINS=http://127.0.0.1:8765,https://ai-conference-papers-web.vercel.app
 .venv/bin/scisvc serve
 ```
 
-检查失败时先在服务所在电脑打开 [就绪检查](http://127.0.0.1:8000/readyz)。服务已就绪但网页无法连接时，核对访问来源、浏览器的本地网络权限和模型设置。翻译 PDF 还需[配置隔离与资源](https://github.com/Violet2726/ai-conference-papers/blob/services/README.md#选装-pdf)。第三方模型可能收费，提交前核对论文内容、提供方与预算。
+检查失败时先在服务所在电脑打开 [就绪检查](http://127.0.0.1:8000/readyz)。服务已就绪但网页无法连接时，核对访问来源、浏览器的本地网络权限和模型设置。翻译 PDF 还需[配置隔离与资源](../translation/README.md#选装-pdf)。第三方模型可能收费，提交前核对论文内容、提供方与预算。
 
 ## 从源码构建
 
-使用 Git、Node.js 24 和 npm。站点只读取固定快照中的公开资源。`sdk` 提供 Agent 使用的 SDK 和数据，`services` 提供可选接口。这两个工作树都不是站点运行时依赖。
+以下命令都在仓库根目录执行。首次构建时 rustup 根据 `rust-toolchain.toml` 安装指定版本，构建脚本补齐 WebAssembly 目标。开发服务只监听本机。
 
 ```sh
 npm ci
 npm run dev
 ```
 
-查询解析、排序、命中证据和书目导出在浏览器 Worker 中运行。检索词不发送给服务器，离线安装包含同一模块。`vendor/` 随源码提供 SDK 生成的 WebAssembly 和许可文本，开发、构建和部署只需正常的网页工具链。更新时从与 `data-version.json` 同一提交的 Offline catalog 构建取 `confpapers-wasm` 产物。CI 从锁定的 Rust 源码重建并逐字节核对。
+浏览器 Worker 在本机执行查询解析、排序、命中证据和书目导出。检索词留在设备上，离线安装包含同一模块。构建从 [paperdata](../paperdata/pin.json) 读取固定快照，校验清单、各块长度与哈希，按顺序生成分段可读的静态包。无需另行检出源码或运行检索服务。
 
-首次启动和构建从 Git 获取 `data-version.json` 固定的 SDK 提交。以后自动复用同一指纹的本地数据。已有 SDK 时，用 `npm run catalog -- /path/to/confpapers/data` 预置目录即可断网构建。构建工具校验固定清单、分块长度、SHA-256 和记录数，只复制网页需要的文件到本机 `.catalog/`。之后可移走输入目录。更新目录时，请核对论文来源、提交号和清单指纹，重新运行全量测试。
+## 验证与部署
+
+安装 [uv](https://docs.astral.sh/uv/getting-started/installation/) 后，可用以下命令运行类型检查、跨模块测试与格式检查，再核验构建产物。只需演示数据时，先运行 `npm run cases`，再执行 `npm run dev:demo -w web` 或 `npm run build:demo -w web`。常规构建拒绝合成目录。
 
 ```sh
 npm run check
 npm run build
-python3 -B tools/serve.py --check
-npm run preview
+python3 -B web/tools/serve.py --check
+npm run preview -w web
 ```
 
-只需体验界面时可用 `npm run dev:demo` 或 `npm run build:demo`，内置三条明确标注的合成记录。正常构建缺少目录时会停止，不能把演示样本误发为正式站点。
-
-## 部署和测试
-
-- 纯静态部署使用 `dist/`，支持检索、离线阅读与自托管翻译。账号与云端任务需一并部署 `api/`、`server/` 和服务端依赖，配置见[运行手册](docs/cloud.md)。保留相对路径。根目录文件 `.json.gz` 按 `application/gzip` 传输。`.bin` 按 `application/octet-stream` 原样传输，启用 HTTP 字节范围，勿添加 `Content-Encoding` 或二次转码。站点只发布一份数据。在线请求只读取所需的压缩块，离线安装按整包校验和续传。包内偏移由固定版本的 SDK 根据目录长度计算。入口、`catalog.json`、`offline.json` 和 `offline.js` 需重新验证，带内容指纹的资源可以长期缓存。`vercel.json` 定义构建和响应头。Vercel 从 `frontend` 构建。`npm run build` 在本机没有目录时按 `data-version.json` 里的完整提交号浅抓取 SDK，仅检出数据、指纹及撤回登记。构建会核对提交号、快照状态、清单及全部网页分块。
-- `npm run check` 运行严格类型检查、独立查询向量、完整性、备份和格式检查。`npx playwright install --with-deps chromium firefox webkit` 后用 `npm run test:e2e -- --workers 1` 检查刚构建的站点。CI 使用 Python 3.12 启动本机服务器。全量离线测试默认只在 Chromium 执行，设置 `ACP_OFFLINE_ALL=1` 可覆盖其他两个引擎。
-- CI 分别构建演示目录和正式目录，三个浏览器引擎均运行离线安装。正式构建必须匹配 `tests/production.json.gz`。更新目录时，在安装了同一提交 SDK 的环境中执行 `python -I "$SDK/tools/handoff.py" --installed "$FRONTEND/tests/production.json.gz"`，再核对 `data-version.json` 的清单指纹与 SDK 提交号。可用 `ACP_CONTRACTS` 和 `ACP_SUITE` 校验独立候选目录。
-- 前端和服务分支还会运行[联合验收](https://github.com/Violet2726/ai-conference-papers/blob/services/.github/workflows/system.yml)，使用正式目录、Chromium、独立服务和隔离 PDF 引擎。固定应答只验证工作流，译文质量需另用真实论文和模型核对。
-- 接入本机测试服务时，`ACP_DATA` 指向本次构建的完整目录，`ACP_TEST_SERVICE` 指向含 `.venv` 和 `scripts.local_session` 的服务源码。PDF 流程还需 `ACP_TEST_ASSETS` 和 `ACP_TEST_BWRAP`。测试服务生成与固定应答匹配的样本，浏览器用一次性身份验证上传、翻译与下载流程。
-- 应用代码以 [MIT](LICENSE) 开源。作者、出版物、论文摘要与外部链接各有其来源和使用条件，见[第三方声明](docs/third-party-notices.md) · [署名与来源](docs/data-disclaimer.md)和记录中的证据。
+- 用 `npx playwright install --with-deps chromium firefox webkit` 安装浏览器。执行 `npm run test:e2e -- --workers 1` 检查已构建站点。CI 对正式和演示目录分别测试离线安装、阅读与检索。共用测试材料从同一源码树生成。
+- 账号与同步在隔离数据库中验收。[翻译联合验收](../.github/workflows/system.yml) 将 `ACP_DATA` 指向 `paperdata/release`，将 `ACP_TEST_SERVICE` 指向配置好独立 Python 环境的 `translation` 目录。PDF 渲染还需 `ACP_TEST_ASSETS` 和 `ACP_TEST_BWRAP`。固定应答只检查业务流程，译文质量另用真实论文和模型评估。
+- 纯静态部署使用 `web/dist/`，支持检索、离线阅读与自托管翻译。账号与云端任务需一并部署 `api/` 和 `cloud/`，配置见[运行手册](../cloud/README.md)。保留相对路径，按 `application/gzip` 传输 `.json.gz`，按 `application/octet-stream` 传输 `.bin` 并支持字节范围。两者都不能再次编码。在线按块读取和离线续传共用一套文件。入口、`catalog.json`、`offline.json` 和 `offline.js` 需重新验证，带内容指纹的资源可长期缓存。
+- 应用代码以 [MIT](LICENSE) 开源。作者、出版物、论文摘要与外部链接各有其来源和使用条件，见[第三方声明](docs/third-party-notices.md) · [署名与来源](../docs/data-disclaimer.md)和记录中的证据。

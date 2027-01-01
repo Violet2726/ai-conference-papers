@@ -4,7 +4,7 @@
 
 ## 准备电脑
 
-[Prepare-Windows.ps1](https://github.com/Violet2726/ai-conference-papers/blob/dev/ios/Scripts/Prepare-Windows.ps1) 可在 Windows PowerShell 5.1 中查看 iTunes 商店版、AltServer、Apple 移动设备服务和 USB 识别状态。空值表示未检测到或系统接口不可用。这个检查不能确认配对成功、手机上已安装 Papers 或签名仍有效。
+[Prepare-Windows.ps1](Scripts/Prepare-Windows.ps1) 可在 Windows PowerShell 5.1 中查看 iTunes 商店版、AltServer、Apple 移动设备服务和 USB 识别状态。空值表示未检测到或系统接口不可用。这个检查不能确认配对成功、手机上已安装 Papers 或签名仍有效。
 
 ```powershell
 .\Prepare-Windows.ps1
@@ -20,14 +20,14 @@
 1. 按 [AltStore 的 Windows 官方步骤](https://faq.altstore.io/altstore-classic/how-to-install-altstore-windows) 安装 Microsoft Store 最新 iTunes 与官方 AltServer。当前 Windows 指南不再要求 iCloud。按指南启动 AltServer，只允许可信专用网络访问。
 2. USB 连接已解锁的 iPhone，确认信任。在 iTunes 登录并开启这台设备的 Wi-Fi 同步。在托盘 AltServer 中选择 **Install AltStore** 和目标手机。Apple 账号、双重认证和设备密码只在本人设备上操作。不要将它们发往聊天、仓库、构建日志或远程签名站点。
 3. 按系统提示，在「设置 → 通用 → VPN 与设备管理」信任自己的开发者身份。在「设置 → 隐私与安全性 → 开发者模式」开启，重启后确认。[Apple 对开发者模式的说明](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)。开启会降低部分系统安全保护，只安装自己信任的构建。
-4. 登录 GitHub，打开 [Papers iOS 的成功推送](https://github.com/Violet2726/ai-conference-papers/actions/workflows/ios.yml?query=branch%3Adev%2Fios+event%3Apush+is%3Asuccess)。选择对应运行的 `Papers-iPhone-数字`。ZIP 中有 `manifest.json` 和未签名的 `.ipa`。模拟器附件仅供检查界面。
+4. 登录 GitHub，打开 [集成分支的成功构建](https://github.com/Violet2726/ai-conference-papers/actions/workflows/ci.yml?query=branch%3Adev%2Fmonorepo+event%3Apush+is%3Asuccess)。选择含 iPhone 设备产物的运行，下载 `Papers-iPhone-数字`。ZIP 中有 `manifest.json` 和未签名的 `.ipa`。模拟器附件仅供检查界面。
 5. 最少转移步骤是在 iPhone 的 Safari 下载上述 ZIP，进入「文件」解压。保持 AltServer 运行，用同一可信网络或 USB 连接。在 AltStore Classic 的 **My Apps → ＋** 选取解压出的 IPA，按提示以同一 Apple 账号签名安装。首次打开 Papers 后在「账号与设置」核对版本、构建号、实际标识和目录版本。
 
 如只想先用 USB 验证设备包，[AltServer 的 Windows 发布说明](https://altstore.io/altserver/sparkle-windows.xml)及[托盘菜单源码](https://github.com/rileytestut/AltServer-Windows/blob/41fb42bc78056f59e64566f7561ba405ef59b5d9/AltServer/AltServer.cpp)提供了另一条入口。按住 Shift 点击托盘图标，选择 **Sideload .ipa**、设备及已核验的 IPA。此入口未经本人的目标设备验证，不能假设 AltStore 会为直接安装的应用刷新。长期使用建议从首次安装起走同一个 **My Apps** 入口。已有个人开发证书时，先核对安装工具提示的证书变化及对其他侧载应用的影响。
 
 ## Windows 下载与核对
 
-下载 [Get-Papers.ps1](https://github.com/Violet2726/ai-conference-papers/blob/dev/ios/Scripts/Get-Papers.ps1)，检查脚本来源后，在脚本所在目录使用 Windows PowerShell。若已有 [GitHub CLI](https://cli.github.com/) 并已本机登录，直接执行第一种。也可以从浏览器下载完整 ZIP，再使用第二种。
+下载 [Get-Papers.ps1](Scripts/Get-Papers.ps1)，检查脚本来源后，在脚本所在目录使用 Windows PowerShell。若已有 [GitHub CLI](https://cli.github.com/) 并已本机登录，直接执行第一种。也可以从浏览器下载完整 ZIP，再使用第二种。
 
 ```powershell
 .\Get-Papers.ps1 -Reveal

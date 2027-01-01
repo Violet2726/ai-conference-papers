@@ -35,9 +35,9 @@ export SCISVC_TEST_BWRAP=/usr/bin/bwrap
 
 ## Full workspace check
 
-[The system workflow](../.github/workflows/system.yml) runs on service changes and can be called by the frontend branch. It logs both revisions and the SDK pin, uses the production build, runs Bubblewrap and BabelDOC, and drives upload, receipt recovery, reading and verified downloads in Chromium. The Ubuntu runner loads the distribution's Bubblewrap AppArmor profile and tests network isolation before installing the engine. The model is a local fixed responder. No hosted key, private paper or deployment is involved.
+[The system workflow](../../.github/workflows/system.yml) checks the engine and its clients at the same revision. It uses a full catalog build, runs Bubblewrap and BabelDOC, and drives upload, receipt recovery, reading and verified downloads in Chromium. The Ubuntu runner loads the distribution's Bubblewrap AppArmor profile and tests network isolation before installing the engine. The model is a local fixed responder. No hosted key, private paper or deployment is involved.
 
-To repeat the browser step, build the frontend with its pinned catalog, install Playwright Chromium and run the final workflow step from that checkout. Set `ACP_TEST_SERVICE` to this checkout with the PDF environment above. The public layout assets are checked against the locked engine's digest inventory before rendering.
+To repeat the browser step, build the site at the repository root, install Playwright Chromium and follow the browser step in `web/`. Set `ACP_TEST_SERVICE` to the absolute path of `translation/` with the PDF environment above. The public layout assets are checked against the locked engine's digest inventory before rendering.
 
 ## Optional local experiments
 
@@ -57,7 +57,7 @@ Run these from the source checkout with the base environment. The CLI exercise u
 .venv/bin/python -m scripts.corpus.claims
 ~~~
 
-The catalog check needs a read-only copy of the SDK data and an independently trusted manifest SHA-256. It reads the verified details directory one block at a time, checks every locator field against its record, distinguishes missing links and inactive publications and refuses any network request. It cannot establish that a publisher will serve a PDF.
+The catalog check needs read-only access to `paperdata/release` and an independently trusted manifest SHA-256. It reads the verified details directory one block at a time, checks every locator field against its record, distinguishes missing links and inactive publications and refuses any network request. It cannot establish that a publisher will serve a PDF.
 
 ~~~bash
 .venv/bin/python -m scripts.catalog_acceptance --catalog "$CATALOG" --snapshot "$SNAPSHOT"
@@ -82,7 +82,7 @@ The two-page study is separate. Generating it makes no translation request. For 
 
 ## Comparing model runs
 
-Hold the original SHA-256, page range, requested files, model profile, reasoning settings and caller limits fixed. Alternate engine versions over several fresh runs. Count rejected attempts separately and report the median and spread of successful runs, requested and reused responses, repairs and actual provider usage. A checkpoint replay measures recovery. Keep it outside the fresh-run timing series. Account exports can be compared locally with the [frontend comparison tool](https://github.com/Violet2726/ai-conference-papers/blob/frontend/tools/compare-translations.ts). Keep exports private.
+Hold the original SHA-256, page range, requested files, model profile, reasoning settings and caller limits fixed. Alternate engine versions over several fresh runs. Count rejected attempts separately and report the median and spread of successful runs, requested and reused responses, repairs and actual provider usage. A checkpoint replay measures recovery. Keep it outside the fresh-run timing series. Account exports can be compared locally with the [cloud comparison tool](../../cloud/tools/compare-translations.ts). Keep exports private.
 
 ## Visual checks on translated pages
 

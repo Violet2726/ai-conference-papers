@@ -27,6 +27,12 @@ def test_changes_follow_implementations_and_consumers():
     assert "iphone" in plan(paths + ["ios/App/Reader.swift"])
 
 
+def test_documentation_and_published_notices_have_different_consumers():
+    assert not plan(["web/docs/design-system.md", "cloud/README.md", "translation/docs/operations.md"])
+    assert plan(["docs/data-disclaimer.md"]) == {"web", "wasm"}
+    assert "web" in plan(["web/docs/third-party-notices.md"])
+
+
 def test_consumer_workflows_are_not_global_triggers():
     assert plan([".github/workflows/web.yml"]) == {"web", "interop", "accounts", "wasm"}
     assert plan([".github/workflows/translation.yml"]) == {"translation"}

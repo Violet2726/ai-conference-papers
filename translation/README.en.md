@@ -1,6 +1,6 @@
 # AI Conference Papers · Paper translation service
 
-[Search papers](https://ai-conference-papers-web.vercel.app/) · [SDK and catalog](https://github.com/Violet2726/ai-conference-papers/tree/sdk) · [Web source](https://github.com/Violet2726/ai-conference-papers/tree/frontend)
+[Search papers](https://ai-conference-papers-web.vercel.app/) · [SDK and catalog](../README.md) · [Web source](../web/README.md)
 
 [中文](README.md) · [HTTP contract](docs/frontend-integration.md) · [Operations](docs/operations.md) · [Privacy](docs/security.md) · [Verification](docs/verification.md)
 
@@ -10,18 +10,20 @@ The code is free under the [GNU AGPL v3](LICENSE). A local OpenAI-compatible mod
 
 ## Cloud reader
 
-Sign in by email and select **Translate → Cloud** on the website without a local service. The one-shot `scisvc.cloud` entry point reuses the same manager, model gateway, preflight, isolated rendering and quality checks. It opens no HTTP listener. See [the execution contract](docs/cloud.md) and [cloud operations](https://github.com/Violet2726/ai-conference-papers/blob/frontend/docs/cloud.md) for deployment and retention.
+Sign in by email and select **Translate → Cloud** on the website without a local service. The one-shot `scisvc.cloud` entry point reuses the same manager, model gateway, preflight, isolated rendering and quality checks. It opens no HTTP listener. See [the execution contract](docs/cloud.md) and [cloud operations](../cloud/README.md) for deployment and retention.
 
 ## Try the service without a model
 
-Start from the `services` branch.
+Enter `translation/` in an existing checkout. To retrieve only the translation code, use a sparse checkout.
 
 ~~~sh
-git clone --depth 1 --branch services https://github.com/Violet2726/ai-conference-papers.git papers-service
-cd papers-service
+git clone --filter=blob:none --sparse --single-branch --depth 1 --branch dev/monorepo https://github.com/Violet2726/ai-conference-papers.git papers
+cd papers
+git sparse-checkout set translation
+cd translation
 ~~~
 
-From this checkout, use Python 3.12 on Linux or WSL and [uv](https://docs.astral.sh/uv/getting-started/installation/). Initial dependency installation uses a package index or a populated local cache.
+From `translation/`, use Python 3.12 on Linux or WSL and [uv](https://docs.astral.sh/uv/getting-started/installation/). Initial dependency installation uses a package index or a populated local cache.
 
 ~~~bash
 uv sync --locked --no-dev --python 3.12

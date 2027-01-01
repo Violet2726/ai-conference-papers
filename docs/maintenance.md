@@ -2,27 +2,27 @@
 
 ## 从 Git 核对
 
-`sdk` 的 `confpapers/data/` 包含目录、索引和定位信息，`confpapers/pin.json` 固定清单指纹。普通检索和复现现有快照不需要抓取来源。编译使用 CPython 3.12、Unicode 15.0 和 uv 0.14.0，跨机器比较完整字节时还要核对 zlib。从源码构建需要 rustup。仓库在 `rust-toolchain.toml` 固定编译器，用 `core/Cargo.lock` 固定共享库依赖。日常使用可直接安装[预编译包](../README.md)。
+[论文目录](../paperdata/release/) 包含目录、索引和定位信息，`paperdata/pin.json` 固定清单指纹。普通检索和复现现有快照不需要抓取来源。在仓库根目录执行以下命令。编译使用 CPython 3.12、Unicode 15.0 和 uv 0.14.0，跨机器比较完整字节时还要核对 zlib。从源码构建需要 rustup。仓库在 `rust-toolchain.toml` 固定编译器，用 `core/Cargo.lock` 固定共享库依赖。日常使用可直接安装[预编译包](../README.md)。
 
 ~~~sh
 uv sync --locked --python 3.12 --no-install-project
 uv run --no-sync maturin develop --release --locked
 cargo test --locked --manifest-path core/Cargo.toml
-python3 -m tools.notices --check
-uv run --no-sync ruff check confpapers tools tests
-uv run --no-sync ruff format --check confpapers tools tests
-uv run --no-sync mypy confpapers
+python3 core/notices.py --check
+uv run --no-sync ruff check confpapers paperdata tools tests core/notices.py
+uv run --no-sync ruff format --check confpapers paperdata tools tests core/notices.py
+uv run --no-sync mypy confpapers paperdata --exclude 'paperdata/pipeline/'
 uv run --no-sync python -m tools.schemas --check
 uv run --no-sync python -m pytest -q
 uv run --no-sync python -m confpapers verify
 ~~~
 
-下列命令使用上述虚拟环境。激活环境后，从已验证的展示记录重建全部索引。输出目录不得已存在。核对指纹后才可切换目录。
+激活 `.venv` 后，从已核验的展示记录重建全部索引。重建输出目录必须是新目录。比较页码、来源和查询时保留完整的 SHA-256 指纹。
 
 ~~~sh
-PIN=$(python -c 'import json; print(json.load(open("confpapers/pin.json"))["snapshot"])')
-python -m tools.rebuild confpapers/data --snapshot "$PIN" --output work/rebuilt
-diff -qr confpapers/data work/rebuilt
+PIN=$(python -c 'import json; print(json.load(open("paperdata/pin.json"))["snapshot"])')
+python -m paperdata.pipeline.rebuild paperdata/release --snapshot "$PIN" --output work/rebuilt
+diff -qr paperdata/release work/rebuilt
 python -m tools.assess work/rebuilt --snapshot "$PIN" --reports work/reports
 ~~~
 
@@ -44,36 +44,44 @@ python -m tools.assess work/rebuilt --snapshot "$PIN" --reports work/reports
 
 ~~~sh
 rustup target add wasm32-unknown-unknown
-tools/build-wasm.sh
+core/build-wasm.sh
 uv run --no-sync maturin build --release --locked --out dist
 ~~~
 
-Web 更新时在同一个 SDK 提交上取 `core/target/wasm32-unknown-unknown/release/confpapers_core.wasm` 和 `confpapers/NOTICES.txt`，更新源码引用并确认 CI 重建一致。iOS 按目标架构交叉编译。升级依赖须审阅许可并运行 `python -m tools.notices`。CI 将成功完成离线验收的各平台 wheel 与 SHA256SUMS 一同归档，不自动发布。
+Web Worker、命令行与 iPhone 都从 `core/` 选择实现，项目只保留一份 [Rust 依赖声明](../core/NOTICES.txt)。升级依赖后运行 `python core/notices.py`，审阅许可和变动。构建按[文件依赖](../tools/impact.py)选择工作流。共享核心变化时，CI 同时检查各目标和跨端契约。仅更新已发布目录时，CI 复核数据、客户端与定位记录，并输出 `catalog-offline` 和 `catalog-ranges`。原生应用可直接检查更新，Agent 可独立安装数据包。客户端包和网站不会随 CI 自动上线。
 
 ## 采集更新
 
-1. 用 `tools.collect` 采集变化的届次，对照 [届次登记](../sources/editions.json) 检查来源、输入散列、轨道、条数、DOI 和作者顺序。用 `python -m tools.volumes --input work/input` 核对 ACL、PMLR 原始卷册和 SIGIR 日程。卷册有误时，在对应论文的 `articles` 条目中登记 PDF、订正后的摘要散列和逐处 `corrections`。原片段必须唯一，替换文字须能在同一篇出版稿的首页摘要中核实。保留上游文件与原始声明，核验材料不进入网页。
-2. 按 [来源清单](../sources/abstracts.json) 准备独立的 `work/metadata`。`archive/` 是指定历史提交的 `data/` 目录，`openreview/` 存放按年固定的记录，`arxiv.zip` 为元数据快照。来源清单中 `observations.path` 指向按 ID 排序的逐条核对结果，每行含 `id`、`title`、`doi`、`provider`、`locator`、`abstract` 和 `observed_on`。单独核实的预印本须保留版本链接和与出版记录一致的 `authors`。使用首页订正时另存 `<id>.pdf`，在 [订正记录](../sources/decisions.json) 登记文件与核对文本的散列。核对公式、断行、摘要末尾和作者顺序，勿把正文、页脚或单独的材料链接并入摘要。
-3. 运行 `python -m tools.audit --input work/input --metadata work/metadata`，逐届核对观察日期、来源数量及变动项。新输入无法自动改写登记。确认后才更新 `release_sha256`。确切的订正要注明公开证据，预印本变更与会议出版状态分开处理。
-4. 在独立目录编译。新快照完成审阅后将 `confpapers/data/` 和 `confpapers/pin.json` 一起提交到 Git。工具的 `--release` 是本地目录版本名。
+1. 用 `paperdata.pipeline.collect` 采集变化的届次，对照 [届次登记](../paperdata/sources/editions.json) 检查来源、输入散列、轨道、条数、DOI 和作者顺序。用 `python -m paperdata.pipeline.volumes --input work/input` 核对 ACL、PMLR 原始卷册和 SIGIR 日程。卷册有误时，在对应论文的 `articles` 条目中登记 PDF、订正后的摘要散列和逐处 `corrections`。原片段必须唯一，替换文字须能在同一篇出版稿的首页摘要中核实。保留上游文件与原始声明，核验材料不进入网页。
+2. 按 [来源清单](../paperdata/sources/abstracts.json) 准备独立的 `work/metadata`。`archive/` 是指定历史提交的 `data/` 目录，`openreview/` 存放按年固定的记录，`arxiv.zip` 为元数据快照。来源清单中 `observations.path` 指向按 ID 排序的逐条核对结果，每行含 `id`、`title`、`doi`、`provider`、`locator`、`abstract` 和 `observed_on`。单独核实的预印本须保留版本链接和与出版记录一致的 `authors`。使用首页订正时另存 `<id>.pdf`，在 [订正记录](../paperdata/sources/decisions.json) 登记文件与核对文本的散列。核对公式、断行、摘要末尾和作者顺序，勿把正文、页脚或单独的材料链接并入摘要。
+3. 运行 `python -m paperdata.pipeline.audit --input work/input --metadata work/metadata`，逐届核对观察日期、来源数量及变动项。新输入无法自动改写登记。确认后才更新 `release_sha256`。确切的订正要注明公开证据，预印本变更与会议出版状态分开处理。
+4. 在独立目录编译。新快照完成审阅后将 `paperdata/release/` 和 `paperdata/pin.json` 一起提交到 Git。工具的 `--release` 是本地目录版本名。
+
+设置 `RELEASE` 为本次唯一的目录版本名，例如 `data-YYYY.MM.DD.N`，再运行以下命令。
 
 ~~~sh
-python -m tools.compile --input work/input --metadata work/metadata --release data-2026.12.28.2 --output work/full > work/full.json
+python -m paperdata.pipeline.compile --input work/input --metadata work/metadata --release "$RELEASE" --output work/full > work/full.json
 PIN=$(python -c 'import json; print(json.load(open("work/full.json"))["snapshot"])')
-python -m tools.audit --input work/input --release work/full --snapshot "$PIN" > work/audit.json
+python -m paperdata.pipeline.audit --input work/input --release work/full --snapshot "$PIN" > work/audit.json
 python -m tools.assess work/full --snapshot "$PIN" --reports work/reports
 ~~~
 
 ## 交接与恢复
 
-在干净的签出中用 `uv sync --locked --python 3.12 --no-editable` 安装，在源码目录外用该环境的 Python 执行下列命令。`SDK` 指向 SDK 签出，`WEB` 指向网页签出。
+从同一份已审定的来源登记生成浏览器、iOS 和安装包共用的检索对照。下面的命令从仓库根目录执行，先在构建环境生成对照，再用独立 Python 解释器从 wheel 读取数据。新环境不使用源码路径。目录中只放当前目标的一份 wheel。
 
 ~~~sh
-python -I -m confpapers verify
-python -I "$SDK/tools/accept_wheel.py"
-python -I "$SDK/tools/handoff.py" --installed "$WEB/tests/production.json.gz"
+uv run --no-sync python -m tools.handoff
+uv venv work/wheel --python 3.12
+uv pip install --no-index --no-deps --python work/wheel/bin/python dist/*.whl
+ROOT="$PWD"
+(
+  cd work
+  wheel/bin/python -I -m confpapers verify
+  wheel/bin/python -I "$ROOT/tools/accept_wheel.py" "$ROOT/.checks" --output replay.json
+)
 ~~~
 
-网页用 `data-version.json` 固定 SDK 的完整提交号、快照和目录版本。CI 分别验证独立样本和真实全量目录。服务可单独读取原样的 `manifest.json` 和每届 `locator` 文件，须显式设置对应指纹。变更后核对每条定位信息。
+`npm run catalog` 从相同原始分块生成可按字节范围访问的静态目录。检查发布目标对 Range、缓存和压缩类型的响应。客户端验证新快照后再切换。云端执行引擎仅读取固定指纹的清单和各届定位文件。对应[镜像构建](../cloud/README.md#部署)独立核对引擎和目录，在新镜像可用前保留原部署的镜像。
 
-收到可信的订正或撤回证据后，检查对应来源和记录，重新编译受影响的展示、检索、导出与定位数据。严重损坏或错配的旧快照可登记在 `confpapers/withdrawn.json`。离线副本不能远程修改。保留可核对的上个版本，恢复时选择完整提交，重验指纹后重新检索。不同指纹的游标和复核文件不可混用。
+收到可信的订正或撤回证据后，检查对应来源和记录，重新编译受影响的展示、检索、导出与定位数据。严重损坏或错配的旧快照可登记在 `core/withdrawn.json`。离线副本不能远程修改。保留可核对的上个版本，恢复时选择完整提交，重验指纹后重新检索。不同指纹的游标和复核文件不可混用。

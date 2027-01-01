@@ -106,6 +106,6 @@ confpapers export 'retrieval' --edition acl/2023 --format bibtex --output refs.b
 
 `sync --from <目录或 ZIP> --snapshot <可信 SHA-256>` 在临时目录完成校验，再切换指针。保留已安装的文件。恢复时请选择仍获准使用且兼容的指纹。运行 `confpapers sync` 可切回随包数据。用 `Catalog.open(snapshot=旧指纹)` 读取某一已安装版本。重新执行旧包的安装命令可切回。要修复已安装文件，用已核对的原包再次安装相同指纹，损坏副本将保留在 `quarantine`。输入损坏时，先重新获得匹配文件，不编辑清单或手动改名绕过。
 
-SDK 不发起网络请求。在干净的工作树执行 `git pull --ff-only` 即可同时更新代码和目录。请先结束使用旧目录的会话，更新后重新核对指纹。
+SDK 不发起网络请求。单独更新目录时，从通过验证的发布任务下载 `catalog-offline`，解开外层压缩包。独立核对该次受信提交中 `paperdata/pin.json` 的 `snapshot`，不要仅凭同一个下载包内的校验信息决定信任。执行 `confpapers sync --from data.zip --snapshot <可信 SHA-256>`，再用 `confpapers status` 核对版本和指纹。重新打开会话后使用新目录。供 Web 与 iOS 读取的分段目录另存为 `catalog-ranges`。
 
 若收到 `SNAPSHOT_WITHDRAWN`，该指纹已停止使用。核对替代版本的来源，明确切换目录后重新检索。旧游标和复核文件保留其原指纹。

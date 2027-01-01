@@ -34,6 +34,7 @@ RULES = [
     (("tools/accept_wheel.",), "wheels"),
     (("tools/assess.", "tools/oracle."), "data"),
     (("tools/", "tests/"), "python"),
+    (("cloud/README",), ""),
     (("cloud/tests/",), "accounts"),
     (
         ("cloud/tools/image.", "cloud/tools/identity.", "cloud/runtime.", "cloud/sandbox."),
@@ -48,12 +49,13 @@ RULES = [
     (("web/tests/translation.",), "pdf"),
     (("web/tests/",), "web"),
     (("web/src/translation/", "web/package.json"), "web interop pdf"),
-    (("web/README", "web/docs/images/"), ""),
+    (("web/README", "web/docs/images/", "web/docs/design-system.md"), ""),
     (("web/",), "web interop"),
     (
         ("contracts/", "package", "tsconfig.", ".prettierrc", "vercel.", ".vercelignore"),
         "web interop pdf",
     ),
+    (("docs/data-disclaimer.md",), "web"),
     ((".gitignore", "docs/", "README.md", "CITATION.", "CHANGELOG."), ""),
 ]
 

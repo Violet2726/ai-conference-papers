@@ -1,37 +1,37 @@
 # 账号、同步与云端翻译
 
-用户操作见[阅读工作台](../README.md#个人资料和离线使用)。线上站点由 `frontend` 分支交付。纯静态构建仍提供公开检索、本机资料、离线目录和自托管翻译。
+[Web 个人资料](../web/README.md#个人资料和离线使用)与 [iPhone 书库](../ios/README.md)共用一套业务 API。纯静态站点仍提供公开检索、本机资料、离线目录和自托管翻译。
 
 ## 运行边界
 
 | 模块 | 职责 |
 | --- | --- |
-| `sdk` | 发布论文目录、定位索引和快照契约。浏览器通过 Web Worker 检索固定版本的静态分块。 |
-| `frontend/src` | 同一套阅读界面和本地事务。匿名书库在当前站点保存。登录后独立缓存对应账号的记录和待提交变更。 |
+| [目录与发布](../paperdata/) | 生成固定快照和定位索引。客户端用[共享核心](../core/)检索。 |
+| [Web](../web/src/) 与 [iPhone](../ios/App/) | 分别管理本机数据与待提交变更，使用[同一份业务契约](../contracts/)。 |
 | `api/account.ts` | 邮箱验证码、会话、个人资料、增量同步、模型配置、密钥管理、导出和删除。 |
 | `api/translation.ts` | 按账号检查模型、签发上传下载权限、管理原件、创建与取消任务、查询记录和回执。 |
 | `api/delivery.ts` | 接收本次执行的原件指纹或终态清单。事务提交后确认，不提供用户文件读取。 |
 | `api/worker.ts` | 消费 Vercel Queues 消息，调度独立计算实例，核验输出并更新 PostgreSQL。 |
-| `services` | 独立 Python 翻译引擎，可自托管。云端使用[单次执行协议](https://github.com/Violet2726/ai-conference-papers/blob/services/docs/cloud.md)。引擎不需要账号、数据库或存储管理员权限。 |
+| [翻译引擎](../translation/) | 独立 Python 翻译引擎，可自托管。云端使用[单次执行协议](../translation/docs/cloud.md)。引擎不需要账号、数据库或存储管理员权限。 |
 
-同源 Functions 共享 `server/` 里的业务模块。[数据库结构](../db/schema.sql)保留六张表。`accounts` 以 Descope 的签名主体绑定内部 UUID，邮箱和昵称可独立于该 UUID。`library` 存储书库记录，`models` 存储模型参数与密文，`jobs` 存储单个任务的请求、状态、执行代次和累计用量，`files` 存储文件引用、摘要正文及小检查点，`operations` 关联同一用户的幂等提交和已受理资源。
+同源 Functions 共享 `cloud/` 里的业务模块。[数据库结构](db/schema.sql)保留六张表。`accounts` 以 Descope 的签名主体绑定内部 UUID，邮箱和昵称可独立于该 UUID。`library` 存储书库记录，`models` 存储模型参数与密文，`jobs` 存储单个任务的请求、状态、执行代次和累计用量，`files` 存储文件引用、摘要正文及小检查点，`operations` 关联同一用户的幂等提交和已受理资源。
 
 ## 部署
 
-1. 在 Vercel 关联仓库，生产分支选 `frontend`，使用仓库内的 `vercel.json` 与 Node.js 24。默认 Functions、Sandbox 和数据库使用 `iad1`。使用 Vercel Marketplace 的 **Neon Free**，关闭内置认证。连接私有 Vercel Blob。预览与生产使用独立数据库和密钥。预览数据库名可用 `ACP_DATABASE_NAME` 选定。连接、权限与容量仍由所在的 Neon 项目管理。
+1. 使用现有 Vercel 项目，根目录为仓库根，Node.js 24。按 [vercel.json](../vercel.json) 构建 `web/dist` 与根 `api/`。集成分支关闭 Git 自动部署，按确切提交创建隔离预览，保留线上项目的生产分支与域名。默认 Functions、Sandbox 和数据库使用 `iad1`。使用 Vercel Marketplace 的 **Neon Free**，关闭内置认证。连接私有 Vercel Blob。预览与生产使用独立数据库和密钥。预览数据库名可用 `ACP_DATABASE_NAME` 选定。连接、权限与容量仍由所在的 Neon 项目管理。
 2. 接入 **Descope User Auth Free**。在 [One-time Password 设置](https://docs.descope.com/auth-methods/otp/settings) 打开 **Enable API & SDK**，邮箱用 Descope 连接器与系统模板。设置六位验证码、3 分钟有效期、10 分钟会话令牌及 30 天刷新令牌。服务端 SDK 校验会话并在需要时刷新。站点使用同源、Secure、HttpOnly、SameSite=Lax 的主机 Cookie。在应用请求中校验账号 UUID，防止已切换账号的标签页继续写入。
 3. 启用 Vercel 系统环境变量，确保 [VERCEL_URL](https://vercel.com/docs/environment-variables/system-environment-variables#vercel_url) 指向这次部署。回传地址不使用用户请求的 Host。给各环境准备下表的变量。用只包含目标环境数据库连接的终端运行 `npm ci`、`npm run db:apply`。初始脚本可以重复执行。发布前核对当前数据库和权限，预览验收使用单独的数据。不要把云端凭据放入客户端变量或 Git。
-4. 在同一个 Git 对象库中获取前端固定的 Services 和 SDK 提交。用目标 Vercel 项目授权运行 `node tools/translation-image.ts`。脚本只归档固定提交中的代码、依赖清单和定位数据，完成隔离渲染、目录与空模型配置检查后创建基础快照。将返回的快照 ID 写入 `ACP_SANDBOX`。运行用户任务的实例一律不做快照。更新 Services 提交或论文快照时一并重建基础快照。发送文件地址、密钥或正文前，服务核对任务的引擎版本和涉及的目录指纹，遇到 `CLOUD_IMAGE_MISMATCH` 请检查部署与 `ACP_SANDBOX` 是否配套。
-5. 先部署 Preview。使用真实邮箱和两个独立浏览器核验登录、模型、任务、保存和下载。生产发布前先应用可重复执行的数据库脚本，确认没有正在运行的旧任务，核对 `ACP_SANDBOX` 与固定的 Services 提交。推送正式分支会触发部署。通过域名、部署标识和 CI 结果核对交付。保留可回滚的发布镜像，清理前核查旧部署和在途任务的引用。
+4. 在仓库根目录执行 `node cloud/tools/image.ts --prepare 临时目录`，可离线核对构建输入。脚本只归档当前提交中的引擎、依赖清单、许可、目录清单与每届定位记录。运行时源码、依赖解析结果决定 `engine.pin`，目录指纹单独写入 `catalog.pin`。云端打包命令 `npm run image -w cloud` 会在已授权的目标项目创建空白计算实例。仅在隔离渲染、目录与空模型配置均通过后保存基础快照。将返回的快照 ID 绑定到对应环境的 `ACP_SANDBOX`。处理用户文件的实例禁止制作快照。
+5. 引擎或定位数据变化后，重新核对基础镜像。任务在发送输入和凭据前检查锁定的引擎指纹以及本次所需的目录指纹。`CLOUD_IMAGE_MISMATCH` 表示部署和实例内容不匹配。在隔离预览中核验登录、模型、任务、保存、下载和跨端同步。记录提交号、两个指纹、部署与镜像 ID，核对在途任务引用后再清理过期资源。
 
 | 配置 | 用途 |
 | --- | --- |
 | `VITE_ACCOUNTS=1` | 仅公开功能开关。未启用时可直接分发静态站点。 |
 | `DESCOPE_PROJECT_ID` | Marketplace 提供的项目 ID。登录和校验无需管理密钥。 |
 | `DATABASE_URL` | Neon 池化连接地址。使用 TLS 校验，事务内锁定目标记录。 |
-| `ACP_DATABASE_NAME` | 可选的数据库名。当前预览使用 `papers_preview`，生产使用连接地址自带的数据库。 |
+| `ACP_DATABASE_NAME` | 可选的数据库名。预览使用隔离测试库，留空使用连接地址内的数据库名。 |
 | `BLOB_READ_WRITE_TOKEN` 或 `BLOB_STORE_ID` | 私有 Blob 授权，留在 Functions。Sandbox 只接收指定文件、时限和操作的签名地址，以及本次交接所需的限时授权。 |
-| `ACP_SANDBOX` | 与 [Services 源码版本](../src/translation/endpoint.ts) 一致的基础快照。 |
+| `ACP_SANDBOX` | 与 [引擎指纹](tools/identity.ts) 一致的基础快照。 |
 | `ACP_KEY_VERSION` 和 `ACP_KEY_V1` | 当前版本号及独立的 Vercel Secret。每个环境生成不同的 32 随机字节并编码为标准 Base64。 |
 | `ACP_SLICE_SECONDS` | 可选的接续演练参数。正常发布留空。 |
 
@@ -48,14 +48,14 @@
 ### 密钥轮换
 
 1. 在目标环境加入新 Secret，例如 `ACP_KEY_V2`。暂时保留 V1 和原版本号。先发布同时能读取两版的应用，确保回滚版本也能读取新密文。
-2. 将 `ACP_KEY_VERSION` 改为 `2`，部署并验证新写入。待仅持有旧版密钥的运行任务结束后，用一次性的构建参数 `--build-env ACP_ROTATE_KEYS=1` 部署同一代码。构建会调用 `npm run db:rotate`，每批锁定并更新 50 行。失败后保留两把密钥，修复问题后可重复执行。
+2. 将 `ACP_KEY_VERSION` 改为 `2`，部署并确认新写入使用新版本。待仅持有旧密钥的任务结束，用持有目标数据库连接及两版密钥的受控终端执行 `npm run db:rotate`。每批锁定并更新 50 行。失败时保留两把密钥，修复后可重跑。常规应用构建不会轮换用户密钥。
 3. 核对 `models.secret->>'version'` 与 `jobs.one_time_key->>'version'` 的分组计数，确认旧版密文和仍在写入旧版的部署均已退出。验证模型复用，按备份与恢复策略保留必要的密钥，最后再从活动环境移除旧版本。切勿输出密钥或用户密文。
 
 ## 测量与阅读
 
 任务记录的“受理至发布”从服务端创建任务算到文件核验完成并发布，包含排队和实例启动。长期保存只改变保留状态，缺失发布时间的记录不估算该项。阶段用时按计算实例报告，不能用其总和替代端到端等待。
 
-可在本机运行 `node tools/compare-translations.ts <账号导出文件.json>`。工具按原文指纹、来源、页段、译文语言、模型配置版本、预算和输出组合分组，对比不同引擎。每组列出尝试、成功和待核对次数。预检、解析、翻译、排版、核验、受理至发布、请求、修复、重试、输入及输出 Token 分别给出有效样本数、中位数和范围。缺失项不按零计。翻译阶段包含等待与校验，和并发请求各自的耗时总和不同。重试次数包含连接、限流及明确用尽预估输出长度后的有界重试。提供方已执行的截断请求计入实际用量，未返回的用量不作推算。单次密钥、接续、局部重译和复用回复不进入冷启动对照。请保管好包含个人资料的原始导出文件。
+可在本机运行 `node cloud/tools/compare-translations.ts <账号导出文件.json>`。工具按原文指纹、来源、页段、译文语言、模型配置版本、预算和输出组合分组，对比不同引擎。每组列出尝试、成功和待核对次数。预检、解析、翻译、排版、核验、受理至发布、请求、修复、重试、输入及输出 Token 分别给出有效样本数、中位数和范围。缺失项不按零计。翻译阶段包含等待与校验，和并发请求各自的耗时总和不同。重试次数包含连接、限流及明确用尽预估输出长度后的有界重试。提供方已执行的截断请求计入实际用量，未返回的用量不作推算。单次密钥、接续、局部重译和复用回复不进入冷启动对照。请保管好包含个人资料的原始导出文件。
 
 站内阅读器先申请有时限的文件授权并核验字节数和 SHA-256。每次切换文件都会重新请求授权。文件授权查询同时读取当前账号下这篇论文的匹配书签。首次打开时，浏览器按原件和页段合并本机位置与该书签，显式跳页优先。相同账号在同一标签页内最多暂存两份通过校验的文件，合计不超过 64 MiB，正在阅读的文件从离开该版本起计时，两分钟后回收。退出账号立即清空。大文件仍可打开。翻页、切换版式和旋转屏幕都通过 PDF 原始坐标定位，下载文件不受阅读排版影响。
 
