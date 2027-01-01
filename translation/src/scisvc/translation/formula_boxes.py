@@ -204,7 +204,11 @@ def separate_formulas(result, source_blocks, source_words, text_label_ids) -> No
 
 
 def coherent_slices(parts, label, source_blocks):
-    """Keep a wrapped title or an unfinished paragraph in one detector region."""
+    """Keep a wrapped title or unfinished sentence in its original text region.
+
+    The caller already selected text regions. A hanging caption or note can
+    break at the same PDF block boundaries as the main text.
+    """
 
     def text(rect):
         return " ".join(
@@ -227,8 +231,6 @@ def coherent_slices(parts, label, source_blocks):
                 return False
         return _is_continuation_slice(first, label, second)
 
-    if label not in {"title", "plain text"}:
-        return parts
     ordered = sorted(parts, key=lambda rect: rect[1])
     merged = [ordered[0]]
     for rect in ordered[1:]:

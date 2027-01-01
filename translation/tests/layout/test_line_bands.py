@@ -815,6 +815,22 @@ def test_a_wrapped_identifier_owns_its_quotes_but_never_adjacent_prose():
         assert listing_rows(page, page.get_text()) == [("'unit_test'.",), ("field_names",)]
 
 
+def test_hanging_caption_preserves_the_predicate_across_printed_blocks():
+    from scisvc.translation.formula_boxes import coherent_slices
+
+    first, second = (40, 86, 382, 98), (82, 100, 175, 112)
+    for label in ("table_caption", "figure_caption", "table_footnote"):
+        for ending, parts in [
+            ("are", [(40, 86, 382, 112)]),
+            ("vary.", [first, second]),
+        ]:
+            blocks = [
+                (*first, "Estimated effects for the control group. The intervals " + ending),
+                (*second, "averaged over runs."),
+            ]
+            assert coherent_slices([first, second], label, blocks) == parts
+
+
 def test_link_at_a_pdf_block_boundary_does_not_end_a_sentence():
     from scisvc.translation.formula_boxes import coherent_slices
 
