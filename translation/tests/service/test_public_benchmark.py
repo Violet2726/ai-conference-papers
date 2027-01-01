@@ -85,7 +85,23 @@ def test_group_inference_preserves_attribution_and_never_retries_a_task(
 
     monkeypatch.setattr(study, "download", lambda sample, dest: prepared.append(sample["sha256"]))
     monkeypatch.setattr(study, "run", record)
-    monkeypatch.setattr(study, "compare_editions", lambda *args: [])
+
+    def compare(original, mono, bilingual, first):
+        sample = study.PUBLIC_PAPERS[original.stem]
+        pages = sample["pages"]
+        last = sample["source_pages"] if pages == "all" else pages["last"]
+        side = dict(
+            blank=False,
+            text_equal=True,
+            word_boundaries_equal=True,
+            max_channel_delta=0,
+            sum_pixel_delta=0,
+        )
+        return [
+            dict(source_page=i, original=side, translation=side) for i in range(first, last + 1)
+        ]
+
+    monkeypatch.setattr(study, "compare_editions", compare)
     if failure:
         with pytest.raises(SystemExit, match="Failed public cases"):
             study.evaluate(args)

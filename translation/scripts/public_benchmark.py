@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 
 from scripts.benchmark_checkpoint import check_usage
-from scripts.edition_checks import compare_editions
+from scripts.edition_checks import compare_editions, editions_match
 from scripts.inference import BUILD
 from scripts.live_acceptance import run
 from scripts.test_support import HOLDOUT_PAPERS, PUBLIC_PAPERS, READER_PAPERS, reference_papers
@@ -151,18 +151,15 @@ def evaluate(args, *, also=(), frozen=None, model_key=None, profile=None, previo
             ):
                 raise ValueError(f"Unexpected output for {name}")
             check_usage(out, sample["sha256"], review["usage"])
+            first, last = job.pages or (1, sample["source_pages"])
             checks = compare_editions(
                 pdf,
                 out / "paper-monolingual.pdf",
                 out / "paper-bilingual.pdf",
-                1 if pages == "all" else pages["first"],
+                first,
             )
             (out / "page-checks.json").write_text(json.dumps(checks, indent=2))
-            if any(
-                face["blank"] or not face["text_equal"]
-                for page in checks
-                for face in (page["original"], page["translation"])
-            ):
+            if not editions_match(checks, range(first, last + 1)):
                 failed.append(name)
         if failed:
             raise SystemExit(f"Failed public cases: {', '.join(failed)}")
