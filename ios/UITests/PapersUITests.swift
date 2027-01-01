@@ -16,8 +16,7 @@ final class PapersUITests: XCTestCase {
 
     private func type(_ text: String, in field: XCUIElement, app: XCUIApplication) {
         field.tap()
-        // Activating iOS 26's tab-bar search field animates a replacement
-        // text field. Wait for a keyboard, then type into the focused app.
+        // UIKit may replace the field as search activates. Type into the focused app.
         let keyboard = app.keyboards.firstMatch
         if !keyboard.waitForExistence(timeout: 15) {
             field.tap()
@@ -31,6 +30,14 @@ final class PapersUITests: XCTestCase {
         image.name = name
         image.lifetime = .keepAlways
         add(image)
+    }
+
+    private func selectTab(_ name: String, in app: XCUIApplication) {
+        let tab = app.tabBars.buttons[name]
+        XCTAssertTrue(tab.waitForExistence(timeout: 20), name)
+        XCTAssertTrue(tab.wait(for: \.isHittable, toEqual: true, timeout: 10), name)
+        tab.tap()
+        XCTAssertTrue(tab.wait(for: \.isSelected, toEqual: true, timeout: 10), "未切换至\(name)")
     }
 
     private func paste(in field: XCUIElement, app: XCUIApplication) {
@@ -71,6 +78,27 @@ final class PapersUITests: XCTestCase {
         capture("Offline catalog")
     }
 
+    func testCatalogTabs() throws {
+        let app = launch()
+        for name in ["检索", "书库", "翻译"] {
+            XCTAssertTrue(app.tabBars.buttons[name].isHittable, name)
+        }
+        let year = app.buttons["2025"]
+        XCTAssertTrue(year.waitForExistence(timeout: 10))
+        year.tap()
+        let edition = app.buttons["edition-acl/2025"]
+        XCTAssertTrue(edition.waitForExistence(timeout: 10))
+        selectTab("翻译", in: app)
+        XCTAssertTrue(app.navigationBars["翻译"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["离线 PDF"].waitForExistence(timeout: 10))
+        capture("Translation tab")
+        selectTab("检索", in: app)
+        XCTAssertTrue(edition.waitForExistence(timeout: 10))
+        XCTAssertTrue(year.isSelected)
+        XCTAssertTrue(app.searchFields.firstMatch.isHittable)
+        capture("Restored catalog year")
+    }
+
     func testNativeMathAndLiteralSource() throws {
         let app = launch()
         func openPaper() {
@@ -101,19 +129,13 @@ final class PapersUITests: XCTestCase {
         // On a default-size iPhone 17 the first attachment starts the
         // second line. Tap the ink, not the view's (off-screen) centre.
         let font = UIFont.preferredFont(forTextStyle: .body)
-        func formulaAction(_ name: String, in view: XCUIElement, line: CGFloat = 1.75) {
+        func openFormula(in view: XCUIElement, line: CGFloat = 1.75) {
             let point = view.coordinate(withNormalizedOffset: .zero).withOffset(
                 CGVector(dx: font.pointSize * 3, dy: font.lineHeight * line)
             )
             XCTAssertTrue(app.frame.contains(point.screenPoint))
             point.tap()
-            let item = app.descendants(matching: .any).matching(
-                NSPredicate(format: "label == %@", name)
-            ).firstMatch
-            XCTAssertTrue(item.waitForExistence(timeout: 10))
-            if name == "复制公式原文" { capture("Formula actions") }
-            item.tap()
-            XCTAssertTrue(item.waitForNonExistence(timeout: 10))
+            XCTAssertTrue(app.buttons["closeFormula"].waitForExistence(timeout: 10))
         }
         let first = #"$\{(x_1, y_1), \ldots, (x_n, y_n)\}$"#
         func literal(_ expected: String) -> XCUIElement {
@@ -121,7 +143,7 @@ final class PapersUITests: XCTestCase {
                 NSPredicate(format: "identifier == 'formulaSource' AND label == %@", expected)
             ).firstMatch
         }
-        formulaAction("查看公式", in: typeset)
+        openFormula(in: typeset)
         XCTAssertTrue(literal(first).waitForExistence(timeout: 10))
         let previous = app.buttons["previousFormula"]
         XCTAssertFalse(previous.isEnabled)
@@ -130,12 +152,16 @@ final class PapersUITests: XCTestCase {
         XCTAssertTrue(literal(#"$y_{n+1}$"#).waitForExistence(timeout: 10))
         previous.tap()
         XCTAssertTrue(literal(first).waitForExistence(timeout: 10))
+        let copy = app.buttons["copyFormula"]
+        XCTAssertTrue(copy.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        copy.tap()
+        XCTAssertTrue(copy.wait(for: \.label, toEqual: "已复制", timeout: 10))
+        capture("Formula actions")
         app.buttons["closeFormula"].tap()
         XCTAssertTrue(literal(first).waitForNonExistence(timeout: 10))
 
         // Paste inside the app through UIKit's edit menu. A copy action
         // disappearing doesn't prove what landed on the pasteboard.
-        formulaAction("复制公式原文", in: typeset)
         app.buttons["notes"].tap()
         let note = app.textViews["note"]
         XCTAssertTrue(note.waitForExistence(timeout: 10))
@@ -152,7 +178,12 @@ final class PapersUITests: XCTestCase {
         XCTAssertTrue(done.wait(for: \.isEnabled, toEqual: true, timeout: 12))
         done.tap()
         XCTAssertTrue(note.waitForNonExistence(timeout: 10))
-        formulaAction("摘录到笔记", in: typeset)
+        openFormula(in: typeset)
+        XCTAssertTrue(literal(first).waitForExistence(timeout: 10))
+        let quote = app.buttons["excerptFormula"]
+        XCTAssertTrue(quote.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        quote.tap()
+        XCTAssertTrue(literal(first).waitForNonExistence(timeout: 10))
         app.buttons["notes"].tap()
         let expected = first + "\n\n〔原文摘要〕\n" + first
         let reading = app.descendants(matching: .any).matching(identifier: "typesetNote").firstMatch
@@ -161,7 +192,7 @@ final class PapersUITests: XCTestCase {
         capture("Typeset note")
         // The first line is the pasted expression. The second occurrence
         // is the independent, attributed excerpt in the same saved note.
-        formulaAction("查看公式", in: reading, line: 0.6)
+        openFormula(in: reading, line: 0.6)
         XCTAssertTrue(literal(first).waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["excerptFormula"].exists)
         let next = app.buttons["nextFormula"]
@@ -239,7 +270,7 @@ final class PapersUITests: XCTestCase {
         let app = launch()
         let field = app.searchFields.firstMatch
         capture("Catalog")
-        // Correct the last digit without dismissing tab-bar search.
+        // Correct the last digit while search stays focused.
         type("acl-2023-short.132", in: field, app: app)
         app.typeText(XCUIKeyboardKey.delete.rawValue + "3")
         let row = app.descendants(matching: .any).matching(identifier: "hit-acl-2023-short.133").firstMatch
@@ -364,9 +395,7 @@ final class PapersUITests: XCTestCase {
         XCTAssertTrue(note.waitForNonExistence(timeout: 8))
         app.terminate()
         app.launch()
-        let library = app.tabBars.buttons["书库"]
-        XCTAssertTrue(library.waitForExistence(timeout: 20))
-        library.tap()
+        selectTab("书库", in: app)
         let cell = app.descendants(matching: .any).matching(identifier: "saved-aaai-2023-25070").firstMatch
         XCTAssertTrue(cell.waitForExistence(timeout: 10))
         capture("Saved")
@@ -410,9 +439,7 @@ final class PapersUITests: XCTestCase {
     }
 
     private func openDownloads(in app: XCUIApplication) {
-        let library = app.tabBars.buttons["书库"]
-        XCTAssertTrue(library.waitForExistence(timeout: 20))
-        library.tap()
+        selectTab("书库", in: app)
         let downloads = app.descendants(matching: .any).matching(identifier: "downloads").firstMatch
         XCTAssertTrue(downloads.waitForExistence(timeout: 10))
         downloads.tap()

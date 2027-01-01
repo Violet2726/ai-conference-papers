@@ -80,7 +80,9 @@ struct SearchView: View {
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(linked ? .inline : .automatic)
-        .searchable(text: searchText, prompt: "关键词、标题、DOI 或链接")
+        .searchable(text: searchText,
+                    placement: linked ? .automatic : .navigationBarDrawer(displayMode: .always),
+                    prompt: "关键词、标题、DOI 或链接")
         .searchPresentationToolbarBehavior(.avoidHidingContent)
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()

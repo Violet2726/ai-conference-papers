@@ -120,19 +120,16 @@ private struct SelectableParagraph: UIViewRepresentable {
 
         /// A nearest insertion point can belong to either side of a large
         /// attachment. Ask TextKit for the actual printed bounds instead.
-        func formula(at point: CGPoint) -> (selection: FormulaSelection, rect: CGRect)? {
+        func formula(at point: CGPoint) -> FormulaSelection? {
             guard let document, bounds.contains(point) else { return nil }
             // Include literal expressions that wrapped because they did
             // not fit inline. Never make a rectangle across multiple lines.
             for (index, item) in document.formulas.prefix(FormulaLayout.inlineLimit).enumerated() {
                 let visible = projection?.visibleRange(item.range) ?? item.range
                 guard let glyph = textRange(for: visible) else { continue }
-                if visible.length == 1 {
-                    let rect = firstRect(for: glyph)
-                    if rect.contains(point) { return (FormulaSelection(document: document, index: index), rect) }
-                } else if let hit = selectionRects(for: glyph).first(where: { $0.rect.contains(point) }) {
-                    return (FormulaSelection(document: document, index: index), hit.rect)
-                }
+                let hit = visible.length == 1 ? firstRect(for: glyph).contains(point)
+                    : selectionRects(for: glyph).contains { $0.rect.contains(point) }
+                if hit { return FormulaSelection(document: document, index: index) }
             }
             return nil
         }
@@ -165,12 +162,10 @@ private struct SelectableParagraph: UIViewRepresentable {
         }
     }
 
-    @MainActor final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate,
-                                        @MainActor UIEditMenuInteractionDelegate {
+    @MainActor final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate {
         var annotate: (@MainActor (String) -> Void)?
         var inspect: @MainActor (FormulaSelection) -> Void
         var last: Layout?
-        private lazy var formulaMenu = UIEditMenuInteraction(delegate: self)
 
         init(_ paragraph: SelectableParagraph) {
             annotate = paragraph.annotate
@@ -179,7 +174,6 @@ private struct SelectableParagraph: UIViewRepresentable {
 
         func install(on view: TextView) {
             view.delegate = self
-            view.addInteraction(formulaMenu)
             let tap = UITapGestureRecognizer(target: self, action: #selector(showFormula(_:)))
             tap.cancelsTouchesInView = false
             tap.delegate = self
@@ -188,6 +182,12 @@ private struct SelectableParagraph: UIViewRepresentable {
 
         func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
             true
+        }
+
+        func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRequireFailureOf other: UIGestureRecognizer) -> Bool {
+            // Give TextKit first choice on a double or triple tap to select text.
+            guard let tap = other as? UITapGestureRecognizer, tap.view === gesture.view else { return false }
+            return tap.numberOfTapsRequired > 1
         }
 
         func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
@@ -199,15 +199,10 @@ private struct SelectableParagraph: UIViewRepresentable {
         // for a bitmap attachment in a non-editable text view. Leave long
         // presses, drag selection, scrolling and taps on prose to UIKit.
         @objc private func showFormula(_ tap: UITapGestureRecognizer) {
-            guard let view = tap.view as? TextView, tap.state == .ended else { return }
-            let point = tap.location(in: view)
-            guard view.formula(at: point) != nil else { return }
-            formulaMenu.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: point))
-        }
-
-        func editMenuInteraction(_ interaction: UIEditMenuInteraction,
-                                 targetRectFor configuration: UIEditMenuConfiguration) -> CGRect {
-            (interaction.view as? TextView)?.formula(at: configuration.sourcePoint)?.rect ?? .null
+            guard let view = tap.view as? TextView, tap.state == .ended,
+                  !view.selectedRanges.contains(where: { $0.length > 0 }),
+                  let formula = view.formula(at: tap.location(in: view)) else { return }
+            inspect(formula)
         }
 
         private func excerpt(_ quote: String, in textView: UITextView) -> UIAction {
@@ -221,18 +216,6 @@ private struct SelectableParagraph: UIViewRepresentable {
             UIAction(title: "查看公式", image: UIImage(systemName: "plus.magnifyingglass")) { [weak self] _ in
                 self?.inspect(selection)
             }
-        }
-
-        func editMenuInteraction(_ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration,
-                                 suggestedActions: [UIMenuElement]) -> UIMenu? {
-            guard let textView = interaction.view as? TextView,
-                  let selection = textView.formula(at: configuration.sourcePoint)?.selection else { return nil }
-            let copy = UIAction(title: "复制公式原文", image: UIImage(systemName: "doc.on.doc")) { _ in
-                UIPasteboard.general.string = selection.literal
-            }
-            var actions: [UIMenuElement] = [inspectAction(selection), copy]
-            if annotate != nil { actions.append(excerpt(selection.literal, in: textView)) }
-            return UIMenu(children: actions)
         }
 
         func textView(_ textView: UITextView, editMenuForTextInRanges ranges: [NSValue],

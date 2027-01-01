@@ -176,6 +176,14 @@ def test_simulator_diagnostics_only_publish_named_checkpoints(tmp_path, capsys):
         ],
     )
     (tmp_path / "Summary.json").write_text(json.dumps(summary))
+    report = tmp_path / "Tests.json"
+    data = json.loads(report.read_bytes())
+    data["testNodes"][0]["children"][0]["children"] = [
+        dict(nodeType="Runtime Warning", name="PapersUITests.swift:47: " + private),
+        dict(nodeType="Failure Message", name="Foreign.swift:32: " + private),
+        dict(nodeType="Failure Message", name="PapersUITests.swift:116: " + private),
+    ]
+    report.write_text(json.dumps(data))
     rows[0]["attachments"] = rows[0]["attachments"][:2] + [dict(suggestedHumanReadableName=private)]
     (tmp_path / "manifest.json").write_text(json.dumps(rows))
     previous = tmp_path / "previous"
@@ -189,6 +197,7 @@ def test_simulator_diagnostics_only_publish_named_checkpoints(tmp_path, capsys):
     assert len(messages) == 3
     assert all(line.startswith("::error") and "sensitive" not in line for line in messages)
     assert test in messages[0] and "Inline notation, Formula detail" in messages[0]
+    assert "file=ios/UITests/PapersUITests.swift,line=116," in messages[0]
     assert "Pasted formula" not in messages[0]
     assert old in messages[2] and "Baseline" in messages[2] and "none" in messages[2]
     with pytest.raises(ValueError, match="Incomplete iPhone"):

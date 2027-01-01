@@ -11,7 +11,8 @@ finish_acceptance() {
   if [[ -n "$udid" ]]; then
     if [[ "$timings" == true ]]; then
       xcrun simctl spawn "$udid" log show --style compact --last 80m \
-        --predicate 'subsystem == "io.github.violet2726.papers" AND category == "timing"' || true
+        --predicate '(subsystem == "io.github.violet2726.papers" AND category == "timing") OR
+        (process == "Papers" AND eventMessage == "Invalid frame dimension (negative or non-finite).")' || true
     fi
     xcrun simctl delete "$udid" || cleanup=$?
     if (( cleanup != 0 )); then

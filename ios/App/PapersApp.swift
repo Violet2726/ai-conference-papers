@@ -91,6 +91,10 @@ struct PapersTabs: View {
 
     var body: some View {
         TabView(selection: $selected) {
+            Tab("检索", systemImage: "magnifyingglass", value: .search) {
+                NavigationStack { SearchView(search: search) }
+                    .id(ObjectIdentifier(search))
+            }
             Tab("书库", systemImage: "books.vertical", value: .library) {
                 LibraryView(account: $workspace.presentAccount) { saved in
                     search = CatalogSearch(saved)
@@ -100,10 +104,6 @@ struct PapersTabs: View {
             Tab("翻译", systemImage: "character.book.closed", value: .translation) {
                 TranslationsView(account: $workspace.presentAccount)
             }.badge(workspace.translations.current.count)
-            Tab(value: .search, role: .search) {
-                NavigationStack { SearchView(search: search) }
-                    .id(ObjectIdentifier(search))
-            }
         }
         .onAppear { LocalTiming.report("Tabs visible") }
         .onChange(of: workspace.pin) { search = CatalogSearch(search.query) }

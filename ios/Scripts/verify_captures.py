@@ -9,6 +9,7 @@ from pathlib import Path
 
 REQUIRED = {
     "PapersUITests/testCatalogDownload()": "Offline catalog",
+    "PapersUITests/testCatalogTabs()": "Restored catalog year",
     "PapersUITests/testNativeMathAndLiteralSource()": "Large type notation",
     "PapersUITests/testPrintedNameAndLiteralSearch()": "Printed model name",
     "PapersUITests/testPublishedPDFAndOfflineResume()": "Jump to Equations",
@@ -36,6 +37,7 @@ BASELINE = json.loads(Path(__file__).with_name("baseline.json").read_bytes())
 FORMULA = r"$\{(x_1, y_1), \ldots, (x_n, y_n)\}$"
 
 EXTRA = {
+    "PapersUITests/testCatalogTabs()": ("Translation tab",),
     "PapersUITests/testSharedSearchLink()": ("Verified link",),
     "PapersUITests/testFullTranslation()": (
         "Full downloaded editions",
@@ -111,6 +113,28 @@ def stage_recordings(folder: Path, destination: Path) -> None:
                 target.hardlink_to(video)
 
 
+def _failure_lines(folder: Path) -> dict[str, int]:
+    """Accept only a line number from the expected test source, never assertion text."""
+    lines = {}
+    try:
+        data = json.loads((folder / "Tests.json").read_bytes())
+        for case in _cases(data["testNodes"]):
+            test = case["nodeIdentifier"]
+            if test not in REQUIRED and test not in TRANSLATED:
+                continue
+            file = re.escape(test.split("/")[0] + ".swift")
+            for item in case.get("children", []):
+                if item["nodeType"] == "Failure Message" and (
+                    match := re.match(rf"{file}:([1-9][0-9]{{0,5}}):", item["name"])
+                ):
+                    lines[test] = int(match[1])
+                    break
+    except (FileNotFoundError, ValueError, KeyError, TypeError):
+        # The summary and test tree are exported separately.
+        pass
+    return lines
+
+
 def annotate_failures(folder: Path) -> None:
     """Locate failures without publishing assertion text, user content or attachment names."""
     for path, run in ((folder, "Candidate"), (folder / "previous", "Baseline")):
@@ -123,6 +147,8 @@ def annotate_failures(folder: Path) -> None:
         index = path / "manifest.json"
         manifest = json.loads(index.read_bytes()) if index.is_file() else []
         failed = {item.get("testIdentifierString") for item in failures}
+        # A historical executable has its own source revision.
+        lines = _failure_lines(path) if path == folder else {}
         # Only constants from the checked-in acceptance list may become
         # workflow commands. A screenshot records progress, not a pass.
         for test, final in (REQUIRED | TRANSLATED).items():
@@ -140,8 +166,9 @@ def annotate_failures(folder: Path) -> None:
                 if any(name.startswith(label + "_") for name in captures)
             ]
             suite = test.split("/")[0]
+            line = f",line={lines[test]}" if test in lines else ""
             print(
-                f"::error file=ios/UITests/{suite}.swift,title={run} iPhone test failed::"
+                f"::error file=ios/UITests/{suite}.swift{line},title={run} iPhone test failed::"
                 f"{test} — recorded checkpoints: {', '.join(seen) or 'none'}"
             )
         if failed - REQUIRED.keys() - TRANSLATED.keys():

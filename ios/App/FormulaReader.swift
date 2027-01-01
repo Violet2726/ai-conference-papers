@@ -6,7 +6,6 @@ struct FormulaSelection: Identifiable {
     let document: MathText
     let index: Int
     var id: Int { document.formulas[index].range.location }
-    var literal: String { document.formulas[index].literal }
 }
 
 extension FormulaLayout.Raster {
