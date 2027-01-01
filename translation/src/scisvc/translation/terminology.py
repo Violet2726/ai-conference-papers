@@ -20,6 +20,7 @@ from scisvc.glossary import (
     _supported_glossary_terms,
     _term_excerpts,
     attested_rendering,
+    term_evidence,
     term_rows,
 )
 from scisvc.json_input import model_json
@@ -31,10 +32,8 @@ from scisvc.quality.claims import conditional_roles, growth_factor
 from scisvc.quality.measurements import timing_roles
 from scisvc.quality.results import results_by_setting
 from scisvc.text_shape import (
-    ENGINE_PLACEHOLDER_PATTERN,
     MARKER_PATTERN,
     RICH_TAG_PATTERN,
-    UNMAPPED_CID_PATTERN,
 )
 from scisvc.translation.contents import BINARY_VALUES
 from scisvc.translation.roles import readings
@@ -45,12 +44,6 @@ if TYPE_CHECKING:
 
 
 _GLOSS = re.compile(r"([（(])([a-z]{2,32}(?: [a-z]{2,32}){1,4})([）)])")
-
-
-def _term_evidence(text: str) -> str:
-    """Mark elisions without joining words either side of an unknown symbol."""
-    plain = UNMAPPED_CID_PATTERN.sub(" … ", text)
-    return ENGINE_PLACEHOLDER_PATTERN.sub(" … ", plain)
 
 
 class DocumentGlossary:
@@ -149,7 +142,7 @@ class DocumentGlossary:
                 return existing
             # Evidence and candidate counts cover the entire part, including
             # material outside the excerpts used to disambiguate meanings.
-            full_text = _term_evidence("\n\n".join(chunks))
+            full_text = term_evidence("\n\n".join(chunks))
             known = {normalize_text(term["src"]) for term in existing}
             candidates = [
                 (surface, count)
@@ -165,7 +158,7 @@ class DocumentGlossary:
                 and word not in self._table
                 and word not in BINARY_VALUES
                 and not word.isupper()
-                and _term_evidence(word) == word
+                and term_evidence(word) == word
                 and not classify_row(word, "table_cell").preserve
             )
             # A short part may have few recurrent words. Leave a small
@@ -356,7 +349,21 @@ class DocumentGlossary:
                     )
         terms = self.build()
         if terms:
-            visible = MARKER_PATTERN.sub(lambda m: notation.get(m[0], " "), source)
+            # Style switches are transparent. An unreadable value or a
+            # protected attribution cannot turn its neighbours into a term.
+            def visible_value(match):
+                token = match[0]
+                if token in notation:
+                    return notation[token]
+                if (
+                    markers
+                    and token in markers
+                    and not RICH_TAG_PATTERN.sub("", markers[token]).strip()
+                ):
+                    return " "
+                return " … "
+
+            visible = MARKER_PATTERN.sub(visible_value, source)
             if matched := row_terms(visible, terms):
                 context["glossary"] = matched
         return context

@@ -62,6 +62,28 @@ def test_glossary_adherence_counts_renderings_without_gating():
     assert _glossary_adherence([], rows) is None
 
 
+def test_technical_occurrences_and_styled_author_attributions_have_separate_owners():
+    from scisvc.glossary import term_evidence
+    from scisvc.translation.term_candidates import row_terms
+
+    terms = [{"src": "kernel", "tgt": "核函数"}]
+    cited = "(<style id='1'>Kernel</style>, <style id='2'>2018</style>; Stone et al., 2019)"
+    assert not row_terms(cited, terms)
+    assert row_terms(f"The kernel {cited} is smooth.", terms) == {"kernel": "核函数"}
+    assert row_terms("Kernel\n\n(2020)", terms) == {"kernel": "核函数"}
+    assert "kernel" in term_evidence("An efficient (kernel) method")
+    assert "Kernel" in term_evidence("Kernel (small sample)")
+    rows = [
+        (f"A kernel {cited}.", f"核函数 {cited}。"),
+        ("Kernel (2017) compared them.", "Kernel (2017) 做了比较。"),
+        (f"See prior work {cited}.", f"见前人工作 {cited}。"),
+        ("Other work (Kernel, 2023).", "其他工作 (Kernel, 2023)。"),
+    ]
+    report = _glossary_adherence(terms, rows)
+    assert (report["source_rows"], report["rendered_rows"]) == (1, 1)
+    assert not report["low_adherence_terms"]
+
+
 def test_grammatical_variants_require_positive_evidence_in_every_row():
     terms = [
         {"src": "significantly", "tgt": "显著地"},

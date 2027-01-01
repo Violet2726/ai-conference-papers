@@ -333,6 +333,40 @@ def test_glossary_prompt_carries_mined_candidates(monkeypatch):
     assert context["glossary"]["tractable"] == "可计算"
 
 
+def test_cited_names_are_not_technical_terms_even_when_they_are_common_nouns(monkeypatch):
+    prompts = []
+
+    def completion(messages, **kwargs):
+        prompts.append(messages[1]["content"])
+        return json.dumps(
+            {"terms": [["Stone", "石头"], ["graph", "图"], ["vector norm", "向量范数"]]}
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    for year in (2018, 2019, 2020):
+        translator.terminology.collect(
+            f"Stone ({year}) examined the graph. A vector (Jones et al., 2014; Stone, {year}) norm."
+        )
+    assert translator.terminology.build() == [{"src": "graph", "tgt": "图"}]
+    assert len(prompts) == 1
+    assert "Stone" not in prompts[0] and "graph ×3" in prompts[0]
+    assert "vector … norm" in prompts[0]
+
+
+def test_only_pure_styles_allow_a_term_to_span_an_unreadable_slot(monkeypatch):
+    def completion(*args, **kwargs):
+        return json.dumps({"terms": [["vector norm", "向量范数"]]})
+
+    terms = _translator_with_completion(monkeypatch, completion).terminology
+    terms.collect("The vector norm is bounded.")
+    prompt = "A vector[[V1]]norm."
+    assert terms.context(prompt, {"[[V1]]": "</style><style id='2'>"})["glossary"] == {
+        "vector norm": "向量范数"
+    }
+    for value in ("(Stone, 2021)", "{v16}", "<style id='2'>3</style>"):
+        assert "glossary" not in terms.context(prompt, {"[[V1]]": value})
+
+
 def test_glossary_keeps_unknown_glyphs_out_of_counts_excerpts_and_admission(monkeypatch):
     prompts = []
 

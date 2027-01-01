@@ -9,7 +9,13 @@ from scisvc.classification.people import is_affiliation_line, is_author_line
 from scisvc.classification.rows import normalize_text
 from scisvc.protection import ACRONYM, protect
 from scisvc.quality.fields import _is_refusal, has_unwanted_translation_prefix
-from scisvc.text_shape import MARKER_PATTERN, RICH_TAG_PATTERN
+from scisvc.text_shape import (
+    AUTHOR_CITATIONS,
+    ENGINE_PLACEHOLDER_PATTERN,
+    MARKER_PATTERN,
+    RICH_TAG_PATTERN,
+    UNMAPPED_CID_PATTERN,
+)
 
 
 def _term_extraction_source(user_prompt: str) -> str:
@@ -85,6 +91,25 @@ def _term_occurs(source: str, term: str) -> bool:
     )
 
 
+def term_evidence(text: str) -> str:
+    """Only prose can establish a term. Keep a barrier at every elision."""
+    plain = _plain_row_text(text)
+    if "(" in plain and ")" in plain:
+        # Removing style changes around linked names and years leaves
+        # padding inside the parentheses. Match the same complete
+        # attributions that the translator preserves verbatim. Never
+        # let the last word of one paragraph own a year in the next.
+        parts = re.split(r"(\n\s*\n)", plain)
+        for i in range(0, len(parts), 2):
+            paragraph = re.sub(r"\(\s+", "(", re.sub(r"\s+\)", ")", parts[i]))
+            for pattern in AUTHOR_CITATIONS:
+                paragraph = pattern.sub(" … ", paragraph)
+            parts[i] = paragraph
+        plain = "".join(parts)
+    plain = UNMAPPED_CID_PATTERN.sub(" … ", plain)
+    return ENGINE_PLACEHOLDER_PATTERN.sub(" … ", plain)
+
+
 def source_phrases(source: str, terms: Iterable[str]) -> set[str]:
     """The longest complete expression owns its span, not the entire row.
 
@@ -92,7 +117,7 @@ def source_phrases(source: str, terms: Iterable[str]) -> set[str]:
     own. Keep it if even one such occurrence remains. Partial overlaps
     cannot establish ownership and retain both expressions.
     """
-    text = normalize_text(source)
+    text = normalize_text(term_evidence(source))
     spans = []
     for term in terms:
         key = normalize_text(term)
@@ -260,7 +285,7 @@ def _term_excerpts(source: str, terms: list[str]) -> str:
 
 
 def _plain_row_text(text: str) -> str:
-    return MARKER_PATTERN.sub(" ", RICH_TAG_PATTERN.sub(" ", text))
+    return MARKER_PATTERN.sub(" … ", RICH_TAG_PATTERN.sub(" ", text))
 
 
 _SECTION = re.compile(r"^(?:\d+|[A-Z](?=\.\d))(?:\.\d+)*[.。]?\s+")
