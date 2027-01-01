@@ -9,14 +9,13 @@ from urllib.parse import urlsplit
 import pymupdf
 
 from scisvc.printing import output_profile
-from scisvc.text_normalization import comparison_surface
 from scisvc.translation.anchors import (
     Anchor,
     PageSearch,
     _rect_overlap_fraction,
     assign,
-    identified_reference,
     same_link,
+    wrapped_citation,
 )
 
 
@@ -188,30 +187,11 @@ def _wrapped_author(first, second, printed, search):
     right, more, b = printed.source_anchor(other)
     if not (left and right and a[1].strip().startswith(right) and b[0].rstrip().endswith(left)):
         return None
-    # Author links can include the outside bracket and the comma
-    # before the year. Strip only after proving source adjacency.
-    left = left.removeprefix("(").lstrip()
-    right = right.removesuffix(",")
-    if not left or not right:
+    if ink != more or not (name := wrapped_citation(left, right, b[1])):
         return None
-    # Test the shape of a hyphenated name on the comparison surface.
-    # The actual search must still prove every printed accent and its year.
-    if re.fullmatch(
-        r"(?:[^\W\d_]+\s+(?:and|&)\s+)*[^\W\d_]+-", comparison_surface(left)
-    ) and re.fullmatch(r"[a-z][^\W\d_]*(?:\s+(?:&|and)\s+[^\W\d_]+|\s+et\s+al\.?)?", right):
-        name = left[:-1] + right
-    elif left.endswith("-") and re.fullmatch(r"[A-Z][^\W\d_]+", right):
-        name = left + right
-    elif re.fullmatch(r"et\s+al\.?", right) and left[-1].isalpha():
-        name = left + " " + right
-    elif re.fullmatch(r"[A-Z][^\W\d_]+", left) and re.fullmatch(
-        r"(?:&|and)\s+[A-Z][^\W\d_]+", right
-    ):
-        name = left + " " + right
-    else:
-        return None
-    found = search.anchor(target, rect, name, ink | more, (a[0], b[1], ""))
-    return found if found.matches else None
+    # Even an unmatched citation is one unit. Matching the fragments
+    # separately can make a different work with the same year clickable.
+    return search.anchor(target, rect, name, ink, (a[0], b[1], ""))
 
 
 def _one_position(matches):
@@ -224,12 +204,9 @@ def _one_position(matches):
 
 def _across_break(entry, printed, output, offset, bilingual, adjacent):
     """Translation may move a citation across the page break inside a sentence."""
-    if entry.matches or "uri" in entry.target:
+    if entry.reference is None:
         return None
-    word, colors, edges = printed.source_anchor(entry.source)
-    if not identified_reference(word, edges):
-        return None
-    args = (entry.target, entry.source, word, colors, edges)
+    args = (entry.target, entry.source, *entry.reference)
     if not _one_position(printed.anchor(*args).matches):
         return None
     found = []

@@ -853,6 +853,52 @@ def test_rejoined_author_uses_both_lines_only_for_a_shared_destination(tmp_path)
         ]
 
 
+def test_a_wrapped_name_and_its_linked_year_are_one_target_after_reflow(tmp_path):
+    source = tmp_path / "source.pdf"
+    with pymupdf.open() as doc:
+        doc.new_page()
+        doc.new_page()
+        page = doc[0]
+        page.insert_text((40, 70), "This was reported earlier (Meridian")
+        page.insert_text((40, 84), "& Partners, 2019b) in the study.")
+        for part in ("Meridian", "& Partners, 2019b"):
+            page.insert_link(
+                {
+                    "kind": pymupdf.LINK_GOTO,
+                    "from": page.search_for(part)[0],
+                    "page": 1,
+                    "to": pymupdf.Point(50, 420),
+                }
+            )
+        doc.save(source)
+
+    for complete in (True, False):
+        output = tmp_path / f"edition-{complete}.pdf"
+        with pymupdf.open() as doc:
+            doc.new_page()
+            doc.new_page()
+            page = doc[0]
+            # Neither component may be assigned independently to a lookalike.
+            page.insert_text((40, 70), "(Meridian & Partners, 2019a)")
+            page.insert_text((40, 90), "(Other & Partners, 2019b)")
+            if complete:
+                page.insert_text((40, 160), "(Meridian & Partners, 2019b)")
+            doc[1].insert_text((40, 70), "Meridian & Partners, 2019a")
+            doc.save(output)
+        report = restore_source_links(source, {"monolingual": output}, first_source_page=0)
+        with pymupdf.open(output) as doc:
+            page = doc[0]
+            assert not doc[1].get_links()
+            if complete:
+                (link,) = page.get_links()
+                assert link["page"] == 1 and link["to"] == pymupdf.Point(50, 420)
+                assert page.get_textbox(link["from"]).strip() == "Meridian & Partners, 2019b"
+                assert report["monolingual"]["incomplete_pages"] == []
+            else:
+                assert not page.get_links()
+                assert report["monolingual"]["incomplete_pages"] == [1]
+
+
 def test_line_wrap_is_not_inferred_across_columns_or_inside_a_name():
     from scisvc.translation.anchors import PageSearch
 

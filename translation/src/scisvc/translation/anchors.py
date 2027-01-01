@@ -65,6 +65,21 @@ def _following_year(text: str) -> str:
     return match[0] if match else ""
 
 
+def wrapped_citation(left: str, right: str, after: str) -> str:
+    """A linked year belongs to the name. A separately annotated year stays separate."""
+    left = left.removeprefix("(").lstrip()
+    right = right.rstrip(",;)")
+    if not left or not right or not (right[0].isalpha() or right.startswith("&")):
+        return ""
+    if not (_following_year(after) or re.search(rf"\b{CITATION_YEAR}$", right)):
+        return ""
+    # Keep lexical hyphens between capitalized names. A discretionary
+    # break can disappear only if the complete joined name is found.
+    if left.endswith("-"):
+        return (left[:-1] if right[0].islower() else left) + right
+    return left + " " + right
+
+
 def _referrer(label: str, before: str, after: str, *, colored: bool = False) -> str:
     """Identity printed outside an internal link, such as Section 3 vs Theorem 3."""
     if not re.fullmatch(_IDENTIFIER, label):
@@ -252,6 +267,7 @@ class Anchor:
     matches: set[tuple]
     weak: bool
     length: int
+    reference: tuple[str, set[int], tuple[str, str, str]] | None = None
 
 
 def _continues(box, other):
@@ -764,7 +780,12 @@ class PageSearch:
         if not matches and len(equations) == 1 and all(equations.values()):
             matches = set(equations)
             weak = True
-        return Anchor(target, rect, matches, weak, len(label))
+        # A joined annotation can span two rectangles. Looking up only
+        # the first one at a page break would lose part of the identity.
+        anchor = Anchor(target, rect, matches, weak, len(label))
+        if not matches and internal and identified_reference(original, context):
+            anchor.reference = original, colors, context
+        return anchor
 
 
 def assign(entries: list[Anchor], source_rect, target_rect) -> dict[int, tuple]:
