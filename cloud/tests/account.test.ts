@@ -210,6 +210,37 @@ test(
         )
       })
 
+      await t.test(
+        'a mutation cannot identify different live rows or tombstones in the same account',
+        async () => {
+          const mutation = randomUUID()
+          const item = { table: 'queries', mutation, key: 'a'.repeat(64), base: 0, value: null }
+          const edits = [item, { ...item, key: 'b'.repeat(64) }]
+          const outcomes = await Promise.allSettled(
+            edits.map((row) => sync(first, { cursor: 125, edits: [row] })),
+          )
+          assert.equal(outcomes.filter((row) => row.status === 'fulfilled').length, 1)
+          const failure = outcomes.find((row) => row.status === 'rejected')
+          assert.equal(failure?.reason.message, 'IDEMPOTENCY_CONFLICT')
+          assert.equal(failure?.reason.status, 409)
+          const page = await sync(first, { cursor: 125, edits: [] })
+          assert.equal(page.cursor, 126)
+          assert.equal(page.changes.length, 1)
+          assert.equal(page.changes[0]?.mutation, mutation)
+          const replay = edits.find((row) => row.key === page.changes[0]?.key)!
+          assert.deepEqual((await sync(first, { cursor: 126, edits: [replay] })).accepted, [
+            { mutation, revision: 126 },
+          ])
+          const another = { ...item, key: 'c'.repeat(64), mutation: randomUUID() }
+          await assert.rejects(
+            sync(first, { cursor: 126, edits: [another, { ...edit, mutation, base: 3 }] }),
+            /IDEMPOTENCY_CONFLICT/,
+          )
+          assert.equal((await sync(first, { cursor: 126, edits: [] })).changes.length, 0)
+          assert.equal((await sync(second, { cursor: 19, edits: [item] })).accepted.length, 1)
+        },
+      )
+
       const profile = {
         id: 'm' + randomUUID().replaceAll('-', ''),
         model: 'byok',

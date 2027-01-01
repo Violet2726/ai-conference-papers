@@ -113,7 +113,17 @@ export async function sync(owner: string, body: Record<string, unknown>): Promis
         await sql`insert into library(owner,collection,key,value,revision,mutation)
           select ${owner},"table",key,value,revision,mutation from jsonb_to_recordset(${JSON.stringify(updates)}::text::jsonb)
           as req("table" text,key text,value jsonb,revision bigint,mutation uuid)
-          on conflict(owner,collection,key) do update set value=excluded.value,revision=excluded.revision,mutation=excluded.mutation`
+          on conflict(owner,collection,key) do update set value=excluded.value,revision=excluded.revision,mutation=excluded.mutation`.catch(
+          (error: unknown) => {
+            if (
+              isObject(error) &&
+              error.code === '23505' &&
+              error.constraint_name === 'library_owner_mutation'
+            )
+              throw new Problem(409, 'IDEMPOTENCY_CONFLICT')
+            throw error
+          },
+        )
         await sql`update accounts set revision=${next} where id=${owner}`
       }
     }

@@ -76,6 +76,36 @@ test(
         await isolated(upgrade)
       })
       await isolated(async (sql) => {
+        await sql`drop index library_owner_mutation`
+      })
+      await isolated(async (writer) => {
+        await writer`update library set value=null where revision=3`
+        await assert.rejects(isolated(upgrade), { code: '55P03' })
+      })
+      await isolated(async (sql) => {
+        await sql`update library set mutation=(select mutation from library where revision=1) where revision=2`
+      })
+      // A previous duplicate needs explicit reconciliation, never a silent rewrite.
+      await assert.rejects(isolated(upgrade), { code: '23505' })
+      await isolated(async (sql) => {
+        const [duplicate] =
+          await sql`select count(*) as n from library group by owner,mutation having count(*)>1`
+        assert.equal(Number(duplicate!.n), 2)
+        await sql`update library set mutation=gen_random_uuid() where revision=2`
+        await sql`create index library_owner_mutation on library(owner,mutation)`
+      })
+      await assert.rejects(isolated(upgrade), /Unexpected library_owner_mutation/)
+      await isolated(async (sql) => {
+        await sql`drop index library_owner_mutation`
+        const previous = await node(sql)
+        await upgrade(sql)
+        assert.equal(await node(sql), previous)
+      })
+      await isolated(async (writer) => {
+        await writer`update library set value=null where revision=4`
+        await isolated(upgrade)
+      })
+      await isolated(async (sql) => {
         await sql`alter table library drop column payload_bytes`
         await sql`alter table library add column payload_bytes integer generated always as (0) stored`
       })

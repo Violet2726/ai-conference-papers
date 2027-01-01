@@ -160,4 +160,25 @@ BEGIN
     GENERATED ALWAYS AS (octet_length(value::text)) STORED;
 END
 $library_size$;
+
+-- One live row (including tombstones) per account and mutation. Never
+-- acknowledge two different revisions for one edit on a download page.
+DO $library_mutation$
+BEGIN
+  IF to_regclass('library_owner_mutation') IS NULL THEN
+    LOCK TABLE library IN SHARE MODE NOWAIT;
+    CREATE UNIQUE INDEX library_owner_mutation ON library (owner, mutation);
+  ELSIF NOT EXISTS (
+    SELECT FROM pg_index
+    WHERE indexrelid = 'library_owner_mutation'::regclass
+      AND indrelid = 'library'::regclass
+      AND indisunique AND indisvalid AND indimmediate AND indpred IS NULL
+      AND indnkeyatts = 2
+      AND pg_get_indexdef(indexrelid, 1, true) = 'owner'
+      AND pg_get_indexdef(indexrelid, 2, true) = 'mutation'
+  ) THEN
+    RAISE EXCEPTION 'Unexpected library_owner_mutation definition';
+  END IF;
+END
+$library_mutation$;
 COMMIT;
