@@ -47,10 +47,10 @@ function prepare(el: HTMLElement, pending: Pending[]) {
 }
 
 export function typeset(el: HTMLElement) {
-  const pending: Pending[] = []
+  let pending: Pending[] = []
   prepare(el, pending)
   if (!pending.length) return
-  let active = true
+  const life = new AbortController()
   // KaTeX uses offset boxes for scripts and accents. Their scrollWidth
   // includes invisible spacers. Compare the actual typeset width instead.
   const observer = new ResizeObserver((entries) => {
@@ -66,30 +66,44 @@ export function typeset(el: HTMLElement) {
   })
   void Promise.all([import('katex'), import('katex/dist/katex.min.css')])
     .then(([{ default: katex }]) => {
-      if (!active || !el.isConnected) return
-      for (const { frame, body, display } of pending) {
-        try {
-          katex.render(body, frame, {
-            displayMode: display,
-            trust: false,
-            maxExpand: 200,
-            maxSize: 12,
-            throwOnError: true,
-            strict: 'error',
+      function render() {
+        if (life.signal.aborted || !el.isConnected) return
+        const selection = el.ownerDocument.getSelection()
+        pending = pending.filter(({ frame, body, display }) => {
+          // Replacing selected source nodes collapses a live Range. Leave
+          // those formulas selectable until the user finishes copying.
+          if (selection && !selection.isCollapsed && selection.containsNode(frame, true)) return true
+          try {
+            katex.render(body, frame, {
+              displayMode: display,
+              trust: false,
+              maxExpand: 200,
+              maxSize: 12,
+              throwOnError: true,
+              strict: 'error',
+            })
+            frame.className = 'tex'
+            observer.observe(frame)
+            observer.observe(frame.firstElementChild!)
+          } catch {
+            frame.textContent = frame.title
+          }
+          return false
+        })
+        if (pending.length) {
+          el.ownerDocument.addEventListener('selectionchange', render, {
+            once: true,
+            signal: life.signal,
           })
-          frame.className = 'tex'
-          observer.observe(frame)
-          observer.observe(frame.firstElementChild!)
-        } catch {
-          frame.textContent = frame.title
         }
       }
+      render()
     })
     .catch(() => {
       /* The original source remains visible when the math bundle is unavailable. */
     })
   return () => {
-    active = false
+    life.abort()
     observer.disconnect()
   }
 }

@@ -1489,6 +1489,10 @@ test('the verified worker keeps serving papers when module sharing and local com
   })
   expect(original).toContain('$11.25%$')
   await page.keyboard.press('ControlOrMeta+c')
+  await expectClipboard(page, original)
+})
+
+async function expectClipboard(page: Page, original: string) {
   const destination = await page.context().newPage()
   await destination.setContent('<textarea></textarea>')
   const field = destination.getByRole('textbox')
@@ -1496,7 +1500,7 @@ test('the verified worker keeps serving papers when module sharing and local com
   await destination.keyboard.press('ControlOrMeta+v')
   await expect(field).toHaveValue(original)
   await destination.close()
-})
+}
 
 test('styled sentences reflow and a partial excerpt does not acquire unselected words', async ({
   page,
@@ -1532,6 +1536,43 @@ test('styled sentences reflow and a partial excerpt does not acquire unselected 
   })
   await btn(page, '摘录到笔记').click()
   await expect(page.locator('#paper-notes')).toHaveValue('“unified adapter”\n')
+})
+
+test('a late math renderer preserves a partial source selection until the excerpt is saved', async ({
+  page,
+}) => {
+  test.skip(!full, 'published abstract with nine formulas')
+  let release!: () => void
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route('**/assets/katex-*.js', async (route) => {
+    await held
+    await route.continue()
+  })
+  const area = page.locator('.reader p.abstract .rich')
+  const excerpt = btn(page, '摘录到笔记')
+  try {
+    await lookup(page, 'icml-2025-fPOkujQBVb')
+    await title(page).first().click()
+    const formula = area.locator('span[title]').filter({ hasText: 'epsilon_n^2' }).first()
+    await formula.scrollIntoViewIfNeeded()
+    await formula.evaluate((el) => {
+      const text = el.firstChild!
+      const start = text.textContent!.indexOf('epsilon')
+      window.getSelection()!.setBaseAndExtent(text, start + 7, text, start)
+    })
+    await expect(excerpt).toBeVisible()
+  } finally {
+    release()
+  }
+  await expect(area.locator('.katex')).toHaveCount(8)
+  expect(await page.evaluate(() => window.getSelection()?.toString())).toBe('epsilon')
+  await page.keyboard.press('ControlOrMeta+c')
+  await excerpt.click()
+  await expect(page.locator('#paper-notes')).toHaveValue('“epsilon”\n')
+  await expect(area.locator('.katex')).toHaveCount(9)
+  await expectClipboard(page, 'epsilon')
 })
 
 test('copying or excerpting a typeset abstract preserves original TeX and the visible caret', async ({
