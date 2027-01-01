@@ -13,10 +13,15 @@ struct Sample: Decodable {
 
 @MainActor func inspect(_ item: Sample, capture: URL?) -> (String, Int) {
     #if canImport(SwiftMath)
-    if CommandLine.arguments.contains("--reader") {
-        guard let formula = FormulaLayout(item.latex, display: item.display, pointSize: 17, color: .black,
-                                          available: 340) else { return ("literal", 0) }
-        return measure(formula.size, capture: capture) { formula.line.draw($0) }
+    if let flag = CommandLine.arguments.firstIndex(of: "--reader") {
+        let font = CGFloat(Int(CommandLine.arguments[flag + 1])!)
+        let width = CGFloat(Int(CommandLine.arguments[flag + 2])!)
+        guard let formula = FormulaLayout(item.latex, display: item.display, pointSize: font, color: .black,
+                                          available: width),
+              ceil(3 * formula.size.width) * ceil(3 * formula.size.height) <= 3_000_000 else {
+            return ("literal", 0)
+        }
+        return measure(formula.size, scale: 3, capture: capture) { formula.line.draw($0) }
     }
     #endif
     let label = MTMathUILabel(frame: .zero)
@@ -39,16 +44,33 @@ struct Sample: Decodable {
     return measure(size, capture: capture) { _ in label.draw(label.bounds) }
 }
 
-@MainActor func measure(_ size: CGSize, capture: URL?, draw: (CGContext) -> Void) -> (String, Int) {
-    let width = Int(ceil(size.width * 2)) + 12, height = Int(ceil(size.height * 2)) + 12
+// The white guard band is visible to the probe only. Any significant
+// ink there would have been cut off by UIGraphicsImageRenderer.
+func ink(_ pixels: UnsafeRawBufferPointer, width: Int, height: Int, pad: Int) -> String {
+    let row = width * 4
+    let top = row * pad, bottom = row * (height - pad)
+    func dark(_ range: Range<Int>) -> Bool { pixels[range].contains { $0 < 160 } }
+    if dark(0..<top) || dark(bottom..<pixels.count) { return "verticalClip" }
+    var inside = false
+    for start in stride(from: top, to: bottom, by: row) {
+        let left = start + pad * 4, right = start + row - pad * 4
+        if dark(start..<left) || dark(right..<(start + row)) { return "horizontalClip" }
+        if !inside { inside = dark(left..<right) }
+    }
+    return inside ? "ink" : "blank"
+}
+
+@MainActor func measure(_ size: CGSize, scale: CGFloat = 2, capture: URL?, draw: (CGContext) -> Void) -> (String, Int) {
+    let pad = Int(scale) * 4
+    let width = Int(ceil(size.width * scale)) + pad * 2, height = Int(ceil(size.height * scale)) + pad * 2
     guard let bitmap = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
                                  bytesPerRow: 4 * width, space: CGColorSpaceCreateDeviceRGB(),
                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
           let data = bitmap.data else { return ("allocation", 0) }
     bitmap.setFillColor(NSColor.white.cgColor)
     bitmap.fill(CGRect(x: 0, y: 0, width: width, height: height))
-    bitmap.translateBy(x: 6, y: 6)
-    bitmap.scaleBy(x: 2, y: 2)
+    bitmap.translateBy(x: CGFloat(pad), y: CGFloat(pad))
+    bitmap.scaleBy(x: scale, y: scale)
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(cgContext: bitmap, flipped: false)
     draw(bitmap)
@@ -60,12 +82,26 @@ struct Sample: Decodable {
               (try? png.write(to: capture)) != nil else { return ("capture", 0) }
     }
     let pixels = UnsafeRawBufferPointer(start: data, count: 4 * width * height)
-    return (pixels.contains { $0 < 160 } ? "ink" : "blank", Int(ceil(size.width)))
+    return (ink(pixels, width: width, height: height, pad: pad), Int(ceil(size.width)))
+}
+
+@MainActor func verifyEdges() {
+    // A visible centre must not hide a clipped index, accent or descender.
+    for (x, y, state) in [(1, 1, "ink"), (-1, 1, "horizontalClip"), (4, 1, "horizontalClip"),
+                          (1, -1, "verticalClip"), (1, 4, "verticalClip")] {
+        let (actual, _) = measure(CGSize(width: 4, height: 4), scale: 3, capture: nil) { context in
+            context.setFillColor(NSColor.black.cgColor)
+            context.fill(CGRect(x: 2, y: 2, width: 1, height: 1))
+            context.fill(CGRect(x: x, y: y, width: 1, height: 1))
+        }
+        precondition(actual == state)
+    }
 }
 
 @main struct Runner {
     @MainActor static func main() throws {
         _ = NSApplication.shared
+        verifyEdges()
         let folder = URL(fileURLWithPath: CommandLine.arguments[1])
         let first = Int(CommandLine.arguments[2])!
         let controls = Int(CommandLine.arguments[3])!

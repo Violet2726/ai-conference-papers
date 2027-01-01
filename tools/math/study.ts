@@ -76,16 +76,23 @@ const examples = [
   '20% hidden',
   'x'.repeat(100),
   'x_{',
+  'x'.repeat(220),
 ]
 const cases = [...examples.map((latex) => ({ latex, display: false, count: 0 })), ...values]
-function benchmark(folder: string, reader = false) {
-  const engine = reader ? 'Reader' : folder.split('/').at(-1)!
+const readers = [
+  { engine: 'Reader', points: 17, width: 340 },
+  { engine: 'ReaderLarge', points: 33, width: 340 },
+  { engine: 'FormulaDetail', points: 29, width: 2048 },
+]
+function benchmark(folder: string, reader?: (typeof readers)[number]) {
+  const engine = reader?.engine ?? folder.split('/').at(-1)!
   const binary = join(folder, 'Probe/.build/release/Probe')
   const target = join(output, engine)
   mkdirSync(target, { recursive: true })
   const status: Record<string, number> = {}
   const times: number[] = []
   const controls: string[] = []
+  const clippedIndices: number[] = []
   let i = 0,
     tooWide = 0,
     terminations = 0
@@ -96,9 +103,11 @@ function benchmark(folder: string, reader = false) {
       return
     }
     status[state] = (status[state] ?? 0) + count
+    if (state.endsWith('Clip') && clippedIndices.length < 20)
+      clippedIndices.push(i - examples.length - 1)
     if (state === 'ink') {
       times.push(time)
-      if (width > 340) tooWide += count
+      if (width > (reader?.width ?? 340)) tooWide += count
     }
   }
   // Observe a terminated process once per affected input. Never count it
@@ -106,7 +115,7 @@ function benchmark(folder: string, reader = false) {
   while (i < cases.length) {
     const input = openSync(stream, 'r')
     const args = [target, String(i), String(examples.length)]
-    if (reader) args.push('--reader')
+    if (reader) args.push('--reader', String(reader.points), String(reader.width))
     const run = spawnSync(binary, args, {
       stdio: [input, 'pipe', 'pipe'],
       encoding: 'utf8',
@@ -139,7 +148,11 @@ function benchmark(folder: string, reader = false) {
   times.sort((a, b) => a - b)
   return {
     engine,
+    points: reader?.points ?? 17,
+    available: reader?.width,
+    scale: reader ? 3 : 2,
     status,
+    clippedIndices,
     tooWide,
     terminations,
     controls,
@@ -155,7 +168,7 @@ let engines
 try {
   const folders = process.argv.slice(3)
   engines = folders.map((folder) => benchmark(folder))
-  if (folders.length) engines.push(benchmark(folders[0]!, true))
+  if (folders.length) for (const profile of readers) engines.push(benchmark(folders[0]!, profile))
 } finally {
   unlinkSync(stream)
 }
@@ -171,15 +184,17 @@ const report = {
   engines,
 }
 writeFileSync(join(output, 'coverage.json'), JSON.stringify(report, null, 2))
-console.log(report)
+console.log(JSON.stringify(report))
 
-const reader = engines.find((entry) => entry.engine === 'Reader')
-if (
-  reader &&
-  (reader.terminations ||
+for (const reader of engines.filter((entry) => entry.available !== undefined)) {
+  if (
+    reader.terminations ||
     reader.tooWide ||
     Object.keys(reader.status).some((s) => !['ink', 'literal'].includes(s)) ||
     [0, 1, 8].some((i) => reader.controls[i] !== 'ink') ||
-    [5, 11, 12, 13, 14, 15].some((i) => reader.controls[i] !== 'literal'))
-)
-  throw Error('Reader rendering or literal fallback failed')
+    [5, 11, 12, 13, 15, 16].some((i) => reader.controls[i] !== 'literal') ||
+    (reader.available === 340 && reader.controls[14] !== 'literal') ||
+    (reader.available === 2048 && reader.controls[14] !== 'ink')
+  )
+    throw Error(reader.engine + ' rendering or literal fallback failed')
+}
