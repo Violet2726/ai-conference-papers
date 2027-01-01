@@ -40,8 +40,17 @@ function releaseOf(script?: string) {
   const prior = params.get('previous')
   if (isPin(version)) return { version, prior: isPin(prior) ? prior : undefined }
 }
-async function activeCopy() {
-  const registration = await navigator.serviceWorker.getRegistration(base)
+function occupant(sw?: ServiceWorkerRegistration) {
+  return sw?.active ?? sw?.waiting ?? sw?.installing
+}
+async function activeCopy(activated?: ServiceWorkerRegistration) {
+  // The registration that just fired "activated" is live. A fresh scope
+  // lookup can still reflect the gap after unregister(). Never cache it
+  // across operations or treat an old tab's controller as registration.
+  const registration =
+    activated?.active?.state === 'activated'
+      ? activated
+      : await navigator.serviceWorker.getRegistration(base)
   return registration?.scope === base ? releaseOf(registration.active?.scriptURL) : undefined
 }
 async function local(version: string): Promise<Existing> {
@@ -49,11 +58,11 @@ async function local(version: string): Promise<Existing> {
   const cache = await caches.open(prefix + version)
   return { cache, index: await localInventory(cache, version) }
 }
-export async function inspectLocal() {
+export async function inspectLocal(activated?: ServiceWorkerRegistration) {
   if (!supported || running || state.value === 'deleting') return
   const id = ++inspection
   try {
-    const active = await activeCopy()
+    const active = await activeCopy(activated)
     const available = await localCaches()
     let copy: Existing | undefined
     let complete = false
@@ -111,6 +120,11 @@ export function failureText(e: unknown) {
         '站点已有新版本，请刷新后再下载。',
         'A newer version is available. Reload before downloading.',
       )
+    if (e.code === 'UPDATE_NOT_ACTIVE')
+      return t(
+        '新版本未能启用。请稍后继续更新，已下载的文件会重新核验。',
+        'The update could not be activated. Resume later to recheck the downloaded files.',
+      )
     return issue(e)
   }
   return t(
@@ -121,8 +135,7 @@ export function failureText(e: unknown) {
 async function exclusive(fn: () => Promise<void>) {
   await navigator.locks.request(prefix, { ifAvailable: true }, async (lock) => {
     if (!lock) fail('BUSY')
-    const existing = await navigator.serviceWorker.getRegistration(base)
-    const entry = existing?.active ?? existing?.waiting ?? existing?.installing
+    const entry = occupant(await navigator.serviceWorker.getRegistration(base))
     if (entry && !executable(entry.scriptURL)) fail('OTHER_WORKER')
     await fn()
   })
@@ -153,6 +166,7 @@ async function activate(version: string, previous?: string) {
       item.addEventListener('statechange', check)
       check()
     })
+  return sw
 }
 
 export async function install() {
@@ -173,6 +187,7 @@ async function run(checkOnly: boolean) {
   checked = undefined
   state.value = checkOnly ? 'checking' : 'downloading'
   let checkingVersion: string | undefined
+  let activated: ServiceWorkerRegistration | undefined
   try {
     await exclusive(async () => {
       const active = await activeCopy()
@@ -227,7 +242,7 @@ async function run(checkOnly: boolean) {
         await remember(cache, index)
         signal.throwIfAborted()
         try {
-          await activate(version, active?.version ?? old?.index.version)
+          activated = await activate(version, active?.version ?? old?.index.version)
         } catch (error) {
           // A rolling release can still serve the previous script. If
           // registration was lost, let that script validate and reclaim
@@ -236,9 +251,10 @@ async function run(checkOnly: boolean) {
             !active &&
             old &&
             old.index.version !== version &&
-            !(await navigator.serviceWorker.getRegistration(base))
+            !occupant(await navigator.serviceWorker.getRegistration(base))
           )
-            await activate(old.index.version, previous?.prior)
+            activated = await activate(old.index.version, previous?.prior)
+          if ((active || activated) && old && old.index.version !== version) fail('UPDATE_NOT_ACTIVE')
           throw error
         }
       }
@@ -252,7 +268,7 @@ async function run(checkOnly: boolean) {
     }
   } finally {
     running = undefined
-    await inspectLocal()
+    await inspectLocal(activated)
   }
 }
 export function stop() {

@@ -201,6 +201,7 @@ test(scenario, async ({ page, context }) => {
     packs.clear()
     await btn('继续更新').click()
     await expect(dialog.getByRole('alert')).toBeVisible({ timeout: 180000 })
+    await expect(dialog.getByRole('alert')).toContainText('新版本未能启用')
     await expect(btn('继续更新')).toBeVisible()
     expect(await active()).toBe(older)
     expect(await copies()).toBe(2)
@@ -219,18 +220,60 @@ test(scenario, async ({ page, context }) => {
 
     // Losing a registration leaves live tabs controlled but no offline
     // navigation. A stale script must only reclaim its own verified copy.
-    const removed = await olderTab.evaluate(async () =>
-      (await navigator.serviceWorker.getRegistration())?.unregister(),
-    )
-    expect(removed).toBe(true)
-    await expect.poll(active).toBeUndefined()
-    packs.clear()
-    await btn('继续更新').click()
-    await expect.poll(active, { timeout: 90000 }).toBe(older)
-    await expect(dialog.getByRole('alert')).toBeVisible()
-    await expect(btn('继续更新')).toBeVisible()
-    expect(await copies()).toBe(2)
-    expect(packs.size).toBe(0)
+    for (const delayed of [false, true]) {
+      await test.step(delayed ? 'delayed scope lookup' : 'native re-registration', async () => {
+        const removed = await olderTab.evaluate(async () =>
+          (await navigator.serviceWorker.getRegistration())?.unregister(),
+        )
+        expect(removed).toBe(true)
+        await expect.poll(active).toBeUndefined()
+        // First exercise the unmodified browser. Then let the tab's scope
+        // lookup lag behind worker events. Registration, installation, the
+        // unscoped active() probe and offline navigation stay native.
+        const reset = delayed
+          ? await page.evaluateHandle(() => {
+              const sw = navigator.serviceWorker
+              const get = sw.getRegistration.bind(sw)
+              const register = sw.register.bind(sw)
+              let failed: ServiceWorkerRegistration | undefined
+              sw.register = async (...args) => {
+                const reg = await register(...args)
+                failed ??= reg
+                return reg
+              }
+              sw.getRegistration = async (url) => {
+                const reg = await get(url)
+                if (!url || !failed) return reg
+                if (!reg && !failed.active && !failed.installing && !failed.waiting) return failed
+                return reg?.active?.state === 'activated' ? undefined : reg
+              }
+              return () => {
+                sw.register = register
+                sw.getRegistration = get
+              }
+            })
+          : undefined
+        packs.clear()
+        await btn('继续更新').click()
+        await expect.poll(active, { timeout: 90000 }).toBe(older)
+        await expect(dialog.getByRole('alert')).toBeVisible()
+        await expect(dialog.getByRole('alert')).toContainText('新版本未能启用')
+        await expect(btn('继续更新')).toBeVisible()
+        expect(await copies()).toBe(2)
+        expect(packs.size).toBe(0)
+        await reset?.evaluate((restore) => restore())
+        await reset?.dispose()
+        await context.setOffline(true)
+        const fresh = await context.newPage()
+        await fresh.goto(url)
+        await expect(fresh.locator('#query')).toBeVisible()
+        expect(await fresh.evaluate(() => navigator.serviceWorker.controller?.scriptURL)).toContain(
+          'release=' + older,
+        )
+        await fresh.close()
+        await context.setOffline(false)
+      })
+    }
 
     await publish('recover')
     packs.clear()
