@@ -10,7 +10,9 @@ final class ReadingPDFView: PDFView {
             guard let document, !bounds.isEmpty,
                   let center = page(for: CGPoint(x: bounds.midX, y: bounds.midY), nearest: true),
                   visiblePages.contains(center) else { return super.accessibilityValue }
-            return "当前可见第 \(document.index(for: center) + 1) 页"
+            let index = document.index(for: center)
+            guard index >= 0, index < document.pageCount else { return super.accessibilityValue }
+            return "当前可见第 \(index + 1) 页"
         }
         set { super.accessibilityValue = newValue }
     }

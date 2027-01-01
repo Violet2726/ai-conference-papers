@@ -187,6 +187,21 @@ private struct ReadingControls: View {
     var body: some View {
         PDFSurface(session: session)
             .allowsHitTesting(!session.restoring)
+            .accessibilityHidden(session.restoring)
+            .overlay {
+                if session.restoration == .unavailable {
+                    ContentUnavailableView {
+                        Label("无法恢复阅读位置", systemImage: "doc.text.magnifyingglass")
+                    } description: {
+                        Text("已保留上次的阅读进度。可以重新定位到第 \(session.page) 页的页首。")
+                    } actions: {
+                        Button("重新定位") { session.retryPage() }
+                            .buttonStyle(.borderedProminent)
+                            .accessibilityIdentifier("retryReadingPage")
+                    }
+                    .background(.background)
+                }
+            }
             .onReceive(NotificationCenter.default.publisher(for: .PDFViewPageChanged, object: session.view)) { _ in
                 session.changePage()
             }
@@ -204,9 +219,9 @@ private struct ReadingControls: View {
                     }
                 }
                 ToolbarItem(placement: .principal) {
-                    if session.restoring {
+                    if session.restoration == .locating {
                         ProgressView().accessibilityLabel("正在定位阅读位置")
-                    } else {
+                    } else if !session.restoring {
                         Button { jump = true } label: {
                             VStack(spacing: 0) {
                                 Text("\(session.page) / \(session.file.pages)").font(.headline.monospacedDigit())
@@ -236,6 +251,7 @@ private struct ReadingControls: View {
                         Button("隐藏工具栏", systemImage: "rectangle.expand.vertical") { session.chrome = false }
                         PDFShare(file: session.file, url: session.url)
                     }
+                    .disabled(session.restoring)
                 }
                 ToolbarItemGroup(placement: .bottomBar) {
                     if let index = session.matches.current {
