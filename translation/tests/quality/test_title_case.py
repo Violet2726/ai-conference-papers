@@ -55,6 +55,34 @@ def test_parenthetical_gloss_requires_adjacent_chinese_and_balanced_parens():
     assert _untranslated_english_fragments(source, unbalanced)
 
 
+@pytest.mark.parametrize(
+    ("phrase", "meaning"),
+    [("parameter drift", "参数漂移"), ("energy budget.", "能量预算")],
+)
+def test_gloss_can_repeat_the_papers_own_short_label(phrase, meaning):
+    source = f"We call the measured quantity “{phrase}” in this experiment."
+    translated = f"我们在本实验中将测量的量称为“{meaning}”（{phrase}）。"
+    assert not _untranslated_english_fragments(source, translated)
+    validate_paragraph(source, translated, required=True)
+    assert _unchanged_english_run([source], [translated]) == (0, "", -1, -1)
+    assert _untranslated_english_fragments(source, translated + " " + phrase)
+    assert _untranslated_english_fragments(source, translated.replace("（", "。（"))
+
+
+def test_a_gloss_cannot_stitch_terms_across_a_number_or_sentence():
+    from scisvc.quality.phrases import _without_valid_parenthetical_glosses
+
+    translated = "我们使用了学习算法（learning algorithm）。"
+    split = "We study learning. Algorithm design follows."
+    numbered = "We study learning 3 algorithm variants."
+    for source in (split, numbered):
+        assert _without_valid_parenthetical_glosses(source, translated) == translated
+    assert _untranslated_english_fragments(numbered, translated)
+    assert not _untranslated_english_fragments(
+        "We use the <style id='1'>learning</style> algorithm.", translated
+    )
+
+
 def test_residual_checker_rejects_an_unchanged_source_backed_two_word_phrase():
     source = "The model predicts labels accurately."
     translated = "该模型准确预测标签。predicts labels"

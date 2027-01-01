@@ -21,7 +21,7 @@ _RESIDUAL_JOINERS = frozenset({"and"})
 
 _PARENTHETICAL_TERM = re.compile(
     r"(?P<open>\(|（)\s*(?P<term>[A-Za-z]+(?:[-‐‑][A-Za-z]+)*"
-    r"(?:\s+[A-Za-z]+(?:[-‐‑][A-Za-z]+)*){1,4})\s*(?P<close>\)|）)"
+    r"(?:\s+[A-Za-z]+(?:[-‐‑][A-Za-z]+)*){1,4}\.?)\s*(?P<close>\)|）)"
 )
 
 
@@ -108,50 +108,52 @@ _PARENTHETICAL_GLOSS_CLAUSE_STARTS = frozenset(
 )
 
 
+def _nearby_han(text: str, end: int) -> bool:
+    for char in reversed(text[max(0, end - 12) : end]):
+        if _HAN_CHARACTER.fullmatch(char):
+            return True
+        if (char.isascii() and char.isalnum()) or char in ".!?。！？;；,，:：":
+            break
+    return False
+
+
 def _without_valid_parenthetical_glosses(source: str, translated: str) -> str:
-    source_words = tuple(word.casefold() for word in re.findall(r"[A-Za-z]+", source))
-    source_phrases = {
-        source_words[start : start + length]
-        for length in range(2, 6)
-        for start in range(len(source_words) - length + 1)
-    }
-    replacements = []
-    balanced_pairs = {
-        ("(", ")"): translated.count("(") == translated.count(")"),
-        ("（", "）"): translated.count("（") == translated.count("）"),
-    }
-    for match in _PARENTHETICAL_TERM.finditer(translated):
-        pair = (match.group("open"), match.group("close"))
-        if pair not in balanced_pairs or not balanced_pairs[pair]:
-            continue
-        term_words = tuple(
-            word.casefold() for word in re.findall(r"[A-Za-z]+", match.group("term"))
-        )
-        if (
-            term_words not in source_phrases
-            or sum(word not in FUNCTION_WORDS for word in term_words) < 2
-            or term_words[-1].removesuffix("s") not in _PARENTHETICAL_GLOSS_HEADS
-            or any(word.endswith("ly") for word in term_words)
-            or term_words[0] in _PARENTHETICAL_GLOSS_CLAUSE_STARTS
-        ):
-            continue
-        prefix = translated[max(0, match.start() - 12) : match.start()]
-        preceding_han = list(_HAN_CHARACTER.finditer(prefix))
-        if not preceding_han:
-            continue
-        between_han_and_gloss = prefix[preceding_han[-1].end() :]
-        if re.search(r"[A-Za-z0-9.!?。！？;；,，:：]", between_han_and_gloss):
-            continue
-        replacements.append((match.start(), match.end()))
-    if not replacements:
+    if "(" not in translated and "（" not in translated:
         return translated
-    pieces = []
-    cursor = 0
-    for start, end in replacements:
-        pieces.extend((translated[cursor:start], " "))
-        cursor = end
-    pieces.append(translated[cursor:])
-    return "".join(pieces)
+    balanced = {
+        pair for pair in ("()", "（）") if translated.count(pair[0]) == translated.count(pair[1])
+    }
+    plain = None
+
+    def check(match: re.Match[str]) -> str:
+        nonlocal plain
+        if match["open"] + match["close"] not in balanced or not _nearby_han(
+            translated, match.start()
+        ):
+            return match[0]
+        term = " ".join(match["term"].casefold().split())
+        words = re.findall(r"[a-z]+", term)
+        if (
+            sum(word not in FUNCTION_WORDS for word in words) < 2
+            or any(word.endswith("ly") for word in words)
+            or words[0] in _PARENTHETICAL_GLOSS_CLAUSE_STARTS
+        ):
+            return match[0]
+        if plain is None:
+            plain = " ".join(flatten_rich_text(source).casefold().split())
+        # A paper may name a setting in quotes, including an abbreviation's
+        # final dot. The entire label has to appear inside the source quotes.
+        if any(a + term + b in plain for a, b in ("“”", '""', "‘’")):
+            return " "
+        if (
+            not term.endswith(".")
+            and words[-1].removesuffix("s") in _PARENTHETICAL_GLOSS_HEADS
+            and re.search(rf"(?<!\w){re.escape(term)}(?!\w)", plain)
+        ):
+            return " "
+        return match[0]
+
+    return _PARENTHETICAL_TERM.sub(check, translated)
 
 
 def _without_literal_source_values(
@@ -320,14 +322,7 @@ def _han_is_near_output_phrase(text: str, phrase: tuple[str, ...]) -> bool:
         r"(?<![A-Za-z])" + r"\s+".join(re.escape(word) for word in phrase) + r"(?![A-Za-z])",
         re.IGNORECASE,
     )
-    for match in pattern.finditer(text):
-        prefix = text[max(0, match.start() - 12) : match.start()]
-        preceding_han = list(_HAN_CHARACTER.finditer(prefix))
-        if preceding_han and not re.search(
-            r"[A-Za-z0-9.!?。！？;；,，:：]", prefix[preceding_han[-1].end() :]
-        ):
-            return True
-    return False
+    return any(_nearby_han(text, match.start()) for match in pattern.finditer(text))
 
 
 def _is_natural_title_case_prose(
