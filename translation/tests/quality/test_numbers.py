@@ -10,6 +10,51 @@ from scisvc.text_normalization import without_engine_apparatus
 from scisvc.translation.contents import _render_dotted_leaders
 
 
+@pytest.mark.parametrize("digits", ["47, 352", "2, 071, 014", "5,\u2009364.25", "1, 329,155"])
+def test_a_printed_digit_group_keeps_its_separator_even_when_the_digits_still_match(digits):
+    source = f"The dataset contains {digits} annotated examples."
+    protected, slots = protect(source, translate_counts=True)
+    assert list(slots.values()) == [digits]
+    assert restore(protected, slots) == source
+    _validate_preserved_numbers(source, f"数据集包含{digits}个标注样例。")
+    expanded = digits.replace(",", " 和 ", 1)
+    assert numeric_tokens(expanded) == numeric_tokens(digits)
+    with pytest.raises(ServiceError, match="digit group"):
+        _validate_preserved_numbers(source, f"数据集包含 {expanded} 个标注样例。")
+
+
+def test_printed_digit_groups_cross_styles_but_remain_bound_at_every_occurrence():
+    source = "Of <style id='1'>7, </style>863 items, we recovered 7, 863."
+    protected, slots = protect(source, translate_counts=True)
+    assert list(slots.values()) == ["<style id='1'>7, </style>863", "7, 863"]
+    assert restore(protected, slots) == source
+    _validate_preserved_numbers(source, "共有 7, 863 项，找回了 7, 863 项。")
+    with pytest.raises(ServiceError, match="digit group"):
+        _validate_preserved_numbers(source, "共有 7, 863 项，找回了 7 和 863 项。")
+
+
+def test_explicit_lists_coordinates_and_independent_resolutions_keep_their_own_structure():
+    from scisvc.text_shape import spaced_digit_groups
+
+    for source in (
+        "We try 60, 120 and 180 labels.",
+        "We try 64, 128, 256, and 512 pixels.",
+        "We test resolutions 256 x 256, 512 x 512.",
+        "NAS-Bench-101, 201 and the next task.",
+        "The chosen interval is [1, 236].",
+        "Figures 2, 113 and 120 show the examples.",
+        "The two measurements were 1.2, 345.67.",
+    ):
+        assert not list(spaced_digit_groups(source))
+    _validate_preserved_numbers(
+        "We use 20, 100 or 200 samples.", "我们使用 20、100 或 200 个样本。"
+    )
+    _, slots = protect("We try 256 x 256, 512 x 512.", translate_counts=True)
+    assert list(slots.values()) == ["256 x 256", "512 x 512"]
+    _, slots = protect("Figures 2, 113 and 120 show the examples.", translate_counts=True)
+    assert list(slots.values()) == ["2、113 和 120"]
+
+
 @pytest.mark.parametrize(
     ("source", "target"),
     [

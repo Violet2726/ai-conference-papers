@@ -118,6 +118,16 @@ def test_protect_does_not_nest_existing_service_markers():
     assert restore(protected, markers) == f"{existing} and IMDB"
 
 
+def test_an_unclosed_marker_in_the_paper_is_a_literal_and_never_a_second_replacement():
+    raw = "In this prompt [[V5] and [[V1]] are literal strings."
+    text, markers = protect(raw)
+    assert list(markers.values()) == ["[[V5]", "[[V1]]"]
+    assert restore(text, markers) == raw
+    for invalid in (text + " [[V3]", text.replace("[[V1]]", "[[V1]")):
+        with pytest.raises(ServiceError, match="incomplete protected-content marker"):
+            restore(invalid, markers)
+
+
 def test_quoted_prompt_template_is_one_protected_literal():
     # The literal string a paper feeds its model is a value, not
     # prose: the whole quoted span, slot included, hides behind one

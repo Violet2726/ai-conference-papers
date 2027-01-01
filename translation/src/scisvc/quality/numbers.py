@@ -13,10 +13,12 @@ from scisvc.text_shape import (
     MARKER_PATTERN,
     METRIC_AT,
     NUMBER_PATTERN,
+    PRINTED_DIGITS,
     RICH_TAG_PATTERN,
     SPLIT_IDENTIFIER,
     TEMPLATE_FIELD_PATTERN,
     URL_PATTERN,
+    spaced_digit_groups,
 )
 
 _MONTH_NUMBERS = {
@@ -426,6 +428,17 @@ def _validate_preserved_numbers(source: str, translated: str) -> None:
     localize = bool(re.search(r"\d\s*(?:万(?!亿)|亿)", translated_text))
     if localize:
         source_text = localized_counts(source_text)
+    # Two correct digit strings can still become a false enumeration
+    # when their printed comma is translated as a conjunction.
+    groups = Counter(" ".join(m[0].split()) for m in spaced_digit_groups(source_text))
+    if groups and groups - Counter(
+        " ".join(s.split()) for s in PRINTED_DIGITS.findall(translated_text)
+    ):
+        raise ServiceError(
+            "PROTECTED_CONTENT_MISMATCH",
+            "The translation separated or changed a printed digit group.",
+            422,
+        )
     source_numbers = Counter(NUMBER_PATTERN.findall(source_text))
     translated_numbers = Counter(NUMBER_PATTERN.findall(translated_text))
     # A digit already present in the source cannot also pay for a written count.

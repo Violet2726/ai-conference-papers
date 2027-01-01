@@ -16,6 +16,7 @@ from scisvc.text_shape import (
     INTEGER_CALL,
     MARKER_PATTERN,
     RICH_TAG_PATTERN,
+    UNCLOSED_MARKER,
 )
 from scisvc.translation.roles import readings
 
@@ -352,6 +353,13 @@ def factor_comparison(source: str, candidate: str, markers: dict[str, str]) -> s
 
 
 def normalize_marker_context(candidate: str, source: str, markers: dict[str, str]) -> str:
+    # A complete ID with one missing closing bracket has exactly one
+    # spelling. Only accept an exact inventory after closing every such
+    # token. Literal examples in the paper are protected independently.
+    if UNCLOSED_MARKER.search(candidate) and not UNCLOSED_MARKER.search(source):
+        closed = UNCLOSED_MARKER.sub(lambda m: m[0] + "]", candidate)
+        if Counter(MARKER_PATTERN.findall(closed)) == Counter(markers.keys()):
+            candidate = closed
     candidate = _restore_reference_kind(candidate, source, markers)
     # Move only complete, plain slots. Never edit a word or numeral, move a
     # style boundary or infer the identity of a missing/duplicated marker.

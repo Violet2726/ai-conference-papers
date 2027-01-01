@@ -102,7 +102,9 @@ CAPTION_PREFIX = re.compile(r"^(?:table|figure|fig\.)\s+(?:[A-Z]?\d+[A-Za-z]?|[I
 ENUMERATED_ROW = re.compile(r"^\(?(\d{1,3})\s*[.):](?=\s|$)")
 
 
-MARKER_PATTERN = re.compile(r"\[\[(?:[A-Za-z][A-Za-z-]{1,24}_)?V[1-9][0-9]*\]\]")
+_MARKER_STEM = r"\[\[(?:[A-Za-z][A-Za-z-]{1,24}_)?V[1-9][0-9]*\]"
+MARKER_PATTERN = re.compile(_MARKER_STEM + r"\]")
+UNCLOSED_MARKER = re.compile(r"(?<!\[)" + _MARKER_STEM + r"(?![\[\]])")
 
 
 RICH_TAG_PATTERN = re.compile(
@@ -410,6 +412,33 @@ NUMBER_PATTERN = re.compile(
     r"(?:\d+(?:\.\d+){2,}|\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d+|(?<!\.\.)\.\d+|\d+)"
     r"(?:[eE][-+−]?\d+)?(?:%|‰)?(?![0-9_])"
 )
+
+
+# Some publishers print a space after a grouping comma. The same surface
+# can be a pair of values. Preserve the punctuation without interpreting
+# the digits as either a single larger number or a list.
+PRINTED_DIGITS = re.compile(
+    r"(?<![A-Za-z0-9_@./-])\d{1,3}(?:,[^\S\r\n]*\d{3})+(?:\.\d+)?(?![0-9_])"
+)
+
+
+def spaced_digit_groups(text: str):
+    if "," not in text:
+        return
+    for group in PRINTED_DIGITS.finditer(text):
+        if not any(c.isspace() for c in group[0]):
+            continue
+        lead = text[max(0, group.start() - 24) : group.start()]
+        tail = text[group.end() : group.end() + 24]
+        # Leave explicit lists, reference ranges and adjacent dimensions
+        # to their own notation rules. Never bind part of a longer list.
+        if (
+            re.search(r"(?:\d\s*,|\[)\s*$", lead)
+            or re.match(r"\s*(?:,\s*\d|,?\s*(?:and|or)\b|\])", tail, re.I)
+            or (re.search(r"\d\s*[x×]\s*$", lead) and re.match(r"\s*[x×]\s*\d", tail))
+        ):
+            continue
+        yield group
 
 
 # Dotted leaders ("Tasks . . . . 10", "任务......10") are layout

@@ -720,6 +720,31 @@ def test_only_a_missing_cue_on_a_unique_marker_id_can_be_rebound(monkeypatch):
             restore_model_text(session, candidate, source, markers)
 
 
+def test_a_dropped_final_bracket_is_recoverable_only_with_the_full_inventory(monkeypatch):
+    from scisvc.protection import restore
+    from scisvc.translation.markers import normalize_marker_context
+
+    source = "We report [[Score_V13]] on [[V14]] and [[V15]]."
+    markers = {"[[Score_V13]]": "4.7", "[[V14]]": "CTX", "[[V15]]": "IDX"}
+    draft = "我们在 [[V14] 和 [[V15]] 上报告了 [[Score_V13]。"
+    session = _translator_with_completion(monkeypatch, lambda *_: pytest.fail("model call"))
+    translated, protected = restore_model_text(session, draft, source, markers)
+    assert translated == "我们在 CTX 和 IDX 上报告了 4.7。"
+    assert protected == "我们在 [[V14]] 和 [[V15]] 上报告了 [[Score_V13]]。"
+    for bad in (
+        draft + "[[V14]]",
+        draft + "[[V16]",
+        draft.replace("[[V14]", ""),
+        draft.replace("[[V14]", "[[V15]"),
+        draft.replace("[[V14]", "[V14]"),
+        draft.replace("[[Score_V13]", "[[Setting_V13]"),
+        draft.replace("[[Score_V13]", "[[Score_V1]"),
+    ):
+        assert normalize_marker_context(bad, source, markers) == bad
+        with pytest.raises(ServiceError):
+            restore(bad, markers)
+
+
 def test_hyphenated_names_rebind_as_whole_values_and_never_as_substrings(monkeypatch):
     from scisvc.translation.markers import restore_spelled_identifiers as bind
 

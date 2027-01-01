@@ -28,11 +28,13 @@ from scisvc.text_shape import (
     SIMPLE_TUPLE,
     SPLIT_IDENTIFIER,
     TEMPLATE_FIELD_PATTERN,
+    UNCLOSED_MARKER,
     URL_PATTERN,
     formula_calls,
     glued_prose_spans,
     is_uppercase_heading,
     paired_series,
+    spaced_digit_groups,
     uppercase_styled_ranges,
 )
 from scisvc.vocabulary import (
@@ -469,7 +471,14 @@ def _protected_spans(
         spans.extend(bindings)
     # Literal markup and syntax are read from the original. Measurements
     # and split operators depend on the visible order across style boundaries.
-    for pattern in (MARKER_PATTERN, CODE_PATTERN, _FRACTION, DOTTED_LEADERS_PATTERN, _LABEL_LIST):
+    for pattern in (
+        MARKER_PATTERN,
+        UNCLOSED_MARKER,
+        CODE_PATTERN,
+        _FRACTION,
+        DOTTED_LEADERS_PATTERN,
+        _LABEL_LIST,
+    ):
         spans.extend(match.span() for match in pattern.finditer(text))
     spans.extend(
         (visible_offsets[a], visible_offsets[b - 1] + 1)
@@ -477,6 +486,10 @@ def _protected_spans(
     )
     spans.extend(
         (visible_offsets[a], visible_offsets[b - 1] + 1) for a, b in paired_series(visible_text)
+    )
+    spans.extend(
+        (visible_offsets[m.start()], visible_offsets[m.end() - 1] + 1)
+        for m in spaced_digit_groups(visible_text)
     )
     for pattern in (_CURRENCY, MEASUREMENT, _SECTION, SIMPLE_TUPLE, _CODE_NAME, METRIC_RUN):
         spans.extend(
@@ -850,6 +863,12 @@ def protect(
 
 def restore(text: str, tokens: dict[str, str]) -> str:
     """Validate the whole marker multiset and replace exactly once, never recursively."""
+    if UNCLOSED_MARKER.search(text):
+        raise ServiceError(
+            "PROTECTED_CONTENT_MISMATCH",
+            "The model returned an incomplete protected-content marker.",
+            422,
+        )
     counts = Counter(MARKER_PATTERN.findall(text))
     missing = sum(not counts[token] for token in tokens)
     duplicated = sum(max(0, counts[token] - 1) for token in tokens)
