@@ -131,6 +131,28 @@ def test_clause_comma_does_not_weld_prose_values_into_one_marker():
         assert restore(protected, markers) == source
 
 
+def test_extraction_spacing_preserves_the_bytes_of_links_code_and_expressions():
+    addresses = (
+        "https://papers.example/Figure3/part2?split=Table7",
+        "https://code.example/group62/contrastive-learning",
+        "doi:10.1234/corresponding2D",
+        "Table1@example.org",
+        "https://papers.example/<style id='5'>Table2</style>",
+        "<code>Figure3 = to1</code>",
+        "`L2-regularized`",
+        r"$\mathrm{Table3} + x$",
+        r"$\epsilon\to0$",
+        r"\(L2-regularized\)",
+    )
+    for token in addresses:
+        source = f"Figure4 shows {token} and Table3 reports the results."
+        projected, markers = protect(source, translate_counts=True)
+        assert restore(projected, markers) == source.replace("Figure4 ", "Figure 4 ").replace(
+            "and Table3 reports", "and Table 3 reports"
+        )
+        assert any(token in raw for raw in markers.values())
+
+
 def test_protection_keeps_url_introducing_prose_outside_styled_url_marker(monkeypatch):
     translator = _translator_with_completion(monkeypatch, lambda *_args, **_kwargs: "")
     source = "Our project homepage is available at<style id='11'>https://example.com</style>."

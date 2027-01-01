@@ -237,6 +237,52 @@ def test_only_an_adjacent_echo_of_the_same_styled_glossary_phrase_is_folded():
     assert fold_style_echo(original, other, terms) == other
 
 
+def test_cross_reference_lists_move_as_one_without_losing_the_individual_link_runs():
+    from scisvc.protection import protect, restore
+
+    source = (
+        "<style id='1'>Results appear in Figure</style><style id='2'>2</style>"
+        "<style id='3'>,</style><style id='4'>4</style><style id='5'>, and </style>"
+        "<style id='6'>8</style><style id='7'>.</style>"
+    )
+    protected, values = protect(source, translate_counts=True)
+    assert protected == "[[V1]]Results appear in Figure[[V2]].[[V3]]"
+    assert restore("[[V1]]结果见图[[V2]]。[[V3]]", values) == (
+        "<style id='1'>结果见图</style><style id='2'>2</style>"
+        "<style id='3'>、</style><style id='4'>4</style><style id='5'> 和 </style>"
+        "<style id='6'>8</style><style id='7'>。</style>"
+    )
+    # Protection outside the Chinese translation path stays reversible.
+    assert restore(*protect(source)) == source
+
+
+def test_a_reference_series_has_one_owner_and_does_not_bind_measurements():
+    from scisvc.protection import protect, restore
+
+    for label, series, expected in (
+        ("Tables", "3, 5 and 9", "3、5 和 9"),
+        ("Sections", "2.1, 2.4 or 3.2", "2.1、2.4 或 3.2"),
+        ("Eqs.", "(2), (4), and (6)", "(2)、(4) 和 (6)"),
+    ):
+        source = f"Consult {label} {series}."
+        protected, values = protect(source, translate_counts=True)
+        assert protected == f"Consult {label} [[V1]]."
+        assert list(values.values()) == [expected]
+    for source in (
+        "The scores were 3, 5 and 9.",
+        "Figure 2 and 3 experiments were completed.",
+        "Figure 3, Table 5 and Theorem 9.",
+        "In Table 3, 5 and 9% are outliers.",
+        "In Figure 1, 3 and 5 models agree.",
+        "<style id='2'>Table 1, 3 and 5 trials</style> had matching results.",
+        "In Table <style id='4'>7</style>, 3 and 5 samples were selected.",
+        "Tables 1,234 and 3,456 records.",
+        'The prompt says "Tables 3, 5 and 9".',
+        "https://example.org/Tables3,5 and 9",
+    ):
+        assert restore(*protect(source, translate_counts=True)) == source
+
+
 def test_dimensional_notation_keeps_both_the_number_and_letter_in_one_slot():
     from scisvc.protection import protect, restore
     from scisvc.translation.roles import readings

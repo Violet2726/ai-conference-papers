@@ -34,7 +34,12 @@ from scisvc.text_shape import (
     paired_series,
     uppercase_styled_ranges,
 )
-from scisvc.vocabulary import FUNCTION_WORDS, REFERENCE_LABEL_WORDS, RESIDUAL_ENGLISH_WORDS
+from scisvc.vocabulary import (
+    FUNCTION_WORDS,
+    REFERENCE_LABEL_WORDS,
+    REFERENCE_NAMES,
+    RESIDUAL_ENGLISH_WORDS,
+)
 
 # Protected-content markers (see protect()) are invisible to the model
 # unless the prompt explains them: without the contract the model
@@ -300,8 +305,60 @@ def introduced_name(title: str, body: str) -> str:
     return name if introduction else ""
 
 
+_REF_NOUN = "|".join(sorted(REFERENCE_NAMES, key=len, reverse=True))
+_LOCATOR = r"(?:\d+(?:\.\d+)*|\(\d+(?:\.\d+)*\))"
+_REFERENCE_LIST = re.compile(
+    rf"""(?<![/"“'])\b(?i:{_REF_NOUN})(?P<plural>[sS]?)\.?\s*"""
+    rf"(?P<series>{_LOCATOR}(?:,\s*{_LOCATOR}){{1,7}}"
+    rf"(?P<join>,?\s+(?P<word>and|or)\s+){_LOCATOR})(?![\w%‰/-]|[.,]\d)"
+)
+
+
+def _bind_locators(text, visible, offsets, runs, spans, bindings):
+    """A shared reference noun governs the entire list, across PDF link runs.
+
+    Coalesce only complete slots. Keep any enclosing quotation, code or
+    formula opaque, and keep the individual clickable runs in the result.
+    """
+    if "," not in visible or not (" and " in visible or " or " in visible):
+        return
+    for match in _REFERENCE_LIST.finditer(visible):
+        if re.search(r",\d{3}\b", match["series"]):
+            continue  # A grouping comma can be part of a count.
+        a, b = match.span("series")
+        if not match["plural"]:
+            # "In Figure 2, 4 and 5 samples ..." can report two counts.
+            # Without a plural noun require a distinct printed run for
+            # each locator, as produced by separately linked references.
+            labels = [runs[a + m.start()] for m in re.finditer(_LOCATOR, match["series"])]
+            if not all(labels) or len(set(labels)) != len(labels):
+                continue
+        start, end = offsets[a], offsets[b - 1] + 1
+        if visible[a - 1].isalpha() and start == offsets[a - 1] + 1:
+            continue  # A fused identifier with no style break.
+        i = bisect_left(spans, (start,))
+        if i and spans[i - 1][1] > start:
+            i -= 1
+        j = bisect_left(spans, (end,))
+        if i == j:
+            continue
+        left, right = min(start, spans[i][0]), max(end, spans[j - 1][1])
+        if RICH_TAG_PATTERN.sub("", text[left:start] + text[end:right]).strip():
+            continue
+        raw = text[left:right]
+        join = match["join"]
+        if join not in raw:
+            continue
+        value = raw.replace(join, " 和 " if match["word"] == "and" else " 或 ", 1)
+        bindings[left, right] = re.sub(r",\s*", "、", value)
+        spans[i:j] = [(left, right)]
+
+
 def _protected_spans(
-    text: str, formulas: dict[str, str] | None, name: str, scores: dict[tuple[int, int], str]
+    text: str,
+    formulas: dict[str, str] | None,
+    name: str,
+    bindings: dict[tuple[int, int], str] | None,
 ) -> list[tuple[int, int]]:
     # Single-letter units can also be prose or variables in a markerized formula.
     visible_text, visible_offsets, visible_runs = _visible_stream(text)
@@ -365,7 +422,8 @@ def _protected_spans(
     if marker := ENUMERATED_ROW.match(visible_text):
         spans.append((visible_offsets[0], visible_offsets[marker.end() - 1] + 1))
     spans.extend(_split_delimiters(text))
-    spans.extend(scores)
+    if bindings:
+        spans.extend(bindings)
     # Literal markup and syntax are read from the original. Measurements
     # and split operators depend on the visible order across style boundaries.
     for pattern in (MARKER_PATTERN, CODE_PATTERN, _FRACTION, DOTTED_LEADERS_PATTERN, _LABEL_LIST):
@@ -514,6 +572,8 @@ def _protected_spans(
             merged[-1] = (merged[-1][0], unit[1])
         else:
             merged.append(unit)
+    if bindings is not None:
+        _bind_locators(text, visible_text, visible_offsets, visible_runs, merged, bindings)
     return merged
 
 
@@ -592,6 +652,43 @@ def _notation_glue_merges(
 
 
 def separate_model_name(text: str) -> str:
+    """Repair extraction seams in prose without editing literal spellings."""
+    if not re.search(r"\d|://", text):
+        return text
+    # Most rows contain no joined words. Only build a second view of a row
+    # when a proposed change could touch a literal or a URL touches prose.
+    proposed = _separate_prose(text)
+    if proposed == text and not re.search(r"\S(?:https?://|doi:)", text, re.IGNORECASE):
+        return text
+    visible, offsets, runs = _visible_stream(text)
+    fixed = [(a, b, False) for a, b in _literal_spans(visible, offsets, runs)]
+    for pattern in (FORMULA_PATTERN, CODE_PATTERN, URL_PATTERN, EMAIL_PATTERN):
+        if pattern is EMAIL_PATTERN and "@" not in visible:
+            continue
+        for match in pattern.finditer(visible):
+            fixed.append(
+                (offsets[match.start()], offsets[match.end() - 1] + 1, pattern is URL_PATTERN)
+            )
+    if not fixed:
+        return proposed
+    cursor = 0
+    parts = []
+    for start, end, address in sorted(fixed):
+        if start > cursor:
+            parts.append(_separate_prose(text[cursor:start], before_url=address))
+        if end > cursor:
+            parts.append(text[max(start, cursor) : end])
+            cursor = end
+    parts.append(_separate_prose(text[cursor:]))
+    return "".join(parts)
+
+
+_PROSE_PREFIX = "|".join(
+    re.escape(word) for word in sorted(RESIDUAL_ENGLISH_WORDS, key=len, reverse=True)
+)
+
+
+def _separate_prose(text: str, *, before_url: bool = False) -> str:
     # Keep the dataset identifier intact, but expose its English modifier.
     text = re.sub(r"\b([A-Za-z][A-Za-z0-9]*)-\s*(\d+[A-Z]?)-trained\b", r"\1-\2 trained", text)
     # PDF extraction can join a clause ending in "by" to a digit-led
@@ -600,7 +697,20 @@ def separate_model_name(text: str) -> str:
     # A prose word glued to a numeric identifier ("corresponding2D") is
     # not one indivisible identifier. Keep its readable prefix visible to
     # translation and protect only the numeric part.
-    text = separate_residual_prose_prefixes(text)
+    text = re.sub(
+        rf"(?<![A-Za-z])({_PROSE_PREFIX})(?=\d+[A-Za-z]?(?![A-Za-z]))",
+        r"\1 ",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if before_url:
+        # The address can touch a prose word through opening style tags.
+        text = re.sub(
+            rf"(?<![A-Za-z])({_PROSE_PREFIX})(?=(?:{RICH_TAG_PATTERN.pattern}\s*)*\Z)",
+            r"\1 ",
+            text,
+            flags=re.IGNORECASE,
+        )
     # The same weld in its general shapes: a closed-class word glued
     # to a quantity ("to1", "The10,000", "Figure3") and a modifier
     # suffix hyphenated to an identifier core ("L2-regularized").
@@ -612,27 +722,6 @@ def separate_model_name(text: str) -> str:
         else:
             text = f"{text[:end]} {text[end:]}"
     return text
-
-
-def separate_residual_prose_prefixes(text: str) -> str:
-    residual_prefix = "|".join(
-        re.escape(word) for word in sorted(RESIDUAL_ENGLISH_WORDS, key=len, reverse=True)
-    )
-    text = re.sub(
-        rf"(?<![A-Za-z])({residual_prefix})(?=\d+[A-Za-z]?(?![A-Za-z]))",
-        r"\1 ",
-        text,
-        flags=re.IGNORECASE,
-    )
-    # PDF style runs can touch the URL directly; keep the prose word out of
-    # the digit-bearing identifier span that URL would otherwise create.
-    rich_tags = rf"(?:{RICH_TAG_PATTERN.pattern}\s*)*"
-    return re.sub(
-        rf"(?<![A-Za-z])({residual_prefix})(?={rich_tags}(?:https?://|doi:\s*10\.))",
-        r"\1 ",
-        text,
-        flags=re.IGNORECASE,
-    )
 
 
 _COUNT = re.compile(
@@ -686,15 +775,15 @@ def protect(
     No global counter, cross-job table or opaque model-facing nonce is needed.
     """
     text = separate_model_name(text)
-    scores = score_bindings(text) if translate_counts else {}
-    spans = _protected_spans(text, formulas, name, scores)
+    bindings = score_bindings(text) if translate_counts else {}
+    spans = _protected_spans(text, formulas, name, bindings if translate_counts else None)
     tokens: dict[str, str] = {}
     parts = []
     cursor = 0
     for i, (left, right) in enumerate(spans):
         token = f"[[V{start + i}]]"
         parts.extend((text[cursor:left], token))
-        value = scores.get((left, right), text[left:right])
+        value = bindings.get((left, right), text[left:right])
         # Only an isolated numeric slot can consume the following
         # magnitude. Formulas, literal templates and URLs stay opaque.
         if (
