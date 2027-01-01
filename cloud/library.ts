@@ -1,8 +1,9 @@
+import type { Fragment } from 'postgres'
 import { isDeepStrictEqual } from 'node:util'
 import { validateRecord } from '../contracts/backup.ts'
 import { isId, isPin, isObject } from '../contracts/catalog.ts'
 import type { Edit, Remote, SyncResult } from '../contracts/library.ts'
-import { database, lockAccount } from './db.ts'
+import { database, lockAccount, type Tx } from './db.ts'
 import { Problem, requireThat, uuid } from './http.ts'
 
 const revision = (v: unknown): v is number => Number.isSafeInteger(v) && Number(v) >= 0
@@ -38,6 +39,26 @@ async function changes(raw: unknown) {
   return edits
 }
 
+const pageBytes = 1_500_000
+
+// A hundred one-megabyte records must not cross the database connection
+// just to fill a single page. Bound the ordered prefix before detoasting.
+// Count only conflicts on upload. A retry still needs its old value checked.
+// JSONB and wire sizes differ, so include the first crossing row and check
+// the actual response below. This also guarantees progress for a large row.
+async function prefix(sql: Tx, source: Fragment) {
+  const rows = await sql<(Remote & { total: number })[]>`
+    select "table",key,value,revision::float8,mutation,total from (
+      select *,count(*) over ()::int as total,
+        sum(bytes) over (order by ord rows between unbounded preceding and 1 preceding) as used
+      from (${source}) records
+    ) page where used is null or used < ${pageBytes} order by ord limit 100`
+  return {
+    records: rows.map(({ total, ...row }) => row),
+    more: rows.length < (rows[0]?.total ?? 0),
+  }
+}
+
 export async function sync(owner: string, body: Record<string, unknown>): Promise<SyncResult> {
   const cursor = body.cursor
   requireThat(revision(cursor))
@@ -47,23 +68,36 @@ export async function sync(owner: string, body: Record<string, unknown>): Promis
       conflicts: Remote[] = []
     if (edits.length) {
       let next = await lockAccount(sql, owner)
-      const current = await sql<
-        Remote[]
-      >`select collection as "table",key,value,revision::float8,mutation
-        from library where owner=${owner} and (collection,key) in
-        (select "table",key from jsonb_to_recordset(${JSON.stringify(edits)}::text::jsonb) as req("table" text,key text))`
+      const headers = edits.map(({ table, key, base, mutation }, ord) => ({
+        table,
+        key,
+        base,
+        mutation,
+        ord,
+      }))
+      const { records } = await prefix(
+        sql,
+        sql`
+        select req.ord,req."table",req.key,l.revision,l.mutation,
+          case when req.base <> l.revision or req.mutation = l.mutation then l.value end as value,
+          case when req.base <> l.revision and req.mutation <> l.mutation then l.payload_bytes end as bytes
+        from jsonb_to_recordset(${JSON.stringify(headers)}::text::jsonb)
+          as req("table" text,key text,base bigint,mutation uuid,ord int)
+        left join library l on l.owner=${owner} and req."table"=l.collection and req.key=l.key`,
+      )
       const updates: Remote[] = []
       let conflictBytes = 0
-      for (const edit of edits) {
+      for (const [index, row] of records.entries()) {
+        const edit = edits[index]!
         const { table, key, mutation, value } = edit
-        const prior = current.find((r) => r.table === table && r.key === key)
+        const prior = row.revision ? row : undefined
         if (prior?.mutation === mutation) {
           requireThat(isDeepStrictEqual(prior.value, value), 'IDEMPOTENCY_CONFLICT', 409)
         } else {
           if (edit.base !== (prior?.revision ?? 0)) {
             requireThat(prior, 'SYNC_RESET', 409)
             conflictBytes += Buffer.byteLength(JSON.stringify(prior))
-            if (conflicts.length && conflictBytes > 1500000) break
+            if (conflicts.length && conflictBytes > pageBytes) break
             conflicts.push(prior)
             continue
           }
@@ -79,20 +113,22 @@ export async function sync(owner: string, body: Record<string, unknown>): Promis
         await sql`update accounts set revision=${next} where id=${owner}`
       }
     }
-    // Bound each page by bytes as well as count so long notes and translated
-    // abstracts fit through Functions. Never skip an unseen revision.
-    const rows = await sql<Remote[]>`select collection as "table",key,value,revision::float8,mutation
-        from library where owner=${owner} and revision>${cursor} order by revision limit 101`
+    const { records, more } = await prefix(
+      sql,
+      sql`
+        select revision as ord,collection as "table",key,value,revision,mutation,payload_bytes as bytes
+        from library where owner=${owner} and revision>${cursor} order by revision limit 101`,
+    )
     const page: Remote[] = []
     let size = 0
-    for (const row of rows) {
+    for (const row of records) {
       size += Buffer.byteLength(JSON.stringify(row))
-      if (page.length && (size > 1500000 || page.length === 100)) break
+      if (page.length && size > pageBytes) break
       page.push(row)
     }
     return {
       cursor: page.at(-1)?.revision ?? cursor,
-      more: page.length < rows.length,
+      more: more || page.length < records.length,
       changes: page,
       accepted,
       conflicts,

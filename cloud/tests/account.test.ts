@@ -46,7 +46,7 @@ test('public browser cannot reach account data without a session or from a diffe
 test(
   'PostgreSQL synchronizes per record, protects provider references, and isolates users',
   { skip: !process.env.ACP_TEST_DATABASE_URL },
-  async () => {
+  async (t) => {
     process.env.DATABASE_URL = process.env.ACP_TEST_DATABASE_URL
     const sql = database()
     const [a, b] =
@@ -135,6 +135,68 @@ test(
       assert.equal(later.changes.length, 1)
       assert.equal(later.changes[0]!.value, null)
       assert.equal(later.cursor, 125)
+      await t.test('large notes, retries and conflicts share a contiguous prefix', async () => {
+        // Compressible in PostgreSQL, still about 190 KB per note on the wire.
+        const entries = batch.slice(0, 18).map((e, i) => ({
+          ...e,
+          value: { ...e.value, note: String(i) + '研究记录'.repeat(15999) },
+        }))
+        for (let i = 0; i < entries.length; i += 6) {
+          const page = await sync(second, { cursor: i, edits: entries.slice(i, i + 6) })
+          assert.equal(page.cursor, i + 6)
+        }
+
+        const stale = entries
+          .slice(1, -1)
+          .reverse()
+          .map((e) => ({
+            ...e,
+            value: null,
+            mutation: randomUUID(),
+          }))
+        const remove = { ...entries.at(-1)!, base: 18, mutation: randomUUID(), value: null }
+        const edits = [stale[0]!, entries[0]!, remove, ...stale.slice(1)]
+        const result = await sync(second, { cursor: 0, edits })
+        assert.deepEqual(result.accepted, [
+          { mutation: entries[0]!.mutation, revision: 1 },
+          { mutation: remove.mutation, revision: 19 },
+        ])
+        assert.equal(result.more, true)
+        assert.ok(result.conflicts.length > 0 && result.conflicts.length < stale.length)
+        assert.ok(Buffer.byteLength(JSON.stringify(result)) < 3_100_000)
+        assert.deepEqual(await sync(second, { cursor: 0, edits }), result)
+
+        const keys = result.conflicts.map((r) => r.key)
+        while (keys.length < stale.length) {
+          const next = await sync(second, { cursor: 19, edits: stale.slice(keys.length) })
+          assert.equal(next.more, false)
+          assert.ok(next.conflicts.length)
+          keys.push(...next.conflicts.map((r) => r.key))
+        }
+        assert.deepEqual(
+          keys,
+          stale.map((e) => e.key),
+        )
+
+        const rows = [...result.changes]
+        let page = result
+        while (page.more) {
+          const cursor = page.cursor
+          page = await sync(second, { cursor, edits: [] })
+          assert.ok(page.cursor > cursor)
+          rows.push(...page.changes)
+        }
+        assert.equal(page.cursor, 19)
+        assert.deepEqual(
+          rows.map((r) => r.key),
+          entries.map((e) => e.key),
+        )
+        assert.deepEqual(
+          rows.map((r) => r.value),
+          [...entries.slice(0, -1).map((e) => e.value), null],
+        )
+      })
+
       const profile = {
         id: 'm' + randomUUID().replaceAll('-', ''),
         model: 'byok',

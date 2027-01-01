@@ -20,7 +20,7 @@
 
 1. 使用现有 Vercel 项目，根目录为仓库根，Node.js 24。按 [vercel.json](../vercel.json) 构建 `web/dist` 与根 `api/`。集成分支关闭 Git 自动部署，按确切提交创建隔离预览，保留线上项目的生产分支与域名。默认 Functions、Sandbox 和数据库使用 `iad1`。使用 Vercel Marketplace 的 **Neon Free**，关闭内置认证。连接私有 Vercel Blob。预览与生产使用独立数据库和密钥。预览数据库名可用 `ACP_DATABASE_NAME` 选定。连接、权限与容量仍由所在的 Neon 项目管理。
 2. 接入 **Descope User Auth Free**。在 [One-time Password 设置](https://docs.descope.com/auth-methods/otp/settings) 打开 **Enable API & SDK**，邮箱用 Descope 连接器与系统模板。设置六位验证码、3 分钟有效期、10 分钟会话令牌及 30 天刷新令牌。服务端 SDK 校验会话并在需要时刷新。站点使用同源、Secure、HttpOnly、SameSite=Lax 的主机 Cookie。在应用请求中校验账号 UUID，防止已切换账号的标签页继续写入。
-3. 启用 Vercel 系统环境变量，确保 [VERCEL_URL](https://vercel.com/docs/environment-variables/system-environment-variables#vercel_url) 指向这次部署。回传地址不使用用户请求的 Host。给各环境准备下表的变量。用只包含目标环境数据库连接的终端运行 `npm ci`、`npm run db:apply`。初始脚本可以重复执行。发布前核对当前数据库和权限，预览验收使用单独的数据。不要把云端凭据放入客户端变量或 Git。
+3. 启用 Vercel 系统环境变量，确保 [VERCEL_URL](https://vercel.com/docs/environment-variables/system-environment-variables#vercel_url) 指向这次部署。回传地址不使用用户请求的 Host。给各环境准备下表的变量。用只包含目标环境数据库连接的终端运行 `npm ci`、`npm run db:apply`。结构脚本可以重复执行。发布前先在隔离库执行并核对 `library.payload_bytes`。这是同步分页使用的生成列，首次加入会重写书库表，需预留空间和锁定时间。再核对当前数据库和权限，预览验收使用单独的数据。不要把云端凭据放入客户端变量或 Git。
 4. 在仓库根目录执行 `node cloud/tools/image.ts --prepare 临时目录`，可离线核对构建输入。脚本只归档当前提交中的引擎、依赖清单、许可、目录清单与每届定位记录。运行时源码、依赖解析结果决定 `engine.pin`，目录指纹单独写入 `catalog.pin`。云端打包命令 `npm run image -w cloud` 会在已授权的目标项目创建空白计算实例。仅在隔离渲染、目录与空模型配置均通过后保存基础快照。将返回的快照 ID 绑定到对应环境的 `ACP_SANDBOX`。处理用户文件的实例禁止制作快照。
 5. 引擎或定位数据变化后，重新核对基础镜像。任务在发送输入和凭据前检查锁定的引擎指纹以及本次所需的目录指纹。`CLOUD_IMAGE_MISMATCH` 表示部署和实例内容不匹配。在隔离预览中核验登录、模型、任务、保存、下载和跨端同步。记录提交号、两个指纹、部署与镜像 ID，核对在途任务引用后再清理过期资源。
 

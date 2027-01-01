@@ -90,6 +90,10 @@ CREATE INDEX IF NOT EXISTS expiring_files ON files(expires_at) WHERE expires_at 
 -- the deadline for this generation to run, even if the producer disappeared.
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS wake_at timestamptz;
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS image text;
+-- Store the logical payload length, independent of TOAST compression.
+-- A sync page can then skip large notes without first reading every body.
+ALTER TABLE library ADD COLUMN IF NOT EXISTS payload_bytes integer
+  GENERATED ALWAYS AS (octet_length(value::text)) STORED;
 -- A bounded inbox for the current attempt only. Settlement consumes it in the
 -- same transaction as publishing the verified files or advancing the segment.
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS result bytea CHECK (
