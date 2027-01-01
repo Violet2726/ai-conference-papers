@@ -47,6 +47,15 @@ EXTRA = {
 }
 
 
+def verify_formula_note(copied: str, stored: str) -> None:
+    """Check both edits before installing over the simulator's library."""
+    # Match the published expression independently of TextKit. A pasted
+    # attachment or an equally truncated pair must not count as a match.
+    source = r"$\{(x_1, y_1), \ldots, (x_n, y_n)\}$"
+    if copied != source or stored != f"{source}\n\n〔原文摘要〕\n{source}":
+        raise ValueError("Incomplete formula copy, paste or attributed excerpt")
+
+
 def _cases(nodes):
     for node in nodes:
         if node["nodeType"] == "Test Case":

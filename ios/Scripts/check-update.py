@@ -15,6 +15,8 @@ import sys
 import time
 from pathlib import Path
 
+from verify_captures import verify_formula_note
+
 udid, product, build = sys.argv[1:4]
 previous = sys.argv[4:] == ["--previous"]
 if sys.argv[4:] and not previous:
@@ -149,8 +151,7 @@ if not previous:
     # action. Never print its contents or include it in a public artifact.
     copied = simulator("pbpaste")
     math = before[0]["papers/icml-2023-23694"]["value"]["note"]
-    if not copied.startswith("$") or math != "〔原文摘要〕\n" + copied:
-        raise ValueError("formula clipboard and stored source excerpt differ")
+    verify_formula_note(copied, math)
 simulator("install", product)
 if installed(destination) != candidate:
     raise ValueError("different simulator product installed")

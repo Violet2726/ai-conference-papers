@@ -14,6 +14,7 @@ from ios.Scripts.verify_captures import (
     TRANSLATED,
     annotate_failures,
     verify,
+    verify_formula_note,
     verify_upgrade,
 )
 from tools.impact import ALL, Acceptance, acceptance, plan
@@ -200,6 +201,25 @@ def _capture_run(tmp_path, required):
     data = {"testNodes": [dict(nodeType="Test Plan", children=tests)]}
     (tmp_path / "Tests.json").write_text(json.dumps(data))
     return summary, rows
+
+
+def test_upgrade_requires_both_literal_paste_and_source_excerpt():
+    copied = r"$\{(x_1, y_1), \ldots, (x_n, y_n)\}$"
+    excerpt = "〔原文摘要〕\n" + copied
+    stored = copied + "\n\n" + excerpt
+    verify_formula_note(copied, stored)
+    for clipboard, note in (
+        (copied, excerpt),
+        (copied, copied),
+        (copied, stored.replace("原文", "译文")),
+        (copied, stored.replace("\n\n", "\n")),
+        (copied, stored.replace(copied, "\ufffc", 1)),
+        ("$x$", stored),
+        ("$x$", stored.replace(copied, "$x$")),
+    ):
+        with pytest.raises(ValueError) as exc:
+            verify_formula_note(clipboard, note)
+        assert clipboard not in str(exc.value)
 
 
 def test_simulator_diagnostics_only_publish_named_checkpoints(tmp_path, capsys):
