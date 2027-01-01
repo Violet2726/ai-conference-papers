@@ -1,6 +1,7 @@
 """Decompose long and marker-dense paragraphs into balanced repair candidates."""
 
 import re
+from bisect import bisect_left
 
 from scisvc.errors import ServiceError
 from scisvc.protection import restore
@@ -24,6 +25,10 @@ def _split_sentences(protected_source: str) -> list[str]:
             merged[-1] = f"{merged[-1]} {piece}"
         else:
             merged.append(piece)
+    # A short heading at the start has no previous neighbour. Do not
+    # discard every sentence boundary and fall back to splitting lists.
+    if len(merged) > 1 and len(re.findall(r"[A-Za-z]{2,}", merged[0])) < 2:
+        merged[:2] = [" ".join(merged[:2])]
     if len(merged) > _MAX_SENTENCE_PIECES:
         merged = merged[: _MAX_SENTENCE_PIECES - 1] + [" ".join(merged[_MAX_SENTENCE_PIECES - 1 :])]
     if len(merged) < 2 or any(len(re.findall(r"[A-Za-z]{2,}", piece)) < 2 for piece in merged):
@@ -45,7 +50,41 @@ _MAX_PIECE_CHARACTERS = 320
 _MAX_DECOMPOSITION_PIECES = 16
 
 
-_CLAUSE_BOUNDARY = re.compile(r"(?<=[;:,])\s+")
+_PAIRS = {"(": ")", "[": "]", "{": "}", "“": "”", '"': '"'}
+_PUNCTUATION = re.compile(r'[][(){}“”"]|(?<=[;:,])\s+')
+
+
+def _clause_cuts(text: str, *, balance_slots: bool) -> list[int]:
+    """Rank top-level cuts by slot load, then by word count.
+
+    A comma inside a parenthetical or quoted example is not a clause
+    boundary. Mask marker names at their original offsets: each counts
+    once for length and never as translatable prose.
+    """
+    slots = [m.start() for m in MARKER_PATTERN.finditer(text)] if balance_slots else []
+    plain = MARKER_PATTERN.sub(lambda m: "0".ljust(len(m[0])), text)
+    prose = [m.start() for m in re.finditer(r"[A-Za-z]{2,}", plain)]
+    if len(prose) < 4:
+        return []
+    words = [m.start() for m in re.finditer(r"\w+", plain)]
+    closing = []
+    ranked = []
+    for match in _PUNCTUATION.finditer(plain):
+        token = match[0]
+        if closing and token == closing[-1]:
+            closing.pop()
+        elif token in _PAIRS:
+            closing.append(_PAIRS[token])
+        elif not closing and token.isspace() and prose[1] < match.end() <= prose[-2]:
+            cut = match.end()
+            ranked.append(
+                (
+                    abs(len(slots) - 2 * bisect_left(slots, cut)),
+                    abs(len(words) - 2 * bisect_left(words, cut)),
+                    cut,
+                )
+            )
+    return [cut for _, _, cut in sorted(ranked)]
 
 
 def _piece_is_dense(piece: str) -> bool:
@@ -68,23 +107,10 @@ def _split_dense_piece(piece: str) -> list[str]:
     """
     if not _piece_is_dense(piece):
         return [piece]
-    boundaries = [match.end() for match in _CLAUSE_BOUNDARY.finditer(piece)]
-    total_markers = len(MARKER_PATTERN.findall(piece))
-    best: tuple[int, int] | None = None
-    for boundary in boundaries:
-        left, right = piece[:boundary].strip(), piece[boundary:].strip()
-        if (
-            len(re.findall(r"[A-Za-z]{2,}", left)) < 2
-            or len(re.findall(r"[A-Za-z]{2,}", right)) < 2
-        ):
-            continue
-        left_markers = len(MARKER_PATTERN.findall(left))
-        imbalance = abs(total_markers - 2 * left_markers)
-        if best is None or imbalance < best[0]:
-            best = (imbalance, boundary)
-    if best is None:
+    boundaries = _clause_cuts(piece, balance_slots=True)
+    if not boundaries:
         return [piece]
-    boundary = best[1]
+    boundary = boundaries[0]
     return _split_dense_piece(piece[:boundary].strip()) + _split_dense_piece(
         piece[boundary:].strip()
     )
@@ -188,28 +214,12 @@ def _clause_pieces(protected_source: str, markers: dict[str, str]) -> list[str]:
     both halves tag-balanced, still gives decomposition two
     independently validatable units instead of none.
     """
-    best: tuple[int, str, str] | None = None
-    for match in _CLAUSE_BOUNDARY.finditer(protected_source):
-        left = protected_source[: match.end()].strip()
-        right = protected_source[match.end() :].strip()
-        if (
-            len(re.findall(r"[A-Za-z]{2,}", left)) < 2
-            or len(re.findall(r"[A-Za-z]{2,}", right)) < 2
-            or not _piece_tags_balanced(left, markers)
-            or not _piece_tags_balanced(right, markers)
-        ):
-            continue
-        # Count each slot as a single word. Character length depends on
-        # the assigned slot numbers and can move a boundary across a list.
-        imbalance = abs(len(re.findall(r"\w+", left)) - len(re.findall(r"\w+", right)))
-        if best is None or imbalance < best[0]:
-            best = (imbalance, left, right)
-    if best is None:
-        return []
-    pieces: list[str] = []
-    for half in best[1:]:
-        pieces.extend(_split_dense_piece(half))
-    return _merge_tag_unbalanced_pieces(pieces, markers)
+    for cut in _clause_cuts(protected_source, balance_slots=False):
+        left, right = protected_source[:cut].strip(), protected_source[cut:].strip()
+        if _piece_tags_balanced(left, markers) and _piece_tags_balanced(right, markers):
+            pieces = _split_dense_piece(left) + _split_dense_piece(right)
+            return _merge_tag_unbalanced_pieces(pieces, markers)
+    return []
 
 
 def value_feedback(details: dict) -> tuple[list[str], int, int]:

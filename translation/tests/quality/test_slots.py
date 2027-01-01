@@ -7,7 +7,7 @@ import pytest
 from scisvc.errors import ServiceError
 from scisvc.protection import protect, restore
 from scisvc.provider.summary import translate_summary
-from scisvc.translation.pieces import _clause_pieces
+from scisvc.translation.pieces import _clause_pieces, _split_dense_piece, sentence_frames
 from scisvc.translation.routing import plan_batch
 from tests.translation.support import _translator_with_completion
 
@@ -99,3 +99,38 @@ def test_clause_split_is_independent_of_slot_number_length():
         assert len(parts) == 2
         results.append([restore(p, {k: v for k, v in markers.items() if k in p}) for p in parts])
     assert results[0] == results[1]
+
+
+def test_repair_keeps_a_short_heading_with_its_sentence_and_groups_with_their_examples():
+    heading = "<style id='1'>Score ABC. </style>"
+    example = "(<style id='2'>e.g.</style>, news, fiction, and comments)"
+    first = f"{heading} We use {example} to train the scorer."
+    second = "We publish the parameters and the full evaluation."
+    protected, markers = protect(f"{first} {second}")
+    frames = sentence_frames(protected, markers)
+    assert [restore(p, {k: v for k, v in markers.items() if k in p}) for _, p, _ in frames] == [
+        first,
+        second,
+    ]
+
+
+@pytest.mark.parametrize(
+    "group",
+    ["(science, [news, reviews], fiction)", "“train, test, report”", '"small, medium, large"'],
+)
+def test_clause_repair_never_selects_a_delimiter_inside_a_group(group):
+    source = f"We compare items in {group} using random samples from several disjoint regions."
+    assert _clause_pieces(source, {}) == []
+    dense = source + " We use the same training procedure" * 12 + ", then release the model."
+    parts = _split_dense_piece(dense)
+    assert len(parts) == 2
+    assert group in parts[0]
+    assert " ".join(parts) == dense
+
+
+def test_dense_prose_without_slots_is_balanced_by_words():
+    source = ", ".join(["another observation"] * 36)
+    parts = _split_dense_piece(source)
+    assert " ".join(parts) == source
+    assert 2 <= len(parts) <= 4
+    assert max(map(len, parts)) <= 320
