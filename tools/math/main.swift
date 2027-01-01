@@ -52,22 +52,26 @@ struct Sample: Decodable {
     return (pixels.contains { $0 < 160 } ? "ink" : "blank", Int(ceil(size.width)))
 }
 
-_ = NSApplication.shared
-let folder = URL(fileURLWithPath: CommandLine.arguments[1])
-let first = Int(CommandLine.arguments[2])!
-let controls = Int(CommandLine.arguments[3])!
-let decoder = JSONDecoder()
-var index = 0
-while let line = readLine() {
-    defer { index += 1 }
-    guard index >= first else { continue }
-    let sample = try decoder.decode(Sample.self, from: Data(line.utf8))
-    print("BEGIN\t\(index)")
-    fflush(stdout)
-    let capture = index < controls ? folder.appendingPathComponent("\(index).png") : nil
-    let start = DispatchTime.now().uptimeNanoseconds
-    let (state, width) = autoreleasepool { inspect(sample, capture: capture) }
-    let micros = (DispatchTime.now().uptimeNanoseconds - start) / 1000
-    print("RESULT\t\(index)\t\(state)\t\(micros)\t\(width)")
-    fflush(stdout)
+@main struct Runner {
+    @MainActor static func main() throws {
+        _ = NSApplication.shared
+        let folder = URL(fileURLWithPath: CommandLine.arguments[1])
+        let first = Int(CommandLine.arguments[2])!
+        let controls = Int(CommandLine.arguments[3])!
+        let decoder = JSONDecoder()
+        var index = 0
+        while let line = readLine() {
+            defer { index += 1 }
+            guard index >= first else { continue }
+            let sample = try decoder.decode(Sample.self, from: Data(line.utf8))
+            print("BEGIN\t\(index)")
+            fflush(stdout)
+            let capture = index < controls ? folder.appendingPathComponent("\(index).png") : nil
+            let start = DispatchTime.now().uptimeNanoseconds
+            let (state, width) = autoreleasepool { inspect(sample, capture: capture) }
+            let micros = (DispatchTime.now().uptimeNanoseconds - start) / 1000
+            print("RESULT\t\(index)\t\(state)\t\(micros)\t\(width)")
+            fflush(stdout)
+        }
+    }
 }

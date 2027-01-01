@@ -21,7 +21,7 @@ build() {
   git -C "$source" checkout -q --detach "$rev"
   test "$(git -C "$source" rev-parse HEAD)" = "$rev"
   printf '%s %s\n' "$repo" "$rev" >> "$out/revisions.txt"
-  cp tools/math/main.swift "$pkg/Sources/Probe/"
+  cp tools/math/main.swift "$pkg/Sources/Probe/Runner.swift"
   cat >"$pkg/Package.swift" <<SWIFT
 // swift-tools-version: 5.9
 import PackageDescription
