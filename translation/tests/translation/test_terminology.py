@@ -310,6 +310,21 @@ def test_term_candidates_are_mined_deterministically():
     assert "posterior" not in surfaces  # only two occurrences
 
 
+def test_technical_nouns_keep_internal_connectors_and_qualified_heads():
+    text = "\n\n".join(
+        f"{start} a mixture of experts with language {noun}. We study sums of squares."
+        for start, noun in (("Fit", "models"), ("Compare", "models"), ("Build", "model"))
+    )
+    candidates = dict(_mine_term_candidates(text))
+    assert candidates["mixture of experts"] == candidates["sums of squares"] == 3
+    assert candidates["language models"] == 3
+    assert not {"experts", "mixture", "language", "of", "models", "we study"} & candidates.keys()
+    noise = ("We train the models. We use a new model. The sum of the data is small.\n\n") * 4
+    assert _mine_term_candidates(noise) == [("sum", 4)]
+    truncated = ("Inspect the effects of short sequences.\n\n") * 3
+    assert "effects of short" not in dict(_mine_term_candidates(truncated))
+
+
 def test_glossary_prompt_carries_mined_candidates(monkeypatch):
     prompts = []
 

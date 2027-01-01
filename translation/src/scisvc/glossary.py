@@ -1,6 +1,7 @@
 """Select source evidence, validate proposed terminology and merge document parts."""
 
 import re
+from collections import defaultdict
 from collections.abc import Iterable
 
 from scisvc.channel import GLOSSARY_BUILD_LIMIT
@@ -70,6 +71,27 @@ def _canonical_rendering(tgt: str, *, keep_slash: bool = False) -> str:
     return stripped or tgt.strip()
 
 
+TERM_WORD = re.compile(r"[A-Za-z][A-Za-z]*(?:[-'][A-Za-z]+)*")
+
+
+def term_key_word(word: str) -> str:
+    """Lowercase with plural folding, so sample/samples count once."""
+    lowered = word.lower()
+    if len(lowered) > 4 and lowered.endswith("ies"):
+        return lowered[:-3] + "y"
+    if len(lowered) > 4 and lowered.endswith(("ses", "xes", "zes", "ches", "shes")):
+        return lowered[:-2]
+    if len(lowered) > 3 and lowered.endswith("s") and not lowered.endswith(("ss", "us", "is")):
+        return lowered[:-1]
+    return lowered
+
+
+def _term_pattern(key: str):
+    # A term inside a joined compound can have the opposite meaning.
+    # A leading bullet or trailing dash is still a boundary.
+    return re.compile(rf"(?<!\w)(?<!\w[-‐‑]){re.escape(key)}(?!\w|[-‐‑]\w)")
+
+
 def _term_occurs(source: str, term: str) -> bool:
     normalized_source = normalize_text(source)
     normalized_term = normalize_text(term)
@@ -87,7 +109,7 @@ def _term_occurs(source: str, term: str) -> bool:
     return bool(
         normalized_source
         and normalized_term
-        and re.search(rf"(?<!\w){re.escape(normalized_term)}(?!\w)", normalized_source)
+        and _term_pattern(normalized_term).search(normalized_source)
     )
 
 
@@ -110,27 +132,46 @@ def term_evidence(text: str) -> str:
     return ENGINE_PLACEHOLDER_PATTERN.sub(" … ", plain)
 
 
-def source_phrases(source: str, terms: Iterable[str]) -> set[str]:
-    """The longest complete expression owns its span, not the entire row.
+def source_phrases(source: str, terms: Iterable[str]) -> dict[str, str]:
+    """Map each observed form to its glossary owner for both guidance and review.
 
-    A shorter term can carry a different translation when used on its
-    own. Keep it if even one such occurrence remains. Partial overlaps
-    cannot establish ownership and retain both expressions.
+    The longest complete expression owns its span, not the entire row.
+    A shorter term survives wherever it stands alone. Partial overlaps
+    retain both expressions. Regular plurals need an observed singular
+    and plural, never just two words that happen to share a stem.
     """
-    text = normalize_text(term_evidence(source))
+    plain = term_evidence(source)
+    text = normalize_text(plain)
+    forms: dict[str, set[str]] = defaultdict(set)
+    for word in TERM_WORD.findall(plain):
+        if not word.isupper():
+            forms[term_key_word(word)].add(word.lower())
+    owners = {term: term for term in terms}
+    known = {term.casefold() for term in owners}
+    for term in list(owners):
+        # Pluralise the head, including in noun phrases with an of-complement.
+        noun, connector, tail = term.partition(" of ")
+        prefix, space, head = noun.rpartition(" ")
+        if head.isupper():
+            continue
+        root = term_key_word(head)
+        for word in sorted(forms.get(root, ())):
+            variant = prefix + space + word + connector + tail
+            if root in {word, head.lower()} and variant.casefold() not in known:
+                owners[variant] = term
     spans = []
-    for term in terms:
-        key = normalize_text(term)
+    for form in owners:
+        key = normalize_text(form)
         if key and key in text:
-            for hit in re.finditer(rf"(?<!\w){re.escape(key)}(?!\w)", text):
-                spans.append((hit.start(), -hit.end(), term))
+            for hit in _term_pattern(key).finditer(text):
+                spans.append((hit.start(), -hit.end(), form))
     found = set()
     right = -1
-    for _, end, term in sorted(spans):
+    for _, end, form in sorted(spans):
         if -end > right:
-            found.add(term)
+            found.add(form)
             right = -end
-    return found
+    return {form: owner for form, owner in owners.items() if form in found}
 
 
 def term_rows(glossary: list[dict[str, str]], rows: list[tuple[str, str]]):
@@ -140,7 +181,7 @@ def term_rows(glossary: list[dict[str, str]], rows: list[tuple[str, str]]):
         if src == dst:
             continue
         pair = _plain_row_text(src), _plain_row_text(dst)
-        for term in source_phrases(pair[0], mentions):
+        for term in set(source_phrases(pair[0], mentions).values()):
             mentions[term].append(pair)
     return mentions
 

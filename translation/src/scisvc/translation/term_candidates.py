@@ -3,7 +3,8 @@
 import re
 from collections import Counter, defaultdict
 
-from scisvc.glossary import _HAN, _plain_row_text, source_phrases
+from scisvc.glossary import _HAN, TERM_WORD, _plain_row_text, source_phrases, term_key_word
+from scisvc.vocabulary import FUNCTION_WORDS
 
 # Rank by frequency and spread with a small bonus for technical forms.
 # The model decides which recurring expressions need one rendering.
@@ -51,7 +52,11 @@ _CANDIDATE_STOPWORDS = frozenset(
 )
 
 
-_CANDIDATE_WORD = re.compile(r"[A-Za-z][A-Za-z]*(?:[-'][A-Za-z]+)*")
+# A generic head is useful only as part of a qualified noun phrase.
+# Stopwords cannot supply the qualifier.
+_COMPOUND_HEADS = frozenset(
+    "algorithm data method methods model models set sets task tasks test training".split()
+)
 
 
 _TECHNICAL_SUFFIXES = (
@@ -72,43 +77,14 @@ _TECHNICAL_SUFFIXES = (
 )
 
 
-def _candidate_key_word(word: str) -> str:
-    """Lowercase with plural folding, so sample/samples count once."""
-    lowered = word.lower()
-    if len(lowered) > 4 and lowered.endswith("ies"):
-        return lowered[:-3] + "y"
-    if len(lowered) > 4 and lowered.endswith(("ses", "xes", "zes", "ches", "shes")):
-        return lowered[:-2]
-    if len(lowered) > 3 and lowered.endswith("s") and not lowered.endswith(("ss", "us", "is")):
-        return lowered[:-1]
-    return lowered
-
-
 def row_terms(source: str, terms: list[dict[str, str]]) -> dict[str, str]:
-    """Match observed regular noun forms for guidance, never for admission or replacement."""
-    forms: dict[str, set[str]] = defaultdict(set)
-    for word in _CANDIDATE_WORD.findall(source):
-        if not word.isupper():
-            forms[_candidate_key_word(word)].add(word.lower())
-    known = {term["src"].casefold() for term in terms}
-    hints = {}
-    for term in terms:
-        src, tgt = term["src"], term["tgt"]
-        if src == tgt or not _HAN.search(tgt):
-            continue
-        hints[src] = tgt
-        # Vary just the last word. Require a singular and its attested
-        # plural, not two words that happen to share a stem.
-        prefix, space, head = src.rpartition(" ")
-        if head.isupper():
-            continue
-        root = _candidate_key_word(head)
-        for word in sorted(forms.get(root, ())):
-            variant = prefix + space + word
-            if root in {word, head.lower()} and variant.casefold() not in known:
-                hints[variant] = tgt
-    matched = source_phrases(source, hints)
-    return {src: tgt for src, tgt in hints.items() if src in matched}
+    """Send the spelling actually used in this row, under its complete expression."""
+    entries = {term["src"]: term["tgt"] for term in terms}
+    return {
+        surface: entries[owner]
+        for surface, owner in source_phrases(source, entries).items()
+        if owner != entries[owner] and _HAN.search(entries[owner])
+    }
 
 
 def _mine_term_candidates(
@@ -129,8 +105,9 @@ def _mine_term_candidates(
     counts: Counter[str] = Counter()
     spread: dict[str, set[int]] = defaultdict(set)
     surfaces: dict[str, Counter[str]] = defaultdict(Counter)
+    complete_compounds = set()
     for index, paragraph in enumerate(paragraphs):
-        tokens = [(match.group(), match.start()) for match in _CANDIDATE_WORD.finditer(paragraph)]
+        tokens = [(match.group(), match.start()) for match in TERM_WORD.finditer(paragraph)]
         for size in (1, 2, 3):
             for start in range(len(tokens) - size + 1):
                 gram = tokens[start : start + size]
@@ -140,20 +117,41 @@ def _mine_term_candidates(
                 ):
                     continue
                 words = [token[0] for token in gram]
-                if any(word.lower() in _CANDIDATE_STOPWORDS for word in words):
+                lower = [word.lower() for word in words]
+                connected = size == 3 and lower[1] == "of"
+                if connected:
+                    content = (lower[0], lower[-1])
+                elif size > 1 and lower[-1] in _COMPOUND_HEADS:
+                    content = lower[:-1]
+                else:
+                    content = lower
+                if any(word in _CANDIDATE_STOPWORDS for word in content):
                     continue
                 if any(len(word) < 2 for word in words):
                     continue
                 if size == 1 and len(words[0]) < 3 and not words[0].isupper():
                     continue
-                key = " ".join(_candidate_key_word(word) for word in words)
+                key = " ".join(term_key_word(word) for word in words)
+                # An internal connector can straddle a much longer
+                # expression. Require at least one observed right boundary
+                # so a bare modifier cannot masquerade as its complement.
+                if connected:
+                    end = gram[-1][1] + len(words[-1])
+                    if (
+                        start + size == len(tokens)
+                        or paragraph[end : tokens[start + size][1]].strip()
+                        or tokens[start + size][0].lower() in FUNCTION_WORDS
+                    ):
+                        complete_compounds.add(key)
                 counts[key] += 1
                 spread[key].add(index)
                 surfaces[key][" ".join(words)] += 1
     candidates = {
         key: count
         for key, count in counts.items()
-        if count >= _CANDIDATE_MIN_OCCURRENCES and len(spread[key]) >= _CANDIDATE_MIN_PARAGRAPHS
+        if count >= _CANDIDATE_MIN_OCCURRENCES
+        and len(spread[key]) >= _CANDIDATE_MIN_PARAGRAPHS
+        and (" of " not in key or key in complete_compounds)
     }
     subsumed: set[str] = set()
     for key, count in candidates.items():

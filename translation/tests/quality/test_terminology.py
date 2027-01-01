@@ -382,13 +382,54 @@ def test_nested_terms_are_checked_where_they_actually_stand_alone():
     assert row_terms("The latent state models.", terms) == {"latent state models": "潜在状态模型"}
     combined = ("A latent state model with a latent state.", "具有隐状态的潜在状态模型。")
     assert len(row_terms(combined[0], terms)) == 2
-    assert source_phrases("one two three", ["one two", "two three"]) == {"one two", "two three"}
+    assert source_phrases("one two three", ["one two", "two three"]) == {
+        "one two": "one two",
+        "two three": "two three",
+    }
     review = _glossary_adherence(terms, [*rows, combined])
     assert review["source_rows"] == review["rendered_rows"] == 5
     assert review["low_adherence_terms"] == []
     mismatch = [(f"Latent state of process {n}.", "另一种状态。") for n in range(3)]
     review = _glossary_adherence(terms, [*rows, *mismatch])
     assert review["low_adherence_terms"][0]["src"] == "latent state"
+
+
+def test_repeated_plural_phrases_own_their_rows_during_review_too():
+    from scisvc.translation.term_candidates import row_terms
+
+    terms = [
+        {"src": "state", "tgt": "状态"},
+        {"src": "state model", "tgt": "状态模型"},
+        {"src": "bag of words", "tgt": "词袋"},
+        {"src": "words", "tgt": "词"},
+    ]
+    rows = [
+        ("Compare two state models.", "比较两个状态模型。"),
+        ("A state model and two state models.", "一个状态模型与两个状态模型。"),
+        ("Other state models use bags of words.", "其他状态模型使用词袋。"),
+        ("A standalone state.", "独立状态。"),
+    ]
+    assert row_terms(rows[2][0], terms) == {"state models": "状态模型", "bags of words": "词袋"}
+    report = _glossary_adherence(terms, rows)
+    assert report["source_rows"] == report["rendered_rows"] == 5
+    assert not report["low_adherence_terms"]
+    missing = [(src, dst.replace("状态模型", "模型")) for src, dst in rows]
+    report = _glossary_adherence(terms, missing)
+    assert [t["src"] for t in report["low_adherence_terms"]] == ["state model"]
+
+
+def test_bound_parts_of_compounds_do_not_instruct_the_opposite_reading():
+    from scisvc.glossary import _supported_glossary_terms
+    from scisvc.translation.term_candidates import row_terms
+
+    terms = [{"src": "convex", "tgt": "凸"}]
+    for dash in ("-", "‐", "‑"):
+        text = f"We solve a non{dash}convex problem."
+        assert not _supported_glossary_terms(terms, text)
+        assert not row_terms(text, terms)
+        assert not _glossary_adherence(terms, [(text, "求解非凸问题。")])["source_rows"]
+    assert row_terms("- convex functions", terms) == {"convex": "凸"}
+    assert row_terms("Non-convex and convex.", terms) == {"convex": "凸"}
 
 
 def test_aspect_only_variation_needs_an_independent_source_term_and_exact_shared_core():
