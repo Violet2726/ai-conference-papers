@@ -34,6 +34,7 @@ from scisvc.errors import ServiceError
 from scisvc.glossary import _term_extraction_source
 from scisvc.paragraph_validation import validate_paragraph
 from scisvc.protection import protect
+from scisvc.quality.measurements import bind_timings
 from scisvc.quality.rich_text import space_rich_boundaries
 from scisvc.translation.batch import translate_batch
 from scisvc.translation.contents import _translated_fixed_label
@@ -362,15 +363,16 @@ class BoundedOpenAITranslator(OpenAITranslator):
         # notation units fragmented across them into one marker, so a
         # decimal split across font runs -- or an interval split
         # across placeholders -- stays one immutable value.
-        return label_expressions(
-            *protect(
-                value,
-                start=start,
-                translate_counts=True,
-                formulas=formulas,
-                name=self.introduced_name,
-            )
+        text, tokens = protect(
+            value,
+            start=start,
+            translate_counts=True,
+            formulas=formulas,
+            name=self.introduced_name,
         )
+        # Freeze complete parallel measurements before the first dispatch.
+        # Sentence recovery and batch fallback then share the same bindings.
+        return label_expressions(*(bind_timings(text, tokens, start=start) or (text, tokens)))
 
     def do_llm_translate(self, text, rate_limit_params=None):
         if text is None:

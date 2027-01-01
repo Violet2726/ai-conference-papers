@@ -21,7 +21,7 @@ from scisvc.quality.claims import (
     reversed_predicate,
 )
 from scisvc.quality.language import incomplete_clause, unfinished_link
-from scisvc.quality.measurements import bind_timings, timing_alignment
+from scisvc.quality.measurements import timing_alignment
 from scisvc.quality.results import result_alignment
 from scisvc.quality.rich_text import fit_formula_styles, space_rich_boundaries
 from scisvc.translation.contents import _render_dotted_leaders
@@ -256,28 +256,27 @@ def validate_candidate(
         # keeping it for review if the edit loses content or introduces
         # a new warning. Never start a cascade of speculative repairs.
         try:
-            grouped = bind_timings(protected_source, markers) if timing else None
-            prompt, slots = grouped or (protected_source, markers)
             if conflict and not timing and not results and not margin:
                 revision = review_predicate(session, candidate, conflict)
             else:
                 revision = repair_translation(
                     session,
-                    prompt,
+                    protected_source,
                     # Do not prime a new translation with the wrong assignments.
                     "" if timing or results or margin else candidate,
-                    slots,
+                    markers,
                     layout_label=layout_label,
                     validation_details={
                         "incomplete_clause": bool(unfinished),
                         "changed_timing": bool(timing),
                         "changed_results": results,
                         "changed_margin": margin,
-                        "bound_rates": bool(grouped),
                     },
                 )
-            revision = restore_marker_labels(revision, slots)
-            revised = restore(normalize_marker_context(revision, prompt, slots), slots)
+            revision = restore_marker_labels(revision, markers)
+            revised = restore(
+                normalize_marker_context(revision, protected_source, markers), markers
+            )
             revised = checked(revised)
             if (
                 not incomplete_clause(source, revised)

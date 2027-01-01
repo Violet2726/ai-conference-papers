@@ -331,11 +331,7 @@ def repair_translation(
             else " The previous candidate failed a completeness or structure check."
         )
         + (
-            " Each Rate marker is a complete method name followed by its timing in parentheses. "
-            "It functions as a noun. Keep it exactly once in the sentence and do not add "
-            "methods, units or numbers around it."
-            if details.get("bound_rates")
-            else " A duration was assigned to a different method. Check time_by_method. "
+            " A duration was assigned to a different method. Check time_by_method. "
             "For each method start a new sentence in the form "
             "'使用 METHOD 时，每个 BASIS 耗时 VALUE UNIT。' Keep the source name "
             "and use the original English basis. Distinguish "

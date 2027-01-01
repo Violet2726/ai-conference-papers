@@ -124,14 +124,24 @@ _BASIS = {
 }
 
 
-def bind_timings(source: str, markers: dict[str, str]) -> tuple[str, dict[str, str]] | None:
+def bind_timings(
+    source: str, markers: dict[str, str], *, start: int = 1
+) -> tuple[str, dict[str, str]] | None:
     """Make each *complete* rate in a parallel list one indivisible noun.
 
-    Only used for retranslation after a witnessed swap. Never infer a
-    shared unit, a multi-word subject or a denominator from context.
+    Work on already protected input. A number inside a range, quotation
+    or formula cannot supply a rate. Never infer a shared unit, a
+    multi-word subject or a denominator from context.
     """
+    if len(markers) < 2 or ("per" not in source and "/" not in source):
+        return None
     spans = list(_DURATION.finditer(source))
-    if len(spans) < 2 or not re.match(r"\s*(?:[.;)]|$)", source[spans[-1].end() :]):
+    if len(spans) < 2 or not re.match(r"\s*(?:[.;)](?=\s|$)|$)", source[spans[-1].end() :]):
+        return None
+    # A preceding quantity could share this unit, e.g. "2 to 3 seconds".
+    # Do not detach a bound from a range or an arithmetic expression.
+    lead = re.split(r"[.;:!?\n]", source[: spans[0].start()])[-1].strip()
+    if MARKER_PATTERN.search(lead) or (lead and not lead[-1].isalpha()):
         return None
     changed = dict(markers)
     methods = set()
@@ -170,7 +180,10 @@ def bind_timings(source: str, markers: dict[str, str]) -> tuple[str, dict[str, s
     order = MARKER_PATTERN.findall(reduced)
     if len(order) != len(changed) or set(order) != changed.keys():
         return None
-    return reduced, {m: changed[m] for m in order}
+    # The next row in this batch starts at start + len(slots). Close
+    # gaps left by absorbed values before any row or fragment sees IDs.
+    dense = {token: f"{token.rpartition('V')[0]}V{i}]]" for i, token in enumerate(order, start)}
+    return MARKER_PATTERN.sub(lambda m: dense[m[0]], reduced), {dense[m]: changed[m] for m in order}
 
 
 def timing_alignment(source: str, target: str) -> bool | None:

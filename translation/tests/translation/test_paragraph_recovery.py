@@ -5,7 +5,7 @@ import pytest
 
 from scisvc.errors import ServiceError
 from scisvc.translation.prompts import ACADEMIC_TRANSLATION_PROMPT
-from tests.translation.support import _batch_texts, _translator_with_completion
+from tests.translation.support import _batch_prompt, _batch_texts, _translator_with_completion
 
 
 @pytest.mark.parametrize("broken", ["", "我们研究不确定性，结果不能证\ufffd明因果效应。"])
@@ -819,13 +819,85 @@ def test_limit_revision_needs_both_a_correct_role_and_a_preserved_bound(
     assert result == ("该算法至多可将延迟降低 19%。" if accepted else "该算法将延迟降至 19%。")
 
 
-def test_sentence_recovery_reviews_the_actual_reconstructed_rates(monkeypatch):
+def test_complete_rate_lists_are_indivisible_from_the_first_dispatch(monkeypatch):
+    from scisvc.quality.measurements import timing_alignment
+
+    rows = [
+        "We compared 2 configurations.",
+        "Training took around 3 hours per epoch with MLP and 7 minutes per iteration with Algo-B. "
+        "Preprocessing took 14 minutes with Algo-B.",
+        "We evaluated 18 examples.",
+    ]
+    calls = []
+
+    def complete(messages, **options):
+        calls.append(options["request_kind"])
+        assert "complete timings" in messages[0]["content"]
+        assert "time_by_method" not in messages[1]["content"]
+        assert _batch_texts(messages[1]["content"]) == {
+            0: "We compared [[V1]] configurations.",
+            1: "Training took around [[Rate_V2]] and [[Rate_V3]]. "
+            "Preprocessing took [[V4]] minutes with Algo-B.",
+            2: "We evaluated [[V5]] examples.",
+        }
+        return json.dumps(
+            {
+                0: "我们比较了 [[V1]] 种配置。",
+                1: "训练用时约为 [[Rate_V2]] 和 [[Rate_V3]]。使用 Algo-B 预处理耗时 [[V4]] 分钟。",
+                2: "我们评估了 [[V5]] 个样本。",
+            }
+        )
+
+    session = _translator_with_completion(monkeypatch, complete)
+    prompt = _batch_prompt(
+        [{"id": i, "input": text, "layout_label": "plain text"} for i, text in enumerate(rows)]
+    )
+    result = json.loads(session.do_llm_translate(prompt, {"request_json_mode": True}))
+    assert calls == ["paragraph_batch"]
+    assert timing_alignment(rows[1], result[1]["output"]) is True
+    assert "MLP（每个 epoch 3 小时）" in result[1]["output"]
+    assert "Algo-B（每次迭代 7 分钟）" in result[1]["output"]
+    assert "预处理耗时 14 分钟" in result[1]["output"]
+    assert "18" in result[2]["output"]
+
+
+def test_sentence_recovery_keeps_an_indivisible_rate_with_its_subject(monkeypatch):
     from scisvc.quality.measurements import timing_alignment
     from scisvc.translation.paragraphs import validate_candidate
 
     source = (
         "We measured execution time. "
         "Inference takes 9 seconds per batch with CPU and 12 ms per image with GPU."
+    )
+    damaged = "推理耗时 [[Rate_V1]]、[[Rate_V2]] 和 [[Rate_V1]]。"
+    calls = []
+
+    def complete(messages, **options):
+        calls.append(options["request_kind"])
+        payload = json.loads(messages[-1]["content"])
+        if len(calls) == 1:
+            return json.dumps({"translation": damaged})
+        if len(calls) == 2:
+            return json.dumps({"translation": "我们测量了执行时间。"})
+        assert payload["expected_markers"] == ["[[Rate_V1]]", "[[Rate_V2]]"]
+        assert "complete timings" in messages[0]["content"]
+        return json.dumps({"translation": "推理用时分别为 [[Rate_V2]] 和 [[Rate_V1]]。"})
+
+    session = _translator_with_completion(monkeypatch, complete)
+    protected, markers = session._protect_engine_input(source)
+    result = validate_candidate(session, source, protected, damaged, markers)
+    assert calls == ["paragraph_repair", "paragraph_sentence_repair", "paragraph_sentence_repair"]
+    assert timing_alignment(source, result) is True
+    assert result.startswith("我们测量了执行时间。")
+
+
+def test_sentence_recovery_reviews_the_actual_reconstructed_rates(monkeypatch):
+    from scisvc.quality.measurements import timing_alignment
+    from scisvc.translation.paragraphs import validate_candidate
+
+    source = (
+        "We measured execution time. "
+        "Inference takes 9 seconds per batch with CPU but needs 12 ms per image with GPU."
     )
     calls = []
 
@@ -848,8 +920,15 @@ def test_sentence_recovery_reviews_the_actual_reconstructed_rates(monkeypatch):
             )
         else:
             assert payload["candidate"] == ""
-            assert payload["expected_markers"] == ["[[Rate_V1]]", "[[Rate_V3]]"]
-            text = "我们测量了执行时间。推理用时分别为 [[Rate_V1]] 和 [[Rate_V3]]。"
+            assert payload["expected_markers"] == list(markers)
+            assert payload["time_by_method"] == {
+                "V2": "V1 seconds per batch",
+                "V5": "V3 V4 per image",
+            }
+            text = (
+                "我们测量了执行时间。使用 [[V2]] 时，每个批次耗时 [[V1]] 秒。"
+                "使用 [[V5]] 时，每张图像耗时 [[V3]] [[V4]]。"
+            )
         return json.dumps({"translation": text})
 
     session = _translator_with_completion(monkeypatch, complete)
@@ -869,9 +948,12 @@ def test_recovered_markers_do_not_hide_reassigned_measurements(monkeypatch):
     from scisvc.quality.measurements import timing_alignment
     from scisvc.translation.paragraphs import validate_candidate
 
-    source = "Inference takes 9 seconds per batch with CPU and 12 ms per image with GPU."
+    source = "Inference takes 9 seconds per batch with CPU but needs 12 ms per image with GPU."
     swapped = "使用 [[V5]] 时，推理时间约为每个 batch [[V1]] 秒，每张图像 [[V2]] 和 [[V3]] [[V4]]。"
-    corrected = "推理用时分别为 [[Rate_V3]] 和 [[Rate_V1]]。"
+    corrected = (
+        "使用 [[V5]] 时，每张图像推理耗时 [[V3]] [[V4]]。"
+        "使用 [[V2]] 时，每个批次推理耗时 [[V1]] 秒。"
+    )
     calls = []
 
     def complete(messages, **opts):
@@ -881,9 +963,9 @@ def test_recovered_markers_do_not_hide_reassigned_measurements(monkeypatch):
             return json.dumps({"translation": swapped})
         assert payload["candidate"] == ""
         assert "missing_markers" not in payload
-        assert payload["expected_markers"] == ["[[Rate_V1]]", "[[Rate_V3]]"]
-        assert payload["protected_source"] == "Inference takes [[Rate_V1]] and [[Rate_V3]]."
-        assert "time_by_method" not in payload
+        assert payload["expected_markers"] == list(markers)
+        assert payload["protected_source"] == protected
+        assert payload["time_by_method"] == {"V2": "V1 seconds per batch", "V5": "V3 V4 per image"}
         return json.dumps({"translation": corrected})
 
     session = _translator_with_completion(monkeypatch, complete)
@@ -918,9 +1000,9 @@ def test_indivisible_rates_preserve_surrounding_claim_and_reject_ambiguous_group
     }
     reduced, slots = bind_timings(source, markers)
     assert (
-        reduced == "It took [[Rate_V1]] and [[Rate_V3]]. Evaluation took [[V5]] minutes on Algo-B."
+        reduced == "It took [[Rate_V1]] and [[Rate_V2]]. Evaluation took [[V3]] minutes on Algo-B."
     )
-    text = restore("耗时为 [[Rate_V3]] 和 [[Rate_V1]]。用 Algo-B 评估耗时 [[V5]] 分钟。", slots)
+    text = restore("耗时为 [[Rate_V2]] 和 [[Rate_V1]]。用 Algo-B 评估耗时 [[V3]] 分钟。", slots)
     original = restore(source, markers)
     assert (
         text
@@ -929,12 +1011,15 @@ def test_indivisible_rates_preserve_surrounding_claim_and_reject_ambiguous_group
     assert timing_alignment(original, text) is True
     assert timing_alignment(original, text.replace("每步", "每张图像")) is False
     with pytest.raises(ServiceError, match="protected"):
-        restore("[[Rate_V1]] [[Rate_V1]] [[V5]]", slots)
+        restore("[[Rate_V1]] [[Rate_V1]] [[V3]]", slots)
     for ambiguous in (
         source.replace("step", "job"),
         source.replace("Algo-B.", "Algo-B Large."),
         source.replace(" and ", " with memory and "),
         source.replace("[[V3]]", "[[V1]]"),
+        source.replace("It took", "It took [[V8]] to"),
+        source.replace("It took", "It took <"),
+        source.replace("Algo-B.", "Algo-B.1."),
     ):
         assert bind_timings(ambiguous, markers) is None
     for key, value in (("[[V4]]", "kg"), ("[[V1]]", "1–2"), ("[[V2]]", "Algo-B")):

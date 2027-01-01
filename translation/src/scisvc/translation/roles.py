@@ -161,6 +161,12 @@ def marker_guidance(groups: Iterable[dict[str, str]]) -> str:
         for token, value in markers.items():
             if not MARKER_PATTERN.fullmatch(token):
                 continue
+            if token.startswith("[[Rate_V") and "（每" in value:
+                kinds[
+                    "method names with complete timings in parentheses "
+                    "(use as nouns, without adding names, units or numbers)"
+                ].append(token)
+                continue
             if "_" in token:
                 named = True
                 continue
