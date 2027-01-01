@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 import pymupdf
 
+from scisvc.text_normalization import comparison_surface
 from scisvc.translation.anchors import (
     PageSearch,
     _rect_overlap_fraction,
@@ -187,13 +188,15 @@ def _wrapped_author(first, second, printed, search):
         return None
     # Author links can include the outside bracket and the comma
     # before the year. Strip only after proving source adjacency.
-    left = left.removeprefix("(")
+    left = left.removeprefix("(").lstrip()
     right = right.removesuffix(",")
     if not left or not right:
         return None
-    if re.fullmatch(r"(?:[^\W\d_]+\s+(?:and|&)\s+)*[^\W\d_]+-", left) and re.fullmatch(
-        r"[a-z][^\W\d_]*(?:\s+(?:&|and)\s+[^\W\d_]+|\s+et\s+al\.?)?", right
-    ):
+    # Test the shape of a hyphenated name on the comparison surface.
+    # The actual search must still prove every printed accent and its year.
+    if re.fullmatch(
+        r"(?:[^\W\d_]+\s+(?:and|&)\s+)*[^\W\d_]+-", comparison_surface(left)
+    ) and re.fullmatch(r"[a-z][^\W\d_]*(?:\s+(?:&|and)\s+[^\W\d_]+|\s+et\s+al\.?)?", right):
         name = left[:-1] + right
     elif left.endswith("-") and re.fullmatch(r"[A-Z][^\W\d_]+", right):
         name = left + right

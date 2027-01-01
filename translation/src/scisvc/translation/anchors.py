@@ -10,6 +10,7 @@ from os.path import commonprefix
 
 import pymupdf
 
+from scisvc.text_normalization import comparison_surface
 from scisvc.text_shape import CITATION_YEAR, NUMERIC_CITATION
 from scisvc.translation.contents import contents_rows
 from scisvc.translation.line_edges import raised_label
@@ -141,8 +142,11 @@ def _translated_refs(original: str, label: str) -> tuple[str, ...]:
     if author := re.fullmatch(r"(.+)\s+et\s+al\.?", original.strip(".,;:)]}([{")):
         # Spaces permit line breaks at these boundaries, never inside the surname.
         return tuple(author[1] + s for s in (" 等 人", " 等"))
-    if pair := re.fullmatch(r"([A-Z][^\W\d_]+)\s+and\s+([A-Z][^\W\d_]+)", original):
-        return tuple(pair[1] + c + pair[2] for c in ("和", "与"))
+    pair = re.split(r"\s+(?:and|&)\s+", original, maxsplit=1)
+    if len(pair) == 2 and all(
+        re.fullmatch(r"[A-Z][^\W\d_]+", comparison_surface(name)) for name in pair
+    ):
+        return tuple(pair[0] + c + pair[1] for c in ("和", "与"))
     match = re.fullmatch(rf"([A-Za-z]+)\.?({_IDENTIFIER})", label)
     if not match:
         return ()

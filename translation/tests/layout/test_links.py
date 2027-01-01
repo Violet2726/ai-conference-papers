@@ -1297,3 +1297,30 @@ def test_series_handles_wrapped_numbers_but_never_changes_owner():
     assert _referrer("2", "Equations 3 and 4, Table ", ".") == "表"
     assert _referrer("3", "第 1 组和第 2 组在 ", " 个数据集上表现良好") == ""
     assert _referrer("5", "方程 3。后续有 ", " 个") == ""
+
+
+def test_localized_coauthors_keep_the_detached_mark_and_year_across_different_wraps():
+    from scisvc.links import _wrapped_author
+    from scisvc.translation.anchors import PageSearch
+
+    with pymupdf.open() as doc:
+        doc.new_page()
+        doc.new_page()
+        page = doc[0]
+        page.insert_text((120, 60), "Earlier work (D´iaz and Me-")
+        page.insert_text((120, 73), "yer, 2023)")
+        target = {"page": 1, "to": pymupdf.Point(0, 0)}
+        a = (page.search_for("(D´iaz and Me-")[0], target)
+        b = (page.search_for("yer,")[0], target)
+        out = doc[1]
+        for y, accent, year in [(50, "´", 2022), (100, "", 2023), (150, "´", 2023)]:
+            out.insert_text((100, y), "(D" + accent)
+            out.insert_text((100, y + 13), "iaz")
+            out.insert_text((115, y + 13), "和", fontname="china-s")
+            out.insert_text((128, y + 13), f"Meyer, {year})")
+        printed, search = PageSearch(page, page.rect), PageSearch(out, out.rect)
+        answer = _wrapped_author(a, b, printed, search)
+        assert answer is not None
+        (boxes,) = answer.matches
+        assert len(boxes) == 2 and boxes[0][1] > 120
+        assert _wrapped_author(a, (b[0], {**target, "page": 0}), printed, search) is None
