@@ -125,7 +125,7 @@ def _engine_config(
         doc_layout_model=TextBoxLayoutModel(
             layout_model,
             figure_rows=figures,
-            link_blocks=translator.document_vocabulary.link_blocks
+            fixed_layout=translator.document_vocabulary.fixed_layout
             if translator is not None
             else (),
             table_labels=translator.terminology.labels if translator is not None else None,

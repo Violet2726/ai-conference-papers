@@ -553,9 +553,9 @@ class TextBoxLayoutModel:
         running_labels: set[str] | None = None,
         table_labels=None,
         repeated_titles: set[str] | None = None,
-        link_blocks=(),
+        fixed_layout=(),
     ):
-        self._link_blocks = link_blocks
+        self._fixed_layout = fixed_layout
         self._table_labels = table_labels
         self._running_labels = running_labels or set()
         self._expand_labels = self._running_labels | (repeated_titles or set())
@@ -727,7 +727,7 @@ class TextBoxLayoutModel:
                 reserve_annotated_tables(result, source_page, source_words, source_blocks, rules)
             if result.boxes:
                 for block in source_blocks:
-                    if block[4] in self._link_blocks:
+                    if block[:5] in self._fixed_layout:
                         replace_region(result, [(GRID_LAYOUT, list(block[:4]))], source_words)
                 for panel, _ in marked_examples(source_blocks, source_page):
                     replace_region(result, [(GRID_LAYOUT, panel)], source_words)

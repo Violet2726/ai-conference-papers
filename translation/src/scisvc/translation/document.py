@@ -9,6 +9,8 @@ from dataclasses import dataclass
 import pymupdf
 
 from scisvc.classification.annotations import (
+    _is_legal_notice,
+    _is_venue_line,
     keyword_row_key,
 )
 from scisvc.classification.bibliography import (
@@ -63,7 +65,80 @@ def _printed_addresses(page, blocks):
         if links is None:
             links = page.get_links()
         if any(a.get("uri") == match[1] and a["from"].intersects(block[:4]) for a in links):
-            yield i, text
+            yield i
+
+
+def _stacked_authors(blocks, height):
+    """Recover repeated name/affiliation pairs across detector and PDF block seams."""
+    for end, block in enumerate(blocks):
+        if block[1] >= height / 2 or block[4].strip().casefold() != "abstract":
+            continue
+        count = 0
+        start = end
+        top = block[1]
+        # Work back to a complete block boundary. Leave the title and
+        # any block containing other text under ordinary layout control.
+        for i in range(end - 1, 0, -1):
+            _, y, _, b, text = blocks[i][:5]
+            if not -1 <= top - b <= 36:
+                break
+            for raw in reversed(text.splitlines()):
+                if not (line := raw.strip()):
+                    continue
+                if count % 2 == 0:
+                    if not is_affiliation_line(line):
+                        break
+                elif not is_author_line(line, allow_single=True):
+                    break
+                count += 1
+            else:
+                if count >= 4 and count % 2 == 0:
+                    start = i
+                top = y
+                continue
+            break
+        return range(start, end)
+    return ()
+
+
+def _imprint_lines(lines):
+    return all(
+        not re.search(r"\b[a-z]{3,}\s+[a-z]{3,}\b", line)
+        and (
+            _is_venue_line(line)
+            or re.match(r"Editors?:\s", line, re.I)
+            or re.search(r"\b(?:Proceedings|Publishing|Publishers?|Press)\b", line)
+        )
+        for line in lines
+    )
+
+
+def _licensed_imprint(blocks, height):
+    """Keep a signed license and its publisher beside their original artwork."""
+    for i, block in enumerate(blocks):
+        if block[1] < 0.8 * height or not re.match(r"\s*(?:©|Copyright\b)", block[4], re.I):
+            continue
+        lines = [s.strip() for s in block[4].splitlines() if s.strip()]
+        # A license on its own line must identify itself. A neighbouring
+        # sentence about the rights of a dataset is still body text.
+        notice, *tail = lines
+        if tail and re.match(
+            r"(?:Licensed?\b|Creative Commons\b|All rights reserved\b)", tail[0], re.I
+        ):
+            notice = tail.pop(0)
+        if not _is_legal_notice(notice) or not _imprint_lines(tail):
+            continue
+        if re.search(r"[a-z0-9][.!?]\s+\w", notice):
+            continue
+        yield i
+        if i + 1 < len(blocks):
+            following = blocks[i + 1]
+            if (
+                -1 <= following[1] - block[3] <= 10
+                and block[0] <= following[0] < block[2]
+                and _imprint_lines(following[4].strip().splitlines())
+            ):
+                yield i + 1
 
 
 def _document_labels(layouts) -> tuple[set[str], set[str]]:
@@ -240,7 +315,7 @@ class DocumentContext:
         lines: list[Line] = []
         block_ids: list[tuple[int, int]] = []
         layouts = []
-        addresses = set()
+        fixed_layout = set()
         notes = set()
         parameter_counts = Counter()
         name = ""
@@ -250,9 +325,13 @@ class DocumentContext:
             layer = page.get_textpage(flags=pymupdf.TEXTFLAGS_TEXT)
             blocks = layer.extractBLOCKS()
             pages.add(page, layer.extractText(), blocks)
-            for i, text in _printed_addresses(page, blocks):
-                addresses.add(text)
-                pages.fixed_blocks.setdefault(number, set()).add(i)
+            fixed = set(_printed_addresses(page, blocks))
+            if number == 1:
+                fixed.update(_stacked_authors(blocks, page.cropbox.height))
+                fixed.update(_licensed_imprint(blocks, page.cropbox.height))
+            if fixed:
+                fixed_layout.update(blocks[i][:5] for i in fixed)
+                pages.fixed_blocks[number] = fixed
             if names := list(printed_parameters(page)):
                 pages.parameters[number] = names
                 parameter_counts.update(name for name, _ in names)
@@ -345,7 +424,7 @@ class DocumentContext:
                 )
         vocabulary = DocumentVocabulary.from_document_text(full_text)
         vocabulary.register_column_breaks(layouts)
-        vocabulary.link_blocks = addresses
+        vocabulary.fixed_layout = fixed_layout
         vocabulary.notes = notes
         # Do not conflate a matching prose phrase with a command.
         for name, count in parameter_counts.items():

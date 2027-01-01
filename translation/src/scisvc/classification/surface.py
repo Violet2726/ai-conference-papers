@@ -237,11 +237,13 @@ class DocumentVocabulary:
 
     def __init__(self, spaced_text: str = "", words: frozenset[str] = frozenset()):
         self._spaced_text = spaced_text
-        # A tall matrix can separate the two prose halves of one printed
-        # sentence. Record both neighbours without flattening any entry.
-        self.link_blocks: set[str] = set()
+        # Match a complete printed block and its position in intermediate
+        # parts, where link annotations and page numbers may have changed.
+        self.fixed_layout: set[tuple[float, float, float, float, str]] = set()
         self.notes: set[tuple[str, str]] = set()
         self.parameters: dict[str, str] = {}
+        # A tall matrix can separate the two prose halves of one printed
+        # sentence. Record both neighbours without flattening any entry.
         self._matrix_edges = set()
         if "⎡" in spaced_text or "\uf8ee" in spaced_text:
             printed = spaced_text.translate(BRACKET_PIECES)

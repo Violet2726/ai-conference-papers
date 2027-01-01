@@ -327,5 +327,5 @@ def test_letter_spaced_address_must_fill_a_block_and_match_its_link(prefix, addr
         )
         page = doc.reload_page(page)
         ctx = DocumentContext.read(doc)
-        assert (label + "\n" in ctx.vocabulary.link_blocks) == expected
+        assert (page.get_text("blocks")[0][:5] in ctx.vocabulary.fixed_layout) == expected
         assert (0 in ctx.source.fixed_blocks.get(1, ())) == expected
