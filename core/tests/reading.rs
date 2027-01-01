@@ -1,6 +1,88 @@
 use confpapers_core::Session;
 use serde_json::{Value, json};
 
+fn find(text: &str, query: &str, limit: usize) -> Value {
+    let command = json!({"op":"find_text","text":query,"limit":limit});
+    let raw = Session::default().run(&serde_json::to_vec(&command).unwrap(), text.as_bytes());
+    let result: Value = serde_json::from_slice(&raw).unwrap();
+    assert!(result["result"].is_array(), "{result}");
+    result["result"].clone()
+}
+
+#[test]
+fn decide_each_line_end_inside_a_single_match() {
+    let text = "🧠 inter-\r\npretability. We analyze an alternative PMI-\nbased";
+    let query = "interpretability. We analyze an alternative PMI-based";
+    let n = text.encode_utf16().count();
+    assert_eq!(
+        find(text, query, 1),
+        json!([{
+            "start_utf16":3,"end_utf16":n,"omit_utf16":[[8,11],[n-6,n-5]]
+        }])
+    );
+    // A copied passage can have different breaks on both sides.
+    let copy = "Indic-\nColBERT, a collection of 11 distinct Mono-\nlingual";
+    let plain = "Indic-ColBERT, a collection of 11 distinct Monolingual";
+    for (page, term) in [(copy, plain), (plain, copy), (copy, copy)] {
+        assert_eq!(find(page, term, 3)[0]["end_utf16"], page.len());
+    }
+    assert_eq!(
+        find("a-b ≈ ab", "ab", 10),
+        json!([{"start_utf16":6,"end_utf16":8}])
+    );
+    assert_eq!(find("ab α−β a-\n2 3-\nD", "a-b", 2), json!([]));
+    assert_eq!(find("ab α−β a-\n2 3-\nD", "α-β", 2), json!([]));
+    assert_eq!(find("a-\n2 3-\nD", "a2", 2), json!([]));
+    assert_eq!(find("open-\ndomain", "-domain", 2)[0]["start_utf16"], 4);
+    assert_eq!(find("M-\n3", "m-3", 2)[0]["end_utf16"], 4);
+    assert_eq!(find("M-\n3", "m3", 2), json!([]));
+    assert_eq!(find("---", "--", 2)[0]["end_utf16"], 2);
+    assert_eq!(find("a-abab", "abab", 2)[0]["start_utf16"], 2);
+    assert_eq!(find("Turing’s", "Turing's", 1)[0]["end_utf16"], 8);
+}
+
+#[test]
+fn repetitive_pages_still_find_a_late_passage() {
+    let page = format!("{}a-\nb", "a".repeat(50000));
+    let query = format!("{}b", "a".repeat(1024));
+    let result = find(&page, &query, 2);
+    assert_eq!(result[0]["start_utf16"], 50001 - 1024);
+    assert_eq!(result[0]["end_utf16"], 50004);
+}
+
+#[test]
+fn find_with_pdf_offsets_and_scientific_distinctions() {
+    let page = "📖 Ｃafe\u{301}\u{a0}diﬃcult\u{ad}\nies. 检\n索𠮷\u{2028}野家";
+    for term in ["café difficulties", "CAFE  difﬁculties", "检索𠮷野家"] {
+        let hits = find(page, term, 2);
+        assert_eq!(hits.as_array().unwrap().len(), 1);
+        let source = page.encode_utf16().collect::<Vec<_>>();
+        let lo = hits[0]["start_utf16"].as_u64().unwrap() as usize;
+        let hi = hits[0]["end_utf16"].as_u64().unwrap() as usize;
+        let slice = String::from_utf16(&source[lo..hi]).unwrap();
+        assert_eq!(
+            slice,
+            if term.starts_with('检') {
+                "检\n索𠮷\u{2028}野家"
+            } else {
+                "Ｃafe\u{301}\u{a0}diﬃcult\u{ad}\nies"
+            }
+        );
+    }
+    assert_eq!(find("e\u{301} ß", "é", 2)[0]["end_utf16"], 2);
+    assert_eq!(
+        find("ﬀ ff", "f", 2),
+        json!([
+            {"start_utf16":0,"end_utf16":1},{"start_utf16":2,"end_utf16":3}
+        ])
+    );
+    for term in ["x2", "H2", "=", "-", "  ", "\u{ad}", "a b"] {
+        assert_eq!(find("x² H₂ ≠ − a\n\nc", term, 3), json!([]));
+    }
+    assert_eq!(find("a a a", "a", 0), json!([]));
+    assert_eq!(find("Ä\nÖ", "a o", 1)[0]["end_utf16"], 3);
+}
+
 fn line(text: &str, x: f64, y: f64, w: f64) -> Value {
     json!({"text":text,"size":10,"bold":false,"x":x,"y":y,"width":w})
 }

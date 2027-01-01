@@ -48,6 +48,8 @@ python -m tools.assess work/rebuilt --snapshot "$PIN" --reports work/reports
 
 公式条目的可选 `window` 给出相对整页的 `x`、`y`、`width`、`height`，覆盖编号及左右相邻的算式。宿主按需渲染这一矩形，超出页面的部分填白。`equation_crop` 接收像素宽 `width`（32–2048）、高 `height`（24–1024）及按行连续排列的白底 RGBX 字节。返回 `crop` 为可预览的整像素矩形或 `null`。预览保留原版图像，定位仍使用编号坐标。
 
+`find_text` 在同一核心中逐页查找。命令的 `text` 是查找词，`limit` 限制返回条数，负载为单页原始 UTF-8（至多 1 MiB）。每次匹配给出原文 UTF-16 左闭右开范围 `start_utf16`、`end_utf16`。可选的 `omit_utf16` 是预览中省略的原文区间，选中、复制和摘录仍用连续的原始范围。逐个判断换行处的连字符，保留行内连字符、数学负号及上下标的区别。PDFKit 直接使用原文位置。Web 用 PDF.js 的 `hasEOL` 补入换行，定位到可选文本层前扣除补入的字符。两端分别负责翻页、取消和界面显示。文档文字和查找词都留在本机。
+
 ~~~sh
 rustup target add wasm32-unknown-unknown
 core/build-wasm.sh

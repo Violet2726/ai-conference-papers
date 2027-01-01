@@ -20,7 +20,7 @@ pub static RULES: LazyLock<Rules> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../rules.json")).expect("embedded lexical rules")
 });
 
-fn fold(c: char, out: &mut String) {
+pub(crate) fn fold(c: char, out: &mut String) {
     if c.is_ascii() {
         out.push(c.to_ascii_lowercase());
     } else if let Some(replacement) = RULES.exceptions.get(&c) {
