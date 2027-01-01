@@ -95,7 +95,7 @@ On x86-64 Linux, use the locked PDF environment above, curl, util-linux and a pr
 ~~~sh
 export SCISVC_TEST_ASSETS="$HOME/.cache/babeldoc"
 export SCISVC_TEST_BWRAP=/usr/bin/bwrap
-.venv/bin/python -m scripts.live_regression --engine qwen3 --prepare-only
+.venv/bin/python -m scripts.live_regression --engine qwen3 --prepare-only --sample article range statistics
 nice -n 5 .venv/bin/python -m scripts.live_regression "$HOME/papers-study/run1" \
   --engine qwen3 --sample article range statistics
 ~~~
@@ -106,7 +106,9 @@ In a Linux container, check that PID 1 reaps exited children. A long-lived conta
 
 The cache is `${XDG_CACHE_HOME:-$HOME/.cache}/ai-conference-papers/inference` (mode 0700). Files are named by SHA-256. The launcher verifies size and hash at each use, resumes partial transfers and extracts the verified runtime in a temporary directory. After a network interruption the next curl process reads the retained byte count. The launcher allows up to four transfer attempts per file. If all fail, rerun the same preparation command to resume. A server that refuses ranges or a prefix that fails the final digest check can require one clean download.
 
-Stop with Ctrl-C or SIGTERM. The launcher releases the process and discards the session key and server log. Delete unneeded digests or partials when the cache is idle. Keep weights, credentials, raw logs and private inputs out of the checkout and artifacts. Actions runs the same entry point with an empty model cache. Only the separate layout assets use the shared Actions cache. Caching all three weights there would use about 10.7 GB before accounting for dependencies or older revisions. Check the repository's active cache usage and retention limits before considering a shared weight cache.
+`--prepare-only` fetches the runner and weights. Adding `--sample` also prepares the pinned publisher PDFs. With the layout assets already installed, subsequent experiments on those files can run offline. Each run verifies its own temporary copies of the originals before starting the model. To check a fresh download, use an empty cache. Actions runs the same entry point with a fresh inference cache. Only the separate layout assets use the shared Actions cache. Caching all three weights there would use about 10.7 GB before accounting for dependencies or older revisions. Check the repository's active cache usage and retention limits before considering a shared weight cache.
+
+Stop with Ctrl-C or SIGTERM. The launcher releases the process and discards the session key and server log. Delete unneeded digests or partials when the cache is idle. Keep weights, credentials, raw logs and private inputs out of the checkout and artifacts.
 
 `inference.json` identifies the model and executable archive, worker source, scripts, lock, fixtures and paper. Each study snapshots the worker before loading the model. Keep its virtual environment unchanged during the run. `timings.json` reports end-to-end study time after cache verification, peak child RSS and rates per active slot. Processed prompt tokens can differ from usage after prefix caching. Use task receipts for actual requests, tokens and elapsed time.
 

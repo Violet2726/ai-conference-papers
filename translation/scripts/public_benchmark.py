@@ -1,49 +1,42 @@
 """Run credited, pinned PDF samples against the isolated loopback test server."""
 
 import argparse
-import hashlib
 import json
-import subprocess
+import shutil
 import tempfile
 from pathlib import Path
 
 from scripts.benchmark_checkpoint import check_usage
 from scripts.edition_checks import compare_editions, editions_match
-from scripts.inference import BUILD
+from scripts.inference import BUILD, Download
 from scripts.live_acceptance import run
 from scripts.test_support import HOLDOUT_PAPERS, PUBLIC_PAPERS, READER_PAPERS, reference_papers
 
 LICENSE = "https://creativecommons.org/licenses/by/4.0/"
 
 
-def download(sample: dict, destination: Path) -> None:
+def original(name: str) -> Download:
+    sample = PUBLIC_PAPERS[name]
+    if name in HOLDOUT_PAPERS and sample["license"] != LICENSE:
+        raise ValueError("Review the distribution terms before evaluation")
+    size = sample["source_bytes"]
+    if type(size) is not int or not 0 < size <= 32 << 20:
+        raise ValueError("Expected a public PDF up to 32 MiB")
     url = sample.get("pdf_url") or sample["url"].rstrip("/") + ".pdf"
-    subprocess.run(
-        [
-            "curl",
-            "--fail",
-            "--silent",
-            "--show-error",
-            "--location",
-            "--proto",
-            "=https",
-            "--proto-redir",
-            "=https",
-            "--max-time",
-            "120",
-            "--max-filesize",
-            str(32 << 20),
-            "--retry",
-            "3",
-            "--output",
-            destination,
-            url,
-        ],
-        check=True,
-    )
-    with destination.open("rb") as stream:
-        if hashlib.file_digest(stream, "sha256").hexdigest() != sample["sha256"]:
+    return Download(name, url, sample["sha256"], size, timeout=120)
+
+
+def sources(names: list[str], cache: Path, scratch: Path) -> dict[str, Path]:
+    """Keep a verified snapshot for the whole study, independent of cache eviction."""
+    pdfs = {}
+    for name in names:
+        spec = original(name)
+        path = scratch / f"{name}.pdf"
+        shutil.copyfile(spec.fetch(cache), path)
+        if not spec.verified(path):
             raise ValueError("The paper no longer matches the authorized edition")
+        pdfs[name] = path
+    return pdfs
 
 
 def prepare(name: str, directory: Path, model: str, *, summaries: bool = True) -> None:
@@ -52,8 +45,6 @@ def prepare(name: str, directory: Path, model: str, *, summaries: bool = True) -
         year = sample["paper"].split("-")[1]
         rights = f"© {year} Association for Computational Linguistics"
     else:
-        if sample["license"] != LICENSE:
-            raise ValueError("Review the distribution terms before evaluation")
         rights = sample["copyright"]
     directory.mkdir(parents=True, exist_ok=False)
     lines = [
@@ -97,74 +88,75 @@ def cases(selections):
     return names
 
 
-def evaluate(args, *, also=(), frozen=None, model_key=None, profile=None, previous=None) -> None:
-    names = cases([args.sample, *also])
-    grouped = len(names) > 1 or args.sample == "holdout"
-    if not names or args.output.exists():
+def evaluate(args, pdfs, *, frozen=None, model_key=None, profile=None, previous=None) -> None:
+    if not pdfs or args.output.exists():
         raise ValueError("Provide a new output directory and a nonempty study")
-    # Check every authorized input before the first request. No submitted
-    # translation is automatically retried, even after a partial study.
+    grouped = len(pdfs) > 1
+    failed = []
+    need_summaries = not previous
+    for name, pdf in pdfs.items():
+        sample = PUBLIC_PAPERS[name]
+        out = args.output / name if grouped else args.output
+        prepare(name, out, args.model, summaries=need_summaries)
+        pages = sample["pages"]
+        if profile:
+            record = dict(profile, llama_cpp=BUILD, source_sha256=sample["sha256"], pages=pages)
+            (out / "inference.json").write_text(json.dumps(record, indent=2))
+        extent = "all" if pages == "all" else f"{pages['first']}–{pages['last']}"
+        print(f"Evaluating {name} (pages {extent} of {sample['source_pages']})", flush=True)
+        job = argparse.Namespace(
+            model=args.model,
+            port=args.port,
+            assets=args.assets,
+            bwrap=args.bwrap,
+            pdf=pdf,
+            output=out,
+            only_pdf=name not in READER_PAPERS or not need_summaries,
+            paper_id=sample["paper"] if name in READER_PAPERS else None,
+            pages=None if pages == "all" else (pages["first"], pages["last"]),
+            record_benchmark=True,
+            frozen=frozen,
+            model_key=model_key,
+            previous=previous,
+        )
+        if not job.only_pdf:
+            need_summaries = False
+        if not run(job):
+            # A terminal task failure doesn't prevent the next independent
+            # paper from running, but must fail the study at the end.
+            failed.append(name)
+            continue
+        review = json.loads((out / "paper.json").read_bytes())
+        if (
+            review["source_sha256"] != sample["sha256"]
+            or review["source_pages"] != sample["source_pages"]
+            or review["pages"] != pages
+            or review["status"] != "succeeded"
+            or set(review["files"]) != {"monolingual", "bilingual"}
+        ):
+            raise ValueError(f"Unexpected output for {name}")
+        check_usage(out, sample["sha256"], review["usage"])
+        first, last = job.pages or (1, sample["source_pages"])
+        checks = compare_editions(
+            pdf,
+            out / "paper-monolingual.pdf",
+            out / "paper-bilingual.pdf",
+            first,
+        )
+        (out / "page-checks.json").write_text(json.dumps(checks, indent=2))
+        if not editions_match(checks, range(first, last + 1)):
+            failed.append(name)
+    if failed:
+        raise SystemExit(f"Failed public cases: {', '.join(failed)}")
+
+
+def main(args) -> None:
+    if args.output.exists():
+        raise ValueError("Provide a new output directory")
     with tempfile.TemporaryDirectory() as tmp:
-        pdfs = {}
-        for name in names:
-            pdfs[name] = Path(tmp) / f"{name}.pdf"
-            download(PUBLIC_PAPERS[name], pdfs[name])
-        failed = []
-        need_summaries = not previous
-        for name, pdf in pdfs.items():
-            sample = PUBLIC_PAPERS[name]
-            out = args.output / name if grouped else args.output
-            prepare(name, out, args.model, summaries=need_summaries)
-            pages = sample["pages"]
-            if profile:
-                record = dict(profile, llama_cpp=BUILD, source_sha256=sample["sha256"], pages=pages)
-                (out / "inference.json").write_text(json.dumps(record, indent=2))
-            extent = "all" if pages == "all" else f"{pages['first']}–{pages['last']}"
-            print(f"Evaluating {name} (pages {extent} of {sample['source_pages']})", flush=True)
-            job = argparse.Namespace(
-                model=args.model,
-                port=args.port,
-                assets=args.assets,
-                bwrap=args.bwrap,
-                pdf=pdf,
-                output=out,
-                only_pdf=name not in READER_PAPERS or not need_summaries,
-                paper_id=sample["paper"] if name in READER_PAPERS else None,
-                pages=None if pages == "all" else (pages["first"], pages["last"]),
-                record_benchmark=True,
-                frozen=frozen,
-                model_key=model_key,
-                previous=previous,
-            )
-            if not job.only_pdf:
-                need_summaries = False
-            if not run(job):
-                # A terminal task failure doesn't prevent the next independent
-                # paper from running, but must fail the study at the end.
-                failed.append(name)
-                continue
-            review = json.loads((out / "paper.json").read_bytes())
-            if (
-                review["source_sha256"] != sample["sha256"]
-                or review["source_pages"] != sample["source_pages"]
-                or review["pages"] != pages
-                or review["status"] != "succeeded"
-                or set(review["files"]) != {"monolingual", "bilingual"}
-            ):
-                raise ValueError(f"Unexpected output for {name}")
-            check_usage(out, sample["sha256"], review["usage"])
-            first, last = job.pages or (1, sample["source_pages"])
-            checks = compare_editions(
-                pdf,
-                out / "paper-monolingual.pdf",
-                out / "paper-bilingual.pdf",
-                first,
-            )
-            (out / "page-checks.json").write_text(json.dumps(checks, indent=2))
-            if not editions_match(checks, range(first, last + 1)):
-                failed.append(name)
-        if failed:
-            raise SystemExit(f"Failed public cases: {', '.join(failed)}")
+        scratch = Path(tmp)
+        pdfs = sources(cases([args.sample]), scratch, scratch)
+        evaluate(args, pdfs)
 
 
 if __name__ == "__main__":
@@ -175,4 +167,4 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--assets", type=Path, required=True)
     parser.add_argument("--bwrap", type=Path, required=True)
-    evaluate(parser.parse_args())
+    main(parser.parse_args())

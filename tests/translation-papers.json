@@ -5,6 +5,7 @@
     "authors": "Weizhe Lin, Rexhina Blloshmi, Bill Byrne, Adrià de Gispert and Gonzalo Iglesias.",
     "url": "https://aclanthology.org/2023.acl-short.133/",
     "sha256": "d4e9e7ebb223af1fcdb4933e9a177e62a304647576984bcba6615bd6212b2358",
+    "source_bytes": 269586,
     "source_pages": 10,
     "pages": "all"
   },
@@ -14,6 +15,7 @@
     "authors": "Yanhao Jia, Xinyi Wu, Li Hao (Hao Li in the paper), Qinglin Zhang, Yuxiao Hu, Shuai Zhao and Wenqi Fan.",
     "url": "https://aclanthology.org/2025.acl-long.502/",
     "sha256": "db94931982d58ca9ab25842bf03a4a710fe4b555bd4c24ac2dfbf9b86ca78dbc",
+    "source_bytes": 7681140,
     "source_pages": 16,
     "pages": {
       "first": 4,
@@ -26,6 +28,7 @@
     "authors": "Francisco Valentini, Germán Rosati, Damián Blasi, Diego Fernandez Slezak and Edgar Altszyler.",
     "url": "https://aclanthology.org/2023.acl-short.44/",
     "sha256": "b37ebd9db0c44bb85c37cb3034de46ce4275963a8affe3a86919a7506bd0258d",
+    "source_bytes": 6534718,
     "source_pages": 12,
     "pages": "all"
   }

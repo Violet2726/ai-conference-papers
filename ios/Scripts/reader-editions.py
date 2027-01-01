@@ -25,10 +25,11 @@ def editions(db: Catalog, sample: dict, result: Path, directory: Path):
     if card["pdf_url"] != sample["url"].rstrip("/") + ".pdf":
         raise ValueError("Unrecognized publisher URL")
     original = subprocess.check_output([
-        "curl", "--fail", "--silent", "--show-error", "--location", "--retry", "3", "--max-time", "90",
+        "curl", "--disable", "--globoff", "--fail", "--silent", "--show-error", "--location",
+        "--retry", "3", "--max-time", "90", "--max-filesize", str(sample["source_bytes"]),
         "--proto", "=https", "--proto-redir", "=https", card["pdf_url"],
     ])
-    if hashlib.sha256(original).hexdigest() != expected:
+    if len(original) != sample["source_bytes"] or hashlib.sha256(original).hexdigest() != expected:
         raise ValueError("Publisher source no longer matches this translation")
     # Public runs have no account. Group the two local editions by the
     # verified report, without inventing an account or a remote task.

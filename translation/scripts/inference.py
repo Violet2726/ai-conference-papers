@@ -2,6 +2,7 @@
 
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -15,6 +16,11 @@ class Download:
     url: str
     digest: str
     size: int
+    timeout: int = 7200
+
+    def __post_init__(self):
+        if not re.fullmatch("[0-9a-f]{64}", self.digest) or not self.url.startswith("https://"):
+            raise ValueError("A pinned download requires an HTTPS URL and a SHA-256 digest")
 
     def verified(self, path: Path) -> bool:
         if not path.is_file() or path.is_symlink() or path.stat().st_size != self.size:
@@ -53,10 +59,10 @@ class Download:
                 # *invocation* after a stream reset. Reopen the file on
                 # each attempt so -C - sees all bytes already on disk.
                 command = (
-                    "curl --disable --silent --show-error --fail --location "
-                    "--proto =https --proto-redir =https --connect-timeout 20 --max-time 7200 "
-                    "--speed-limit 4096 --speed-time 120 --continue-at - "
-                    "--write-out %{response_code}"
+                    "curl --disable --globoff --silent --show-error --fail --location "
+                    "--proto =https --proto-redir =https --connect-timeout 20 "
+                    f"--max-time {self.timeout} --speed-limit 4096 --speed-time 120 "
+                    "--continue-at - --write-out %{response_code}"
                 ).split()
                 result = subprocess.run(
                     [*command, "--max-filesize", str(self.size), "--output", part, self.url],

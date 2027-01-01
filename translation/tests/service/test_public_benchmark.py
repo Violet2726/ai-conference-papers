@@ -1,9 +1,14 @@
 """Study safety checks are independent of model quality."""
 
+import hashlib
 import json
+import os
+import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
+from scripts import live_regression
 from scripts import public_benchmark as study
 from scripts.benchmark_checkpoint import _measure
 
@@ -21,16 +26,88 @@ def settings(folder, sample="holdout"):
     )
 
 
-def test_all_source_checks_precede_inference(tmp_path, monkeypatch):
-    def changed_document(cmd, **kwargs):
-        cmd[cmd.index("--output") + 1].write_bytes(b"another PDF")
+def pinned(monkeypatch, name):
+    data = b"%PDF-" + name.encode()
+    sample = study.PUBLIC_PAPERS[name]
+    monkeypatch.setitem(sample, "sha256", hashlib.sha256(data).hexdigest())
+    monkeypatch.setitem(sample, "source_bytes", len(data))
+    return data
 
-    monkeypatch.setattr(study.subprocess, "run", changed_document)
+
+def simulate_publisher(monkeypatch, names):
+    inputs = {name: pinned(monkeypatch, name) for name in names}
+    prepared = []
+
+    def download(spec, cache):
+        prepared.append(spec.digest)
+        path = cache / spec.digest
+        path.write_bytes(inputs[spec.name])
+        return path
+
+    monkeypatch.setattr(study.Download, "fetch", download)
+    return prepared
+
+
+def test_all_source_checks_precede_inference(tmp_path, monkeypatch):
+    def changed_document(spec, cache):
+        path = cache / spec.digest
+        path.write_bytes(b"another PDF")
+        return path
+
+    monkeypatch.setattr(study.Download, "fetch", changed_document)
     monkeypatch.setattr(study, "run", lambda _: pytest.fail("unverified source"))
     args = settings(tmp_path)
     with pytest.raises(ValueError, match="authorized edition"):
-        study.evaluate(args)
+        study.main(args)
     assert not args.output.exists()
+
+
+def test_offline_inputs_survive_cache_eviction_and_reject_changed_bytes(tmp_path, monkeypatch):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    names = ["range", "cycles"]
+    for name in names:
+        data = pinned(monkeypatch, name)
+        spec = study.original(name)
+        (cache / spec.digest).write_bytes(data)
+
+    def changed(command, **kwargs):
+        assert command[1] == "--disable"
+        assert command[command.index("--max-time") + 1] == "120"
+        assert command[-1] == study.PUBLIC_PAPERS["cycles"]["pdf_url"]
+        command[-2].write_bytes(b"x" * len(data))
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(subprocess, "run", lambda *_a, **_kw: pytest.fail("unneeded download"))
+    paths = study.sources(names, cache, tmp_path)
+    (cache / spec.digest).write_bytes(b"x" * len(data))
+    assert paths["cycles"].read_bytes() == data
+    monkeypatch.setattr(subprocess, "run", changed)
+    with pytest.raises(ValueError, match="digest"):
+        study.sources(names, cache, tmp_path)
+
+
+def test_failed_public_preflight_does_not_load_the_model(tmp_path, monkeypatch):
+    cache = tmp_path / "cache"
+    cache.mkdir(mode=0o700)
+    data = pinned(monkeypatch, "article")
+    (cache / study.original("article").digest).write_bytes(data)
+    monkeypatch.setitem(study.PUBLIC_PAPERS["cycles"], "license", "unverified")
+    output = tmp_path / "run"
+    monkeypatch.setattr(live_regression, "cache_root", lambda: cache)
+    monkeypatch.setattr(os, "umask", lambda _mode: None)
+    monkeypatch.setenv("SCISVC_TEST_ASSETS", str(tmp_path))
+    monkeypatch.setenv("SCISVC_TEST_BWRAP", sys.executable)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["study", str(output), "--engine", "qwen3", "--sample", "article", "cycles"],
+    )
+    monkeypatch.setattr(subprocess, "run", lambda *_a, **_kw: pytest.fail("unexpected process"))
+    monkeypatch.setattr(live_regression, "serve", lambda *_a, **_kw: pytest.fail("model loaded"))
+    with pytest.raises(ValueError, match="distribution terms"):
+        live_regression.main()
+    assert not output.exists()
 
 
 @pytest.mark.parametrize("failure", [True, False])
@@ -38,7 +115,8 @@ def test_group_inference_preserves_attribution_and_never_retries_a_task(
     tmp_path, monkeypatch, failure
 ):
     args = settings(tmp_path)
-    requested, prepared = [], []
+    requested = []
+    prepared = simulate_publisher(monkeypatch, study.HOLDOUT_PAPERS)
 
     def record(job):
         assert len(prepared) == len(study.HOLDOUT_PAPERS)
@@ -85,7 +163,6 @@ def test_group_inference_preserves_attribution_and_never_retries_a_task(
         )
         return ok
 
-    monkeypatch.setattr(study, "download", lambda sample, dest: prepared.append(sample["sha256"]))
     monkeypatch.setattr(study, "run", record)
 
     def compare(original, mono, bilingual, first):
@@ -106,14 +183,14 @@ def test_group_inference_preserves_attribution_and_never_retries_a_task(
     monkeypatch.setattr(study, "compare_editions", compare)
     if failure:
         with pytest.raises(SystemExit, match="Failed public cases"):
-            study.evaluate(args)
+            study.main(args)
     else:
-        study.evaluate(args)
+        study.main(args)
     assert requested == list(study.HOLDOUT_PAPERS)
     assert len(set(prepared)) == len(requested) >= 2
     assert not set(prepared) & {s["sha256"] for s in study.READER_PAPERS.values()}
     with pytest.raises(ValueError, match="new output"):
-        study.evaluate(args)
+        study.main(args)
     assert requested == list(study.HOLDOUT_PAPERS)
 
 
@@ -139,7 +216,7 @@ def test_public_reader_keeps_range_and_rejects_a_missing_edition(tmp_path, monke
         )
         return True
 
-    monkeypatch.setattr(study, "download", lambda *_: None)
+    simulate_publisher(monkeypatch, ["range"])
     monkeypatch.setattr(study, "run", record)
     with pytest.raises(ValueError, match="Unexpected output"):
-        study.evaluate(args)
+        study.main(args)

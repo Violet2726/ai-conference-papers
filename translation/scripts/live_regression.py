@@ -211,7 +211,9 @@ def main():
     parser.add_argument("--engine", choices=list(WEIGHTS), required=True)
     parser.add_argument("--sample", nargs="+", choices=[*public_benchmark.PUBLIC_PAPERS, "holdout"])
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--prepare-only", action="store_true")
+    mode.add_argument(
+        "--prepare-only", action="store_true", help="Cache the engine and any selected papers"
+    )
     mode.add_argument("--resume-from", type=Path, metavar="INTERRUPTED_DIRECTORY")
     parser.add_argument("--threads", type=int, default=cpu_threads())
     parser.add_argument(
@@ -226,13 +228,13 @@ def main():
         parser.error("The pinned CPU build requires x86-64 Linux")
     if not 1 <= args.threads <= cpu_threads():
         parser.error("Select a positive thread count within the available CPU quota")
+    names = public_benchmark.cases(args.sample or [])
     if args.prepare_only:
-        if args.output or args.sample:
-            parser.error("Preparation only downloads and verifies the selected engine")
+        if args.output:
+            parser.error("Preparation does not write a study")
     elif not args.output or args.output.exists() or not args.sample:
         parser.error("Provide a new directory and --sample for a fresh evaluation")
     else:
-        names = public_benchmark.cases(args.sample)
         if args.resume_from and len(names) != 1:
             parser.error("Select exactly one interrupted paper to continue")
         args.output = args.output.resolve()
@@ -245,6 +247,8 @@ def main():
         parser.error("Use a private inference cache directory (mode 0700)")
     spec = WEIGHTS[args.engine]
     if args.prepare_only:
+        for name in names:
+            public_benchmark.original(name).fetch(cache)
         SERVER.fetch(cache)
         spec.fetch(cache)
         return
@@ -269,10 +273,10 @@ def main():
             previous = continuation(
                 args.resume_from, public_benchmark.PUBLIC_PAPERS[names[0]], profile, root
             )
+        pdfs = public_benchmark.sources(names, cache, root)
         archive = SERVER.fetch(cache)
         model = spec.fetch(cache)
         args.model = spec.name
-        args.sample, *also = args.sample
         start = time.monotonic()
         metrics = {}
         try:
@@ -283,7 +287,7 @@ def main():
                 profile.update(startup_seconds=seconds, resumed=bool(previous))
                 public_benchmark.evaluate(
                     args,
-                    also=also,
+                    pdfs,
                     frozen=frozen,
                     model_key=key,
                     profile=profile,

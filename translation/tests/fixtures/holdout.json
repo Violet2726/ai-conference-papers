@@ -7,6 +7,7 @@
     "copyright": "© 2021 Charlie Pilgrim",
     "license": "https://creativecommons.org/licenses/by/4.0/",
     "sha256": "c57bb1e2b6b7ce287c3a7518b71cbfacac7445b62d91193562f9d969f99ab2df",
+    "source_bytes": 247145,
     "source_pages": 4,
     "pages": "all"
   },
@@ -18,6 +19,7 @@
     "copyright": "© 2025 Association for Computational Linguistics",
     "license": "https://creativecommons.org/licenses/by/4.0/",
     "sha256": "cf7f54af85c81ec956690b95845a51aca0e4d95ed1596215c71958d70813445f",
+    "source_bytes": 312730,
     "source_pages": 6,
     "pages": "all"
   },
@@ -30,6 +32,7 @@
     "copyright": "© 2024 Shotaro Yagishita and Jun-ya Gotoh",
     "license": "https://creativecommons.org/licenses/by/4.0/",
     "sha256": "ba30ea2847f72096dce7149da1d3b7b3a5daf6185b74232b4763cd3974888c57",
+    "source_bytes": 3790510,
     "source_pages": 42,
     "pages": {"first": 2, "last": 4}
   },
@@ -41,6 +44,7 @@
     "copyright": "© 2024 Association for Computational Linguistics",
     "license": "https://creativecommons.org/licenses/by/4.0/",
     "sha256": "341785ac3c41efbff30ae5614726daa0ab52d0db2a5ff3c329ffdcd7cf4c8951",
+    "source_bytes": 1516544,
     "source_pages": 9,
     "pages": "all"
   },
@@ -54,6 +58,7 @@
     "license": "https://creativecommons.org/licenses/by/4.0/",
     "license_notice": "The article metadata specifies CC BY 4.0. The journal also links to https://creativecommons.org/licenses/by/3.0/ for articles. This evaluation includes only pages of the article, with no separate software distribution.",
     "sha256": "cac0dd798be2e1a7cebc4f9996eab2f17f79838e2d1483b1265d1c6ae6484b1a",
+    "source_bytes": 674884,
     "source_pages": 40,
     "pages": {"first": 3, "last": 5}
   },
@@ -66,6 +71,7 @@
     "copyright": "© 2023 Alexis Comber, Paul Harris and Chris Brunsdon",
     "license": "https://creativecommons.org/licenses/by/4.0/",
     "sha256": "354dd4369f3c3a6c1175115103d15922f292607fbc86a727e6943f2b5eab04b6",
+    "source_bytes": 1394149,
     "source_pages": 6,
     "pages": "all"
   },
@@ -78,6 +84,7 @@
     "copyright": "© Author(s) 2024",
     "license": "https://creativecommons.org/licenses/by/4.0/",
     "sha256": "dbcaaa9515541ab66511f014b463904855a09eae68ba491f648a77c1e06023f1",
+    "source_bytes": 10941125,
     "source_pages": 27,
     "pages": {"first": 2, "last": 4}
   }
