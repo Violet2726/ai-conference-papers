@@ -6,10 +6,80 @@ import pytest
 from scisvc.classification.surface import DocumentVocabulary
 from scisvc.errors import ServiceError
 from scisvc.paragraph_validation import validate_paragraph
-from scisvc.protection import protect
+from scisvc.protection import protect, restore
 from scisvc.quality.fields import ACADEMIC_CHINESE_GUIDANCE, FORMULA_PROSE_GUIDANCE
 from scisvc.translation.recovery import repair_translation, restore_model_text
 from tests.translation.support import _batch_context, _batch_texts, _translator_with_completion
+
+
+@pytest.mark.parametrize(
+    ("source", "candidate", "expected"),
+    [
+        (
+            "A beats ANN by 2.3% on DATA-A and by over 4-6% Recall@2 on DATA-B.",
+            "在 [[V3]] 上比 [[V1]] 高出 [[V2]]，在 [[V6]] 上比 [[V1]] 高出超过 [[V4]] 的 [[V5]]。",
+            "与 ANN 相比，在 DATA-A 上高出 2.3%，在 DATA-B 上的 Recall@2 优势超过 4-6%。",
+        ),
+        (
+            "The method outperforms CNN by 4% on EXP1 and by at least 7% on SET2 "
+            "and by about 3.3% on EXP3.",
+            "该方法在[[V3]]上比[[V1]]提高[[V2]]，在[[V5]]上比[[V1]]提高至少[[V4]]，"
+            "在[[V7]]上比[[V1]]提高约[[V6]]。",
+            "该方法与 CNN 相比，在EXP1上提高4%，在SET2上提高至少7%，在EXP3上提高约3.3%。",
+        ),
+    ],
+)
+def test_parallel_gains_can_share_one_named_comparator(monkeypatch, source, candidate, expected):
+    marked, slots = protect(source, translate_counts=True)
+    session = _translator_with_completion(monkeypatch, lambda *a, **kw: pytest.fail("model call"))
+    text, corrected = restore_model_text(session, candidate, marked, slots)
+    assert text == expected
+    assert restore_model_text(session, corrected, marked, slots) == (text, corrected)
+
+
+def test_repetition_cannot_cover_an_unproven_gain_or_an_extra_argument(monkeypatch):
+    from scisvc.translation.markers import factor_comparison
+
+    marked, slots = protect(
+        "A beats ANN by 2.3% on DATA-A and by over 4-6% Recall@2 on DATA-B.",
+        translate_counts=True,
+    )
+    draft = "在 [[V3]] 上比 [[V1]] 高出 [[V2]]，在 [[V6]] 上比 [[V1]] 高出超过 [[V4]] 的 [[V5]]。"
+    assert factor_comparison(marked, draft, slots) != draft
+    for other in (
+        marked.replace("beats", "does not beat"),
+        marked.replace("beats", "evaluates"),
+        marked.replace("and by", "or by"),
+        marked.replace("beats", "beats the modified"),
+        marked.replace("by over", "by approximately"),
+        marked + " [[V1]]",
+    ):
+        assert factor_comparison(other, draft, slots) == draft
+    for changed in (
+        {"[[V1]]": "<style id='2'>ANN</style>"},
+        {"[[V6]]": "DATA-A"},
+        {"[[V2]]": "4"},
+        {"[[V5]]": "{v1}"},
+    ):
+        assert factor_comparison(marked, draft, slots | changed) == draft
+    session = _translator_with_completion(monkeypatch, lambda *a, **kw: pytest.fail("model call"))
+    for other in (
+        draft.replace("超过", ""),
+        draft.replace("超过", "至少"),
+        draft.replace("超过", "将近"),
+        draft.replace("高出", "下降"),
+        draft.replace("，", "，也有例外，"),
+        draft.replace("[[V4]]", "[[V5]]").replace("的 [[V5]]", "的 [[V4]]"),
+        draft.replace("[[V4]]", "[[V2]]").replace("出 [[V2]]", "出 [[V4]]"),
+        draft.replace("[[V3]]", "[[V6]]").replace("，在 [[V6]]", "，在 [[V3]]"),
+        draft.replace("[[V4]]", ""),
+        draft.replace("[[V4]]", "[[V4]]%"),
+        draft + "[[V1]]",
+        "并未" + draft,
+    ):
+        with pytest.raises(ServiceError) as raised:
+            restore_model_text(session, other, marked, slots)
+        assert raised.value.code == "PROTECTED_CONTENT_MISMATCH"
 
 
 @pytest.mark.parametrize(
@@ -30,6 +100,75 @@ def test_numbered_reference_uses_its_own_source_kind(source, draft, expected):
 
     markers = {"[[V1]]": "</style><style id='3'> 7</style><style id='5'>", "[[V2]]": "7"}
     assert normalize_marker_context(draft, source, markers) == expected
+
+
+@pytest.mark.parametrize(
+    ("source", "draft", "expected"),
+    [
+        (
+            "We report 39.82 BLEU on WMT14.",
+            "在[[V1]] [[V2]]上取得了[[V3]]。",
+            "在WMT14上取得了39.82 BLEU。",
+        ),
+        (
+            "They reach 95.1% on MNIST and 85.2% on CIFAR-10.",
+            "在 [[V1]] 上达到 [[V2]]，在 [[V3]] 上达到 [[V4]]。",
+            "在 MNIST 上达到 95.1%，在 CIFAR-10 上达到 85.2%。",
+        ),
+        (
+            "We measure 1.28 ms using GPU-B.",
+            "在 [[V1]] [[V2]] 中测得 [[V3]]。",
+            "在 GPU-B 中测得 1.28 ms。",
+        ),
+        (
+            "These runs yield 27.3 BLEU on MT-8 and 26.2 BLEU, respectively.",
+            "两次实验在 [[V1]] [[V2]] 上的分值分别为 [[V3]] 和 [[V4]] [[V5]]。",
+            "两次实验在 MT-8 上的分值分别为 27.3 BLEU 和 26.2 BLEU。",
+        ),
+    ],
+)
+def test_numeric_result_and_its_named_context_cannot_trade_roles(
+    monkeypatch, source, draft, expected
+):
+    from scisvc.quality.claims import needs_claim_review
+
+    marked, slots = protect(source, translate_counts=True)
+    session = _translator_with_completion(monkeypatch, lambda *a, **kw: pytest.fail("model call"))
+    assert needs_claim_review(source, restore(draft, slots))
+    text, corrected = restore_model_text(session, draft, marked, slots)
+    assert text == expected
+    assert not needs_claim_review(source, text)
+    assert restore_model_text(session, corrected, marked, slots) == (text, corrected)
+
+
+def test_no_context_swap_without_complete_plain_slots_and_a_clear_result():
+    from scisvc.translation.markers import normalize_marker_context
+
+    marked, slots = protect("We report 62.5 F1 on TASK-B.", translate_counts=True)
+    for draft in (
+        "在 [[V3]] 上取得了 [[V1]] [[V2]]。",
+        "在 [[V1]] [[V2]] 上评估 [[V3]]。",
+        "在 [[V1]] [[V2]] 上取得了 [[V3]]。[[V3]]",
+        "在 [[V1]] [[V2]] 上取得了 [[V4]]。",
+        "在 [[V1]] [[V2]] 上取得了更好的 [[V3]]。",
+        "在 [[V1]] 上取得了 [[V3]]。",
+    ):
+        assert normalize_marker_context(draft, marked, slots) == draft
+    draft = "在 [[V1]] [[V2]] 上达到了 [[V3]]。"
+    for ambiguous in (
+        {"[[V1]]": "2021"},
+        {"[[V1]]": "{v3}"},
+        {"[[V2]]": "<style id='8'>F1</style>"},
+        {"[[V3]]": "Trial"},
+        {"[[V3]]": "0.5"},
+        {"[[V4]]": "unrelated"},
+    ):
+        assert normalize_marker_context(draft, marked, slots | ambiguous) == draft
+    for source in (
+        "We ran [[V1]] [[V2]] with a target of [[V3]].",
+        "We measured [[V1]] [[V2]] on [[V3]] model variants.",
+    ):
+        assert normalize_marker_context(draft, source, slots) == draft
 
 
 def test_glued_identifier_validates_against_restored_source(monkeypatch):

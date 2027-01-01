@@ -8,6 +8,8 @@ from itertools import pairwise
 
 from scisvc.literals import specimen
 from scisvc.protection import ACRONYM
+from scisvc.quality.claims import shared_gain_clauses
+from scisvc.quality.measurements import misplaced_results
 from scisvc.text_shape import (
     ENGINE_PLACEHOLDER_PATTERN,
     IDENTIFIER_WITH_DIGIT_PATTERN,
@@ -308,8 +310,34 @@ def _restore_reference_kind(candidate: str, source: str, markers: dict[str, str]
     return _REFERENCE_ZH.sub(corrected, candidate)
 
 
+def factor_comparison(source: str, candidate: str, markers: dict[str, str]) -> str:
+    """Move a shared comparator before the list, preserving each measured gain."""
+    clauses = shared_gain_clauses(source, candidate, markers)
+    if not clauses:
+        return candidate
+    end = clauses[0].start()
+    pieces = [candidate[:end], f"与 {clauses[0]['baseline']} 相比，"]
+    for clause in clauses:
+        context = clause[0].split("比", 1)[0].rstrip()
+        metric = f"的 {clause['metric']} " if clause["metric"] else ""
+        gain = clause["gain"].rstrip()
+        if metric and clause["bound"]:
+            gain = f"优势{clause['bound']} {clause['value']}{clause['suffix']}"
+        pieces.extend((candidate[end : clause.start()], context, metric, gain))
+        end = clause.end()
+    return "".join(pieces) + candidate[end:]
+
+
 def normalize_marker_context(candidate: str, source: str, markers: dict[str, str]) -> str:
     candidate = _restore_reference_kind(candidate, source, markers)
+    # Move only complete, plain slots. Never edit a word or numeral, move a
+    # style boundary or infer the identity of a missing/duplicated marker.
+    for match in misplaced_results(source, candidate, markers):
+        if Counter(MARKER_PATTERN.findall(candidate)) != Counter(markers.keys()):
+            break
+        a, b = match.span("quantity")
+        c, d = match.span("context")
+        candidate = candidate[:a] + candidate[c:d] + candidate[b:c] + candidate[a:b] + candidate[d:]
     return _space_glued_markers(candidate, source, markers)
 
 

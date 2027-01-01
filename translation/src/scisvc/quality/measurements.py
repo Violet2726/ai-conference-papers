@@ -78,6 +78,64 @@ def _units(text: str) -> dict[str, set[str]]:
     return result
 
 
+# A reported quantity and its named context are different roles. Their
+# *order* is language-dependent. Do not infer a swap from order or from
+# proximity alone. Require a complete noun phrase on either side of the
+# source preposition and an explicit locative and result in the target.
+_SCALAR = r"[+−-]?\d+(?:\.\d+)?[%‰]?"
+_NAME = r"[A-Z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)*"
+_LABEL = r"[A-Za-z][A-Za-z0-9]{0,15}"
+_RESULT = re.compile(
+    rf"(?<![\w.,+−-])(?P<value>{_SCALAR}|{MARKER_PATTERN.pattern})"
+    rf"(?:\s+(?P<unit>{_LABEL}|{MARKER_PATTERN.pattern}))?"
+    rf"\s+(?:on|for|in|using)\s+(?P<name>{_NAME}|{MARKER_PATTERN.pattern})"
+    r"(?=\s*(?:[,.;:)]|$|and\b|or\b|but\b))"
+)
+# A result may be a verbal predicate or the complement of a copula.
+# Keep every coordination outside the two arguments. Never cross another
+# slot, amount or clause boundary to find a plausible entity.
+_OUTCOME = (
+    r"(?:(?:达到|取得|获得|测得|录得|实现|得到)了?|"
+    r"的?(?:分值|得分|结果|表现|性能|成绩)?(?:分别)?[为是])"
+)
+
+
+def result_pairs(source: str, markers: dict[str, str]):
+    """Yield explicit (value, optional measure, context) triples in their original form."""
+    for match in _RESULT.finditer(source):
+        number, unit, name = match.groups(default="")
+        amount = markers.get(number, number)
+        scale = markers.get(unit, unit)
+        entity = markers.get(name, name)
+        if not re.fullmatch(_SCALAR, amount) or not re.fullmatch(_NAME, entity):
+            continue
+        if len(entity) < 2 or not any(c.isupper() or c.isdigit() for c in entity[1:]):
+            continue
+        if scale and not (
+            re.fullmatch(_LABEL, scale) and (scale.isupper() or scale.lower() in _UNITS)
+        ):
+            continue
+        # Years, counts, ranks and reference numbers are ambiguous.
+        if amount.lstrip("+−-").isdecimal():
+            continue
+        yield number, unit, name
+
+
+def misplaced_results(source: str, target: str, markers: dict[str, str] | None = None):
+    """Find a quantity occupying a context and its own context presented as the score."""
+    if "在" not in target:
+        return
+    for number, unit, name in result_pairs(source, markers or {}):
+        if markers is not None and any(v and v not in markers for v in (number, unit, name)):
+            continue
+        quantity = re.escape(number) + (r"\s*" + re.escape(unit) if unit else "")
+        inverse = re.compile(
+            rf"在\s*(?P<quantity>{quantity})\s*(?:上|中)\s*{_OUTCOME}\s*"
+            rf"(?P<context>{re.escape(name)})(?![A-Za-z0-9_-])"
+        )
+        yield from inverse.finditer(target)
+
+
 # Keep a timing and its method together even when Chinese puts the
 # method first. Parse only explicit rates sharing the same construction.
 _TIME_UNIT = r"hours?|hrs?|h|minutes?|mins?|seconds?|secs?|ms|μs|ns|s"
