@@ -42,16 +42,39 @@ struct ResearchText: UIViewRepresentable {
     @MainActor final class TextView: UITextView {
         var projection: MathText.Projection?
 
+        private func textRange(for span: NSRange) -> UITextRange? {
+            guard let start = position(from: beginningOfDocument, offset: span.location),
+                  let end = position(from: start, offset: span.length) else { return nil }
+            return textRange(from: start, to: end)
+        }
+
+        func installFormulaRotor(_ literal: MathText?) {
+            guard let literal, !literal.formulas.isEmpty else {
+                accessibilityCustomRotors = nil
+                return
+            }
+            accessibilityCustomRotors = [UIAccessibilityCustomRotor(name: "数学公式") { [weak self] search in
+                guard let self, projection == nil, let body = text,
+                      body.utf8.elementsEqual(literal.source.utf8) else { return nil }
+                let item = search.currentItem
+                var focus: NSRange?
+                if item.targetElement === self, let range = item.targetRange {
+                    focus = NSRange(location: offset(from: beginningOfDocument, to: range.start),
+                                    length: offset(from: range.start, to: range.end))
+                }
+                guard let span = literal.formulaRange(relativeTo: focus, forward: search.searchDirection == .next),
+                      let target = textRange(for: span) else { return nil }
+                return UIAccessibilityCustomRotorItemResult(targetElement: self, targetRange: target)
+            }]
+        }
+
         /// A nearest insertion point can belong to either side of a large
         /// attachment. Ask TextKit for the actual printed bounds instead.
         func formula(at point: CGPoint) -> (source: String, rect: CGRect)? {
             guard let projection, bounds.contains(point), let body = attributedText else { return nil }
             var hit: (String, CGRect)?
             body.enumerateAttribute(.attachment, in: NSRange(location: 0, length: body.length)) { item, range, stop in
-                guard item is NSTextAttachment, range.length == 1,
-                      let start = position(from: beginningOfDocument, offset: range.location),
-                      let end = position(from: start, offset: 1),
-                      let glyph = textRange(from: start, to: end) else { return }
+                guard item is NSTextAttachment, range.length == 1, let glyph = textRange(for: range) else { return }
                 let rect = firstRect(for: glyph)
                 guard rect.contains(point), let source = projection.formulaSource(at: range) else { return }
                 hit = (source, rect)
@@ -224,6 +247,7 @@ struct ResearchText: UIViewRepresentable {
             ? view.selectedRanges.filter { $0.length > 0 }.map { view.projection?.originalRange($0) ?? $0 } : []
         view.projection = projection
         view.attributedText = value
+        view.installFormulaRotor(voiceOver ? parsed : nil)
         if !selected.isEmpty {
             view.selectedRanges = selected.map { projection?.visibleRange($0) ?? $0 }
         }

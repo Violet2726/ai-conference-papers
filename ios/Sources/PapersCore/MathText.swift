@@ -56,6 +56,18 @@ public struct MathText: Sendable {
         }
     }
 
+    /// Move in the literal text, including expressions that cannot be drawn.
+    /// Never wrap, revisit a focused formula or consume the user's selection.
+    public func formulaRange(relativeTo focus: NSRange?, forward: Bool) -> NSRange? {
+        guard let focus else { return forward ? formulas.first?.range : formulas.last?.range }
+        let length = source.utf16.count
+        guard focus.location >= 0, focus.location <= length,
+              focus.length >= 0, focus.length <= length - focus.location else { return nil }
+        return forward
+            ? formulas.first { $0.range.location >= focus.upperBound }?.range
+            : formulas.last { $0.range.upperBound <= focus.location }?.range
+    }
+
     /// Only successfully rendered expressions collapse into a single
     /// attachment. An unsupported or oversized expression stays selectable.
     public func projection(attachments: IndexSet) -> Projection {

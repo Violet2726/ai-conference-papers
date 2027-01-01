@@ -43,6 +43,32 @@ import Testing
     #expect(layout.quote(NSRange(location: first.location, length: 2)) == #"$11.25%$\(x_i\)"#)
 }
 
+@Test func rotorNavigatesLiteralUTF16RangesWithoutWrappingOrLosingUnsupportedFormulas() throws {
+    let raw = #"👩🏽‍🔬 é $x_1$\(β\) then $\unknown{2}$."#
+    let math = try MathText(raw)
+    let first = (raw as NSString).range(of: "$x_1$")
+    let second = (raw as NSString).range(of: #"\(β\)"#)
+    let last = (raw as NSString).range(of: #"$\unknown{2}$"#)
+    #expect(math.formulaRange(relativeTo: nil, forward: true) == first)
+    #expect(math.formulaRange(relativeTo: first, forward: true) == second)
+    #expect(math.formulaRange(relativeTo: second, forward: true) == last)
+    #expect(math.formulaRange(relativeTo: last, forward: true) == nil)
+    #expect(math.formulaRange(relativeTo: nil, forward: false) == last)
+    #expect(math.formulaRange(relativeTo: last, forward: false) == second)
+    #expect(math.formulaRange(relativeTo: second, forward: false) == first)
+    #expect(math.formulaRange(relativeTo: first, forward: false) == nil)
+    let caret = NSRange(location: first.upperBound, length: 0)
+    #expect(math.formulaRange(relativeTo: caret, forward: false) == first)
+    #expect(math.formulaRange(relativeTo: caret, forward: true) == second)
+    let gap = (raw as NSString).range(of: "then")
+    #expect(math.formulaRange(relativeTo: gap, forward: false) == second)
+    #expect(math.formulaRange(relativeTo: gap, forward: true) == last)
+    for bad in [NSRange(location: NSNotFound, length: 1), NSRange(location: 2, length: Int.max)] {
+        #expect(math.formulaRange(relativeTo: bad, forward: false) == nil)
+        #expect(math.formulaRange(relativeTo: bad, forward: true) == nil)
+    }
+}
+
 @Test func displayAndInlineMathKeepProseAndPricesLiteral() throws {
     let source = #"$15 billion paid in $35 increments. \$1.20 \(x\) \[x^2\] $$a$$"#
     let text = try MathText(source)
