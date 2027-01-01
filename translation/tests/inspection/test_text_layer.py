@@ -355,6 +355,96 @@ def test_single_span_and_short_rule_are_verified_after_reflow(tmp_path):
                     )
 
 
+def test_table_bottom_requires_glyph_evidence_and_a_clear_gap(tmp_path):
+    import pymupdf as pdf
+
+    from scisvc.translation.rules import repair_reflow
+
+    def table(path, *, translated=False, bilingual=False, obstacle=None, ruled=True):
+        with pdf.open() as doc:
+            page = doc.new_page(width=500 if bilingual else 250, height=260)
+            for x in [0, 250] if bilingual else [0]:
+                changed = translated and (not bilingual or x)
+                page.insert_text((x + 30, 42), "Name               Scope", fontsize=10)
+                page.insert_text((x + 30, 96), "Model", fontsize=10)
+                if changed:
+                    page.insert_text((x + 128, 101), "检测", fontsize=10, fontname="china-s")
+                else:
+                    page.insert_text((x + 128, 96), "Detection", fontsize=10)
+                if ruled:
+                    for y in [30, 48, 100]:
+                        page.draw_line((x + 25, y), (x + 225, y), width=0.6)
+                if obstacle == "link":
+                    page.insert_link(
+                        {
+                            "kind": pdf.LINK_URI,
+                            "uri": "https://example.org/item",
+                            "from": pdf.Rect(x + 28, 101, x + 82, 114),
+                        }
+                    )
+                if obstacle == "text":
+                    page.insert_text((x + 30, 111), "Below", fontsize=10)
+                if obstacle == "grid":
+                    page.draw_line((x + 25, 30), (x + 25, 100), width=0.6)
+            doc.save(path)
+
+    source = tmp_path / "source.pdf"
+    table(source)
+    paths = {kind: tmp_path / (kind + ".pdf") for kind in ("monolingual", "bilingual")}
+    for kind, p in paths.items():
+        table(p, translated=True, bilingual=kind == "bilingual")
+        with pdf.open(p) as doc:
+            assert rule_collision_pages(doc, bilingual=kind == "bilingual") == [1]
+    assert repair_reflow(source, paths) == 2
+    assert repair_reflow(source, paths) == 0
+    for kind, p in paths.items():
+        with pdf.open(p) as doc, pdf.open(source) as original:
+            assert doc[0].get_text().count("检测") == 1
+            assert not rule_collision_pages(doc, bilingual=kind == "bilingual")
+            if kind == "bilingual":
+                assert (
+                    doc[0].get_pixmap(clip=original[0].rect).digest
+                    == original[0].get_pixmap().digest
+                )
+
+    for obstacle in ("link", "text", "grid", "no-original-rule"):
+        if obstacle == "no-original-rule":
+            table(source, ruled=False)
+        output = tmp_path / f"{obstacle}.pdf"
+        table(output, translated=True, obstacle=obstacle)
+        before = output.read_bytes()
+        assert repair_reflow(source, {"monolingual": output}) == 0
+        assert output.read_bytes() == before
+        with pdf.open(output) as doc:
+            assert rule_collision_pages(doc) == [1]
+
+
+def test_a_table_bottom_cannot_move_above_an_overflowing_last_row(tmp_path):
+    import pymupdf as pdf
+
+    from scisvc.translation.rules import repair_reflow
+
+    source, target = tmp_path / "source.pdf", tmp_path / "out.pdf"
+    for path in (source, target):
+        with pdf.open() as doc:
+            page = doc.new_page(width=250, height=220)
+            for y in (28, 44, 100):
+                page.draw_line((24, y), (224, y), width=0.6)
+            page.insert_text((30, 39), "Description", fontsize=10)
+            page.insert_text((30, 84), "First row", fontsize=10)
+            if path == source:
+                page.insert_text((30, 96), "Second row of results", fontsize=10)
+            else:
+                page.insert_text((30, 105), "第二行的实验结果", fontsize=10, fontname="china-s")
+            page.insert_text((30, 115), "Caption below the table", fontsize=10)
+            doc.save(path)
+    before = target.read_bytes()
+    assert repair_reflow(source, {"monolingual": target}) == 0
+    assert target.read_bytes() == before
+    with pdf.open(target) as doc:
+        assert rule_collision_pages(doc) == [1]
+
+
 def test_intersecting_artwork_is_left_intact_for_review(tmp_path):
     import pymupdf as pdf
 

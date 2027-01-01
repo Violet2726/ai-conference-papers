@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import re
 from bisect import bisect_left, bisect_right
-from collections import Counter
+from collections import Counter, defaultdict
 from itertools import pairwise
 from pathlib import Path
 
@@ -132,6 +132,75 @@ def _plain_stroke(drawing, offset):
         and drawing.get("lineCap") == (0, 0, 0)
         and rule.x0 >= offset
     )
+
+
+def _table_edges(paths, offset):
+    """A short header and a body bounded by the same three plain strokes."""
+    bars = defaultdict(list)
+    for path in paths:
+        r = path["rect"]
+        if r.width > 100 and _plain_stroke(path, offset):
+            bars[round(r.x0), round(r.x1)].append(path)
+    for group in bars.values():
+        if len(group) != 3:
+            continue
+        top, header, bottom = sorted(group, key=lambda p: p["rect"].y0)
+        height = header["rect"].y0 - top["rect"].y0
+        if 6 < height < 32 and bottom["rect"].y0 - header["rect"].y0 > height:
+            yield bottom
+
+
+def table_contacts(page, offset, paths):
+    """Even one ideograph can cross the bottom rule in a narrow cell."""
+    ink = None
+    for line in _table_edges(paths, offset):
+        if ink is None:
+            ink = [c for row in measured_lines(page) for c, _ in row if c["c"].strip()]
+        r = line["rect"]
+        hits = [
+            ch
+            for ch in ink
+            if "\u3400" <= ch["c"] <= "\u9fff"
+            and r.x0 < ch["origin"][0] < r.x1
+            and ch["bbox"][1] + 0.15 < r.y0 < ch["bbox"][3] - 0.15
+        ]
+        if hits:
+            yield line, hits
+
+
+def _table_clearance(source, page, dx, line, hits, paths):
+    """Move the original open table edge down only through proven whitespace."""
+    rule = line["rect"]
+    original = rule + (-dx, 0, -dx, 0)
+    if not any(
+        max(abs(x - y) for x, y in zip(p["rect"], original, strict=True)) < 0.25
+        for p in _table_edges(source.get_drawings(), 0)
+    ):
+        return
+    before = max(
+        (
+            c["bbox"][3]
+            for row in measured_lines(source)
+            for c, _ in row
+            if original.x0 < c["origin"][0] < original.x1 and c["bbox"][1] < original.y0
+        ),
+        default=original.y0,
+    )
+    gap = original.y0 - before
+    bottom = max(c["bbox"][3] for c in hits)
+    height = max(c["bbox"][3] - c["bbox"][1] for c in hits)
+    if not 1 <= gap <= 2 * height or bottom - rule.y0 > height / 3:
+        return
+    y = bottom + min(gap, height / 2)
+    if y + 2 > page.rect.y1 or any(
+        s["bbox"][0] < rule.x1
+        and s["bbox"][2] > rule.x0
+        and s["bbox"][1] < y + 2
+        and s["bbox"][3] > bottom + 0.1
+        for s in _spans(page, ink=True)
+    ):
+        return
+    return _free_stroke(page, line, y, paths)
 
 
 def ruled_headings(page, offset, paths=None):
@@ -300,7 +369,11 @@ def _paired_baselines(source, page, dx, paths):
 
 def _position(source, page, offset, drawing, crossed, spans, paths):
     """Only an isolated source stroke in a prose gap may move to an adjacent gap."""
-    if not _plain_stroke(drawing, offset):
+    # When a row overflows, raising its bottom edge would put it outside
+    # the table. Only _table_clearance can reposition these strokes.
+    if not _plain_stroke(drawing, offset) or any(
+        edge is drawing for edge in _table_edges(paths, offset)
+    ):
         return
     rule = drawing["rect"]
     original = rule + (-offset, 0, -offset, 0)
@@ -354,7 +427,12 @@ def _position(source, page, offset, drawing, crossed, spans, paths):
     y = max((top + max(edges)) / 2, top - max(clearance, drawing["width"]))
     if not 0 < rule.y0 - y <= size:
         return
-    strip = pdf.Rect(rule.x0 - 3, y - 3, rule.x1 + 3, rule.y0 + 3)
+    return _free_stroke(page, drawing, y, paths)
+
+
+def _free_stroke(page, drawing, y, paths):
+    rule = drawing["rect"]
+    strip = pdf.Rect(rule.x0 - 3, min(y, rule.y0) - 3, rule.x1 + 3, max(y, rule.y0) + 3)
     if any(
         path is not drawing and strip.intersects(path["rect"] + (-0.2, -0.2, 0.2, 0.2))
         for path in paths
@@ -762,6 +840,12 @@ def _adjust(document, original, offset, context):
         outlines, spacing = callout_repairs(source, page, dx, paths)
         detached.extend(outlines)
         moves = []
+        for line, hits in table_contacts(page, dx, paths):
+            if line["rect"] in detached:
+                continue
+            y = _table_clearance(source, page, dx, line, hits, paths)
+            if y is not None:
+                moves.append((line["rect"], y, line["width"]))
         for drawing, crossed, spans, _ in crossed_rules(page, paths):
             # A detached underline is removed, never moved as a separator.
             if drawing["rect"] in detached:

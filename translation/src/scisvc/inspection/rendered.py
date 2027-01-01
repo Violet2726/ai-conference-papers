@@ -92,7 +92,7 @@ def example_strikes(page, panel):
 def rule_collision_pages(document, *, bilingual=False, strikes=None) -> list[int]:
     """Use the same glyph overlap test as the layout pass on the final file."""
     from scisvc.translation.graphics import overrunning_cells
-    from scisvc.translation.rules import crossed_rules, ruled_headings
+    from scisvc.translation.rules import crossed_rules, ruled_headings, table_contacts
 
     issues = []
     for page in document:
@@ -110,6 +110,7 @@ def rule_collision_pages(document, *, bilingual=False, strikes=None) -> list[int
         )
         if (
             changed
+            or any(table_contacts(page, dx, paths))
             or any(ruled_headings(page, dx, paths))
             or any(overrunning_cells(page, dx, [p for p in paths if p["type"] in {"s", "f"}]))
         ):
