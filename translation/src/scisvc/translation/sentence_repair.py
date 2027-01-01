@@ -44,6 +44,7 @@ def repair_short_line(
     # The echoed candidate is deliberately not sent: anchoring on it
     # is what made the first repair echo again. The request carries
     # only the protected source and an explicit Han requirement.
+    prose = model_prose(protected_source, markers, layout_label=layout_label)
     response = session._completion(
         [
             {
@@ -56,7 +57,7 @@ def repair_short_line(
                     "contain Han characters; never return the English source "
                     "unchanged. "
                     + _MARKER_CONTRACT
-                    + marker_guidance([markers])
+                    + marker_guidance([prose.markers])
                     + " Return a JSON "
                     'object with one string field named "translation".'
                 ),
@@ -65,9 +66,9 @@ def repair_short_line(
                 "role": "user",
                 "content": json.dumps(
                     {
-                        "protected_source": protected_source,
-                        "expected_markers": list(markers),
-                        **session.terminology.context(protected_source, markers),
+                        "protected_source": prose.text,
+                        "expected_markers": list(prose.markers),
+                        **session.terminology.context(prose.text, prose.markers),
                     },
                     ensure_ascii=False,
                 ),
@@ -88,7 +89,7 @@ def repair_short_line(
         return None
     try:
         translated, _candidate = restore_model_text(
-            session, parsed["translation"], protected_source, markers
+            session, prose.wrap(parsed["translation"]), protected_source, markers
         )
         translated = fit_formula_styles(source, translated.strip())
         translated = _complete_terminal_math_quantifier(source, translated)
@@ -136,7 +137,9 @@ def translate_piece(
     # reaching the model; discarding every already-translated
     # piece for that is waste, and re-asking the whole paragraph
     # is the deterministic failure decomposition exists to avoid.
-    prose = model_prose(piece, piece_markers, fragment=bool(opening or closing))
+    prose = model_prose(
+        piece, piece_markers, layout_label=layout_label, fragment=bool(opening or closing)
+    )
     context = session.terminology.context(prose.text, prose.markers, formulas)
     # A failed paragraph can reach the same decomposition again via
     # the layout engine's fallback. Reuse only validated pieces with

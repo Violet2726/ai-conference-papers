@@ -17,6 +17,7 @@ from scisvc.translation.markers import (
     _drop_literal_marker_duplicates,
     _duplicated_literals,
     factor_comparison,
+    model_prose,
     normalize_marker_context,
     preserves_marker_positions,
     resolve_acronym_copies,
@@ -283,8 +284,19 @@ def repair_translation(
     candidate: str,
     expected_markers: dict[str, str],
     *,
+    layout_label: str = "",
     validation_details: dict[str, object] | None = None,
 ) -> str:
+    # A correction must not turn a fixed label back into a free number.
+    # If the draft lost a boundary, ask for the body from source alone.
+    prose = model_prose(source_request, expected_markers, layout_label=layout_label)
+    if prose.left or prose.right:
+        source_request, expected_markers = prose.text, prose.markers
+        candidate = (
+            candidate.removeprefix(prose.left).removesuffix(prose.right)
+            if candidate.startswith(prose.left) and candidate.endswith(prose.right)
+            else ""
+        )
     # The values behind markers are never listed for the model:
     # handing it the literal values is what taught repair output
     # to write them beside their markers, deterministically, on
@@ -496,4 +508,4 @@ def repair_translation(
             }
         )
         translated = complete_repair()
-    return translated
+    return prose.wrap(translated)

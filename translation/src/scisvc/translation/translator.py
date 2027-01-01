@@ -316,7 +316,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 prefix = context.fixed_prefix or literal_heading(text, label)
                 body = text.removeprefix(prefix)
                 protected, markers = self._protect_engine_input(body, formulas=context.formulas)
-                prose = model_prose(protected, markers)
+                prose = model_prose(protected, markers, layout_label=label)
                 messages = self.prompt(
                     prose.text,
                     prose.markers,

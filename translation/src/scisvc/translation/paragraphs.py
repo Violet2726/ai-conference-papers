@@ -147,7 +147,12 @@ def validate_candidate(
     if not translated:
         try:
             repaired = repair_translation(
-                session, protected_source, candidate, markers, validation_details=validation_details
+                session,
+                protected_source,
+                candidate,
+                markers,
+                layout_label=layout_label,
+                validation_details=validation_details,
             )
             # The repair candidate is model output like any other: route
             # it through marker repair instead of failing the paragraph
@@ -262,6 +267,7 @@ def validate_candidate(
                     # Do not prime a new translation with the wrong assignments.
                     "" if timing or results or margin else candidate,
                     slots,
+                    layout_label=layout_label,
                     validation_details={
                         "incomplete_clause": bool(unfinished),
                         "changed_timing": bool(timing),
@@ -272,14 +278,7 @@ def validate_candidate(
                 )
             revision = restore_marker_labels(revision, slots)
             revised = restore(normalize_marker_context(revision, prompt, slots), slots)
-            revised = fit_formula_styles(source, revised)
-            validate_paragraph(
-                source,
-                revised,
-                layout_label=layout_label,
-                required=classification.should_translate,
-                minimum_han_source=minimum_han_source,
-            )
+            revised = checked(revised)
             if (
                 not incomplete_clause(source, revised)
                 and (not timing or timing_alignment(source, revised) is True)

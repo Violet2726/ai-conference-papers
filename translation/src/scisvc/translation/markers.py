@@ -12,6 +12,7 @@ from scisvc.quality.changes import shared_gain_clauses
 from scisvc.quality.results import misplaced_results
 from scisvc.quality.rich_text import enclosed_phrases
 from scisvc.text_shape import (
+    CAPTION_PREFIX,
     ENGINE_PLACEHOLDER_PATTERN,
     IDENTIFIER_WITH_DIGIT_PATTERN,
     INTEGER_CALL,
@@ -45,10 +46,27 @@ class Prose:
 
 
 _STYLE_EDGE = re.compile(r"""(?:</style>|<style id=['"]\d+['"]>)+""")
+_REFERENCE_EN = re.compile(rf"\b(Table|Fig(?:ure)?\.?)\s*({MARKER_PATTERN.pattern})")
 
 
-def model_prose(source: str, markers: dict[str, str], *, fragment: bool = False) -> Prose:
-    """Keep deterministic layout outside the model, never a number, link or expression.
+def _caption_start(body: str, markers: dict[str, str]) -> tuple[str, str] | None:
+    # The layout detector can exchange table and figure classes. Read the
+    # noun from the complete printed locator, never from the predicted class.
+    head = _REFERENCE_EN.match(body)
+    if not head or not (stop := re.match(r"([.:])\s+", body[head.end() :])):
+        return None
+    kind, token = head.groups()
+    if not CAPTION_PREFIX.fullmatch(f"{kind} {markers.get(token, '')}{stop[1]}"):
+        return None
+    label = "表" if kind == "Table" else "图"
+    separator = "：" if stop[1] == ":" else ". "
+    return label + " " + token + separator, body[head.end() + stop.end() :]
+
+
+def model_prose(
+    source: str, markers: dict[str, str], *, layout_label: str = "", fragment: bool = False
+) -> Prose:
+    """Keep deterministic layout outside the model. Check the full row after assembly.
 
     At a sentence cut an edge may switch between two paragraph runs.
     Keep those tags at the cut and check them again on the assembled row.
@@ -62,12 +80,29 @@ def model_prose(source: str, markers: dict[str, str], *, fragment: bool = False)
         left = ""
     if not _STYLE_EDGE.fullmatch(markers.get(right, "")):
         right = ""
-    if (not left or not right) and not fragment:
+    body = source.removeprefix(left)
+    # Keep the complete label anchored, including a style run enclosing
+    # just that label. Body values are still translated and checked in context.
+    if layout_label in {"figure_caption", "table_caption", "table_footnote"} and (
+        caption := _caption_start(body, markers)
+    ):
+        heading, body = caption
+        if not re.search("[a-zA-Z]", MARKER_PATTERN.sub("", body)):
+            return Prose(source, markers)
+        if left and (edge := MARKER_PATTERN.match(body)) and markers.get(edge[0]) == "</style>":
+            heading += edge[0]
+            body = body[edge.end() :].lstrip()
+            right = ""
+        elif not left and not fragment:
+            right = ""
+        left += heading
+    elif (not left or not right) and not fragment:
         return Prose(source, markers)
-    body = source.removeprefix(left).removesuffix(right)
+    body = body.removesuffix(right)
     if not (left or right) or not MARKER_PATTERN.sub("", body).strip():
         return Prose(source, markers)
-    return Prose(body, {k: v for k, v in markers.items() if k not in (left, right)}, left, right)
+    hidden = set(MARKER_PATTERN.findall(left + right))
+    return Prose(body, {k: v for k, v in markers.items() if k not in hidden}, left, right)
 
 
 def restore_marker_labels(candidate: str, markers: dict[str, str]) -> str:
@@ -301,7 +336,6 @@ def unwrap_marker_echoes(candidate: str, source: str, markers: dict[str, str]) -
     return _WRAPPED_MARKER.sub(replace, candidate)
 
 
-_REFERENCE_EN = re.compile(rf"\b(Table|Fig(?:ure)?\.?)\s*({MARKER_PATTERN.pattern})")
 _REFERENCE_ZH = re.compile(
     rf"(^|[\s，。；：、(（,;:如见在于从由据按与和及或对看将]|参照)"
     rf"(图|表格?)(\s*)({MARKER_PATTERN.pattern})"

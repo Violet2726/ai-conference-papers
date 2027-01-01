@@ -127,12 +127,10 @@ def test_caption_decomposition_keeps_style_pair_in_one_piece(monkeypatch):
             return json.dumps({"translation": ""}, ensure_ascii=False)
         request = json.loads(messages[-1]["content"])
         piece_calls.append(request["protected_source"])
-        markers = request["expected_markers"]
-        if "Table" in request["protected_source"]:
-            return json.dumps(
-                {"translation": (f"{markers[0]}表 {markers[1]}。{markers[2]}种族、性别、")},
-                ensure_ascii=False,
-            )
+        assert not request["expected_markers"]
+        assert "Table" not in request["protected_source"]
+        if "Percent accuracy" in request["protected_source"]:
+            return json.dumps({"translation": "种族、性别、"}, ensure_ascii=False)
         return json.dumps(
             {"translation": "以及年龄分类的准确率百分比，类别合并计算。"},
             ensure_ascii=False,
@@ -141,8 +139,10 @@ def test_caption_decomposition_keeps_style_pair_in_one_piece(monkeypatch):
     translator = _translator_with_completion(monkeypatch, completion)
     result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
     assert len(piece_calls) == 2
-    assert result[0]["output"].startswith("<style id='1'>表 4. </style>种族、性别、")
-    assert "以及年龄分类的准确率百分比" in result[0]["output"]
+    assert (
+        result[0]["output"]
+        == "<style id='1'>表 4. </style>种族、性别、以及年龄分类的准确率百分比，类别合并计算。"
+    )
 
 
 def test_partial_repair_keeps_only_confirmed_sentences_with_identical_context(monkeypatch):

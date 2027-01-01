@@ -35,7 +35,7 @@ if TYPE_CHECKING:
 
 from scisvc.translation.fragments import translate_continuation, translate_title
 from scisvc.translation.headings import heading_hint
-from scisvc.translation.markers import model_prose, resolve_acronym_copies
+from scisvc.translation.markers import Prose, resolve_acronym_copies
 from scisvc.translation.paragraphs import validate_candidate
 from scisvc.translation.recovery import restore_model_text
 from scisvc.translation.routing import plan_batch
@@ -47,14 +47,13 @@ def _complete_rows(
     session: BoundedOpenAITranslator,
     prefix: str,
     model_rows: list[dict],
-    markers: dict[int, dict[str, str]],
+    prose: dict[int, Prose],
 ) -> dict[int, str]:
     guidance, notes = heading_hint(session.heading_contexts, model_rows)
     titles = session._restore_input_spaces(paper_context(prefix))
     # Keep the shape to be translated independent of optional reference
     # data. All layout and formula metadata stay outside the output schema.
-    prose = {r["id"]: model_prose(r["input"], markers[r["id"]]) for r in model_rows}
-    inputs = {str(key): value.text for key, value in prose.items()}
+    inputs = {str(r["id"]): r["input"] for r in model_rows}
     markers = {key: value.markers for key, value in prose.items()}
     references = {
         str(row["id"]): {k: v for k, v in row.items() if k not in {"id", "input"}}
@@ -227,7 +226,7 @@ def translate_batch(session: BoundedOpenAITranslator, prefix: str, source_rows: 
         model_translations.update(parts)
 
     if plan.model_rows:
-        parsed = _complete_rows(session, prefix, plan.model_rows, plan.marker_maps)
+        parsed = _complete_rows(session, prefix, plan.model_rows, plan.prose)
         if len(parsed) != len(plan.model_rows) and first_error is None:
             first_error = ServiceError(
                 "PROTECTED_CONTENT_MISMATCH",

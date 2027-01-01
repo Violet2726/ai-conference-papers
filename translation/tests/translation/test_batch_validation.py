@@ -169,6 +169,94 @@ def test_styled_identifier_heading_cannot_take_credit_for_the_body(monkeypatch, 
     assert result == heading + "<style id='3'>研究人员提出了一种新的训练方法。</style>"
 
 
+@pytest.mark.parametrize("batch", [True, False])
+@pytest.mark.parametrize(
+    ("heading", "label", "expected"),
+    [
+        ("Table 18: ", "table_caption", "表 18："),
+        ("Fig. 7. ", "figure_caption", "图 7. "),
+        ("Table IV: ", "figure_caption", "表 IV："),
+        ("Table S5: ", "table_footnote", "表 S5："),
+        ("<style id='3'>Figure 9: </style>", "figure_caption", "<style id='3'>图 9：</style> "),
+    ],
+)
+def test_the_caption_label_and_number_do_not_enter_model_prose(
+    monkeypatch, batch, heading, label, expected
+):
+    from scisvc.translation.routing import plan_batch
+
+    source = heading + "Validation accuracy after 6 rounds."
+    rows = [{"id": 3, "input": source, "layout_label": label}]
+    calls = []
+
+    def completion(messages, **kwargs):
+        data = messages[-1]["content"]
+        text = (
+            _batch_texts(data)[3]
+            if batch
+            else data.split("Now translate the following text:")[-1].strip()
+        )
+        calls.append(text)
+        slot = re.fullmatch(r"Validation accuracy after (\[\[V\d+\]\]) rounds\.", text)
+        assert slot and '"IV"' not in data
+        result = f"{slot[1]} 轮后的验证准确率。"
+        return json.dumps({3: result}) if batch else result
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    if batch:
+        response = translator.do_llm_translate(_batch_prompt(rows), {"request_json_mode": True})
+        output = json.loads(response)[0]["output"]
+    else:
+        plan_batch(translator, rows)
+        output = translator.do_translate(source)
+    assert len(calls) == 1
+    assert output == expected + "6 轮后的验证准确率。"
+
+
+def test_caption_repair_keeps_the_label_out_of_the_corrected_description(monkeypatch):
+    source = "Table 8: Validation accuracy after training."
+    rows = [{"id": 0, "input": source, "layout_label": "table_caption"}]
+    calls = []
+
+    def completion(messages, **kwargs):
+        kind = kwargs["request_kind"]
+        calls.append(kind)
+        data = messages[-1]["content"]
+        if kind == "paragraph_batch":
+            return json.dumps(_batch_texts(data))
+        request = json.loads(data)
+        assert request["protected_source"] == "Validation accuracy after training."
+        assert not request["expected_markers"]
+        if kind == "paragraph_repair":
+            assert request["candidate"] == request["protected_source"]
+            return json.dumps({"translation": request["protected_source"]})
+        return json.dumps({"translation": "训练后的验证准确率。"})
+
+    t = _translator_with_completion(monkeypatch, completion)
+    output = json.loads(t.do_llm_translate(_batch_prompt(rows), {"request_json_mode": True}))
+    assert calls == ["paragraph_batch", "paragraph_repair", "paragraph_short_line_repair"]
+    assert output == [{"id": 0, "output": "表 8：训练后的验证准确率。"}]
+
+
+def test_caption_frame_never_takes_an_inline_reference_or_a_value():
+    from scisvc.translation.markers import model_prose
+
+    slot = "[[V3]]"
+    for source, value, label in [
+        ("Table [[V3]]: Costs.", "6", "plain text"),
+        ("Table [[V3]] shows the costs.", "6", "table_caption"),
+        ("See Table [[V3]]: Costs.", "6", "table_caption"),
+        ("Figure [[V3]]: Costs.", "{v1}", "figure_caption"),
+        ("Figure [[V3]]: Costs.", "0.65", "figure_caption"),
+        ("Figure [[V3]]: Costs.", "6%", "figure_caption"),
+        ("Table [[V3]]: ", "6", "table_caption"),
+    ]:
+        span = model_prose(source, {slot: value}, layout_label=label)
+        assert span.text == source
+        assert span.markers == {slot: value}
+        assert span.wrap("描述") == "描述"
+
+
 def test_only_standalone_retained_headings_can_leave_the_translation():
     from scisvc.translation.headings import literal_heading
 

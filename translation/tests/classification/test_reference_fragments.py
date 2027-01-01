@@ -274,11 +274,7 @@ def test_pure_fragment_batch_from_venue_name_is_retained(monkeypatch):
         sent_rows.extend(rows.values())
         return json.dumps(
             {
-                row_id: text.replace("Table", "表").replace(
-                    ": Conditional results.", "：条件结果。"
-                )
-                if text.startswith("Table ")
-                else "条件"
+                row_id: "条件结果。" if text == "Conditional results." else "条件"
                 for row_id, text in rows.items()
             },
             ensure_ascii=False,
@@ -368,3 +364,4 @@ def test_pure_fragment_batch_from_venue_name_is_retained(monkeypatch):
 
     assert "vances" not in sent_rows
     assert "Conditional" in sent_rows
+    assert "Conditional results." in sent_rows

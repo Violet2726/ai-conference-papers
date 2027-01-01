@@ -278,5 +278,5 @@ def test_figure_label_repeated_in_body_retains_on_its_page(monkeypatch):
 
     assert translated[0] == {"id": 0, "output": "CIFAR10"}
     assert translated[1] == {"id": 1, "output": "HatefulMemes"}
-    assert "译文内容段落" in translated[2]["output"]
-    assert len(sent) == 1 and sent[0].startswith("Figure")
+    assert translated[2]["output"].startswith("图 5. 译文内容段落")
+    assert sent == ["Zero-shot [[V2]] is competitive with a probe."]

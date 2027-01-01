@@ -26,6 +26,7 @@ from scisvc.translation.continuations import (
     joined_source,
 )
 from scisvc.translation.headings import literal_heading
+from scisvc.translation.markers import Prose, model_prose
 from scisvc.translation.references import is_reference_row, reference_ids
 from scisvc.translation.reuse import RowKey, row_key
 from scisvc.translation.roles import formula_values
@@ -59,6 +60,7 @@ class BatchPlan:
     contexts: dict[int, RowContext]
     continuation_groups: list[list[dict]]
     model_rows: list[dict]
+    prose: dict[int, Prose]
 
 
 def group_continuations(
@@ -159,6 +161,7 @@ def group_continuations(
 def plan_batch(session: BoundedOpenAITranslator, source_rows: list[dict]) -> BatchPlan:
     title_contexts, _ = title_fragment_context(source_rows)
     model_rows: list[dict] = []
+    prose: dict[int, Prose] = {}
     marker_maps: dict[int, dict[str, str]] = {}
     next_slot = 1
 
@@ -262,11 +265,12 @@ def plan_batch(session: BoundedOpenAITranslator, source_rows: list[dict]) -> Bat
         representative_by_source[key] = row_id
         protected_inputs[row_id] = protected
         marker_maps[row_id] = markers
+        span = prose[row_id] = model_prose(protected, markers, layout_label=label)
         row = {
             "id": row_id,
-            "input": protected,
+            "input": span.text,
             "layout_label": label,
-            **session.terminology.context(protected, markers, formulas),
+            **session.terminology.context(span.text, span.markers, formulas),
         }
         model_rows.append(row)
 
@@ -323,4 +327,5 @@ def plan_batch(session: BoundedOpenAITranslator, source_rows: list[dict]) -> Bat
         contexts,
         continuation_groups,
         model_rows,
+        prose,
     )
