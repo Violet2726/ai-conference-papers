@@ -15,6 +15,7 @@ from scisvc.classification.surface import (
 from scisvc.inspection.anchors import map_blocks
 from scisvc.inspection.source_index import folded_word_stream, index_source, residual_words
 from scisvc.inspection.words import _english_words, _retained_title_matches
+from scisvc.literals import sequence_tokens, serialized_input
 from scisvc.quality.language import _has_han
 from scisvc.quality.names import without_declared_names
 from scisvc.quality.residual import _untranslated_english_fragments
@@ -46,11 +47,29 @@ def _cited_identifiers(blocks: list[str]) -> Counter[tuple[str, str]]:
     )
 
 
+def _quoted_sequences(text: str, *, source: bool = False):
+    """Index complete quoted inputs, without projecting offsets across PDF reflow."""
+    result: dict[tuple[str, ...], list[tuple[int, int]]] = {}
+    for match in re.finditer(r'“[^“”"]+”|"[^“”"]+"|‘[^‘’]+’', text):
+        value = match[0][1:-1]
+        if source:
+            # Only a physical line break may split a tracked word. The joined
+            # spelling must also be present in the tracker and the output.
+            value = re.sub(r"(?<=[a-zA-Z])[-\u00ad][ \t]*\n\s*(?=[a-z])", "", value)
+        if serialized_input(value):
+            result.setdefault(sequence_tokens(value), []).append(match.span())
+    return result
+
+
 def _mask_verbatim(source: list[str], output: list[str], values: Counter[str]) -> list[str]:
     """Ignore only complete, equally frequent values, even across line and block breaks."""
     original = "\n".join(source)
     printed = "\n".join(output)
+    sequences = Counter()
     for value, count in values.items():
+        if serialized_input(value):
+            sequences[sequence_tokens(value)] += count
+            continue
         words = value.split()
         if not words or not any(c.isascii() and c.islower() for c in value):
             continue
@@ -59,6 +78,16 @@ def _mask_verbatim(source: list[str], output: list[str], values: Counter[str]) -
         )
         if len(pattern.findall(original)) == count == len(pattern.findall(printed)):
             printed = pattern.sub(lambda m: " " * len(m[0]), printed)
+    if sequences:
+        inputs = _quoted_sequences(original, source=True)
+        outputs = _quoted_sequences(printed)
+        chars = list(printed)
+        for tokens, count in sequences.items():
+            spans = outputs.get(tokens, ())
+            if len(inputs.get(tokens, ())) == count == len(spans):
+                for start, end in spans:
+                    chars[start:end] = " " * (end - start)
+        printed = "".join(chars)
     pieces = []
     offset = 0
     for block in output:

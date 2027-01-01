@@ -400,6 +400,58 @@ def test_only_accounted_inline_text_is_excluded_from_the_rendered_prose_scan():
     assert _unchanged_english_run(original, [untranslated], verbatim=evidence)[0] > 0
 
 
+def test_quoted_inputs_need_the_same_complete_printed_tokens_on_both_pages():
+    from collections import Counter
+
+    from scisvc.inspection.english import _mask_verbatim
+    from scisvc.literals import serialized_input
+
+    value = "<DOC> winter rain <KEY> precipitation <VALUE> 13,670 mm <END>"
+    source = ["We encode “<DOC> winter rain <KEY> precipi-\n", "tation <VALUE> 13,670 mm <END>”."]
+    rendered = "“< DOC > winter\xa0rain < KEY> precipitation <VALUE >13 ,670 mm<END> ”"
+    split = rendered.index("rain")
+    output = ["编码为" + rendered[:split], rendered[split:] + "。"]
+    evidence = Counter([value])
+    assert not serialized_input("<X1> label < X1 > input < X1> output")
+    masked = _mask_verbatim(source, output, evidence)
+    assert list(map(len, masked)) == list(map(len, output))
+    assert [s.strip() for s in masked] == ["编码为", "。"]
+    for changed in (
+        rendered.replace("13", "31"),
+        rendered.replace("13 ,670", "13670"),
+        rendered.replace("DOC", "Doc"),
+        rendered.replace("winter\xa0rain", "winterrain"),
+        rendered.replace("winter\xa0rain", "rain winter"),
+        rendered.replace("precipitation", "precipi tation"),
+        rendered.replace("precipitation", "precipi- tation"),
+        rendered.replace("KEY", "FIELD"),
+        rendered.replace("<END>", ""),
+        rendered[:-1],
+        rendered[1:],
+        rendered + rendered,
+    ):
+        assert _mask_verbatim(source, [changed], evidence) == [changed]
+    assert _mask_verbatim([value], output, evidence) == output
+    assert _mask_verbatim(source * 2, output, evidence) == output
+    assert _mask_verbatim(source, output, Counter([value] * 2)) == output
+    assert _mask_verbatim(source, output, Counter()) == output
+    assert _mask_verbatim(source * 2, output * 2, Counter([value] * 2)) == masked * 2
+
+
+def test_quoted_input_does_not_exempt_surrounding_prose_or_unquoted_copies():
+    from collections import Counter
+
+    from scisvc.inspection.english import _mask_verbatim
+
+    value = "[FIELD] surface density | area [UNIT] 16 | square miles [END]"
+    sentence = "We obtain the following results from the first three rows."
+    source = [f'{sentence} "{value}"']
+    output = [f"{sentence} “{value.replace('[', '[ ')}” {value}"]
+    masked = _mask_verbatim(source, output, Counter([value]))
+    assert masked[0].strip().split() == (sentence + " " + value).split()
+    assert _unchanged_english_run(source, output, verbatim=Counter([value]))[0] > 0
+
+
 def test_a_script_name_needs_the_same_printed_attachment_in_each_output():
     from collections import Counter
 

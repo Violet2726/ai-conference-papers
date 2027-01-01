@@ -384,7 +384,7 @@ def test_tracking_unit_join_style_strip_keeps_content_gate(tmp_path):
 
 
 def test_split_quoted_input_needs_both_rendered_halves_and_an_adjacent_unit():
-    from scisvc.inspection.rows import split_sequence_values
+    from scisvc.inspection.rows import SequencePart, split_sequence_values
 
     first = "{v1}TITLE{v2}Lake clear water {v3}COL{v4}area {v5}VAL{v6}"
     second = "42 sq mi {v1}END{v2}"
@@ -399,7 +399,11 @@ def test_split_quoted_input_needs_both_rendered_halves_and_an_adjacent_unit():
         ]
     rows[0]["output"] = "示例为“" + first.replace("TITLE", " TITLE ").replace(" ", "\xa0")
     rows[1]["output"] = " " + second + "”。"
-    assert split_sequence_values(rows, None) == {0: [first], 1: [second]}
+    whole = "<TITLE>Lake clear water <COL>area <VAL> 42 sq mi <END>"
+    assert split_sequence_values(rows, None) == {
+        0: [SequencePart(first, whole)],
+        1: [SequencePart(second, None)],
+    }
     for change in (
         {"multi_paragraph_id": 32},
         {"multi_paragraph_index": 2},

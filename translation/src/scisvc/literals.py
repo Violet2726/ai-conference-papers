@@ -181,12 +181,17 @@ _SEQUENCE_TOKEN = re.compile(r"\[\s*([A-Z][A-Z0-9_-]{1,31})\s*\]|<\s*([A-Z][A-Z0
 
 def serialized_input(content: str) -> bool:
     """Recognize a quoted sequence after the PDF engine restores slot glyphs."""
-    tokens = [m[0] for m in _SEQUENCE_TOKEN.finditer(content)]
+    tokens = [m.groups() for m in _SEQUENCE_TOKEN.finditer(content)]
     if len(tokens) < 3 or len(set(tokens)) < 2 or not _SEQUENCE_TOKEN.match(content.lstrip()):
         return False
     # A run of capitalized citations in quoted prose is insufficient.
     # Require a recurring field separator or a series of angle-tagged values.
-    return content.count("|") >= 2 or sum(t.startswith("<") for t in tokens) >= 3
+    return content.count("|") >= 2 or sum(angle is not None for _, angle in tokens) >= 3
+
+
+def sequence_tokens(text: str) -> tuple[str, ...]:
+    """Preserve word boundaries, case, delimiters and every punctuation mark."""
+    return tuple(re.findall(r"\w+|[^\w\s]", text))
 
 
 def _is_literal_quote(

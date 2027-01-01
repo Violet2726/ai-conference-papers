@@ -24,12 +24,14 @@ from scisvc.inspection.fidelity import (
 )
 from scisvc.inspection.quantities import final_pdf_preserves_numbers
 from scisvc.inspection.rows import (
+    SequencePart,
     _restore_babeldoc_placeholders,
     _restored_validation_source,
     _tracking_layout,
+    visible_literal,
 )
 from scisvc.inspection.tracking_state import InspectionContext, RowCounts, Verdict
-from scisvc.literals import literal_source_values
+from scisvc.literals import literal_source_values, serialized_input
 from scisvc.paragraph_validation import validate_paragraph
 from scisvc.quality.claims import needs_claim_review, reversed_condition
 from scisvc.quality.language import incomplete_clause
@@ -44,7 +46,7 @@ def inspect_row(
     paragraph_index: int,
     paragraph: dict,
     page: int | None,
-    sequence_parts: list[str],
+    sequence_parts: list[SequencePart],
 ) -> Verdict | None:
     if not isinstance(paragraph, dict):
         return {}, ["translation_tracking_invalid"], "TRANSLATION_TRACKING_INVALID"
@@ -140,9 +142,14 @@ def inspect_row(
         validation_source, ctx.document_vocabulary
     )
     # Literal templates require the original style and slot boundaries.
-    literal_values = literal_source_values(restored_validation_source) + sequence_parts
-    if page is not None and literal_values and ctx.literal_texts is not None:
-        ctx.literal_texts.setdefault(page, []).extend(literal_values)
+    literal_values = literal_source_values(restored_validation_source)
+    if page is not None and ctx.literal_texts is not None and (literal_values or sequence_parts):
+        printed = ctx.literal_texts.setdefault(page, [])
+        for value in literal_values:
+            visible = visible_literal(paragraph, value)
+            printed.append(visible if serialized_input(visible) else value)
+        printed.extend(part.whole for part in sequence_parts if part.whole is not None)
+    literal_values.extend(part.source for part in sequence_parts)
     validation_source = without_engine_apparatus(restored_validation_source)
     validation_output = without_engine_apparatus(validation_output)
     # Retained rows may match the extraction or the structured engine input.

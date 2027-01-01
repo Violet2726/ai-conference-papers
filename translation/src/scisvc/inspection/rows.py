@@ -3,6 +3,7 @@
 import re
 import unicodedata
 from itertools import pairwise
+from typing import NamedTuple
 
 from scisvc.classification.rows import (
     layout_label,
@@ -13,7 +14,7 @@ from scisvc.classification.surface import (
     DocumentVocabulary,
     rejoin_line_break_hyphens,
 )
-from scisvc.literals import literal_source_spans, serialized_input
+from scisvc.literals import literal_source_spans, sequence_tokens, serialized_input
 from scisvc.text_normalization import without_engine_apparatus
 from scisvc.text_shape import RICH_TAG_PATTERN
 
@@ -102,9 +103,20 @@ def _literal_style_tag_count(text: str) -> int:
     return squashed.count("<styleid=") + squashed.count("</style>")
 
 
+class SequencePart(NamedTuple):
+    source: str
+    # Row validation uses the local serialization. Only the first slice
+    # contributes the complete, restored value to the physical page check.
+    whole: str | None
+
+
+def visible_literal(row: dict, text: str) -> str:
+    return RICH_TAG_PATTERN.sub("", _restore_babeldoc_placeholders(text, row.get("placeholders")))
+
+
 def split_sequence_values(
     rows: list[dict], vocabulary: DocumentVocabulary | None
-) -> dict[int, list[str]]:
+) -> dict[int, list[SequencePart]]:
     """Prove the two halves of a quoted model input before inspecting either row.
 
     A layout cut can split a serialized example across slots with different
@@ -113,15 +125,7 @@ def split_sequence_values(
     Nothing about the surrounding prose is inferred from the neighbouring row.
     """
 
-    def visible(row: dict, text: str) -> str:
-        return RICH_TAG_PATTERN.sub(
-            "", _restore_babeldoc_placeholders(text, row.get("placeholders"))
-        )
-
-    def tokens(text: str) -> list[str]:
-        return re.findall(r"\w+|[^\w\s]", text)
-
-    parts: dict[int, list[str]] = {}
+    parts: dict[int, list[SequencePart]] = {}
     for i, (head, tail) in enumerate(pairwise(rows)):
         if not isinstance(head, dict) or not isinstance(tail, dict):
             continue
@@ -151,18 +155,18 @@ def split_sequence_values(
             if start >= len(left) or end <= len(left) + 1:
                 continue
             first, second = left[start:], right[: end - len(left) - 1]
-            a, b = visible(head, first), visible(tail, second)
+            a, b = visible_literal(head, first), visible_literal(tail, second)
             if not serialized_input(a + " " + b):
                 continue
-            x, y = tokens(a), tokens(b)
+            x, y = sequence_tokens(a), sequence_tokens(b)
             if (
                 x
                 and y
-                and tokens(visible(head, out_left))[-len(x) :] == x
-                and tokens(visible(tail, out_right))[: len(y)] == y
+                and sequence_tokens(visible_literal(head, out_left))[-len(x) :] == x
+                and sequence_tokens(visible_literal(tail, out_right))[: len(y)] == y
             ):
-                parts.setdefault(i, []).append(first)
-                parts.setdefault(i + 1, []).append(second)
+                parts.setdefault(i, []).append(SequencePart(first, a + " " + b))
+                parts.setdefault(i + 1, []).append(SequencePart(second, None))
     return parts
 
 
