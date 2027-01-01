@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { Info, TriangleAlert } from '@lucide/vue'
 import type { Task, Output } from '../../../contracts/translation.ts'
+import { locatedReasons } from '../../../contracts/editions.ts'
 import { t } from '../ui/preferences.ts'
 import {
   processingNote,
@@ -20,13 +21,25 @@ const props = defineProps<{
   current?: number
 }>()
 const reasons = computed(() => {
-  const all = props.task.quality?.reasons ?? []
+  const all = locatedReasons(props.task.quality)
   const n = props.current
   const priority = (reason: (typeof all)[number]) =>
     (n && !reason.output_pages?.includes(n) ? 2 : 0) + Number(processingNote(reason))
-  return [...all].sort((a, b) => priority(a) - priority(b))
+  return all.sort((a, b) => priority(a) - priority(b))
 })
 const notesOnly = computed(() => processingOnly(reasons.value))
+const coverage = computed(() => {
+  if (props.task.kind !== 'pdf') return []
+  const counts = props.task.quality?.coverage
+  if (!counts) return []
+  const items: [string, string | number][] = []
+  if (counts.checked_pages != null && counts.source_pages)
+    items.push([t('已检查页数', 'Pages checked'), counts.checked_pages + ' / ' + counts.source_pages])
+  if (counts.verified != null && counts.required)
+    items.push([t('自动核验通过', 'Units verified'), counts.verified + ' / ' + counts.required])
+  if (counts.retained) items.push([t('保留原文', 'Units retained'), counts.retained])
+  return items
+})
 function sourceNumber(page: number) {
   return props.task.quality?.page_mapping[page - 1]?.source_page ?? page
 }
@@ -61,6 +74,20 @@ function reviewTitle(page: number) {
         t(
           '机器译文未经人工核对，请参照原文。',
           'Machine translation, not reviewed by a person. Check the original.',
+        )
+      }}
+    </p>
+    <dl v-if="coverage.length" class="review-counts">
+      <div v-for="[label, value] in coverage" :key="label">
+        <dt>{{ label }}</dt>
+        <dd>{{ value }}</dd>
+      </div>
+    </dl>
+    <p v-if="coverage.length" class="hint">
+      {{
+        t(
+          '内容单元按版面划分，自动检查未评估语义准确性。',
+          'Units follow the page layout. Automatic checks do not assess meaning.',
         )
       }}
     </p>
@@ -225,8 +252,26 @@ function reviewTitle(page: number) {
   color: var(--dim);
   font-size: var(--small);
 }
+.review-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.4rem;
+  margin: 0.7rem 0 0.3rem;
+  font-size: var(--small);
+  color: var(--dim);
+}
+.review-counts dd {
+  margin: 0.1rem 0 0;
+  font-size: var(--label);
+  color: var(--ink);
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+.quality-report .hint + .job-review,
 .review-flag + .job-review {
   margin-top: 0.6rem;
+}
+.review-flag + .job-review {
   padding-inline-start: 1.65rem;
 }
 @container panel (max-width:30rem) {

@@ -58,6 +58,7 @@ try {
     write('damaged-mapping', damaged)
     const inflated = structuredClone(job)
     inflated.quality.coverage.verified = job.quality.coverage.required + 1
+    assert.throws(() => task(inflated))
     write('damaged-counts', inflated)
   }
   const exchange = await import('../../../web/src/data/exchange.ts')
@@ -94,8 +95,8 @@ try {
   console.log('Verified Web → Swift → Web public review and snapshot-pinned query URL.')
   if (pdfCapture) {
     const { quality } = read('completed-pdf')
-    assert.deepEqual(read('review-pages'), quality.reasons.map(r => r.source_pages?.length
-      ? r.source_pages : (r.output_pages ?? []).map(n => quality.page_mapping[n - 1].source_page)))
+    const { locatedReasons } = await import('../../../contracts/editions.ts')
+    assert.deepEqual(read('review-pages'), locatedReasons(quality).map(r => r.source_pages ?? []))
     assert.deepEqual(read('review-counts'), ['required', 'verified', 'retained', 'source_pages', 'checked_pages']
       .map(k => quality.coverage[k] ?? null))
     console.log('Verified Services PDF page mapping, review signals and coverage. Rejected damaged records.')

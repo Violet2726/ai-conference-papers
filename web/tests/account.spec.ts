@@ -663,6 +663,7 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
     quality: {
       level: 'review',
       semantic_review: 'not_performed',
+      coverage: { required: 45, verified: 43, retained: 8, source_pages: 2, checked_pages: 2 },
       page_mapping: [
         { output_page: 1, source_page: 2 },
         { output_page: 2, source_page: 3 },
@@ -675,6 +676,7 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
           unverified_block_count: 1,
           unverified_source_char_share: 0.032,
         },
+        { code: 'pdf_math_symbols', source_pages: [2] },
         { code: 'terminology_incomplete' },
       ],
     },
@@ -817,17 +819,25 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
   await expect(reader.locator('.pdf-context')).toContainText('2401.12345v2')
   await expect(reader.locator('.pdf-context')).toContainText('配置 v2')
   const transfers = fetched.length
+  await expect(button(page, '译稿核对')).toHaveAttribute('aria-description', '本页有核对提示')
   await button(page, '译稿核对').click()
   const quality = page.getByRole('dialog', { name: '译稿核对' })
   await expect(quality).toContainText('未能自动确认')
   await expect(quality).toContainText('3.2%')
   await expect(quality).toContainText('术语表未完整生成')
   await expect(quality).toContainText('原文页码')
-  await expect(quality.locator('.review-jump')).toHaveText('3')
+  await expect(quality).toContainText('数学符号可能缺失')
+  await expect(quality.locator('.review-counts dd')).toHaveText(['2 / 2', '43 / 45', '8'])
+  await expect(quality).toContainText('自动检查未评估语义准确性')
+  const symbols = quality.getByRole('button', { name: /原文第 2 页.*译文 PDF.*1/ })
+  await expect(symbols).toHaveAttribute('aria-current', 'page')
+  await expect(quality.locator('.review-jump')).toHaveText(['2', '3'])
   await quality.getByRole('button', { name: /原文第 3 页.*译文 PDF.*2/ }).click()
   await expect(reader.locator('canvas[aria-label]')).toHaveAttribute('aria-label', '译文 PDF · 2')
   await button(page, '译稿核对').click()
-  await expect(quality.locator('.review-jump')).toHaveAttribute('aria-current', 'page')
+  await expect(quality.locator('.review-jump')).toHaveText(['3', '2'])
+  await expect(quality.locator('.review-jump[aria-current=page]')).toHaveText('3')
+  await expect(symbols).not.toHaveAttribute('aria-current', 'page')
   await page.keyboard.press('Escape')
   await button(page, '返回跳转前的位置').click()
   await expect(reader.locator('canvas[aria-label]')).toHaveAttribute('aria-label', '译文 PDF · 1')

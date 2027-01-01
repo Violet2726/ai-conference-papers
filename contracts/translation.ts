@@ -150,6 +150,9 @@ export type Task = {
   } | null
   quality: {
     level: 'checked' | 'review' | 'retained_only'
+    coverage?: Partial<
+      Record<'required' | 'verified' | 'retained' | 'source_pages' | 'checked_pages', number | null>
+    > | null
     reasons: Reason[]
     page_mapping: { output_page: number; source_page: number }[]
     semantic_review: 'not_performed'
@@ -265,6 +268,26 @@ export function reviewSignals(x: unknown): x is NonNullable<Task['quality']> {
     )
   )
     return false
+  const counts = x.coverage
+  if (counts != null) {
+    if (!isObject(counts)) return false
+    const { required, verified, retained, source_pages, checked_pages } = counts
+    if (
+      (retained != null && !nonnegativeInteger(retained)) ||
+      (source_pages != null && source_pages !== mapping.length) ||
+      (checked_pages != null &&
+        (!nonnegativeInteger(checked_pages) || checked_pages > mapping.length)) ||
+      (required != null && !nonnegativeInteger(required)) ||
+      (verified != null && !nonnegativeInteger(verified))
+    )
+      return false
+    if (
+      required != null &&
+      verified != null &&
+      (verified > required || (x.level === 'checked' && verified !== required))
+    )
+      return false
+  }
   const mapped = (source: unknown, output: unknown) => {
     if (!pageNumbers(source) || !pageNumbers(output)) return false
     if (

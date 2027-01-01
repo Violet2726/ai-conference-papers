@@ -1,4 +1,22 @@
-import type { Task, Output, Range, Upload } from './translation.ts'
+import type { Task, Output, Range, Reason, Upload } from './translation.ts'
+
+// reviewSignals accepts either side of the verified, contiguous page map.
+// Keep the original receipt intact. Both the reader and the report need
+// source numbers for labels and edition numbers for navigation.
+export function locatedReasons(quality: Task['quality']): Reason[] {
+  if (!quality) return []
+  const map = quality.page_mapping
+  return quality.reasons.map((reason) => {
+    if (reason.output_pages?.length && !reason.source_pages?.length)
+      return { ...reason, source_pages: reason.output_pages.map((n) => map[n - 1]!.source_page) }
+    if (reason.source_pages?.length && !reason.output_pages?.length)
+      return {
+        ...reason,
+        output_pages: reason.source_pages.map((n) => map[n - map[0]!.source_page]!.output_page),
+      }
+    return reason
+  })
+}
 
 export function editionOf(item: Task) {
   if (item.source_version) return item.source_version

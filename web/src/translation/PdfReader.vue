@@ -46,7 +46,7 @@ import {
   copyTime,
   outputName,
 } from './status.ts'
-import { availablePdfs } from '../../../contracts/editions.ts'
+import { availablePdfs, locatedReasons } from '../../../contracts/editions.ts'
 import { linkLayer, resolveDestination, type Chapter, type Destination } from './navigation.ts'
 import { mirrorPoint } from '../../../contracts/position.ts'
 import { paintPage } from './pdf-page.ts'
@@ -101,9 +101,10 @@ const finding = ref(false),
 const visibleText = shallowRef<TextLayer>()
 const navigationError = ref(false)
 const reviewing = ref(false)
+const reviewItems = computed(() => locatedReasons(task.quality))
 const reviewHere = computed(() => {
-  const items = task.quality?.reasons.filter((r) => r.output_pages?.includes(page.value))
-  if (!items?.length) return
+  const items = reviewItems.value.filter((r) => r.output_pages?.includes(page.value))
+  if (!items.length) return
   return processingOnly(items) ? 'note' : 'check'
 })
 

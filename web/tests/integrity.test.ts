@@ -1,6 +1,7 @@
 import { prepareMath } from '../src/data/math.ts'
 import { minimal } from '../../contracts/catalog.ts'
 import { reviewSignals } from '../../contracts/translation.ts'
+import { locatedReasons } from '../../contracts/editions.ts'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -191,6 +192,57 @@ test('backup checksum alone cannot bind a translation to the wrong paper or mode
   }
   assert.equal((await restored('Exam')).length, 2)
   await assert.rejects(restored('Other'), { code: 'INVALID_BACKUP' })
+})
+
+test('one-sided review locations resolve against the selected edition without editing the receipt', () => {
+  const report = {
+    semantic_review: 'not_performed',
+    level: 'review',
+    reasons: [
+      { code: 'pdf_math_symbols', source_pages: [9, 11] },
+      { code: 'unknown', source_pages: [], output_pages: [2] },
+      { code: 'terminology_incomplete' },
+    ],
+    page_mapping: [9, 10, 11].map((source_page, i) => ({ source_page, output_page: i + 1 })),
+  } as const
+  const receipt: unknown = structuredClone(report)
+  assert.ok(reviewSignals(receipt))
+  assert.deepEqual(locatedReasons(receipt), [
+    { code: 'pdf_math_symbols', source_pages: [9, 11], output_pages: [1, 3] },
+    { code: 'unknown', source_pages: [10], output_pages: [2] },
+    { code: 'terminology_incomplete' },
+  ])
+  assert.deepEqual(receipt, report)
+  assert.deepEqual(locatedReasons(null), [])
+})
+
+test('PDF coverage is bounded by the selected edition and distinguishes retained from verified', () => {
+  const report = {
+    level: 'review',
+    semantic_review: 'not_performed',
+    reasons: [{ code: 'alignment_unverified', source_pages: [17] }],
+    page_mapping: [{ source_page: 17, output_page: 1 }],
+  }
+  const coverage = { required: 9, verified: 8, retained: 13, source_pages: 1, checked_pages: 1 }
+  assert.ok(reviewSignals({ ...report, coverage }))
+  assert.ok(reviewSignals({ ...report, coverage: {} }))
+  assert.ok(reviewSignals({ ...report, coverage: { required: null, verified: null } }))
+  assert.ok(!reviewSignals({ ...report, coverage, level: 'checked', reasons: [] }))
+  assert.ok(
+    reviewSignals({ ...report, coverage: { ...coverage, verified: 9 }, level: 'checked', reasons: [] }),
+  )
+  for (const invalid of [
+    { required: 7 },
+    { verified: 10 },
+    { verified: 0.2 },
+    { retained: -1 },
+    { retained: 2 ** 53 },
+    { source_pages: 17 },
+    { checked_pages: 2 },
+    { checked_pages: '1' },
+  ])
+    assert.ok(!reviewSignals({ ...report, coverage: { ...coverage, ...invalid } }))
+  assert.ok(!reviewSignals({ ...report, coverage: [] }))
 })
 
 test('service report distinguishes one-based source/output pages and preserves unfamiliar signals', () => {
