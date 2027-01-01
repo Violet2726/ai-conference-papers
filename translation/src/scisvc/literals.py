@@ -70,7 +70,7 @@ _GLOSS = re.compile(r'[,;:]([ \t][^,;:.?!“"\n]*+)[“"][^”"\n]+[”"]')
 _KINDS = r"(?:word|token|lemma|lexeme|noun|verb)"
 _SPELLING = re.compile(r"[^\W\d_]+(?:[-’'][^\W\d_]+)*")
 _LEXEME = re.compile(
-    rf"\b(?:the|of|for|given|target|source|example)\s+{_KINDS}\s+",
+    rf"\b(?:the|of|for|given|target|source|example)\s+(?P<kind>{_KINDS})\s+",
     re.IGNORECASE,
 )
 _GLOSS_RELATION = re.compile(
@@ -118,7 +118,9 @@ def _literal_spans(
         if start == len(visible_text):
             continue
         run = run_keys[start]
-        if not run or run == run_keys[mention.start()]:
+        # The *spelling*, not the article or the whole noun phrase, must
+        # be set off from the naming word. Ignore which run owns the space.
+        if not run or run in (run_keys[mention.start()], run_keys[mention.end("kind") - 1]):
             continue
         end = start + 1
         while end < len(run_keys) and run_keys[end] == run and end - start <= 64:

@@ -384,6 +384,20 @@ def test_styled_word_under_study_is_a_single_source_specimen():
     assert not literal_source_values("We use a <style id='4'>special</style> feature.")
 
 
+@pytest.mark.parametrize("phrase", ["token level", "word alignment", "verb agreement"])
+def test_emphasized_phrase_is_not_a_word_specimen(phrase):
+    for gap in ("", " "):
+        source = f"We inspect the{gap}<style id='7'>{phrase}</style>."
+        assert not literal_source_values(source)
+        view, markers = protect(source)
+        assert phrase in view
+        assert restore(view, markers) == source
+    # An actual individual specimen may include its preceding space.
+    word, spelling = phrase.split()
+    example = f"We inspect the {word}<style id='7'> {spelling}</style>."
+    assert literal_source_values(example) == [spelling]
+
+
 @pytest.mark.parametrize(
     "example",
     [
