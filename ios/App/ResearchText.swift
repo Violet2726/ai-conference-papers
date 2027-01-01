@@ -42,6 +42,24 @@ struct ResearchText: UIViewRepresentable {
     @MainActor final class TextView: UITextView {
         var projection: MathText.Projection?
 
+        /// A nearest insertion point can belong to either side of a large
+        /// attachment. Ask TextKit for the actual printed bounds instead.
+        func formula(at point: CGPoint) -> (source: String, rect: CGRect)? {
+            guard let projection, bounds.contains(point), let body = attributedText else { return nil }
+            var hit: (String, CGRect)?
+            body.enumerateAttribute(.attachment, in: NSRange(location: 0, length: body.length)) { item, range, stop in
+                guard item is NSTextAttachment, range.length == 1,
+                      let start = position(from: beginningOfDocument, offset: range.location),
+                      let end = position(from: start, offset: 1),
+                      let glyph = textRange(from: start, to: end) else { return }
+                let rect = firstRect(for: glyph)
+                guard rect.contains(point), let source = projection.formulaSource(at: range) else { return }
+                hit = (source, rect)
+                stop.pointee = true
+            }
+            return hit
+        }
+
         func passage(_ ranges: [NSRange]) -> String? {
             let selections = ranges.filter { $0.length > 0 }
             let parts = selections.compactMap { range -> String? in
@@ -63,11 +81,45 @@ struct ResearchText: UIViewRepresentable {
         }
     }
 
-    @MainActor final class Coordinator: NSObject, UITextViewDelegate {
+    @MainActor final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate, UIEditMenuInteractionDelegate {
         var annotate: @MainActor (String) -> Void
         var last: Layout?
+        private lazy var formulaMenu = UIEditMenuInteraction(delegate: self)
 
         init(_ annotate: @escaping @MainActor (String) -> Void) { self.annotate = annotate }
+
+        func install(on view: TextView) {
+            view.delegate = self
+            view.addInteraction(formulaMenu)
+            let tap = UITapGestureRecognizer(target: self, action: #selector(showFormula(_:)))
+            tap.cancelsTouchesInView = false
+            tap.delegate = self
+            view.addGestureRecognizer(tap)
+        }
+
+        func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            true
+        }
+
+        func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard let view = gesture.view as? TextView, view.projection != nil else { return false }
+            return !view.selectedRanges.contains { $0.length > 0 }
+        }
+
+        // TextKit does not reliably dispatch a UITextItem primary action
+        // for a bitmap attachment in a non-editable text view. Leave long
+        // presses, drag selection, scrolling and taps on prose to UIKit.
+        @objc private func showFormula(_ tap: UITapGestureRecognizer) {
+            guard let view = tap.view as? TextView, tap.state == .ended else { return }
+            let point = tap.location(in: view)
+            guard view.formula(at: point) != nil else { return }
+            formulaMenu.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: point))
+        }
+
+        func editMenuInteraction(_ interaction: UIEditMenuInteraction,
+                                 targetRectFor configuration: UIEditMenuConfiguration) -> CGRect {
+            (interaction.view as? TextView)?.formula(at: configuration.sourcePoint)?.rect ?? .null
+        }
 
         private func excerpt(_ quote: String, in textView: UITextView) -> UIAction {
             UIAction(title: "摘录到笔记", image: UIImage(systemName: "text.quote")) { [weak self, weak textView] _ in
@@ -76,27 +128,14 @@ struct ResearchText: UIViewRepresentable {
             }
         }
 
-        private func formula(_ item: UITextItem, in textView: UITextView) -> String? {
-            (textView as? TextView)?.projection?.formulaSource(at: item.range)
-        }
-
-        // A tap opens the same contextual menu as a long press. TextKit
-        // still owns selection across the preceding and following prose.
-        func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem,
-                      defaultAction: UIAction) -> UIAction? {
-            formula(textItem, in: textView) == nil ? defaultAction : nil
-        }
-
-        func textView(_ textView: UITextView, menuConfigurationFor textItem: UITextItem,
-                      defaultMenu: UIMenu) -> UITextItem.MenuConfiguration? {
-            guard let source = formula(textItem, in: textView) else {
-                return .init(preview: .default, menu: defaultMenu)
-            }
+        func editMenuInteraction(_ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration,
+                                 suggestedActions: [UIMenuElement]) -> UIMenu? {
+            guard let textView = interaction.view as? TextView,
+                  let source = textView.formula(at: configuration.sourcePoint)?.source else { return nil }
             let copy = UIAction(title: "复制公式原文", image: UIImage(systemName: "doc.on.doc")) { _ in
                 UIPasteboard.general.string = source
             }
-            let menu = UIMenu(title: source, children: [copy, excerpt(source, in: textView)])
-            return .init(preview: nil, menu: menu)
+            return UIMenu(children: [copy, excerpt(source, in: textView)])
         }
 
         func textView(_ textView: UITextView, editMenuForTextInRanges ranges: [NSValue],
@@ -127,7 +166,7 @@ struct ResearchText: UIViewRepresentable {
         view.isSelectable = true
         view.isScrollEnabled = false
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        view.delegate = context.coordinator
+        context.coordinator.install(on: view)
         return view
     }
 
@@ -214,7 +253,7 @@ struct ResearchText: UIViewRepresentable {
             attachment.bounds = CGRect(origin: CGPoint(x: 0, y: -formulaLayout.descent), size: size)
             attachment.accessibilityLabel = (text as NSString).substring(with: formula.range)
             let glyph = NSMutableAttributedString(attributedString: NSAttributedString(attachment: attachment))
-            glyph.addAttributes([.font: font, .paragraphStyle: style, .textItemTag: "formula-\(index)"],
+            glyph.addAttributes([.font: font, .paragraphStyle: style],
                                 range: NSRange(location: 0, length: glyph.length))
             value.replaceCharacters(in: formula.range, with: glyph)
             pixels -= area
