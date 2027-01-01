@@ -349,6 +349,23 @@ def test_split_single_word_heading_requires_the_matching_subsection_before_relea
         assert bibliography_line_regions(lines)[-1]
 
 
+def test_split_one_word_heading_with_return_to_body_type_ends_the_region():
+    start = [(5, "References", 12), (6, "Taylor. Training attention. 2024.", 10)]
+    section = [(6, "C", 12), (6, "Protocols", 12)]
+    prose = [(6, "For each language we collect", 11), (6, "one hundred new documents.", 11)]
+    lines = start + section + prose
+    assert bibliography_line_regions(lines) == [False, True, False, False, False, False]
+    assert bibliography_prefix(lines, 6, 6) == 1
+    for ambiguous in [
+        [(6, "C", 10), (6, "Jones", 10), *prose],
+        [*section, (6, "Proceedings of the meeting on learning,", 10)],
+        [*section, (6, "A. James and J. Smith. 2024.", 11)],
+        [*section, (7, "A new volume of conference abstracts", 11)],
+        [*section, (6, "B.2", 11)],
+    ]:
+        assert all(bibliography_line_regions(start + ambiguous)[1:])
+
+
 def test_wrapped_venue_with_a_heading_word_does_not_release_following_references():
     from scisvc.classification.bibliography import bibliography_line_regions
 

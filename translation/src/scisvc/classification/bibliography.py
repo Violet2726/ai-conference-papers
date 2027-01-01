@@ -120,6 +120,24 @@ def bibliography_close_at(lines: Sequence[tuple[int, str, float]], index: int) -
     if next_page != _page or abs(next_size - size) > 1.0:
         return 0
     combined = f"{plain_text(text)} {plain_text(next_text)}"
+    # An appendix may have just one word and no subsections. Require a
+    # return to body-sized prose between the small references and the
+    # larger heading. Initials or names set in the entry face cannot do it.
+    if (
+        index > 0
+        and index + 2 < len(lines)
+        and re.fullmatch("[A-Z]", plain_text(text))
+        and re.fullmatch("[A-Z][A-Za-z-]{2,}", plain_text(next_text))
+        and _is_peer_heading_line(combined)
+    ):
+        page, body, body_size = lines[index + 2]
+        if (
+            page == _page
+            and lines[index - 1][2] + 0.5 < body_size < min(size, next_size) - 0.5
+            and len(re.findall(r"[A-Za-z]{2,}", body)) >= 4
+            and classify_row(body).should_translate
+        ):
+            return 2
     # The section letter and a single all-caps word can occupy separate
     # extraction lines. A following subsection confirms the same hierarchy,
     # so a name or initials at reference size cannot end the bibliography.
