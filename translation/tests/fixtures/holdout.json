@@ -151,5 +151,19 @@
     "source_bytes": 770292,
     "source_pages": 10,
     "pages": {"first": 6, "last": 7}
+  },
+  "mec": {
+    "paper": "pmlr-v70-cho17a",
+    "title": "MEC: Memory-efficient Convolution for Deep Neural Network",
+    "authors": "Minsik Cho and Daniel Brand",
+    "copyright": "© 2017 Minsik Cho and Daniel Brand",
+    "url": "https://proceedings.mlr.press/v70/cho17a.html",
+    "pdf_url": "https://proceedings.mlr.press/v70/cho17a/cho17a.pdf",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "license_notice": "Minsik Cho and Daniel Brand (2017). MEC: Memory-efficient Convolution for Deep Neural Network. Proceedings of the 34th International Conference on Machine Learning. PMLR 70:815–824. https://proceedings.mlr.press/v70/cho17a.html. PMLR publication agreement, sections 2–3, https://proceedings.mlr.press/pmlr-license-agreement.pdf",
+    "source_bytes": 247143,
+    "source_pages": 10,
+    "sha256": "32b676af519ade9c6a17af57b2b9bbf521cd6a3a17b6646e59c1bcbedd943972",
+    "pages": {"first": 7, "last": 8}
   }
 }

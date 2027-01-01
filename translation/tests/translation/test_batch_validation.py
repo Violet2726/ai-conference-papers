@@ -307,6 +307,9 @@ def test_printed_list_markers_are_not_part_of_the_translation(monkeypatch):
     ]
     evidence = list(printed_prefixes(blocks))
     assert evidence == [("•", body), ("•", "Check variance.")]
+    # A gap between items often makes the PDF extractor start a new block.
+    separate = [{**blocks[0], "lines": [line]} for line in blocks[0]["lines"]]
+    assert list(printed_prefixes(separate)) == evidence
     assert not list(printed_prefixes([{**blocks[0], "lines": blocks[0]["lines"][:2]}]))
     answer = "对比两个数据集的结果。"
     seen = []

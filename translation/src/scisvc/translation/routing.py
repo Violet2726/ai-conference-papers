@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Container
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
@@ -67,7 +66,7 @@ def group_continuations(
     source_rows: list[dict],
     model_rows: list[dict],
     duplicate_of: dict[int, int],
-    inline_annotation_row_ids: Container[int],
+    contexts: dict[int, RowContext],
 ) -> list[list[dict]]:
     # Adjacent continuation slices merge into one semantic
     # paragraph unit (see _translate_continuation_group).
@@ -88,12 +87,18 @@ def group_continuations(
     model_row_ids = {row["id"] for row in model_rows}
     representative_ids = set(duplicate_of.values())
 
-    def _group_slice(row) -> bool:
+    def _group_slice(row, *, anchor=False) -> bool:
+        context = contexts[row["id"]]
+        # A margin can start a paragraph that wraps, never continue one.
+        if context.fixed_prefix and (
+            not anchor or not ENGINE_PLACEHOLDER_PATTERN.fullmatch(context.fixed_prefix)
+        ):
+            return False
         return (
             row["id"] in model_row_ids
             and row["id"] not in representative_ids
-            and row["id"] not in inline_annotation_row_ids
-            and layout_label(row) in {"plain text", "fallback_line", "abandon"}
+            and not context.annotation
+            and context.label in {"plain text", "fallback_line", "abandon"}
         )
 
     def _word_count(row) -> int:
@@ -110,7 +115,7 @@ def group_continuations(
         # least seven, the old pair floor, however many
         # slices the layout cut the paragraph into.
         if not (
-            _group_slice(first)
+            _group_slice(first, anchor=True)
             and classify_row(first["input"], layout_label(first)).should_translate
             and _word_count(first) >= 4
         ):
@@ -251,6 +256,8 @@ def plan_batch(session: BoundedOpenAITranslator, source_rows: list[dict]) -> Bat
             context.fixed_prefix = literal_heading(
                 source, label
             ) or session.document_vocabulary.layout_prefix(source, label, formulas)
+            if context.fixed_prefix:
+                context.preceding = None
             source = source.removeprefix(context.fixed_prefix)
         protected, markers = protect_row(source, formulas)
         if not parts and markers and not MARKER_PATTERN.sub("", protected).strip():
@@ -289,7 +296,7 @@ def plan_batch(session: BoundedOpenAITranslator, source_rows: list[dict]) -> Bat
         source_rows,
         model_rows,
         duplicate_of,
-        {key for key, row in contexts.items() if row.annotation or row.fixed_prefix},
+        contexts,
     )
     if continuation_groups:
         paired_ids = {row["id"] for group in continuation_groups for row in group}

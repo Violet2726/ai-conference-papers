@@ -63,6 +63,70 @@ def test_fallback_translation_uses_preceding_context_for_split_prose(monkeypatch
     assert "preceding_context" in prompts[-1]
 
 
+def test_margin_stays_with_a_list_item_when_the_claim_crosses_a_page(monkeypatch):
+    first = "In the final experiment the control group showed the lowest"
+    second = "variance, while the treatment group showed the highest variance."
+    answer = "在最后的实验中，对照组的方差最低，而处理组的方差最高。"
+    rows = [
+        {
+            "id": 2,
+            "input": "{v5}" + first,
+            "layout_label": "plain text",
+            "formula_placeholders_hint": "{'{v5}': '•'}",
+        },
+        {"id": 3, "input": second, "layout_label": "plain text"},
+        {"id": 4, "input": "The results agree across studies.", "layout_label": "plain text"},
+    ]
+    messages_seen = []
+
+    def complete(messages, *, request_kind, **kwargs):
+        if request_kind == "paragraph_batch":
+            assert "Trial overview" in messages[-1]["content"]
+            return json.dumps({"4": "各项研究的结果一致。"})
+        assert request_kind == "paragraph_continuation"
+        messages_seen.append(messages[-1]["content"])
+        return answer
+
+    session = _translator_with_completion(monkeypatch, complete)
+    vocabulary = session.document_vocabulary
+    vocabulary.prefixes = {vocabulary.prefix_key("•", first)}
+    prompt = _batch_prompt(rows).replace(
+        "## Here is", "## Contextual Hints for Better Translation\nTrial overview\n## Here is"
+    )
+    for _ in range(2):
+        pieces = json.loads(session.do_llm_translate(prompt, {"request_json_mode": True}))
+        assert [part["id"] for part in pieces] == [2, 3, 4]
+        assert pieces[0]["output"].startswith("{v5}")
+        assert pieces[1]["output"].strip()
+        assert "".join(part["output"] for part in pieces[:2]) == "{v5}" + answer
+        assert pieces[2]["output"] == "各项研究的结果一致。"
+    assert len(messages_seen) == 1
+    assert first + " " + second in messages_seen[0]
+    assert "•" not in messages_seen[0] and "[[" not in messages_seen[0]
+
+
+def test_a_new_margin_starts_a_new_item_even_if_the_first_word_is_lowercase(monkeypatch):
+    from scisvc.translation.routing import plan_batch
+
+    bodies = ["evaluate all methods under the same conditions", "compare held out results"]
+    rows = [
+        {
+            "id": i,
+            "input": "{v1}" + text,
+            "layout_label": "plain text",
+            "formula_placeholders_hint": "{'{v1}': '•'}",
+        }
+        for i, text in enumerate(bodies)
+    ]
+    session = _translator_with_completion(monkeypatch, lambda *_: pytest.fail("model call"))
+    vocabulary = session.document_vocabulary
+    vocabulary.prefixes = {vocabulary.prefix_key("•", text) for text in bodies}
+    plan = plan_batch(session, rows)
+    assert not plan.continuation_groups
+    assert [r["input"] for r in plan.model_rows] == bodies
+    assert plan.contexts[1].preceding is None
+
+
 def test_continuation_pair_translates_as_one_semantic_unit(monkeypatch):
     # Adam gen-1925: "50% dropout ... during / training" sliced at
     # the page boundary; per-slice translation and per-slice number
@@ -312,7 +376,7 @@ def test_display_cuts_both_the_batch_and_fallback_context_at_the_column(monkeypa
     from types import SimpleNamespace
 
     from scisvc.translation.continuations import display_boundaries
-    from scisvc.translation.routing import group_continuations
+    from scisvc.translation.routing import plan_batch
 
     before = "The normalized error {v1} is calculated as"
     neighbour = "The method depends on the following"
@@ -341,7 +405,7 @@ def test_display_cuts_both_the_batch_and_fallback_context_at_the_column(monkeypa
             {"id": 1, "input": text, "layout_label": "plain text"},
             {"id": 2, "input": after, "layout_label": "plain text"},
         ]
-        assert bool(group_continuations(session, rows, rows, {}, set())) is joined
+        assert bool(plan_batch(session, rows).continuation_groups) is joined
         assert bool(session._preceding_fragment_context(rows, 1)) is joined
 
 

@@ -133,6 +133,7 @@ _SAMPLES = {
             "wefe",
             "ultra",
             "efficient",
+            "mec",
         )
     },
 }

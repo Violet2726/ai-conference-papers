@@ -38,14 +38,16 @@ def margin_bullet(text, left, edge):
 
 def printed_prefixes(blocks):
     """Identify a raised note or repeated list margin with the text it introduces."""
+    # List items can be separate blocks, even in the same column. Require
+    # the same printed glyph at a block margin twice on this page.
+    bullets: dict[str, list[str]] = {}
     for block in blocks:
-        bullets = []
         for line in block.get("lines", ()):
             spans = [s for s in line["spans"] if s["text"].strip()]
             if spans and spans[0]["text"].lstrip()[:1] in LIST_GLYPHS:
                 text = "".join(span["text"] for span in line["spans"]).strip()
                 if margin_bullet(text, line["bbox"][0], block["bbox"][0]) and text[1:2].isspace():
-                    bullets.append((text[0], text[1:].strip()))
+                    bullets.setdefault(text[0], []).append(text[1:].strip())
                 continue
             if len(spans) < 2 or len(spans[0]["text"].strip()) > 3:
                 continue
@@ -54,8 +56,9 @@ def printed_prefixes(blocks):
                 0
             ] - marker["origin"][0] < 3 * body["size"]:
                 yield number, "".join(span["text"] for span in spans[1:])
-        if len(bullets) >= 2:
-            yield from bullets
+    for marker, bodies in bullets.items():
+        if len(bodies) >= 2:
+            yield from ((marker, body) for body in bodies)
 
 
 def prose_lines(words):

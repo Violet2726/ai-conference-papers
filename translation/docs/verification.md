@@ -162,6 +162,7 @@ The [public evaluation set](../tests/fixtures/holdout.json) is separate from rea
 
 * The short JOSS paper on UMAP and two JMLR excerpts were selected against `e34cbc38` to compare terminology and repair costs. They cover a publication sidebar, model efficiency tables and a library interface. For WEFE, the author list follows the title page. The copyright line preserves the separate order in the printed notice.
 * UltraSparseBERT (`ultra`) and EfficientNet (`efficient`) were selected against `8e832873` to test technical names, numerical comparisons and table boundaries. Their first runs used the same layout code with the document glossary disabled. Both are regression samples now. Keep the PMLR proceedings citation and link with each EfficientNet study.
+* MEC (`mec`) exposed a reversal at a page break under two decoding settings on the same model. Treat it as a regression sample for item boundaries and method attribution. Preserve the PMLR citation, link and notice.
 
 Keep the original credits and file hashes. Never send these review questions to the model. Once a result informs a change, retain the case for regression and select new material for independent evaluation.
 
@@ -202,6 +203,7 @@ Before seeing translations, record the evidence to inspect in both files. Keep t
 | UltraSparseBERT | 4 | Check the pseudocode, conditionals and unavailable primitives. Identify the fastest native FF baseline for each of the reported CPU and GPU speedups. Match the processors, libraries, timing statistic and variation to their tests. |
 | EfficientNet | 6 | Check the full note under the table, including which models the authors excluded. Distinguish the learning-rate decay factor from the interval in epochs. Match the parameter and FLOPS reductions to the correct comparator. |
 | EfficientNet | 7 | Verify the CPU setup, batch size and averaging period. Identify each latency comparison, its baseline and its model variant. Check the transfer datasets against the source. |
+| MEC | 7–8 | Read Figure 4's discussion across the page turn. Compare the printed bullets, CPU speedups and their baselines. Identify which GPU method has the least overhead and which incurs a large overhead. Confirm the scope of the percentage in (f), the count of layers in (c) and the exact code identifiers. Inspect both PDFs for missing prose and broken item boundaries. |
 
 The worker typesets one translation and restores its font maps and layout before assembly. The left side of a spread uses the original selected pages, including their own fonts. The right side uses the same corrected vector pages as the standalone edition. Link regions, destinations, bookmarks and colour profiles are restored on the finished sheets. A bilingual-only request discards the working translation before delivery. If the engine cannot merge a long document, recovery requires one translation per consecutive part and the ordinary output checks.
 

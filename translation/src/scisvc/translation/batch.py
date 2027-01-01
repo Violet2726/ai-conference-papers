@@ -217,11 +217,20 @@ def translate_batch(session: BoundedOpenAITranslator, prefix: str, source_rows: 
     for group in plan.continuation_groups:
         parts = session.translations.continuation(group)
         if parts is None:
+            # Leave the margin on its original page even if Chinese word
+            # order moves the subject of the sentence across the break.
+            head = group[0]
+            margin = plan.contexts[head["id"]].fixed_prefix
+            body = group
+            if margin:
+                body = [{**head, "input": head["input"].removeprefix(margin)}, *group[1:]]
             try:
-                parts = translate_continuation(session, group)
+                parts = translate_continuation(session, body)
             except ServiceError as error:
                 remember_failure(error)
                 continue
+            if margin:
+                parts[head["id"]] = margin + parts[head["id"]]
             session.translations.remember_continuation(group, parts)
         model_translations.update(parts)
 
