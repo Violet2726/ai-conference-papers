@@ -288,6 +288,16 @@ def _cell_stream(data, a, b, scale, x, y):
     return data[:start] + prefix + data[start:end] + b"\nQ\n" + data[end:]
 
 
+def _to_stream(page):
+    """Map unrotated, crop-relative glyph origins back to PDF user space."""
+    a, b, c, d, e, f = ~page.transformation_matrix
+
+    def point(x, y):
+        return a * x + c * y + e, b * x + d * y + f
+
+    return point
+
+
 def fit_cells(source, page, paths, cells, uses):
     """Keep a hanging punctuation mark and any formula bars in the same coordinate frame."""
     sites = _paint_sites(page)
@@ -297,6 +307,7 @@ def fit_cells(source, page, paths, cells, uses):
     count = 0
     ops = page.get_bboxlog()
     prior = "".join(page.get_text().split())
+    point = _to_stream(page)
     for i, j, first, stop, cell, ink in reversed(cells):
         _, ref, _, a = sites[i]
         _, other, b, _ = sites[j]
@@ -311,8 +322,11 @@ def fit_cells(source, page, paths, cells, uses):
             continue
         data = page.parent.xref_stream(ref)
         u = cell.x1 - 3 - ink.x1 * scale
-        v = (page.rect.height - ink.y0) * (1 - scale)
-        edited = _cell_stream(data, a, b, scale, u, v)
+        # Scale about the top edge of the ink, then align its right edge.
+        # The placement proof below stays in page coordinates.
+        x, y = point(ink.x1, ink.y0)
+        right, top = point(cell.x1 - 3, ink.y0)
+        edited = _cell_stream(data, a, b, scale, right - scale * x, top - scale * y)
         if not edited:
             continue
         page.parent.update_stream(ref, edited)
@@ -402,11 +416,8 @@ def _match_size(mark, base):
     return mark.key[1] == "\ufffd" and abs(base.size - mark.size) > 0.01
 
 
-def _bind_marks(data, moves, height):
-    def key(point):
-        return point[0], height - point[1]
-
-    wanted = {key(g.at): g for a, (b, _) in moves.items() for g in (a, b)}
+def _bind_marks(data, moves, point):
+    wanted = {point(*g.at): g for a, (b, _) in moves.items() for g in (a, b)}
     if len(wanted) != 2 * len(moves):
         return None
     locate = _origin_lookup(wanted)
@@ -442,7 +453,7 @@ def _bind_marks(data, moves, height):
             mf = mf.split()[0] + b" " + bf.split()[1] + b" Tf"
         # Move the mark *before* its base in text order, not only in the
         # rendered image. Copying a formula must keep the two together.
-        matrix = b" 1 0 0 1 %.6f %.6f Tm " % (x, height - y)
+        matrix = b" 1 0 0 1 %.6f %.6f Tm " % point(x, y)
         edits.append((*draw.span(1), b""))
         edits.append((anchor.start(1), anchor.start(1), mf + matrix + draw[4] + b" " + bf + b" "))
     for a, b, chunk in sorted(edits, reverse=True):
@@ -473,10 +484,10 @@ def move_glyph_runs(page, shifts, uses):
         predicted.append(glyph._replace(at=(x + offset[0], y + offset[1])))
     if not any(u or v for u, v in delta):
         return 0
-    height = page.rect.height
+    to_stream = _to_stream(page)
 
     def point(g):
-        return g.at[0], height - g.at[1]
+        return to_stream(*g.at)
 
     index = {}
     for i, g in enumerate(original):
@@ -564,7 +575,7 @@ def restore_accents(source, page, expected, uses):
             continue
         data = page.parent.xref_stream(xr)
         try:
-            edited = _bind_marks(data, moves, page.rect.height)
+            edited = _bind_marks(data, moves, _to_stream(page))
         except ValueError:
             continue
         if not edited:

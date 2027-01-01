@@ -123,7 +123,7 @@ def test_heading_needs_two_matching_rules_and_clear_space(tmp_path, obstacle):
     assert repair_reflow(source, out) == 0
 
 
-@pytest.mark.parametrize("case", ["complete", "missing bottom", "link", "excess"])
+@pytest.mark.parametrize("case", ["complete", "cropped", "missing bottom", "link", "excess"])
 def test_overhanging_cell_keeps_its_formula_and_proves_the_source_frame(tmp_path, case):
     from scisvc.inspection.rendered import rule_collision_pages
 
@@ -131,6 +131,8 @@ def test_overhanging_cell_keeps_its_formula_and_proves_the_source_frame(tmp_path
     for path in (orig, out):
         with pdf.open() as doc:
             page = doc.new_page(width=360, height=260)
+            if case == "cropped":
+                page.set_cropbox(pdf.Rect(11, 9, 354, 249))
             right = 171 if case == "excess" else 179
             page.draw_line((30, 40), (right, 40), width=0.5)
             page.draw_line((30, 40), (30, 155), width=0.5)
@@ -161,7 +163,7 @@ def test_overhanging_cell_keeps_its_formula_and_proves_the_source_frame(tmp_path
         other = doc[0].get_pixmap(clip=pdf.Rect(188, 0, 360, 260)).digest
     before = out.read_bytes()
     edits = repair_reflow(orig, out)
-    if case != "complete":
+    if case not in {"complete", "cropped"}:
         assert edits == 0 and out.read_bytes() == before
         return
     assert edits == 1 and not repair_reflow(orig, out)

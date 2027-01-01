@@ -613,6 +613,46 @@ def test_text_matrix_lookup_requires_a_unique_origin_across_rounding_boundaries(
         conflict(63.115011, 316.974760)
 
 
+def test_cropped_page_rebinds_the_accent_and_moves_only_the_requested_run():
+    from collections import Counter
+
+    from scisvc.translation.graphics import (
+        glyphs,
+        move_glyph_runs,
+        restore_accents,
+        variable_accents,
+    )
+
+    def printed(document, x):
+        page = document.new_page(width=300, height=200)
+        page.set_cropbox(pymupdf.Rect(13, 11, 288, 181))
+        page.insert_font(fontname="helv")
+        ref = document.get_new_xref()
+        document.update_object(ref, "<<>>")
+        document.update_stream(
+            ref,
+            (
+                f"BT /helv 12 Tf 1 0 0 1 {x} 143 Tm <5e> Tj "
+                "/helv 12 Tf 1 0 0 1 64 140 Tm <58> Tj 1 0 0 1 120 140 Tm <41> Tj ET"
+            ).encode(),
+        )
+        page.set_contents(ref)
+        return page
+
+    with pymupdf.open() as original, pymupdf.open() as reflow:
+        source, page = printed(original, 64), printed(reflow, 35)
+        uses = Counter(page.get_contents())
+        expected = Counter(pair for pair, _ in variable_accents(source))
+        assert expected == {("^", "X"): 1}
+        assert not list(variable_accents(page))
+        assert restore_accents(source, page, expected, uses) == 1
+        assert glyphs(page) == glyphs(source)
+        assert move_glyph_runs(page, [(pymupdf.Rect(105, 47, 111, 52), 3, 4)], uses) == 1
+        first, second, last = glyphs(source)
+        assert glyphs(page) == [first, second, last._replace(at=(110, 53))]
+        assert page.cropbox == source.cropbox
+
+
 def test_tex_wide_hat_needs_an_embedded_name_and_a_math_base(monkeypatch):
     from scisvc.translation import accents
 
