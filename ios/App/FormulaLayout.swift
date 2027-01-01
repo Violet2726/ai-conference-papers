@@ -10,6 +10,7 @@ import AppKit
 @MainActor
 struct FormulaLayout {
     static let pixelBudget = 3_000_000
+    static let inlineLimit = 48
     let size: CGSize
     let descent: CGFloat
     let line: MTMathListDisplay
@@ -56,6 +57,39 @@ struct FormulaLayout {
         let offset: CGPoint
         let descent: CGFloat
         var size: CGSize { CGSize(width: CGFloat(bitmap.width) / scale, height: CGFloat(bitmap.height) / scale) }
+    }
+
+    /// One typesetting pass has a single font, contrast, scale and column width.
+    /// Share only immutable pixels. Each occurrence keeps its own TextKit
+    /// attachment, literal source and selection range.
+    @MainActor struct Paragraph {
+        let pointSize: CGFloat
+        let color: MTColor
+        let available: CGFloat
+        let scale: CGFloat
+        private(set) var remaining = FormulaLayout.pixelBudget
+        private struct Key: Hashable {
+            let bytes: Data
+            let display: Bool
+        }
+        private var images: [Key: Raster] = [:]
+
+        init(pointSize: CGFloat, color: MTColor, available: CGFloat, scale: CGFloat) {
+            self.pointSize = pointSize
+            self.color = color
+            self.available = available
+            self.scale = scale
+        }
+
+        mutating func raster(_ latex: String, display: Bool) -> Raster? {
+            let key = Key(bytes: Data(latex.utf8), display: display)
+            if let image = images[key] { return image }
+            guard let layout = FormulaLayout(latex, display: display, pointSize: pointSize,
+                                             color: color, available: available),
+                  let image = layout.raster(scale: scale, budget: &remaining) else { return nil }
+            images[key] = image
+            return image
+        }
     }
 
     /// A script or radical degree can extend beyond the typographic box.

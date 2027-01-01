@@ -57,8 +57,6 @@ private struct SelectableParagraph: UIViewRepresentable {
     @AppStorage("article.spacious") private var spacious = false
     @AppStorage("article.math") private var math = true
 
-    private static let inlineLimit = 48
-
     @MainActor final class TextView: UITextView {
         var projection: MathText.Projection?
         var document: MathText?
@@ -110,7 +108,7 @@ private struct SelectableParagraph: UIViewRepresentable {
             guard let document, bounds.contains(point) else { return nil }
             // Include literal expressions that wrapped because they did
             // not fit inline. Never make a rectangle across multiple lines.
-            for (index, item) in document.formulas.prefix(SelectableParagraph.inlineLimit).enumerated() {
+            for (index, item) in document.formulas.prefix(FormulaLayout.inlineLimit).enumerated() {
                 let visible = projection?.visibleRange(item.range) ?? item.range
                 guard let glyph = textRange(for: visible) else { continue }
                 if visible.length == 1 {
@@ -368,13 +366,12 @@ private struct SelectableParagraph: UIViewRepresentable {
             replacements.append((group.range, line))
         }
         // Bound bitmap memory for very large text and model-generated input.
-        var pixels = FormulaLayout.pixelBudget
-        let candidates = parsed.attachmentCandidates(limit: width > 0 ? Self.inlineLimit : 0, preserving: selections)
+        var paragraph = FormulaLayout.Paragraph(pointSize: font.pointSize, color: color, available: width, scale: scale)
+        let candidates = parsed.attachmentCandidates(limit: width > 0 ? FormulaLayout.inlineLimit : 0,
+                                                    preserving: selections)
         for index in candidates.reversed() {
             let formula = parsed.formulas[index]
-            guard let formulaLayout = FormulaLayout(formula.latex, display: formula.display,
-                                                   pointSize: font.pointSize, color: color, available: width) else { continue }
-            guard let raster = formulaLayout.raster(scale: scale, budget: &pixels) else { continue }
+            guard let raster = paragraph.raster(formula.latex, display: formula.display) else { continue }
             let attachment = NSTextAttachment()
             attachment.image = raster.image
             attachment.bounds = CGRect(origin: CGPoint(x: 0, y: -raster.descent), size: raster.size)

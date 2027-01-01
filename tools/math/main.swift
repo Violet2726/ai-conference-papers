@@ -102,9 +102,71 @@ func ink(_ pixels: UnsafeRawBufferPointer, width: Int, height: Int, pad: Int) ->
     }
 }
 
+#if canImport(SwiftMath)
+/// Use the reader's real field order and per-paragraph pixel budget. The
+/// isolated expression probe above still checks ink outside the final crop.
+@MainActor func checkParagraphs(_ points: CGFloat) throws {
+    var fields = 0, formulas = 0, drawn = 0, additional = 0
+    var baselinePixels = 0, sharedPixels = 0
+    var baselineTime: UInt64 = 0, sharedTime: UInt64 = 0
+    let decoder = JSONDecoder()
+    while let line = readLine() {
+        let items = try decoder.decode([Sample].self, from: Data(line.utf8))
+        fields += 1
+        formulas += items.count
+        autoreleasepool {
+            @MainActor func draw(shared: Bool) -> [FormulaLayout.Raster?] {
+                let start = DispatchTime.now().uptimeNanoseconds
+                var budget = FormulaLayout.pixelBudget
+                var paragraph = FormulaLayout.Paragraph(pointSize: points, color: .black, available: 340, scale: 3)
+                let results = items.prefix(FormulaLayout.inlineLimit).reversed().map { sample in
+                    if shared { return paragraph.raster(sample.latex, display: sample.display) }
+                    let layout = FormulaLayout(sample.latex, display: sample.display, pointSize: points,
+                                               color: .black, available: 340)
+                    return layout?.raster(scale: 3, budget: &budget)
+                }
+                let duration = DispatchTime.now().uptimeNanoseconds - start
+                if shared {
+                    sharedTime += duration
+                    sharedPixels += FormulaLayout.pixelBudget - paragraph.remaining
+                } else {
+                    baselineTime += duration
+                    baselinePixels += FormulaLayout.pixelBudget - budget
+                }
+                return results
+            }
+            // Alternate which path sees the font caches first.
+            let first = fields.isMultiple(of: 2)
+            let a = draw(shared: first), b = draw(shared: !first)
+            for (before, after) in zip(first ? b : a, first ? a : b) {
+                guard let before else {
+                    if after != nil { additional += 1 }
+                    continue
+                }
+                guard let after, before.size == after.size, before.offset == after.offset,
+                      before.descent == after.descent, let x = before.bitmap.dataProvider?.data,
+                      let y = after.bitmap.dataProvider?.data, CFEqual(x, y) else {
+                    fatalError("Paragraph rendering changed a previously usable formula")
+                }
+                drawn += 1
+            }
+        }
+    }
+    let report = ["points": Int(points), "fields": fields, "formulas": formulas, "compared": drawn,
+                  "additional": additional, "baselinePixels": baselinePixels, "sharedPixels": sharedPixels,
+                  "baselineMicroseconds": Int(baselineTime / 1000), "sharedMicroseconds": Int(sharedTime / 1000)]
+    print("PARAGRAPHS\t" + String(decoding: try JSONEncoder().encode(report), as: UTF8.self))
+}
+#endif
+
 @main struct Runner {
     @MainActor static func main() throws {
         _ = NSApplication.shared
+        #if canImport(SwiftMath)
+        if CommandLine.arguments[1] == "--paragraphs" {
+            return try checkParagraphs(CGFloat(Int(CommandLine.arguments[2])!))
+        }
+        #endif
         verifyEdges()
         let folder = URL(fileURLWithPath: CommandLine.arguments[1])
         let first = Int(CommandLine.arguments[2])!

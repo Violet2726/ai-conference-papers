@@ -9,7 +9,10 @@ import { scanMathFields } from './catalog.ts'
 const output = process.argv[2]!
 mkdirSync(output, { recursive: true })
 const formulas = new Map<string, { latex: string; display: boolean; count: number }>()
-const catalog = await scanMathFields((_, spans) => {
+const paragraphs: string[] = []
+const catalog = await scanMathFields((_, spans, reading) => {
+  if (reading.formulas.length)
+    paragraphs.push(JSON.stringify(reading.formulas.map(({ latex, display }) => ({ latex, display }))))
   for (const { latex, display } of spans) {
     const key = JSON.stringify([latex, display])
     const row = formulas.get(key) ?? { latex, display, count: 0 }
@@ -143,10 +146,36 @@ function benchmark(folder: string, reader?: (typeof readers)[number]) {
 const stream = join(output, 'cases.jsonl')
 writeFileSync(stream, cases.map((row) => JSON.stringify(row)).join('\n') + '\n', { flag: 'wx' })
 let engines
+const inline = []
 try {
   const folders = process.argv.slice(3)
   engines = folders.map((folder) => benchmark(folder))
-  if (folders.length) for (const profile of readers) engines.push(benchmark(folders[0]!, profile))
+  if (folders.length) {
+    const binary = join(folders[0]!, 'Probe/.build/release/Probe')
+    for (const profile of readers) {
+      engines.push(benchmark(folders[0]!, profile))
+      if (profile.width !== 340) continue
+      const run = spawnSync(binary, ['--paragraphs', String(profile.points)], {
+        input: paragraphs.join('\n') + '\n',
+        encoding: 'utf8',
+        timeout: 240000,
+        maxBuffer: 16 * 1024 * 1024,
+      })
+      if (run.error) throw run.error
+      const reports = run.stdout.split('\n').filter((line) => line.startsWith('PARAGRAPHS\t'))
+      if (run.status !== 0 || reports.length !== 1)
+        throw Error(profile.engine + ' paragraph comparison failed')
+      const result = JSON.parse(reports[0]!.split('\t')[1]!)
+      if (
+        result.points !== profile.points ||
+        result.fields !== paragraphs.length ||
+        result.formulas !== catalog.readerFormulas ||
+        !result.compared
+      )
+        throw Error('Incomplete reader comparison')
+      inline.push(result)
+    }
+  }
 } finally {
   unlinkSync(stream)
 }
@@ -156,6 +185,7 @@ const report = {
   katexParsed: accepted,
   examples,
   engines,
+  inline,
 }
 writeFileSync(join(output, 'coverage.json'), JSON.stringify(report, null, 2))
 console.log(JSON.stringify(report))
