@@ -8,8 +8,46 @@ from scisvc.vocabulary import (
     FUNCTION_WORDS,
     HEADING_WORDS,
     NAME_PARTICLES,
+    REFERENCE_ABBREVIATIONS,
     REFERENCE_LABEL_WORDS,
 )
+
+# Count and repair the same source sentences. Equations often define
+# several symbols inside one sentence using parenthetical abbreviations.
+_ABBREVIATIONS = REFERENCE_ABBREVIATIONS | {
+    "al",
+    "approx",
+    "cf",
+    "dr",
+    "i.e",
+    "e.g",
+    "eqs",
+    "no",
+    "resp",
+    "vs",
+    "w.r.t",
+}
+_ABBREVIATION_END = re.compile(
+    r"(?<![A-Za-z])(?:" + "|".join(map(re.escape, sorted(_ABBREVIATIONS))) + r")\.$", re.I
+)
+_SENTENCE_GAP = re.compile(r"(?<=[.!?])\s+(?=[A-Z\[\"“'(])")
+
+
+def abbreviation_end(value: str) -> bool:
+    return bool(_ABBREVIATION_END.search(value))
+
+
+def source_sentences(text: str):
+    """Split protected prose only at a plausible new sentence."""
+    start = 0
+    for gap in _SENTENCE_GAP.finditer(text):
+        if not _ABBREVIATION_END.search(text, max(0, gap.start() - 24), gap.start()):
+            if piece := text[start : gap.start()].strip():
+                yield piece
+            start = gap.end()
+    if tail := text[start:].strip():
+        yield tail
+
 
 # Parenthetical author lists have two common styles, with and without
 # a comma before the year. A PDF font may encode an accent as a separate

@@ -168,6 +168,12 @@ def _untranslated_english_fragments(
     for source_run in source_pair_runs:
         for start in range(len(source_run) - 1):
             phrase = source_run[start : start + 2]
+            # A single function word can link the same two content words.
+            # Require uninterrupted lowercase running prose. Leave glosses
+            # and identifiers to their own checks.
+            linked = phrase[1] in FUNCTION_WORDS and start + 2 < len(source_run)
+            if linked:
+                phrase = source_run[start : start + 3]
             content_words = [
                 word for word in phrase if word not in FUNCTION_WORDS and word not in acronyms
             ]
@@ -175,6 +181,13 @@ def _untranslated_english_fragments(
                 len(content_words) == 2
                 and sum(len(word) for word in content_words) >= 8
                 and phrase in output_word_positions
+                and (
+                    not linked
+                    or re.search(
+                        r"(?<![A-Za-z0-9_(（-])" + r"\s+".join(phrase) + r"(?![A-Za-z0-9_)）-])",
+                        translated,
+                    )
+                )
             ):
                 # A short unchanged phrase need not contain one of the
                 # common-residue words: two source-backed content words

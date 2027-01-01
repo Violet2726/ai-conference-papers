@@ -167,3 +167,24 @@ def test_one_han_character_completes_a_short_math_instruction():
     )
 
     assert required_han_count(source, layout_label="fallback_line") == 2
+
+
+def test_formula_glosses_use_the_same_boundaries_for_coverage_and_repair():
+    from scisvc.protection import protect
+    from scisvc.quality.fields import _source_prose_sentence_count, _validate_sentence_completeness
+    from scisvc.translation.pieces import _split_sentences
+
+    definition = (
+        "The first parameter (resp. Second parameter) defines the population mean "
+        "(resp. Sample mean) used for these measurements (resp. The held out data)."
+    )
+    conclusion = "We apply the same normalization to both groups."
+    source = definition + " " + conclusion
+    assert _source_prose_sentence_count(source) == 2
+    assert _split_sentences(protect(source)[0]) == [definition, conclusion]
+    _validate_sentence_completeness(
+        source, "两个参数分别对应总体均值和样本均值。两组采用相同的归一化方法。", "paragraph"
+    )
+    extra = " We publish the data. We record the estimates. Both methods improve results."
+    with pytest.raises(ServiceError, match="omit whole sentences"):
+        _validate_sentence_completeness(source + extra, "只报告了一项结果。", "paragraph")

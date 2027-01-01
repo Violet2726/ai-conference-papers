@@ -407,6 +407,55 @@ def test_compound_requires_source_match_and_chinese_context():
     assert label in without_retained_labels("We ran another test.", translated)
 
 
+@pytest.mark.parametrize("reference", ["(Rao et al., 2021)", "[25]", "(LabX, 2023)"])
+def test_a_cited_multiword_identifier_survives_only_with_its_own_reference(reference):
+    from scisvc.quality.names import without_retained_labels
+
+    name = "News-is-all-you-read-mini"
+    source = f"We use the {name} {reference} dataset for testing."
+    translated = f"采用 {name} {reference} 数据集进行测试。"
+    assert name not in without_retained_labels(source, translated)
+    assert not _untranslated_english_fragments(source, translated)
+    assert name in without_retained_labels(source, translated + translated)
+    assert name in without_retained_labels(source, translated.replace(reference, "[29]"))
+    assert name in without_retained_labels(source, translated.replace(reference, ""))
+    assert name in without_retained_labels(source.replace(name, name.upper()), translated)
+    assert name in without_retained_labels(source, source)
+    assert _untranslated_english_fragments(
+        source, translated.replace("数据集进行测试", "dataset for testing 进行测试")
+    )
+
+
+def test_cited_names_keep_wrapped_identifiers_but_do_not_consume_other_prose():
+    from scisvc.quality.names import without_retained_labels
+
+    name = "Answers-for-everyone-small"
+    source = f"We test {name} (<style id='2'>Yang</style>, 2020) in the wild."
+    translation = "我们使用 Answers-\nfor-everyone-small （Yang，2020）进行实验。"
+    assert "Answers" not in without_retained_labels(source, translation)
+    assert "Answers" in without_retained_labels(source, translation.replace("2020", "2021"))
+    title = "Needle-in-a-Haystack [2]"
+    assert title in without_retained_labels(title, f"采用 {title}。另见 {title}。")
+
+
+def test_lowercase_phrases_need_contiguous_evidence_and_two_content_words():
+    source = "The output of training is used to derive this bound."
+    assert "output of training" in _untranslated_english_fragments(
+        source, "我们将 output of training 用于推导该界限。"
+    )
+    for translated in (
+        "我们将训练输出（output of training）用于推导该界限。",
+        "我们将 Output of Training 用于推导该界限。",
+        "我们将 output-of-training 用于推导该界限。",
+        "我们将 output 以及另外的 of training 用于推导该界限。",
+    ):
+        assert "output of training" not in _untranslated_english_fragments(source, translated)
+    assert not _untranslated_english_fragments(
+        "We use BLUE together with the word blue for testing.",
+        "我们用 BLUE 以及单词 blue for testing 进行测试。",
+    )
+
+
 def test_subscripted_function_is_not_a_preposition():
     f = "A<style id='7'>T</style>(·)"
     source = f"Let the performance metric be denoted as {f}."

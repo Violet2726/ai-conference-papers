@@ -17,7 +17,7 @@ from scisvc.inspection.source_index import folded_word_stream, index_source, res
 from scisvc.inspection.words import _english_words, _retained_title_matches
 from scisvc.literals import sequence_tokens, serialized_input
 from scisvc.quality.language import _has_han
-from scisvc.quality.names import without_declared_names
+from scisvc.quality.names import without_cited_names, without_declared_names
 from scisvc.quality.residual import _untranslated_english_fragments
 from scisvc.text_normalization import comparison_surface
 from scisvc.text_shape import strip_urls
@@ -255,6 +255,7 @@ def _unchanged_english_run(
         # before the prose-only pass removes standalone abbreviations.
         output = output_for_source(block_index)
         if _has_han(output):
+            output = without_cited_names(source_blocks[block_index], output)
             output = without_declared_names(source_blocks[block_index], output)
         output = re.sub(r"\b[A-Z]{2,}\b", " ", output)
         output = without_other_retained_titles(block_index, output)

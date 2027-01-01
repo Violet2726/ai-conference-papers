@@ -15,7 +15,7 @@ from scisvc.quality.language import (
 from scisvc.quality.numbers import _validate_preserved_numbers
 from scisvc.quality.residual import _unexpected_english_tokens
 from scisvc.quality.rich_text import _validate_rich_tags
-from scisvc.text_shape import CODE_PATTERN, LAYOUT_TOKEN_PATTERN, MARKER_PATTERN
+from scisvc.text_shape import CODE_PATTERN, LAYOUT_TOKEN_PATTERN, MARKER_PATTERN, source_sentences
 
 ACADEMIC_CHINESE_GUIDANCE = (
     "采用准确、自然的中文学术表达，统一题名和正文中的术语。可拆分长句，保持修饰关系和列举次序。"
@@ -93,14 +93,6 @@ def has_unwanted_translation_prefix(text: str, source: str = "") -> bool:
     )
 
 
-_PROSE_SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?])\s+(?=[A-Z\"“'(])")
-
-
-_PROSE_SENTENCE_ABBREVIATIONS = frozenset(
-    {"al", "approx", "cf", "dr", "eq", "fig", "figs", "i.e", "e.g", "no", "sec", "tab", "vs"}
-)
-
-
 def _source_prose_sentence_count(source: str) -> int:
     """Count prose sentences in the source, ignoring protected values.
 
@@ -114,22 +106,9 @@ def _source_prose_sentence_count(source: str) -> int:
     plain = MARKER_PATTERN.sub(" ", plain)
     plain = LAYOUT_TOKEN_PATTERN.sub(" ", plain)
     plain = CODE_PATTERN.sub(" ", plain)
-    pieces = [piece.strip() for piece in _PROSE_SENTENCE_BOUNDARY.split(plain.strip())]
-    merged: list[str] = []
-    for piece in pieces:
-        if not piece:
-            continue
-        previous_word = ""
-        if merged:
-            words = re.findall(r"[A-Za-z]+(?:\.[A-Za-z]+)?", merged[-1])
-            previous_word = words[-1].casefold() if words else ""
-        if merged and previous_word in _PROSE_SENTENCE_ABBREVIATIONS:
-            merged[-1] = f"{merged[-1]} {piece}"
-        else:
-            merged.append(piece)
     return sum(
         1
-        for piece in merged
+        for piece in source_sentences(plain)
         if sum(1 for word in re.findall(r"[A-Za-z][A-Za-z-]*", piece) if word.islower()) >= 3
     )
 

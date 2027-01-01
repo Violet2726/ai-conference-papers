@@ -21,8 +21,8 @@ from scisvc.text_shape import (
     ENGINE_PLACEHOLDER_PATTERN,
     MARKER_PATTERN,
     RICH_TAG_PATTERN,
+    abbreviation_end,
 )
-from scisvc.translation.pieces import _SENTENCE_ABBREVIATIONS
 from scisvc.vocabulary import FUNCTION_WORDS, REFERENCE_NAMES
 
 
@@ -255,7 +255,7 @@ def _continuation_shape(
         words = re.findall(r"[A-Za-z]+(?:\.[A-Za-z]+)?", ending)
         last_word = words[-1].casefold() if words else ""
         if (
-            last_word not in _SENTENCE_ABBREVIATIONS
+            not abbreviation_end(ending)
             and len(last_word) != 1
             and not re.search(r"(?:[A-Z]\.)+$", ending)
         ):

@@ -5,16 +5,7 @@ import re
 from scisvc.errors import ServiceError
 from scisvc.protection import restore
 from scisvc.quality.rich_text import _rich_tags_balanced
-from scisvc.text_shape import MARKER_PATTERN, RICH_TAG_PATTERN
-from scisvc.vocabulary import REFERENCE_ABBREVIATIONS
-
-_SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?])\s+(?=[A-Z\[\"“'(])")
-
-
-_SENTENCE_ABBREVIATIONS = REFERENCE_ABBREVIATIONS | frozenset(
-    {"al", "approx", "cf", "dr", "i.e", "e.g", "no", "vs"}
-)
-
+from scisvc.text_shape import MARKER_PATTERN, RICH_TAG_PATTERN, source_sentences
 
 _MAX_SENTENCE_PIECES = 12
 
@@ -27,17 +18,9 @@ def _split_sentences(protected_source: str) -> list[str]:
     fragments merge into their neighbour, and the piece count is bounded so
     one paragraph can never fan out into unbounded model requests.
     """
-    raw = [piece.strip() for piece in _SENTENCE_BOUNDARY.split(protected_source.strip())]
-    raw = [piece for piece in raw if piece]
     merged: list[str] = []
-    for piece in raw:
-        previous_word = ""
-        if merged:
-            words = re.findall(r"[A-Za-z]+(?:\.[A-Za-z]+)?", merged[-1])
-            previous_word = words[-1].casefold() if words else ""
-        if merged and (
-            previous_word in _SENTENCE_ABBREVIATIONS or len(re.findall(r"[A-Za-z]{2,}", piece)) < 2
-        ):
+    for piece in source_sentences(protected_source):
+        if merged and len(re.findall(r"[A-Za-z]{2,}", piece)) < 2:
             merged[-1] = f"{merged[-1]} {piece}"
         else:
             merged.append(piece)
