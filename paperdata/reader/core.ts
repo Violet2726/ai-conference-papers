@@ -65,13 +65,24 @@ export class Core {
       )
   }
 
-  static async open(store?: Store, module?: WebAssembly.Module) {
-    if (module) return new Core(module, store)
+  // A same-origin worker can structured-clone a verified module. Its linear
+  // memory and paper data remain in the worker. Offline probes with their own
+  // version pass a module to open() directly and never replace this binding.
+  static module(verified?: WebAssembly.Module) {
+    if (verified) compiled ??= Promise.resolve(verified)
     compiled ??= compile().catch((error) => {
       compiled = undefined
       throw error
     })
-    return new Core(await compiled, store)
+    return compiled
+  }
+
+  static local(module: WebAssembly.Module) {
+    return new Core(module)
+  }
+
+  static async open(store?: Store, module?: WebAssembly.Module) {
+    return new Core(module ?? (await Core.module()), store)
   }
 
   private invoke<T>(request: Uint8Array, body: Uint8Array): Result<T> {

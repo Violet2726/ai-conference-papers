@@ -1,3 +1,4 @@
+import { prepareMath } from '../src/data/math.ts'
 import { minimal } from '../../contracts/catalog.ts'
 import { reviewSignals } from '../../contracts/translation.ts'
 import { readFile } from 'node:fs/promises'
@@ -13,6 +14,8 @@ import { formats } from '../../contracts/formats.ts'
 import type { Format } from '../../contracts/formats.ts'
 import { excerpt } from '../src/ui/snippet.ts'
 import { backupFiles, translationKey, validateBackup, byteLimit } from '../../contracts/backup.ts'
+
+await prepareMath()
 
 const root = '../.checks/example'
 const raw = async (name: string) => new Uint8Array(await readFile(join(root, name)))

@@ -1,0 +1,64 @@
+import Foundation
+import Testing
+@testable import PapersCore
+
+@Test func selectedEquationRestoresItsExactSourceOnce() throws {
+    let source = #"👩🏽‍🔬 é α $x_i$ and $\\beta + 1$, bad $\unknown{z}$."#
+    let text = try MathText(source)
+    #expect(text.formulas.map(\.latex) == ["x_i", #"\beta + 1"#, #"\unknown{z}"#])
+    let layout = text.projection(attachments: [0, 1])
+    let visible = "👩🏽‍🔬 é α \u{fffc} and \u{fffc}, bad $\\unknown{z}$." as NSString
+    #expect(layout.length == visible.length)
+    #expect(layout.quote(NSRange(location: 0, length: layout.length)) == source)
+    #expect(layout.quote(visible.range(of: "\u{fffc} and \u{fffc}")) == #"$x_i$ and $\\beta + 1$"#)
+    #expect(layout.quote(visible.range(of: "and")) == "and")
+    #expect(layout.quote(visible.range(of: "unknown")) == "unknown")
+    let inside = (source as NSString).range(of: "beta")
+    let hit = try #require(layout.visibleRange(inside))
+    #expect(hit.length == 1)
+    #expect(layout.quote(hit) == #"$\\beta + 1$"#)
+    #expect(layout.originalRange(hit) == text.formulas[1].range)
+    for start in 0...layout.length {
+        for end in start...layout.length {
+            let span = NSRange(location: start, length: end - start)
+            let raw = try #require(layout.originalRange(span))
+            #expect(layout.visibleRange(raw) == span)
+        }
+    }
+}
+
+@Test func displayAndInlineMathKeepProseAndPricesLiteral() throws {
+    let source = #"$15 billion paid in $35 increments. \$1.20 \(x\) \[x^2\] $$a$$"#
+    let text = try MathText(source)
+    #expect(text.formulas.map(\.display) == [false, true, true])
+    #expect(text.formulas.map(\.latex) == ["x", "x^2", "a"])
+    let layout = text.projection(attachments: [])
+    #expect(layout.length == source.utf16.count)
+    for f in text.formulas {
+        #expect(layout.quote(f.range) == (source as NSString).substring(with: f.range))
+    }
+}
+
+@Test func invalidSelectionAndIncompleteFormulaNeverCorruptAnExcerpt() throws {
+    let text = try MathText("🧮 $x$ $unfinished{z$")
+    #expect(text.formulas.count == 1)
+    let layout = text.projection(attachments: [0])
+    for bad in [NSRange(location: NSNotFound, length: 1), NSRange(location: -1, length: 1),
+                NSRange(location: 1, length: Int.max), NSRange(location: 0, length: -5)] {
+        #expect(layout.originalRange(bad) == nil)
+        #expect(layout.visibleRange(bad) == nil)
+        #expect(layout.quote(bad) == nil)
+    }
+    #expect(layout.quote(NSRange(location: 0, length: 1)) == nil)
+    #expect(layout.quote(NSRange(location: layout.length, length: 1)) == nil)
+    #expect(layout.quote(NSRange(location: 3, length: 1)) == "$x$")
+}
+
+@Test func typographicEscapesDoNotChangeTheSourceOrTheFollowingHit() throws {
+    let text = try MathText(#"增长 $11.25%$ 👍🏽 per epoch"#)
+    #expect(text.formulas.map(\.latex) == [#"11.25\%"#])
+    let layout = text.projection(attachments: [0])
+    #expect(layout.quote(NSRange(location: 3, length: 1)) == "$11.25%$")
+    let visible = try #require(layout.visibleRange((text.source as NSString).range(of: "epoch")))
+    #expect(layout.quote(visible) == "epoch")
+}

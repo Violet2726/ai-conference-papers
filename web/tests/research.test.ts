@@ -1,3 +1,4 @@
+import { prepareMath, mathSpans } from '../src/data/math.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { queryFrom } from '../../contracts/query.ts'
@@ -5,9 +6,21 @@ import type { Card, Paper, Match } from '../../contracts/catalog.ts'
 import { readFile } from 'node:fs/promises'
 import { Engine } from '../src/data/engine.ts'
 import { Store } from '../../paperdata/reader/snapshot.ts'
-import { excerpt, fragments, richText, mathSpans } from '../src/ui/snippet.ts'
+import { excerpt, fragments, richText } from '../src/ui/snippet.ts'
 import { searchText, searchInput, listFilter, listMarks, inList } from '../src/ui/search.ts'
 import { notebook } from '../src/library/notebook.ts'
+
+await prepareMath()
+
+test('notation keeps the original UTF-16 selection after formatting', () => {
+  const source = '🧮 $11.25%$ followed by $x$'
+  const [percent, x] = [...mathSpans(source)]
+  assert.equal(percent?.index, 3)
+  assert.equal(percent?.latex, '11.25\\%')
+  assert.equal(source.slice(percent!.index, percent!.end), '$11.25%$')
+  assert.equal(source.slice(x!.index, x!.end), '$x$')
+  assert.deepEqual([...mathSpans(source + '\ud800')], [])
+})
 
 const sample = async (path: string) => new Uint8Array(await readFile('../.checks/example/' + path))
 const engine = new Engine(

@@ -1,4 +1,5 @@
 import { CatalogFailure } from '../../../contracts/catalog.ts'
+import { prepareMath } from './math.ts'
 import type { CatalogInfo } from '../../../contracts/catalog.ts'
 import type { Task, Input, Output, Response } from './rpc.ts'
 
@@ -39,8 +40,13 @@ export class BrowserCatalog {
         return
       }
       this.remove(msg.id)
-      if (msg.ok) req.resolve(msg.data)
-      else req.reject(new CatalogFailure(msg.code, msg.error))
+      if (!msg.ok) req.reject(new CatalogFailure(msg.code, msg.error))
+      else if (msg.module !== undefined) {
+        const ready = () => req.resolve(msg.data)
+        // The catalog stays usable with literal TeX if a second local read
+        // is unavailable in a browser without module cloning.
+        void prepareMath(msg.module ?? undefined).then(ready, ready)
+      } else req.resolve(msg.data)
     }
     const stop = () => {
       if (this.worker !== w) return

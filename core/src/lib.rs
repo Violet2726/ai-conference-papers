@@ -13,6 +13,7 @@ mod citation;
 mod equation;
 mod error;
 mod identity;
+mod math;
 mod page;
 mod positions;
 mod publication;

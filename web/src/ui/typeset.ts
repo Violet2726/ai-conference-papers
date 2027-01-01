@@ -1,13 +1,4 @@
-import { mathSpans } from './snippet.ts'
-
-// Some catalog sources double-escape control sequences. A bare pair is
-// a hard line break in KaTeX. Restrict decoding to inline commands and
-// leave environments, explicit rows and ambiguous escapes untouched.
-export function presentation(body: string, display: boolean) {
-  if (display || !body.includes('\\\\') || /&|\\(?:begin|end)\b|\\\\(?![a-zA-Z{}|%#,!])/.test(body))
-    return body
-  return body.replaceAll('\\\\', '\\')
-}
+import { mathSpans } from '../data/math.ts'
 
 type Pending = { frame: HTMLElement; body: string; display: boolean }
 
@@ -43,7 +34,7 @@ function prepare(el: HTMLElement, pending: Pending[]) {
       frame.title = value.slice(m.index, m.end)
       if (!native) {
         frame.textContent = frame.title
-        pending.push({ frame, body: m.body, display: m.display })
+        pending.push({ frame, body: m.latex, display: m.display })
       }
       out.append(value.slice(head, m.index), frame)
       head = m.end
@@ -78,7 +69,7 @@ export function typeset(el: HTMLElement) {
       if (!active || !el.isConnected) return
       for (const { frame, body, display } of pending) {
         try {
-          katex.render(presentation(body, display), frame, {
+          katex.render(body, frame, {
             displayMode: display,
             trust: false,
             maxExpand: 200,

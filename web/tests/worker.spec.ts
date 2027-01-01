@@ -37,6 +37,8 @@ test('production worker matches SDK in the browser', async ({ page }) => {
     }
     const start = await ask('init', { base: document.baseURI })
     if (!start.ok) throw new Error(start.error)
+    if (!(start.module instanceof WebAssembly.Module) || WebAssembly.Module.imports(start.module).length)
+      throw new Error('Expected the shared, host-independent module')
     return { ask, stop: () => w.terminate() }
   }, '/assets/' + file)
   for (const c of expected.cases) {

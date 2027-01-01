@@ -1436,10 +1436,59 @@ test('inline operator escapes display the notation while copying the catalog sou
   const source = await copyRange(area)
   expect(source).toContain(String.raw`e{\bf f}fici{\bf e}nt`)
   expect(source).toContain(String.raw`\(\lambda\)-returns`)
+  await lookup(page, 'iclr-2025-4iFSBgxvIO')
+  await title(page).first().click()
+  const percentage = area.locator('.tex[title="$11.25%$"]')
+  await expect(percentage.locator('.katex-html')).toContainText('11.25%')
+  expect(await copyRange(area)).toContain('$11.25%$')
   await lookup(page, 'acl-2026-long.2122')
   await title(page).first().click()
   await expect(area).toContainText('below 10% across all tested datasets')
   await expect(math).toHaveCount(0)
+})
+
+test('the verified worker keeps serving papers when module sharing and local compilation fail', async ({
+  page,
+}) => {
+  test.skip(!full, 'published paper with inline math')
+  await page.context().route('**/assets/worker-*.js', async (route) => {
+    const response = await route.fetch()
+    const guard = [
+      'const deliver = self.postMessage.bind(self);',
+      'self.postMessage = (data) => {',
+      '  if (data.module) throw new DOMException("Cannot clone module", "DataCloneError");',
+      '  deliver(data);',
+      '};',
+    ].join('\n')
+    await route.fulfill({ response, body: guard + '\n' + (await response.text()) })
+  })
+  await page.addInitScript(() => {
+    WebAssembly.compile = async () => {
+      document.documentElement.setAttribute('data-compilation-blocked', 'yes')
+      throw new WebAssembly.CompileError('Unavailable in the window')
+    }
+  })
+  await lookup(page, 'iclr-2025-4iFSBgxvIO')
+  await expect(page.locator('html')).toHaveAttribute('data-compilation-blocked', 'yes')
+  await title(page).first().click()
+  const area = page.locator('.reader p.abstract .rich')
+  await expect(area).toContainText('$11.25%$')
+  // There is no rendered span to intercept. Exercise the browser's default
+  // copy and paste, which dispatching a synthetic clipboard event cannot do.
+  const original = await area.evaluate((el) => {
+    const selection = getSelection()!
+    selection.selectAllChildren(el)
+    return selection.toString()
+  })
+  expect(original).toContain('$11.25%$')
+  await page.keyboard.press('ControlOrMeta+c')
+  const destination = await page.context().newPage()
+  await destination.setContent('<textarea></textarea>')
+  const field = destination.getByRole('textbox')
+  await field.focus()
+  await destination.keyboard.press('ControlOrMeta+v')
+  await expect(field).toHaveValue(original)
+  await destination.close()
 })
 
 test('styled sentences reflow and a partial excerpt does not acquire unselected words', async ({

@@ -2,6 +2,7 @@ import type { Pin } from '../../../contracts/catalog.ts'
 import { CatalogFailure, fail } from '../../../contracts/catalog.ts'
 import { Store, sameOriginReader } from '../../../paperdata/reader/snapshot.ts'
 import { Engine } from './engine.ts'
+import { Core } from '../../../paperdata/reader/core.ts'
 import { dispatch } from './dispatch.ts'
 import type { Request, Response } from './rpc.ts'
 
@@ -31,7 +32,16 @@ self.onmessage = async ({ data: msg }: MessageEvent<Request>) => {
     const data = await dispatch(engine, msg, ctrl.signal, (progress, total) =>
       send({ id, progress, total }),
     )
-    if (!ctrl.signal.aborted) send({ id, ok: true, data })
+    if (ctrl.signal.aborted) return
+    if (msg.method === 'init') {
+      try {
+        send({ id, ok: true, data, module: await Core.module() })
+      } catch (error) {
+        if (!(error instanceof DOMException && error.name === 'DataCloneError')) throw error
+        // Some browser contexts cannot clone modules between realms.
+        send({ id, ok: true, data, module: null })
+      }
+    } else send({ id, ok: true, data })
   } catch (e) {
     if (ctrl.signal.aborted) return
     // The failed operation no longer needs its other in-flight blocks.

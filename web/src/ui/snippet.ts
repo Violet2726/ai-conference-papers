@@ -1,3 +1,4 @@
+import { mathSpans, type Formula } from '../data/math.ts'
 import { isWebURL } from '../../../contracts/catalog.ts'
 import type { Match } from '../../../contracts/catalog.ts'
 
@@ -85,63 +86,6 @@ export function texSelection(s: Selection) {
       eq.replaceWith(eq.title)
   }
   return fragment.textContent
-}
-
-interface Formula {
-  index: number
-  end: number
-  body: string
-  display: boolean
-}
-
-// Dollar signs can delimit formulas or denote money. Parse each balanced
-// span before marking, linking, clipping or typesetting any part of it.
-export function* mathSpans(text: string): Generator<Formula> {
-  if (text.length > 100000) return
-  const start = /(?<!\\)(?:\$\$?|\\[[(])/g
-  let match: RegExpExecArray | null
-  while ((match = start.exec(text))) {
-    const left = match[0]
-    const right = left === '\\(' ? '\\)' : left === '\\[' ? '\\]' : left
-    const display = left === '$$' || left === '\\['
-    const from = start.lastIndex
-    const end = Math.min(text.length, from + (display ? 1800 : 900) + 1)
-    let depth = 0
-    let plain = ''
-    for (let i = from; i < end; i++) {
-      const ch = text[i]!
-      if (ch === '\n' || (ch === '\\' && text[i + 1] === '\n')) break
-      if (!depth && text.startsWith(right, i)) {
-        const body = text.slice(from, i)
-        if (!body.trim() || /^\\+$/.test(body)) break
-        // For an ambiguous dollar pair, prefer literal prices and running
-        // prose to losing the spaces. Only inspect text outside TeX groups.
-        if (left === '$') {
-          const surface = plain.replace(/\\(?:[a-zA-Z]+|.)/g, '#')
-          if (/\b[a-zA-Z]{2,}(\s+[a-z]{2,}){2}\b/.test(surface)) break
-          if (
-            /^\s*\d/.test(surface) &&
-            (/\s+[a-zA-Z]{2,}\b/.test(surface) ||
-              (!/[\\^_{}]/.test(plain) && /\d/.test(text[i + 1] ?? '')))
-          )
-            break
-          if (/\s$/.test(body) && /^\\[a-zA-Z]/.test(text.slice(i + 1, i + 3))) break
-        }
-        start.lastIndex = i + right.length
-        yield { index: match.index, end: start.lastIndex, body, display }
-        break
-      }
-      if (ch === '\\') {
-        if (!depth) plain += text.slice(i, i + 2)
-        i++
-      } else if (ch === '{') {
-        depth++
-      } else if (ch === '}') {
-        if (!depth) break
-        if (!--depth) plain += '{}'
-      } else if (!depth) plain += ch
-    }
-  }
 }
 
 // Read only groups composed of styled text. A formula inside the group,

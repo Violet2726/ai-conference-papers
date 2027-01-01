@@ -27,6 +27,6 @@ export type Output<K extends Task> = Calls[K][1]
 export type Request =
   { [K in Task]: { id: number; method: K; data: Input<K> } }[Task] | { id: number; method: 'cancel' }
 export type Response =
-  | { id: number; ok: true; data: Output<Task> }
+  | { id: number; ok: true; data: Output<Task>; module?: WebAssembly.Module | null }
   | { id: number; ok: false; code: string; error: string }
   | { id: number; progress: number; total: number }
