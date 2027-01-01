@@ -277,6 +277,37 @@ def test_separate_diacritics_do_not_make_the_author_block_reflow():
     assert result.names[result.boxes[1].cls] == GRID_LAYOUT
 
 
+def test_wrapped_institutions_must_match_the_printed_author_indices():
+    title = SimpleNamespace(cls=0, xyxy=[120, 24, 490, 43])
+    authors = SimpleNamespace(cls=1, xyxy=[120, 51, 470, 78])
+    names = (125, 54, 463, 74, "Liu Yu¹, Dana Shaw², and Boris Kovačič¹,²")
+    abstract = (122, 138, 212, 156, "Abstract")
+    for indices, suffix, expected in (
+        ("1 2", "University of Technology", GRID_LAYOUT),
+        ("1 3", "University of Technology", "plain text"),
+        ("1 2", "University of Technology. The two sites share the same data.", "plain text"),
+        ("1 2", "We compare these models using a random sample", "plain text"),
+        ("1 2", "We use annotations from the local Research Institute", "plain text"),
+    ):
+        first, second = indices.split()
+        authors.cls = 1
+        addresses = SimpleNamespace(cls=1, xyxy=[120, 85, 489, 122])
+        layout = SimpleNamespace(
+            names={0: "title", 1: "plain text"}, boxes=[addresses, title, authors]
+        )
+        text = (
+            f"{first} School of Economics in collaboration with the Institute for Policy\n"
+            f"and the Faculty of Commerce {second} {suffix}"
+        )
+        # The extractor bundled the left column identifier into the same text block.
+        block = (18, 87, 486, 120, text + "\nDOI: 10.0000/example")
+        words = [(21, 109, 64, 120, "DOI:"), (66, 109, 105, 120, "10.0000/example")]
+        words.extend((126, 87, 408, 119, word) for word in text.split())
+        keep_byline(layout, [names, block, abstract], 800, words)
+        assert layout.names[authors.cls] == GRID_LAYOUT
+        assert layout.names[addresses.cls] == expected
+
+
 def test_address_field_preserves_the_printed_order_without_exempting_prose():
     names = SimpleNamespace(cls=1, xyxy=[50, 49, 350, 101])
     header = SimpleNamespace(cls=0, xyxy=[56, 24, 295, 42])

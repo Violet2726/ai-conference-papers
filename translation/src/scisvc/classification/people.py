@@ -284,16 +284,39 @@ def is_affiliation_line(text: str) -> bool:
     plain = _SINGLE_EMAIL.sub(" ", plain)
     plain = re.sub(r"\{[vf]\d+\}", " ", plain)
     plain = plain.strip().removesuffix(".").rstrip()
+    return _institution(plain)
+
+
+def _institution(plain: str, *, indexed: bool = False) -> bool:
     plain = re.sub(r"\b([A-Z])\.", r"\1", plain)
     if re.search(r"[.!?;:]|@|https?://", plain):
         return False
     words = re.findall(r"[^\W\d_]+", plain, flags=re.UNICODE)
+    if not 2 <= len(words) <= 18 or not any(
+        _fold_word(word) in _ORGANIZATION_WORDS for word in words
+    ):
+        return False
+    if indexed:
+        # Linked names may contain a descriptive phrase between two
+        # institutions. Both ends must still read as proper names.
+        return (
+            words[0][0].isupper()
+            and words[-1][0].isupper()
+            and _fold_word(words[0]) not in _PROSE_MARKERS
+        )
     connectors = {"of", "the", "and", "for", "at", "in", "de", "von"}
-    return bool(
-        2 <= len(words) <= 18
-        and any(_fold_word(word) in _ORGANIZATION_WORDS for word in words)
-        and all(word.istitle() or word.isupper() or word.casefold() in connectors for word in words)
-    )
+    return all(word.istitle() or word.isupper() or word.casefold() in connectors for word in words)
+
+
+def indexed_affiliations(authors: str, text: str) -> bool:
+    """A wrapped institution list must account for the preceding byline's labels."""
+    indices = set(re.findall(r"\d+", unicodedata.normalize("NFKC", authors)))
+    if len(indices) < 2:
+        return False
+    parts = re.split(r"(\d+)", unicodedata.normalize("NFKC", text))
+    if parts[0].strip() or sorted(parts[1::2]) != sorted(indices):
+        return False
+    return all(_institution(entry, indexed=True) for entry in parts[2::2])
 
 
 def has_readable_prose(text: str) -> bool:
