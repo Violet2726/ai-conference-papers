@@ -16,7 +16,7 @@ LICENSE = "https://creativecommons.org/licenses/by/4.0/"
 
 
 def download(sample: dict, destination: Path) -> None:
-    url = sample["url"].rstrip("/") + ".pdf"
+    url = sample.get("pdf_url") or sample["url"].rstrip("/") + ".pdf"
     subprocess.run(
         [
             "curl",
@@ -62,10 +62,14 @@ def prepare(name: str, directory: Path, model: str, *, summaries: bool = True) -
         f"{rights}. {sample['url']}",
         f"CC BY 4.0 {LICENSE}",
         "Changes include machine translation, reflow and a side-by-side layout.",
-        "checkpoint.json contains unreviewed model replies keyed by digest for offline diagnosis.",
-        "It includes rejected translations and incomplete phrases.",
+        "checkpoint.json records unreviewed replies and acknowledged glossary length stops.",
+        "It may include rejected translations and incomplete phrases.",
         f"{model}. No model weights included.",
     ]
+    if (pages := sample["pages"]) != "all":
+        lines.append(f"Translated source pages {pages['first']}–{pages['last']}.")
+    if "pdf_url" in sample:
+        lines.append("Publisher PDF " + sample["pdf_url"])
     if summaries and name in READER_PAPERS:
         references = [
             {key: record[key] for key in ("paper_id", "authors", "source_url", "title", "abstract")}
@@ -111,7 +115,8 @@ def evaluate(args, *, also=(), frozen=None, model_key=None, profile=None, previo
             if profile:
                 record = dict(profile, llama_cpp=BUILD, source_sha256=sample["sha256"], pages=pages)
                 (out / "inference.json").write_text(json.dumps(record, indent=2))
-            print(f"Evaluating {name} ({sample['source_pages']} pages)", flush=True)
+            extent = "all" if pages == "all" else f"{pages['first']}–{pages['last']}"
+            print(f"Evaluating {name} (pages {extent} of {sample['source_pages']})", flush=True)
             job = argparse.Namespace(
                 model=args.model,
                 port=args.port,

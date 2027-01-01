@@ -20,5 +20,28 @@
     "sha256": "cf7f54af85c81ec956690b95845a51aca0e4d95ed1596215c71958d70813445f",
     "source_pages": 6,
     "pages": "all"
+  },
+  "lasso": {
+    "paper": "jmlr-25-21-1190",
+    "title": "Pursuit of the Cluster Structure of Network Lasso: Recovery Condition and Non-convex Extension",
+    "authors": "Shotaro Yagishita and Jun-ya Gotoh",
+    "url": "https://www.jmlr.org/papers/v25/21-1190.html",
+    "pdf_url": "https://www.jmlr.org/papers/volume25/21-1190/21-1190.pdf",
+    "copyright": "© 2024 Shotaro Yagishita and Jun-ya Gotoh",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "sha256": "ba30ea2847f72096dce7149da1d3b7b3a5daf6185b74232b4763cd3974888c57",
+    "source_pages": 42,
+    "pages": {"first": 2, "last": 4}
+  },
+  "indic": {
+    "paper": "acl-2024-short.46",
+    "title": "IndicIRSuite: Multilingual Dataset and Neural Information Models for Indian Languages",
+    "authors": "Saiful Haq, Ashutosh Sharma, Omar Khattab, Niyati Chhaya and Pushpak Bhattacharyya",
+    "url": "https://aclanthology.org/2024.acl-short.46/",
+    "copyright": "© 2024 Association for Computational Linguistics",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "sha256": "341785ac3c41efbff30ae5614726daa0ab52d0db2a5ff3c329ffdcd7cf4c8951",
+    "source_pages": 9,
+    "pages": "all"
   }
 }

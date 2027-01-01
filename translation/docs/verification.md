@@ -117,7 +117,12 @@ During the public PDF run, `last-observation.json` records progress and usage fr
 
 ### Evaluating unfamiliar layouts
 
-The [second set](../tests/fixtures/holdout.json) was selected after freezing the engine at `63a74d06`. It is separate from the reader regressions. The JOSS article was the first result for “uncertainty regression” in Crossref journal 2475-9066. The ACL short paper was selected from numbers 1–100 using one plus the full hexadecimal commit ID modulo 100. The manifest pins both publisher files and credits. Never use these questions in model prompts. Once results inform a change, treat the set as regression evidence and select new material for the next independent evaluation.
+The [public evaluation set](../tests/fixtures/holdout.json) is separate from reader integration. The `holdout` selector runs all four cases. Use `--sample segmented ensembles` or `--sample lasso indic` to run just one pair locally. Each selection has its own evaluation history.
+
+* The first pair was selected after freezing the engine at `63a74d06`. The JOSS article was the first Crossref result for “uncertainty regression” in journal 2475-9066. The ACL short paper number was one plus that hexadecimal commit ID modulo 100. Their first results informed later changes to name and sentence handling. They are regression cases now.
+* The second pair was selected by layout with the engine in `46601dee`, before viewing any translations of either paper. The single-column JMLR selection contains mathematical reasoning, explicit conditions and a figure. The full ACL paper combines two-column prose, multilingual examples and dense tables. Only the first runs on this frozen engine are independent of changes informed by their outputs. This is purposive sampling, not a representative survey or independent human scoring.
+
+Keep the original credits and file hashes. Never send these review questions to the model. Once a result informs a change, retain the case for regression and select new material for independent evaluation.
 
 With the Linux engine assets available, run each model into a fresh directory. Each run uses one local model process and a separate service session for each PDF. The scripts download pinned test binaries and weights.
 
@@ -136,6 +141,11 @@ Before seeing translations, record the evidence to inspect in both files. Keep t
 | Model ensembles | 1–2 | Which model assigns low perplexity to which data, normalization, sign of the combination, and the distinction between parameters and tokens. |
 | Model ensembles | 3 | Match both recall improvements to their respective cutoffs, comparator and table rows. |
 | Model ensembles | 4–6 | Processing times, total and additional costs, recall, example text, stated limitations and citations. |
+| Network Lasso | 2–3 | Follow the objective, index sets, graph weights and equality constraints. Compare sufficient conditions, recovery claims and the distinction between local and global optima. |
+| Network Lasso | 4 | Check both panels and their labels, proposition and theorem references, norms and the direction of the final inequality. Output page 3 must map to source page 4. |
+| IndicIRSuite | 1–3 | Check the dataset size and language counts, translation and indexing stages, training objective, negative examples, hardware and throughput units. |
+| IndicIRSuite | 4–5 | Compare each table header, language, system, score, cutoff and split against the narrative. Distinguish zero-shot results from fine-tuning. |
+| IndicIRSuite | 6–9 | Inspect the ethics statement, references, links and the language examples in the figures. Compare the captions, the example text and all figure boundaries. |
 
 Check the text, rendered figures, math and working link destinations at reading size. `paper.json` counts characters and links on the translated side of each spread. `page-checks.json` compares each half with the corresponding publisher or monolingual page. It records word boundaries and grayscale differences at 72 dpi without annotations. A blank half, mismatched text or inconsistent dimensions fails the public study. Review even a small nonzero pixel delta in context. A comparison cannot detect a shared error in two translations.
 
@@ -153,7 +163,7 @@ Download a trusted `public-model-evaluation` artifact and verify its archive dig
   --output "$OUT/replay"
 ~~~
 
-Use `article`, `range` or `statistics` for reader studies. For a grouped run use its individual subdirectory and case name, including `segmented` or `ensembles`. The isolated renderer runs all parsing, translation checks and layout steps. It has no model endpoint. A request missing from the checkpoint stops the replay. Changes in batching or repairs can leave unused replies, so compare the per-page outputs and the recorded reuse counts. The report is named `replay.json` to keep it separate from a live receipt. Even an identical rendering requires independent semantic review.
+Use `article`, `range` or `statistics` for reader studies. For a grouped run use its individual subdirectory and case name, including `segmented`, `ensembles`, `lasso` or `indic`. The isolated renderer runs all parsing, translation checks and layout steps. It has no model endpoint. A request missing from the checkpoint stops the replay. Changes in batching or repairs can leave unused replies, so compare the per-page outputs and the recorded reuse counts. The report is named `replay.json` to keep it separate from a live receipt. Even an identical rendering requires independent semantic review.
 
 ## Visual checks on translated pages
 

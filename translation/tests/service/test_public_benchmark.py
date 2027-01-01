@@ -40,11 +40,20 @@ def test_group_inference_preserves_attribution_and_never_retries_a_task(
     def record(job):
         assert len(prepared) == len(study.HOLDOUT_PAPERS)
         assert job.only_pdf and job.record_benchmark
-        assert job.pages is None and job.paper_id is None
+        assert job.paper_id is None
         name = job.output.name
         requested.append(name)
         sample = study.HOLDOUT_PAPERS[name]
         source = (job.output / "SOURCES.txt").read_text()
+        pages = sample["pages"]
+        if pages == "all":
+            assert job.pages is None
+        else:
+            assert job.pages == (pages["first"], pages["last"])
+            assert 1 <= pages["first"] <= pages["last"] <= sample["source_pages"]
+            assert f"{pages['first']}–{pages['last']}" in source
+        if "pdf_url" in sample:
+            assert sample["pdf_url"] in source
         assert all(sample[k] in source for k in ["title", "authors", "url", "license", "copyright"])
         assert not (job.output / "references.json").exists()
         ok = len(requested) > 1 or not failure
@@ -53,7 +62,7 @@ def test_group_inference_preserves_attribution_and_never_retries_a_task(
                 {
                     "source_sha256": sample["sha256"],
                     "source_pages": sample["source_pages"],
-                    "pages": "all",
+                    "pages": pages,
                     "status": "succeeded" if ok else "failed",
                     "files": {"monolingual": {}, "bilingual": {}} if ok else {},
                 }
