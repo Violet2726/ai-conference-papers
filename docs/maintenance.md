@@ -56,7 +56,7 @@ Web Worker、命令行与 iPhone 都从 `core/` 选择实现，项目只保留�
 
 集成分支末条提交带 `[model-check]` 时，PDF 作业对[固定来源的公开论文](../tests/translation-papers.json)运行真实模型。默认用 Qwen3 处理论文全文，`[page-range]` 选择另一篇论文的第 4–7 页，`[statistics]` 选择统计学论文。模型可独立切换为 `[qwen35]` 或 `[gemma4]`。参数只作用于验收作业。产物包含原作者署名、文件摘要、页码映射、模型回答与质量提醒，需结合原文检查。用[模拟器联调步骤](../ios/README.md)检查阅读和覆盖安装。
 
-用 `[model-check] [holdout]` 验证[跨版式样本组](../translation/docs/verification.md#evaluating-unfamiliar-layouts)。同一模型依次处理三篇全文和一篇的指定页段，逐篇核对来源、页码映射、报告和两种译稿。产物下按样本名分目录，不能用作阅读器联调输入。比较模型时固定引擎版本，核对请求分类、用量、耗时、双语版两侧与各自原件的差异。参与过调优的样本转作回归用例。
+用 `[model-check] [holdout]` 验证[跨版式样本组](../translation/docs/verification.md#evaluating-unfamiliar-layouts)。同一模型依次处理各篇，逐篇核对来源、页码映射、报告和两种译稿。组内产物按样本分目录。只需验证一篇时，使用 `[model-check] [holdout lasso]` 或手动验收的 `-f paper=lasso`，样本名见[固定清单](../translation/tests/fixtures/holdout.json)。单篇产物直接放在附件根目录。这组论文均不能用作阅读器联调输入。比较模型时固定引擎版本，核对请求分类、用量、耗时、双语版两侧与各自原件的差异。参与过调优的样本转作回归用例。
 
 ## 手动验收
 

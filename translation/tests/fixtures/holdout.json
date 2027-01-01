@@ -43,5 +43,18 @@
     "sha256": "341785ac3c41efbff30ae5614726daa0ab52d0db2a5ff3c329ffdcd7cf4c8951",
     "source_pages": 9,
     "pages": "all"
+  },
+  "causal": {
+    "paper": "10.18637/jss.v117.i01",
+    "title": "Making, Updating, and Querying Causal Models with CausalQueries",
+    "authors": "Till Tietz, Lily Medina, Georgiy Syunyaev and Macartan Humphreys",
+    "url": "https://www.jstatsoft.org/index.php/jss/article/view/v117i01",
+    "pdf_url": "https://www.jstatsoft.org/index.php/jss/article/download/v117i01/4828",
+    "copyright": "© 2026 Till Tietz, Lily Medina, Georgiy Syunyaev and Macartan Humphreys",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "license_notice": "The article metadata specifies CC BY 4.0. The journal also links to https://creativecommons.org/licenses/by/3.0/ for articles. This evaluation includes only pages of the article, with no separate software distribution.",
+    "sha256": "cac0dd798be2e1a7cebc4f9996eab2f17f79838e2d1483b1265d1c6ae6484b1a",
+    "source_pages": 40,
+    "pages": {"first": 3, "last": 5}
   }
 }

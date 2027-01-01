@@ -72,6 +72,8 @@ def prepare(name: str, directory: Path, model: str, *, summaries: bool = True) -
         lines.append(f"Translated source pages {pages['first']}–{pages['last']}.")
     if "pdf_url" in sample:
         lines.append("Publisher PDF " + sample["pdf_url"])
+    if "license_notice" in sample:
+        lines.append(sample["license_notice"])
     if summaries and name in READER_PAPERS:
         references = [
             {key: record[key] for key in ("paper_id", "authors", "source_url", "title", "abstract")}

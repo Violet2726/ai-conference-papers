@@ -119,10 +119,11 @@ During the public PDF run, `last-observation.json` records progress and usage fr
 
 ### Evaluating unfamiliar layouts
 
-The [public evaluation set](../tests/fixtures/holdout.json) is separate from reader integration. The `holdout` selector runs all four cases. Use `--sample segmented ensembles` or `--sample lasso indic` to run just one pair locally. Each selection has its own evaluation history.
+The [public evaluation set](../tests/fixtures/holdout.json) is separate from reader integration. The `holdout` selector runs the entire set. Pass individual case names to run a subset locally, e.g. `--sample lasso indic`. A single case can run independently in Actions with `paper=causal` or `[model-check] [holdout causal]`. Compare the manifest and study fingerprints before grouping results from different versions.
 
 * The first pair was selected after freezing the engine at `63a74d06`. The JOSS article was the first Crossref result for “uncertainty regression” in journal 2475-9066. The ACL short paper number was one plus that hexadecimal commit ID modulo 100. Their first results informed later changes to name and sentence handling. They are regression cases now.
-* The second pair was selected by layout with the engine in `46601dee`, before viewing any translations of either paper. The single-column JMLR selection contains mathematical reasoning, explicit conditions and a figure. The full ACL paper combines two-column prose, multilingual examples and dense tables. Only the first runs on this frozen engine are independent of changes informed by their outputs. This is purposive sampling, not a representative survey or independent human scoring.
+* The second pair was selected by layout with the engine in `46601dee`, before viewing any translations of either paper. The single-column JMLR selection contains mathematical reasoning, explicit conditions and a figure. The full ACL paper combines two-column prose, multilingual examples and dense tables. Only the first runs on this frozen engine are independent of changes informed by their outputs.
+* CausalQueries was selected after freezing the engine at `521e16b6`. The first article in JSS volume 117 has consecutive pages with code, a conditional comparison, a figure and a software table. Use the same frozen engine for both first passes. The sample tests those layouts. It does not establish general performance or constitute human review.
 
 Keep the original credits and file hashes. Never send these review questions to the model. Once a result informs a change, retain the case for regression and select new material for independent evaluation.
 
@@ -148,6 +149,9 @@ Before seeing translations, record the evidence to inspect in both files. Keep t
 | IndicIRSuite | 1–3 | Check the dataset size and language counts, translation and indexing stages, training objective, negative examples, hardware and throughput units. |
 | IndicIRSuite | 4–5 | Compare each table header, language, system, score, cutoff and split against the narrative. Distinguish zero-shot results from fine-tuning. |
 | IndicIRSuite | 6–9 | Inspect the ethics statement, references, links and the language examples in the figures. Compare the captions, the example text and all figure boundaries. |
+| CausalQueries | 3 | Check the three object types, order of model operations, prior versus posterior, R prompts, assignment and graph arrows. Follow the full effect, joint conditioning and instrument inequality through both editions. |
+| CausalQueries | 4 | Locate each of ATE, PoC and LATE in Table 1. Verify the means 0.55, 0.63 and 0.70, interval endpoints, and the different plot order. Compare the multiline pipeline, its continuation operators, and the computational caveat. |
+| CausalQueries | 5 | Inspect each package's language, distribution channel and wrapped scope bullets in the comparison table. Check the source page number and links. |
 
 Check the text, rendered figures, math and working link destinations at reading size. `paper.json` counts characters and links on the translated side of each spread. `page-checks.json` compares each half with the corresponding publisher or monolingual page. Live studies and offline replay require the whole requested page range, matching dimensions, visible content and matching words with their boundaries.
 
@@ -171,7 +175,7 @@ Download a trusted `public-model-evaluation` artifact and verify its archive dig
   --output "$OUT/replay"
 ~~~
 
-Use `article`, `range` or `statistics` for reader studies. For a grouped run use its individual subdirectory and case name, including `segmented`, `ensembles`, `lasso` or `indic`. The isolated renderer runs all parsing, translation checks and layout steps. It has no model endpoint. A request missing from the checkpoint stops the replay. Changes in batching or repairs can leave unused replies, so compare the per-page outputs and the recorded reuse counts. The report is named `replay.json` to keep it separate from a live receipt. Even an identical rendering requires independent semantic review.
+Use `article`, `range` or `statistics` for reader studies. For a grouped run use its individual subdirectory and the case name from the public evaluation set. The isolated renderer runs all parsing, translation checks and layout steps. It has no model endpoint. A request missing from the checkpoint stops the replay. Changes in batching or repairs can leave unused replies, so compare the per-page outputs and the recorded reuse counts. The report is named `replay.json` to keep it separate from a live receipt. Even an identical rendering requires independent semantic review.
 
 ## Visual checks on translated pages
 

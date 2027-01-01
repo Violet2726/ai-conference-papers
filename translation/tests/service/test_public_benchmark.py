@@ -57,6 +57,8 @@ def test_group_inference_preserves_attribution_and_never_retries_a_task(
             assert f"{pages['first']}–{pages['last']}" in source
         if "pdf_url" in sample:
             assert sample["pdf_url"] in source
+        if "license_notice" in sample:
+            assert sample["license_notice"] in source
         assert all(sample[k] in source for k in ["title", "authors", "url", "license", "copyright"])
         assert not (job.output / "references.json").exists()
         ok = len(requested) > 1 or not failure

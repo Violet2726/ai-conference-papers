@@ -42,7 +42,8 @@ RULES = [
     (("tools/handoff.",), "python web swift"),
     (("tools/accept_wheel.",), "wheels"),
     (("tools/assess.", "tools/oracle.", "tests/relevance.json"), "data"),
-    (("tests/translation-papers.json",), "translation pdf interop iphone"),
+    (("tests/translation-papers.json",), "python translation pdf interop iphone"),
+    (("translation/tests/fixtures/holdout.json",), "python translation pdf"),
     (
         ("tests/translation-receipts.json", "translation/tests/fixtures/reference_papers.json"),
         "translation pdf interop",
@@ -108,6 +109,16 @@ def changes(base: str) -> list[str]:
     return [os.fsdecode(name) for name in raw.split(b"\0") if name]
 
 
+# Scope runs from a sparse checkout. Check these explicit choices against
+# the full public manifests and the manual dispatch form in test_impact.
+_SAMPLES = {
+    "page-range": "range",
+    "statistics": "statistics",
+    "holdout": "holdout",
+    **{f"holdout {name}": name for name in ("segmented", "ensembles", "lasso", "indic", "causal")},
+}
+
+
 @dataclass(frozen=True)
 class Acceptance:
     suite: str = "changed"
@@ -124,7 +135,7 @@ class Acceptance:
             if len(set(self.reader.split())) != 2:
                 raise ValueError("Two different translation runs are required")
         if self.paper or self.model or self.suite in {"full", "model"}:
-            if self.paper not in {"article", "range", "statistics", "holdout"}:
+            if self.paper != "article" and self.paper not in _SAMPLES.values():
                 raise ValueError("Choose one public evaluation set")
             if self.model not in {"qwen3", "qwen35", "gemma4"}:
                 raise ValueError("Choose one evaluation model")
@@ -167,6 +178,8 @@ def acceptance(event: str, payload: dict) -> Acceptance:
     if len(selectors) != len(set(selectors)):
         raise ValueError("Do not repeat acceptance selectors")
     for tag in selectors:
+        if tag == "holdout" and any(t.startswith("holdout ") and t in _SAMPLES for t in tags):
+            continue
         if tag != "reader-check" and tag not in tags:
             raise ValueError(f"Malformed [{tag}] selector")
     reader = ""
@@ -176,11 +189,7 @@ def acceptance(event: str, payload: dict) -> Acceptance:
         )
         if not reader:
             raise ValueError("Expected [reader-check RANGE_RUN STATISTICS_RUN]")
-    papers = [
-        "range" if tag == "page-range" else tag
-        for tag in ("page-range", "statistics", "holdout")
-        if tag in tags
-    ]
+    papers = [_SAMPLES[tag] for tag in tags if tag in _SAMPLES]
     models = [tag for tag in ("gemma4", "qwen35") if tag in tags]
     live = "model-check" in tags
     if len(papers) > 1 or len(models) > 1 or ((papers or models) and not live):

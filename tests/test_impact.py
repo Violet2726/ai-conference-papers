@@ -1,6 +1,8 @@
 """Keep release independence and the joint acceptance edges explicit."""
 
 import json
+import re
+from pathlib import Path
 
 import pytest
 
@@ -58,6 +60,7 @@ def test_consumer_workflows_are_not_global_triggers():
 
 
 def test_shared_fixtures_and_runner_configuration_reach_all_consumers():
+    assert {"python", "translation", "pdf"} <= plan(["translation/tests/fixtures/holdout.json"])
     for path in ("tests/translation-receipts.json", "translation/tests/fixtures/reference_papers.json"):
         assert {"translation", "pdf", "interop", "accounts"} <= plan([path])
     for path in ("confpapers/export.py", "uv.lock", "paperdata/codec.py"):
@@ -86,6 +89,24 @@ def test_end_to_end_selection_is_explicit_and_bound_to_the_integration_branch():
         acceptance("workflow_dispatch", {"ref": "refs/heads/sdk", "inputs": {"suite": "full"}})
 
 
+def test_public_samples_are_individually_selectable_from_both_workflow_entries():
+    root = Path(__file__).resolve().parents[1]
+    reader = json.loads((root / "tests/translation-papers.json").read_bytes())
+    panel = json.loads((root / "translation/tests/fixtures/holdout.json").read_bytes())
+    workflow = (root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    form = workflow.split("\n      paper:", 1)[1].split("\n      model:", 1)[0]
+    options = re.search(r"options:\s*\[([^\]]+)\]", form)
+    assert options
+    assert set(re.split(r",\s*", options[1])) == {*reader, *panel, "holdout"}
+    for name in panel:
+        inputs = dict(suite="model", paper=name, model="gemma4")
+        manual = acceptance("workflow_dispatch", {"ref": BRANCH, "inputs": inputs})
+        assert manual.jobs([]) == {"pdf", "wasm"}
+        selected = push(f"[model-check] [holdout {name}] [gemma4]")
+        assert selected == Acceptance(paper=name, model="gemma4")
+        assert (selected.paper, selected.model) == (manual.paper, manual.model)
+
+
 @pytest.mark.parametrize(
     "message",
     [
@@ -101,6 +122,12 @@ def test_end_to_end_selection_is_explicit_and_bound_to_the_integration_branch():
         "[model-check] [holdout] [statistics]",
         "[holdout]",
         "[model-check] [holdout unexpected]",
+        "[model-check] [holdout lasso",
+        "[model-check] [holdout lasso indic]",
+        "[model-check] [holdout lasso] [holdout]",
+        "[model-check] [holdout lasso] [statistics]",
+        "[model-check] [holdout range]",
+        "[holdout segmented]",
         "[model-check] [gemma4] [qwen35]",
         "[model-check invalid]",
         "[qwen35]",
