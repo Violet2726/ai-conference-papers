@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Resolve OpenReview discussion links to the paper in shared core 2.4.0. The saved query drops comment and referrer parameters. Repeated or unknown parameters remain invalid.
+- Read selected fields, match spans, facets and coverage warnings in CLI text output. Batch lookups retain the original input positions even on partial failure.
+
 ## 2027.1.1
 
 - Updated the offline catalog to data-2027.01.01. Corrected two WWW 2026 titles using the ACM deposits, preserving the superscript in AC²L-GAD and removing stray question marks from Smaller but Better. The 97,150 paper IDs, bylines and abstract sources are unchanged.

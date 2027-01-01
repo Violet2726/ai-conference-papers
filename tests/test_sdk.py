@@ -262,6 +262,7 @@ def test_identifiers_and_inactive(tmp_path):
         for text in (
             "ICLR-2025--AbCdEfGhIj",
             "https://openreview.net/forum?id=-AbCdEfGhIj",
+            "https://openreview.net/forum?id=-AbCdEfGhIj&noteId=abcdefghi",
             "https://openreview.net/pdf?id=-AbCdEfGhIj",
             "-AbCdEfGhIj",
             "doi:10.1000/a.B(3)",
@@ -271,6 +272,11 @@ def test_identifiers_and_inactive(tmp_path):
             assert db.resolve(text).id == r["id"]
             assert db.search(Query(text)).warnings == ["INACTIVE"]
         assert db.search(Query(r["id"], author="unknown")).total == 0
+        contextual = Query(
+            "https://openreview.net/forum?id=-AbCdEfGhIj&referrer=%5BAuthor%20Console%5D"
+        )
+        assert contextual.q == "https://openreview.net/forum?id=-AbCdEfGhIj"
+        assert "referrer" not in db.review_link(contextual)
         for text in ("-abcdefghij", "https://example.invalid/a", "http://example.org/x"):
             with pytest.raises(NotFound):
                 db.resolve(text)

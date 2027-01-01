@@ -27,6 +27,33 @@ fn forum(value: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
 }
 
+/// A forum discussion can select a comment or carry a navigation referrer.
+/// Neither selects a different paper. Reject unknown or repeated parameters.
+fn forum_query(query: &str, discussion: bool) -> Result<String> {
+    let mut paper = None;
+    let (mut note, mut referrer) = (false, false);
+    for pair in query.split('&') {
+        let (name, raw) = pair
+            .split_once('=')
+            .ok_or_else(|| invalid("invalid_link"))?;
+        let value = decode(raw)?;
+        match name {
+            "id" if paper.is_none() && forum(&value) => paper = Some(value),
+            "noteId" if discussion && !note && forum(&value) => note = true,
+            "referrer"
+                if discussion
+                    && !referrer
+                    && !value.trim().is_empty()
+                    && !value.chars().any(char::is_control) =>
+            {
+                referrer = true
+            }
+            _ => return Err(invalid("invalid_link")),
+        }
+    }
+    paper.ok_or_else(|| invalid("invalid_link"))
+}
+
 fn arxiv(value: &str) -> bool {
     rx!(r"^[0-9]{2}(?:0[1-9]|1[0-2])\.[0-9]{4,5}(?:v[1-9][0-9]*)?\z").is_match(value)
 }
@@ -124,14 +151,9 @@ fn link(text: &str) -> Result<Option<Route>> {
     {
         return Err(bad());
     }
-    if host == "openreview.net"
-        && matches!(path.as_str(), "/forum" | "/pdf")
-        && let Some(id) = query.strip_prefix("id=")
-    {
-        let code = decode(id)?;
-        if forum(&code) {
-            return direct(format!("or:{code}"));
-        }
+    if host == "openreview.net" && matches!(path.as_str(), "/forum" | "/pdf") {
+        let code = forum_query(query, path == "/forum")?;
+        return direct(format!("or:{code}"));
     }
     if !query.is_empty() || host == "openreview.net" {
         return Err(bad());
@@ -173,6 +195,46 @@ fn link(text: &str) -> Result<Option<Route>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn forum_context_never_supplies_or_overrides_the_paper_id() {
+        for query in [
+            "id=a5lAwubXro&noteId=ixsTv5ktOY",
+            "id=a5lAwubXro&referrer=%5BAuthor%20Console%5D",
+            "noteId=ixsTv5ktOY&referrer=somewhere&id=a5lAwubXro",
+        ] {
+            let link = format!("https://openreview.net/forum?{query}");
+            assert_eq!(identify(&link).unwrap().unwrap().key, "or:a5lAwubXro");
+            let checked = crate::query::Query {
+                q: link,
+                ..Default::default()
+            }
+            .checked()
+            .unwrap();
+            assert_eq!(checked.q, "https://openreview.net/forum?id=a5lAwubXro");
+        }
+        for query in [
+            "noteId=ixsTv5ktOY",
+            "id=abcdefgh&id=abcdefgh",
+            "id=abcdefgh&referrer=x&id=ijklmnop",
+            "id=abcdefgh&noteId=123",
+            "id=abcdefgh&noteId=ixsTv5ktOY&noteId=abcde123",
+            "id=abcdefgh&referrer=x&referrer=y",
+            "id=abcdefgh&referrer=%00",
+            "id=abcdefgh&referrer=%gg",
+            "id=abcdefgh&referrer=",
+            "id=abcdefgh&",
+            "id=abcdefgh&%69d=ijklmnop",
+            "id=abcdefgh%26noteId%3Dijklmnop",
+            "id=abcdefgh&redirect=https://example.com",
+        ] {
+            assert!(
+                identify(&format!("https://openreview.net/forum?{query}")).is_err(),
+                "{query}"
+            );
+        }
+        assert!(identify("https://openreview.net/pdf?id=abcdefgh&noteId=ixsTv5ktOY").is_err());
+    }
+
     #[test]
     fn preserves_publisher_path_and_rejects_nondeterministic_inputs() {
         for url in [

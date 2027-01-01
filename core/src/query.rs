@@ -48,6 +48,14 @@ pub fn clean_text(value: &str, name: &str, limit: usize) -> Result<String> {
 impl Query {
     pub fn checked(mut self) -> Result<Self> {
         self.q = clean_text(&self.q, "q", 512)?;
+        // Never copy forum navigation context into saved searches, exports
+        // or shared links. Keep ordinary text and bare identifiers verbatim.
+        if self.q.contains('&')
+            && let Ok(Some(route)) = crate::identity::identify(&self.q)
+            && let Some(id) = route.key.strip_prefix("or:")
+        {
+            self.q = format!("https://openreview.net/forum?id={id}");
+        }
         self.author = clean_text(&self.author, "author", 160)?;
         fn strings(k: &str, values: &mut Vec<String>) -> Result<()> {
             if values.len() > 128 {

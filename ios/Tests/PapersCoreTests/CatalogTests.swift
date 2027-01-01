@@ -157,6 +157,18 @@ extension Catalog {
     #expect(try await db.search(limited).outsideScope)
     #expect(try await db.containsRoot("facets"))
 }
+@Test func forumCommentsKeepThePaperIdentityOutOfTheKeywordIndex() async throws {
+    let db = try testCatalog()
+    let forum = "https://openreview.net/forum?id=02f3mUtqnM"
+    let query = Query(forum + "&noteId=abcdefghi&referrer=%5BAuthor%20Console%5D")
+    let page = try await db.search(query, explaining: true)
+    #expect(page.total == 1)
+    #expect(page.items.first?.id == "iclr-2024-02f3mUtqnM")
+    #expect(page.query.q == forum)
+    #expect(try await db.containsRoot("postings") == false)
+    #expect(try await db.containsRoot("lexicon") == false)
+}
+
 @Test func scientificNamesAreResolvedOnlyOnEntryAndReplayedVerbatim() async throws {
     let db = try testCatalog()
     for (typed, title, id) in [

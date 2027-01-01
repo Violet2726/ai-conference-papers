@@ -914,6 +914,13 @@ test('conference, PDF and OpenReview addresses identify the same ICLR paper', as
     await expect(title(page)).toHaveAttribute('data-open', 'iclr-2024-02f3mUtqnM')
     await expect(title(page).locator('mark')).toHaveCount(0)
   }
+  const discussion = 'https://openreview.net/forum?id=02f3mUtqnM'
+  const field = page.locator('#query')
+  await field.fill(discussion + '&noteId=abcdefghij&referrer=%5BAuthor%20Console%5D')
+  await field.press('Enter')
+  await expect(field).toHaveValue(discussion)
+  await expect.poll(() => new URLSearchParams(page.url().split('?')[1]).get('q')).toBe(discussion)
+  await expect(title(page)).toHaveAttribute('data-open', 'iclr-2024-02f3mUtqnM')
   await title(page).first().click()
   await expect(page.locator('#reader-title')).toContainText('Hybrid LLM')
 })
