@@ -41,8 +41,11 @@ public struct SearchLink: Sendable {
             default: throw Review.Problem.link
             }
         }
-        let snapshot = values["s"]?.first, paper = values["paper"]?.first
-        guard snapshot?.isDigest ?? true, paper.map(isPaperID) ?? true,
+        let snapshot = values["s"]?.first
+        let paper: String?
+        do { paper = try values["paper"].flatMap { try Review.references($0).first } }
+        catch { throw Review.Problem.link }
+        guard snapshot?.isDigest ?? true,
               let page = Int(values["page"]?.first ?? "1"), (1...1_000_000).contains(page),
               let sort = Query.Sort(rawValue: values["sort"]?.first ?? "relevance") else { throw Review.Problem.link }
         var query = Query(values["q"]?.first ?? "")
@@ -72,7 +75,7 @@ public struct SearchLink: Sendable {
 
     public static func url(for criteria: Query, snapshot: String, paper: String? = nil) throws -> URL {
         let q = try criteria.normalized()
-        guard snapshot.isDigest, paper.map(isPaperID) ?? true else { throw Review.Problem.link }
+        guard snapshot.isDigest else { throw Review.Problem.link }
         let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
         var pairs = ["s=" + snapshot]
         func add(_ key: String, _ value: String) {
@@ -90,7 +93,10 @@ public struct SearchLink: Sendable {
         if q.explore { add("explore", "1") }
         if q.include_inactive { add("include_inactive", "1") }
         if q.with_abstract { add("with_abstract", "1") }
-        if let paper { add("paper", paper) }
+        if let paper {
+            guard let id = try? Review.references([paper]).first else { throw Review.Problem.link }
+            add("paper", id)
+        }
         let raw = prefix + pairs.joined(separator: "&")
         guard raw.utf8.count <= 4096, let url = URL(string: raw, encodingInvalidCharacters: false) else {
             throw Review.Problem.link

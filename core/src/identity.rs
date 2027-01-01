@@ -1,4 +1,4 @@
-use crate::error::{Result, invalid};
+use crate::error::{Result, fail, invalid};
 use serde::Serialize;
 
 /// A match is an index key, never a URL to fetch. In particular, do not let a
@@ -18,6 +18,28 @@ fn direct(key: String) -> Result<Option<Route>> {
 
 pub fn paper_id(value: &str) -> bool {
     rx!(r"^[A-Za-z][A-Za-z0-9]{1,15}-[0-9]{4}-[A-Za-z0-9_-][A-Za-z0-9_.-]*\z").is_match(value)
+}
+
+/// Only the venue is case-insensitive. The publication can use a
+/// case-sensitive external identifier after the year.
+fn canonical_id(mut value: String) -> Option<String> {
+    if !paper_id(&value) {
+        return None;
+    }
+    let end = value.find('-')?;
+    value[..end].make_ascii_lowercase();
+    Some(value)
+}
+
+/// Parse a public review or link without opening a catalog. Preserve
+/// duplicates so the recipient can explain them in the original order.
+pub fn review_ids(ids: Vec<String>) -> Result<Vec<String>> {
+    if !(1..=5000).contains(&ids.len()) {
+        return Err(fail("INVALID_ARGUMENT"));
+    }
+    ids.into_iter()
+        .map(|id| canonical_id(id).ok_or_else(|| fail("INVALID_ARGUMENT")))
+        .collect()
 }
 
 fn forum(value: &str) -> bool {
@@ -94,11 +116,8 @@ fn decode(value: &str) -> Result<String> {
 pub fn identify(text: &str) -> Result<Option<Route>> {
     let text = text.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
     if rx!(r"^[a-zA-Z][a-zA-Z0-9]{1,15}-[0-9]{4}-").is_match(text) {
-        if !paper_id(text) {
-            return Err(invalid("invalid_identifier"));
-        }
-        let (venue, tail) = text.split_once('-').unwrap();
-        return direct(format!("id:{}-{tail}", venue.to_ascii_lowercase()));
+        let id = canonical_id(text.to_owned()).ok_or_else(|| invalid("invalid_identifier"))?;
+        return direct(format!("id:{id}"));
     }
     let labeled = text.split_once(':');
     let doi_text = labeled.filter(|(label, _)| label.trim_end().eq_ignore_ascii_case("doi"));
@@ -195,6 +214,28 @@ fn link(text: &str) -> Result<Option<Route>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn public_selection_has_strict_ids_even_when_query_input_accepts_links() {
+        let id = "iClR-2025-Ab_cd7";
+        let selected = review_ids(vec![id.to_owned(), id.to_owned()]).unwrap();
+        assert_eq!(selected, ["iclr-2025-Ab_cd7"; 2]);
+        assert_eq!(
+            identify(id).unwrap().unwrap().key,
+            format!("id:{}", selected[0])
+        );
+        for invalid in [
+            "",
+            " acl-2023-p",
+            "ACL-2025-p\n",
+            "https://openreview.net/forum?id=a5lAwubXro",
+        ] {
+            assert!(review_ids(vec![invalid.to_string()]).is_err());
+        }
+        assert!(review_ids(vec![]).is_err());
+        assert!(review_ids(vec![id.to_owned(); 5001]).is_err());
+    }
+
     #[test]
     fn forum_context_never_supplies_or_overrides_the_paper_id() {
         for query in [

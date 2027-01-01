@@ -67,7 +67,7 @@ RULES = [
     (("web/tests/account.",), "accounts"),
     (("web/tests/translation.",), "pdf"),
     (("web/tests/",), "web"),
-    (("web/src/data/math.",), "web interop math"),
+    (("web/src/data/math.", "web/src/data/local."), "web interop math"),
     (("web/playwright.", "web/tools/serve.", "web/vite.config."), "web interop pdf"),
     (("web/src/translation/", "web/package.json"), "web interop pdf"),
     (("web/README", "web/docs/images/", "web/docs/design-system.md"), ""),

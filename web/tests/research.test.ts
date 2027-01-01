@@ -1,4 +1,5 @@
-import { prepareMath, mathSpans } from '../src/data/math.ts'
+import { mathSpans } from '../src/data/math.ts'
+import { prepareLocal } from '../src/data/local.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { queryFrom } from '../../contracts/query.ts'
@@ -10,7 +11,7 @@ import { excerpt, fragments, richText } from '../src/ui/snippet.ts'
 import { searchText, searchInput, listFilter, listMarks, inList } from '../src/ui/search.ts'
 import { notebook } from '../src/library/notebook.ts'
 
-await prepareMath()
+await prepareLocal()
 
 test('notation keeps the original UTF-16 selection after formatting', () => {
   const source = '🧮 $11.25%$ followed by $x$'

@@ -291,6 +291,23 @@ def test_identifiers_and_inactive(tmp_path):
         assert len(json.loads((tmp_path / "csl-json").read_bytes())[0]["author"]) == 337
 
 
+def test_review_resolves_venue_case_once_but_keeps_the_published_suffix(db, tmp_path):
+    q = Query("RAG", editions=["iclr/2025"])
+    assert db.review_link(q, paper=A.replace("iclr", "ICLR")).endswith("paper=" + A)
+    with pytest.raises(NotFound):
+        db.review_link(q, paper=A.upper())
+    path = tmp_path / "ids.json"
+    receipt = db.export(q, path, "review", selected_ids=[C.replace("iclr", "ICLR"), A])
+    doc = json.loads(path.read_bytes())
+    assert doc["ids"] == [C, A]
+    assert receipt["records"] == 2
+    assert receipt["total"] == db.search(q).total
+    for ids in ([A, A.replace("iclr", "ICLR")], [B], [A, "not-an-id"]):
+        with pytest.raises(CatalogError):
+            db.export(q, tmp_path / "bad", "review", selected_ids=ids)
+    assert not (tmp_path / "bad").exists()
+
+
 def test_review_not_private(db, tmp_path):
     dest = tmp_path / "review.json"
     q = Query("RAG", editions=["iclr/2025"])

@@ -310,10 +310,24 @@ class Catalog:
             meta, rows, budget=max_bytes, limit=limit, start=start, key=key, binding=binding
         )
 
+    def _review(self, query: Query, ids: Sequence[str] | None) -> dict:
+        if ids is not None and (
+            not isinstance(ids, (list, tuple))
+            or not 1 <= len(ids) <= 5000
+            or any(
+                not isinstance(i, str) or len(i) > 2048 or re.search(r"[\ud800-\udfff]", i) for i in ids
+            )
+        ):
+            raise CatalogError(field="selected_ids", maximum=5000)
+        report: dict = self._reader.call("review", query=query.json(), ids=ids)
+        if report["missing"]:
+            raise NotFound()
+        return report
+
     def review_link(self, query: Query, *, paper: str | None = None, base: str = "") -> str:
         query = Query.parse(query)
-        order = self._reader.call("rank", query=query.json())["order"]
-        if paper and self._find(paper, only_id=True) not in order:
+        report = self._review(query, [paper] if paper is not None else None)
+        if report["outside"]:
             raise CatalogError(field="paper", reason="outside_query")
         if (
             not isinstance(base, str)
@@ -330,8 +344,8 @@ class Catalog:
                 params.extend((k[:-1], str(x)) for x in v)
             elif v and not (k == "sort" and v == "relevance"):
                 params.append((k, "1" if v is True else str(v)))
-        if paper:
-            params.append(("paper", paper))
+        if paper is not None:
+            params.append(("paper", report["matched"][0]))
         link = base.rstrip("/") + "/#/search?" + urlencode(params)
         if len(link) > 4096:
             raise CatalogError(field="query", reason="use_review_file")

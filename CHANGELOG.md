@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Verify selected papers in one core 2.8.0 operation across Python, Web and iOS. Public review links and files accept mixed-case venue names while preserving the exact case of publication identifiers. Large SDK selections no longer require one lookup per paper.
 - Browse PDF matches in context before jumping on the Web. Both readers use core 2.7.0 to keep complete characters and join wrapped words in previews. Search results in partial translations show source page numbers.
 - Find a passage across both broken words and hyphenated compounds in the iPhone and Web PDF readers. Core 2.6.0 returns the printed selection, including original ligatures and line breaks.
 - Share source ranges for inline typography and equations in core 2.5.0. Styled phrases wrap in both readers. Copying a whole expression preserves its TeX, and a partial phrase yields the selected text. Long equations fit the printed column.

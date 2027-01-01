@@ -67,25 +67,15 @@ def export(
         raise CatalogError(field="reason")
     if not isinstance(output, (str, Path)) or not str(output) or "\x00" in str(output):
         raise CatalogError(field="output")
-    results = db._reader.call("rank", query=query.json())
-    order = results["order"]
+    results = db._review(query, selected_ids)
+    if results["outside"] or results["duplicate"]:
+        raise CatalogError(field="selected_ids", reason="duplicate_or_outside_query")
     selection = "all" if selected_ids is None else "selected"
-    if selected_ids is not None:
-        if (
-            not isinstance(selected_ids, (list, tuple))
-            or not 1 <= len(selected_ids) <= 5000
-            or any(not isinstance(k, str) for k in selected_ids)
-        ):
-            raise CatalogError(field="selected_ids", maximum=5000)
-        chosen = [db._find(pid, only_id=True) for pid in selected_ids]
-        if len(set(chosen)) != len(chosen) or not set(chosen) <= set(order):
-            raise CatalogError(field="selected_ids", reason="duplicate_or_outside_query")
-        order = chosen
+    order = results["ordinals"]
+    if selected_ids is None and format != "review":
+        order = db._reader.call("rank", query=query.json())["order"]
     warnings = results["warnings"]
-    receipt_data = db._reader.call(
-        "sources", query=query.json(), selected=order if selected_ids is not None else None
-    )
-    inactive = [db._store.record(n)["id"] for n in receipt_data["inactive"]]
+    inactive = [db._store.record(n)["id"] for n in results["inactive"]]
     if inactive and "INACTIVE" not in warnings:
         warnings.append("INACTIVE")
     meta = dict(
@@ -100,7 +90,7 @@ def export(
         if format == "review":
             obj = dict(kind="review", **meta)
             if selected_ids is not None:
-                obj["ids"] = [db._store.record(i)["id"] for i in order]
+                obj["ids"] = results["matched"]
             if reason is not None:
                 obj["reason"] = reason
             yield encode(obj) + b"\n"
@@ -129,13 +119,13 @@ def export(
             ok=True,
             **meta,
             format=format,
-            records=len(order),
-            total=results["total"],
+            records=results["count"] if selected_ids is None else len(order),
+            total=results["count"],
             bytes=length,
             sha256=digest,
             warnings=warnings,
             inactive_ids=inactive,
-            sources=receipt_data["sources"],
+            sources=results["sources"],
         )
 
     try:

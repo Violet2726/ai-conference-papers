@@ -1,6 +1,27 @@
 import type { Query, Review } from '../../../contracts/catalog.ts'
-import { CONTRACT, fail, isObject, isPin, isId, facets } from '../../../contracts/catalog.ts'
+import {
+  CONTRACT,
+  CatalogFailure,
+  fail,
+  isObject,
+  isPin,
+  isId,
+  facets,
+} from '../../../contracts/catalog.ts'
 import { queryFrom, wireQuery } from '../../../contracts/query.ts'
+import { localCore } from './local.ts'
+
+// Public references may spell the venue in mixed case. Library keys
+// have stricter requirements and must never be rewritten on import.
+function references(ids: unknown[]): string[] | undefined {
+  if (ids.every(isId)) return ids
+  if (!ids.every((id) => typeof id === 'string' && id.length <= 160)) return
+  try {
+    return localCore()?.scalar<string[]>({ op: 'review_ids', ids })
+  } catch (error) {
+    if (!(error instanceof CatalogFailure && error.code === 'INVALID_ARGUMENT')) throw error
+  }
+}
 
 function encoded(v: string) {
   return encodeURIComponent(v)
@@ -46,9 +67,10 @@ export function parseSearch(params: URLSearchParams) {
     } else if (!['s', 'paper', 'page'].includes(key)) fail('INVALID_QUERY', 'unknown_field')
   }
   const pin = params.get('s'),
-    paper = params.get('paper')
+    value = params.get('paper')
   if (pin !== null && !isPin(pin)) fail('INVALID_QUERY', 'invalid_snapshot')
-  if (paper !== null && !isId(paper)) fail('INVALID_QUERY', 'invalid_identifier')
+  const paper =
+    value === null ? null : (references([value])?.[0] ?? fail('INVALID_QUERY', 'invalid_identifier'))
   const page = Number(params.get('page') ?? 1)
   if (!Number.isSafeInteger(page) || page < 1 || page > 1000000) fail('INVALID_QUERY', 'page')
   return { q: queryFrom(input), pin, paper, page }
@@ -87,14 +109,9 @@ export function parseReview(data: unknown): Review {
   if (data.selection === 'all') {
     if ('ids' in data) fail('INVALID_REVIEW')
   } else {
-    if (
-      !Array.isArray(data.ids) ||
-      data.ids.length < 1 ||
-      data.ids.length > 5000 ||
-      !data.ids.every(isId)
-    )
+    if (!Array.isArray(data.ids) || data.ids.length < 1 || data.ids.length > 5000)
       return fail('INVALID_REVIEW')
-    doc.ids = data.ids
+    doc.ids = references(data.ids) ?? fail('INVALID_REVIEW')
   }
   if ('reason' in data) {
     if (typeof data.reason !== 'string' || [...data.reason].length > 512) fail('INVALID_REVIEW')

@@ -31,6 +31,13 @@ public struct Review: Sendable {
         self.reason = reason
     }
 
+    /// Public references may have a mixed-case venue. Parse the complete
+    /// list in one trip to the core, without changing private library keys.
+    static func references(_ ids: [String]) throws -> [String] {
+        guard (1...5000).contains(ids.count), ids.allSatisfy({ $0.utf8.count <= 160 }) else { throw Problem.file }
+        return try CatalogEngine().call(.init(op: "review_ids", ids: ids))
+    }
+
     public static func read(_ data: Data) throws -> Self {
         guard data.count <= byteLimit else { throw Problem.size }
         do {
@@ -49,9 +56,10 @@ public struct Review: Sendable {
                   !fields.values.contains(where: { $0 is NSNull }),
                   let selection = raw["selection"] as? String else { throw Problem.file }
             let query = try JSONDecoder().decode(Query.self, from: JSONSerialization.data(withJSONObject: fields)).normalized()
-            let ids = raw["ids"] as? [String]
+            var ids: [String]?
             if selection == "selected" {
-                guard let ids, (1...5000).contains(ids.count), ids.allSatisfy(isPaperID) else { throw Problem.file }
+                guard let values = raw["ids"] as? [String] else { throw Problem.file }
+                ids = try references(values)
             } else if selection != "all" || raw["ids"] != nil { throw Problem.file }
             let reason = raw["reason"] as? String
             if raw["reason"] != nil {
@@ -86,28 +94,8 @@ public struct Review: Sendable {
 public struct ReviewReport: Sendable {
     public let document: Review
     public let total: Int
-    public private(set) var matched = [String]()
-    public private(set) var duplicate = [String]()
-    public private(set) var outside = [String]()
-    public private(set) var missing = [String]()
-    private(set) var ordinals = [Int]()
-
-    init(_ document: Review, result: Ranked, routes: [[Int]]) throws {
-        self.document = document
-        total = result.total
-        guard let ids = document.ids else { return }
-        guard ids.count == routes.count else { throw CatalogError.integrity }
-        let allowed = Set(result.order)
-        var seen = Set<String>()
-        for (id, route) in zip(ids, routes) {
-            try Task.checkCancellation()
-            guard seen.insert(id).inserted else { duplicate.append(id); continue }
-            guard let ordinal = route.first else { missing.append(id); continue }
-            guard allowed.contains(ordinal) else { outside.append(id); continue }
-            matched.append(id)
-            ordinals.append(ordinal)
-        }
-    }
+    public let matched, duplicate, outside, missing: [String]
+    let ordinals: [Int]
 }
 
 extension Catalog {
@@ -115,21 +103,24 @@ extension Catalog {
         try await beginRead()
         defer { endRead() }
         guard document.snapshot == info.snapshot else { throw Review.Problem.snapshot }
-        let result: Ranked = try await request(.init(op: "rank", query: document.query, limit: document.ids == nil ? 0 : nil))
-        var routes = [[Int]]()
-        if let ids = document.ids {
-            routes = try await request(.init(op: "lookup", keys: ids.map { "id:" + $0 }))
+        struct Result: Decodable {
+            let count: Int
+            let matched, duplicate, outside, missing: [String]
+            let ordinals: [Int]
         }
-        return try ReviewReport(document, result: result, routes: routes)
+        let result: Result = try await request(.init(op: "review", query: document.query, ids: document.ids))
+        guard result.ordinals.count == result.matched.count else { throw CatalogError.integrity }
+        return ReviewReport(document: document, total: result.count, matched: result.matched, duplicate: result.duplicate,
+                            outside: result.outside, missing: result.missing, ordinals: result.ordinals)
     }
 
     public func exportReview(_ query: Query, ids: [String]? = nil) async throws -> Data {
-        if let ids {
-            guard (1...5000).contains(ids.count), ids.allSatisfy(isPaperID) else { throw Review.Problem.selection }
-        }
-        let document = Review(snapshot: info.snapshot, query: try query.normalized(), ids: ids)
+        let selection: [String]?
+        do { selection = try ids.map(Review.references) }
+        catch { throw Review.Problem.selection }
+        let document = Review(snapshot: info.snapshot, query: try query.normalized(), ids: selection)
         let report = try await review(document)
-        if let ids, ids != report.matched { throw Review.Problem.selection }
+        if let selection, selection != report.matched { throw Review.Problem.selection }
         return try document.data()
     }
 

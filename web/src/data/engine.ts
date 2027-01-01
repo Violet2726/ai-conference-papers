@@ -44,6 +44,8 @@ function missingDetails(error: unknown) {
   throw error
 }
 
+const knownLimit = 2048
+
 export class Engine {
   readonly store: Store
   readonly core: Promise<Core>
@@ -55,7 +57,8 @@ export class Engine {
   }
 
   private remember(id: string, n: number) {
-    if (this.knownIDs.size >= 2048) this.knownIDs.delete(this.knownIDs.keys().next().value!)
+    if (this.knownIDs.size >= knownLimit && !this.knownIDs.has(id))
+      this.knownIDs.delete(this.knownIDs.keys().next().value!)
     this.knownIDs.set(id, n)
   }
 
@@ -271,36 +274,15 @@ export class Engine {
 
   async review(doc: Review, signal?: AbortSignal): Promise<Report> {
     if (doc.snapshot !== this.store.pin.snapshot) fail('SNAPSHOT_MISMATCH')
-    const result = await (
-      await this.core
-    ).request<Results>(
-      { op: 'rank', query: queryFrom(doc.query), ...(doc.selection === 'all' ? { limit: 0 } : {}) },
-      signal,
-    )
-    const out: Report = {
-      count: result.total,
-      matched: [],
-      missing: [],
-      duplicate: [],
-      outside: [],
-    }
-    if (doc.selection === 'all') return out
-    const unique = new Set<string>(),
-      allowed = new Set(result.order)
-    const ids = doc.ids || []
-    const ord = await this.resolve(ids, signal)
-    ids.forEach((id, i) => {
-      if (unique.has(id)) {
-        out.duplicate.push(id)
-        return
-      }
-      unique.add(id)
-      const n = ord[i]
-      if (n === undefined) out.missing.push(id)
-      else if (!allowed.has(n)) out.outside.push(id)
-      else out.matched.push(id)
-    })
-    return out
+    if ((doc.selection === 'selected') !== Array.isArray(doc.ids)) fail('INVALID_REVIEW')
+    const core = await this.core
+    const { count, matched, missing, duplicate, outside, ordinals } = await core.request<
+      Report & { ordinals: number[] }
+    >({ op: 'review', query: queryFrom(doc.query), ids: doc.ids }, signal)
+    ensure(matched.length === ordinals.length, 'identity')
+    for (let i = 0; i < Math.min(matched.length, knownLimit); i++)
+      this.remember(matched[i]!, ordinals[i]!)
+    return { count, matched, missing, duplicate, outside }
   }
 
   async exportPage(query: Query, offset: number, limit: number, signal?: AbortSignal) {

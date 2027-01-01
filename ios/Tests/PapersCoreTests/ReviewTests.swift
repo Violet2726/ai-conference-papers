@@ -10,8 +10,9 @@ import Testing
     let original = try await catalog.search(query, limit: 15)
     #expect(original.total > 15)
     let ids = [original.items[14].id, original.items[0].id, "acl-2023-short.133"]
-    let data = try await catalog.exportReview(query, ids: ids)
+    let data = try await catalog.exportReview(query, ids: [ids[0], ids[1], "ACL-2023-short.133"])
     let file = try Review.read(data)
+    #expect(file.ids == ids)
     let report = try await catalog.review(file)
     #expect(report.total == original.total)
     #expect(report.matched == ids)
@@ -20,10 +21,10 @@ import Testing
     #expect(selection.items.map(\.id) == [ids[1]])
     #expect(selection.evidence[ids[1]]?.matches.isEmpty == false)
     let outside = "aaai-2023-25070", missing = "acl-2023-absent"
-    let noisy = ids + [outside, missing, outside]
+    let noisy = ids + [outside, missing, outside, "ACL-2023-short.133", "ACL-2023-absent"]
     let checked = try await catalog.review(Review(snapshot: file.snapshot, query: query, ids: noisy))
     #expect(checked.matched == ids)
-    #expect(checked.duplicate == [outside])
+    #expect(checked.duplicate == [outside, ids[2], missing])
     #expect(checked.outside == [outside])
     #expect(checked.missing == [missing])
     await #expect(throws: Review.Problem.selection) { try await catalog.exportReview(query, ids: noisy) }
@@ -53,6 +54,8 @@ import Testing
     #expect(result.query == q)
     #expect(result.snapshot == pin)
     #expect(result.paper == "acl-2023-short.133")
+    #expect(try SearchLink("/#/search?paper=ICLR-2025-AaBbc").paper == "iclr-2025-AaBbc")
+    #expect(throws: Review.Problem.link) { try SearchLink("/#/search?paper=invalid") }
     for value in ["https://example.com/#/search?q=a", "/#/search?author=%zz", "/#/search?q=q&q=b",
                   "/#/search?expand=yes", "/#/search?author=b&secret=1", "/#/search?year=3", "/#/search?s=short"] {
         #expect(throws: (any Error).self) { try SearchLink(value) }

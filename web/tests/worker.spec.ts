@@ -94,6 +94,21 @@ test('production worker matches SDK in the browser', async ({ page }) => {
         missing: [],
         duplicate: [],
       })
+      const [first, ...rest] = fromSDK.ids as string[]
+      const mixed = first!.replace(/^[^-]+/, (s) => s.toUpperCase())
+      const missing = 'acl-2023-notInTheIndex'
+      const noisy = await engine.evaluate((w, doc) => w.ask('review', doc), {
+        ...fromSDK,
+        created_at,
+        ids: [mixed, missing, ...rest, first, missing],
+      })
+      expect(noisy.data, tag).toEqual({
+        matched: fromSDK.ids,
+        count: c.total,
+        outside: [],
+        missing: [missing],
+        duplicate: [first, missing],
+      })
       for (const [format, expectedDigest] of Object.entries(sha256)) {
         const bytes = await engine.evaluate(
           async (worker, args) => {

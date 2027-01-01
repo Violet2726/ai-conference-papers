@@ -11,6 +11,7 @@ final class CatalogEngine {
         var text: String?
         var editions: [String]?
         var query: Query?
+        var ids: [String]?
         var input: String?
         var path: String?
         var role: String?

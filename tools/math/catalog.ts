@@ -3,7 +3,8 @@
 import { readFileSync } from 'node:fs'
 import { gunzipSync } from 'node:zlib'
 import { collect } from '../../paperdata/publish.ts'
-import { type Formula, mathSpans, prepareMath, readingSpans } from '../../web/src/data/math.ts'
+import { prepareLocal } from '../../web/src/data/local.ts'
+import { type Formula, mathSpans, readingSpans } from '../../web/src/data/math.ts'
 
 export async function scanMathFields(
   visit: (
@@ -13,7 +14,7 @@ export async function scanMathFields(
   ) => void | Promise<void>,
 ) {
   const corpus = await collect()
-  await prepareMath()
+  await prepareLocal()
   let records = 0,
     papers = 0,
     total = 0,

@@ -1,12 +1,4 @@
-import { Core } from '../../../paperdata/reader/core.ts'
-
-// Only the verified compiled module is shared with the catalog worker.
-// Allocate a separate instance lazily, without a catalog or any network I/O.
-let module: WebAssembly.Module | undefined
-let session: Core | undefined
-export async function prepareMath(verified?: WebAssembly.Module) {
-  module ??= await Core.module(verified)
-}
+import { localCore } from './local.ts'
 
 type Bounds = { start_utf16: number; end_utf16: number }
 type Range = Bounds & { display: boolean; latex: string }
@@ -14,11 +6,11 @@ type Group = Bounds & { pieces: (Bounds & { styles: string[] })[] }
 export type Formula = { index: number; end: number; display: boolean; body: string; latex: string }
 
 function reader(text: string) {
-  if (!module || text.length > 100000 || !/[$\\]/.test(text)) return
+  if (text.length > 100000 || !/[$\\]/.test(text)) return
   // A JS slice can end between a surrogate pair. Never replace its bytes
   // or attempt to deserialize an invalid Unicode scalar in the renderer.
   if (/[\ud800-\udfff]/u.test(text)) return
-  return (session ??= Core.local(module))
+  return localCore()
 }
 
 function* formulas(text: string, spans: Range[]): Generator<Formula> {

@@ -51,6 +51,9 @@ enum Command {
     PaperId {
         text: String,
     },
+    ReviewIds {
+        ids: Vec<String>,
+    },
     CiteKey {
         text: String,
     },
@@ -61,9 +64,9 @@ enum Command {
         start: bool,
         end: bool,
     },
-    Sources {
+    Review {
         query: Value,
-        selected: Option<Vec<u32>>,
+        ids: Option<Vec<String>>,
     },
     Words {
         text: String,
@@ -211,6 +214,7 @@ impl Session {
             Command::SyncPage => response(crate::sync::page(body)?),
             Command::Reconcile => response(crate::sync::merge(body)?),
             Command::PaperId { text } => response(identity::paper_id(&text)),
+            Command::ReviewIds { ids } => response(identity::review_ids(ids)?),
             Command::CiteKey { text } => response(crate::citation::key(&text)),
             Command::Format {
                 format,
@@ -472,27 +476,11 @@ impl Engine {
                 self.catalog.trim();
                 response(hits)
             }
-            Command::Sources { query, selected } => {
+            Command::Review { query, ids } => {
                 self.prepare(query, "")?;
-                let result = self.last.as_ref().unwrap();
-                let ordinals = selected.as_deref().unwrap_or(&result.order);
-                if selected.is_some()
-                    && (ordinals.len() > 5000
-                        || ordinals.iter().any(|&n| n as usize >= self.catalog.size))
-                {
-                    return Err(fail("INVALID_ARGUMENT"));
-                }
-                let f = self.catalog.facets.as_ref().unwrap();
-                let mut inactive = Vec::new();
-                let mut sources = std::collections::BTreeSet::new();
-                for &id in ordinals {
-                    let n = id as usize;
-                    if f.inactive(n) {
-                        inactive.push(id);
-                    }
-                    sources.insert(&self.catalog.editions[f.columns.edition[n] as usize].key);
-                }
-                response(json!({"inactive":inactive, "sources":sources}))
+                let review = self.catalog.review(self.last.as_ref().unwrap(), ids)?;
+                self.catalog.trim();
+                response(review)
             }
             Command::Rank {
                 query,

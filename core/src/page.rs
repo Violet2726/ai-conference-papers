@@ -1,10 +1,86 @@
 //! A private view can restrict an order without changing public scores,
 //! disjunctive facets or the scope of a reproducible review.
 use crate::catalog::Catalog;
-use crate::error::{Result, fail};
+use crate::error::{Result, damaged, fail};
+use crate::identity::review_ids;
 use crate::rank::Ranked;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
+use std::collections::{BTreeSet, HashSet};
+
+/// Verify an ordered public selection against the query in this session.
+/// Keep full result orders inside the core, including for an all-results
+/// review. Hosts only need ordinals to read explicitly selected records.
+#[derive(Default, Serialize)]
+pub struct Review {
+    count: usize,
+    matched: Vec<String>,
+    ordinals: Vec<u32>,
+    duplicate: Vec<String>,
+    missing: Vec<String>,
+    outside: Vec<String>,
+    sources: BTreeSet<String>,
+    inactive: Vec<u32>,
+    warnings: Vec<&'static str>,
+}
+
+impl Catalog {
+    pub fn review(&mut self, ranked: &Ranked, ids: Option<Vec<String>>) -> Result<Review> {
+        let mut report = Review {
+            count: ranked.order.len(),
+            warnings: ranked.warnings.clone(),
+            ..Review::default()
+        };
+        let ordinals = if let Some(ids) = ids {
+            let ids = review_ids(ids)?;
+            let mut keys = Vec::with_capacity(ids.len());
+            let mut selected = Vec::with_capacity(ids.len());
+            let mut seen = HashSet::new();
+            for name in ids {
+                if !seen.insert(name.clone()) {
+                    report.duplicate.push(name);
+                    continue;
+                }
+                keys.push(format!("id:{name}"));
+                selected.push(name);
+            }
+            let routes = self.lookup(&keys)?;
+            let mut allowed = vec![false; self.size];
+            for &n in &ranked.order {
+                allowed[n as usize] = true;
+            }
+            for (name, row) in selected.into_iter().zip(routes) {
+                match row.as_slice() {
+                    [] => report.missing.push(name),
+                    &[n] if !allowed[n as usize] => report.outside.push(name),
+                    &[n] => {
+                        report.matched.push(name);
+                        report.ordinals.push(n);
+                    }
+                    // Unlike a title, a catalog ID has exactly one owner.
+                    _ => return Err(damaged("identifiers")),
+                }
+            }
+            &report.ordinals
+        } else {
+            &ranked.order
+        };
+        let facets = self.facets.as_ref().unwrap();
+        let mut editions = BTreeSet::new();
+        for &id in ordinals {
+            let n = id as usize;
+            if facets.inactive(n) {
+                report.inactive.push(id);
+            }
+            editions.insert(facets.columns.edition[n]);
+        }
+        report.sources = editions
+            .into_iter()
+            .map(|e| self.editions[e as usize].key.clone())
+            .collect();
+        Ok(report)
+    }
+}
 
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
