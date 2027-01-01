@@ -1,4 +1,4 @@
-"""Own the pinned BabelDOC execution and recover complete split outputs for validation."""
+"""Render one translation, recover complete split parts and assemble requested editions."""
 
 from __future__ import annotations
 
@@ -8,12 +8,14 @@ from collections.abc import Callable
 from pathlib import Path
 
 import cv2
+import pymupdf
 from babeldoc.format.pdf.high_level import async_translate
 
 from scisvc.channel import PART_PAGES
 from scisvc.classification.figures import FigureTextProvenance
 from scisvc.errors import classify_engine_error
-from scisvc.inspection.pages import invalid
+from scisvc.inspection.pages import invalid, within
+from scisvc.printing import place_page
 from scisvc.translation.detector import CpuLayoutModel
 from scisvc.translation.layout import TextBoxLayoutModel
 from scisvc.translation.prompts import ACADEMIC_TRANSLATION_PROMPT
@@ -40,9 +42,7 @@ class _EngineErrorCapture(logging.Handler):
             self.records.append(classify_engine_error(record.getMessage()))
 
 
-def _merge_part_outputs(
-    work_dir: Path, output_dir: Path, kind: str, stem: str, lang_out: str
-) -> Path | None:
+def _merge_part_outputs(root: Path) -> Path | None:
     """Rebuild a merged output from the engine's per-part PDFs.
 
     Documents over the split threshold are translated in parts and
@@ -53,27 +53,27 @@ def _merge_part_outputs(
     caller's page-count and coverage gates still verify the result.
     Returns None when the parts are not all present.
     """
-    import pymupdf
-
-    suffix = ".mono.pdf" if kind == "monolingual" else ".dual.pdf"
-    part_dirs = sorted(
-        work_dir.glob("**/part_*_output"),
-        key=lambda path: int(path.name.removeprefix("part_").removesuffix("_output")),
-    )
+    work_dir, output_dir = root / "work", root / "output"
+    part_dirs = list(work_dir.glob("**/part_*_output"))
     if len(part_dirs) < 2:
         return None
     parts: list[Path] = []
-    for part_dir in part_dirs:
+    # A hole or a duplicate part number must not shift the rest of a document.
+    parent = part_dirs[0].parent
+    for index in range(len(part_dirs)):
+        part_dir = parent / f"part_{index}_output"
         candidates = [
             path
-            for path in part_dir.glob(f"*{suffix}")
-            if path.is_file() and path.stat().st_size >= 8
+            for path in part_dir.glob("*.mono.pdf")
+            if within(work_dir, path) and path.is_file() and path.stat().st_size >= 8
         ]
         if len(candidates) != 1:
             return None
         parts.append(candidates[0])
     output_dir.mkdir(parents=True, exist_ok=True)
-    merged_path = output_dir / f"{stem}.{lang_out}{suffix}"
+    merged_path = output_dir / "source.zh-CN.mono.pdf"
+    if merged_path.is_symlink():
+        raise invalid("OUTPUT_INVALID")
     merged = pymupdf.open()
     try:
         for part in parts:
@@ -88,28 +88,56 @@ def _merge_part_outputs(
     return merged_path
 
 
-def _outputs(
-    root: Path, outputs: list[str], result, failure: str | None, metrics: dict
-) -> dict[str, Path]:
-    fields = {"bilingual": "dual_pdf_path", "monolingual": "mono_pdf_path"}
-    paths = {}
-    for kind in outputs:
-        raw = getattr(result, fields[kind], None)
+def _translation_path(root: Path, result, failure: str | None, metrics: dict) -> Path:
+    raw = getattr(result, "mono_pdf_path", None)
+    if raw is None:
+        raw = _merge_part_outputs(root)
         if raw is None:
-            raw = _merge_part_outputs(root / "work", root / "output", kind, "source", "zh-CN")
-            if raw is None:
-                metrics["pdf_output"] = kind
-                raise invalid(failure or "OUTPUT_MISSING")
-            metrics.setdefault("output_recovered_from_parts", []).append(kind)
-        paths[kind] = Path(raw).resolve()
+            metrics["pdf_output"] = "monolingual"
+            raise invalid(failure or "OUTPUT_MISSING")
+        metrics["output_recovered_from_parts"] = ["monolingual"]
+    path = Path(raw)
+    if not within(root / "output", path) or path.is_symlink() or not path.is_file():
+        raise invalid("OUTPUT_INVALID")
     if failure:
         metrics["recovered_after_engine_failure"] = failure
+    return path.resolve()
+
+
+def assemble_editions(source: Path, translation: Path, outputs: list[str]) -> dict[str, Path]:
+    """Place the corrected translation as a vector page with its original coordinates.
+
+    Page resources are shared within a document. Annotations, outlines and the
+    document colour profile are reapplied separately to the final page frames.
+    """
+    paths = {}
+    if "monolingual" in outputs:
+        paths["monolingual"] = translation
+    if "bilingual" not in outputs:
+        return paths
+    paired = translation.with_name("paired.pdf")
+    if paired.exists() or paired.is_symlink():
+        raise invalid("OUTPUT_INVALID")
+    with pymupdf.open(source) as original, pymupdf.open(translation) as mono, pymupdf.open() as doc:
+        if not mono.is_pdf or mono.is_encrypted or mono.is_repaired:
+            raise invalid("OUTPUT_INVALID")
+        if mono.page_count != original.page_count:
+            raise invalid("OUTPUT_COVERAGE_FAILED")
+        for left, right in zip(original, mono, strict=True):
+            if left.rect != right.rect:
+                raise invalid("OUTPUT_COVERAGE_FAILED", failed_output_page=left.number + 1)
+            frame = left.rect
+            page = doc.new_page(width=2 * frame.width, height=frame.height)
+            place_page(page, left, 0)
+            place_page(page, right, frame.width)
+        doc.save(paired, garbage=1, deflate=True)
+    paths["bilingual"] = paired
+    if "monolingual" not in paths:
+        translation.unlink()
     return paths
 
 
-def _engine_config(
-    root: Path, source: Path, outputs: list[str], translator, figures, metrics: dict
-):
+def _engine_config(root: Path, source: Path, translator, figures, metrics: dict):
     # Both the ONNX session and OpenCV have explicit CPU budgets. The
     # service broker alone owns provider rate and completion limits.
     cv2.setNumThreads(2)
@@ -136,8 +164,8 @@ def _engine_config(
         ),
         output_dir=root / "output",
         working_dir=root / "work",
-        no_dual=("bilingual" not in outputs),
-        no_mono=("monolingual" not in outputs),
+        no_dual=True,
+        no_mono=False,
         use_rich_pbar=False,
         save_auto_extracted_glossary=False,
         pool_max_workers=getattr(translator, "parallelism", 1),
@@ -198,13 +226,12 @@ def stage_progress(event: dict) -> dict:
 async def run_engine(
     root: Path,
     source: Path,
-    outputs: list[str],
     translator: BoundedOpenAITranslator | None,
     figures: FigureTextProvenance,
     metrics: dict,
     emit: Callable[[dict], None],
-) -> dict[str, Path]:
-    """Every returned path goes through the same coverage and file checks, including recovery."""
+) -> Path:
+    """Render one working copy regardless of which editions will be published."""
     capture = _EngineErrorCapture()
     logger = logging.getLogger("babeldoc")
     logger.addHandler(capture)
@@ -212,7 +239,7 @@ async def run_engine(
     failure = None
     started = time.perf_counter()
     try:
-        config = _engine_config(root, source, outputs, translator, figures, metrics)
+        config = _engine_config(root, source, translator, figures, metrics)
         async for event in async_translate(config):
             event_type = event.get("type")
             if event_type in {"progress_start", "progress_update", "progress_end"}:
@@ -238,4 +265,4 @@ async def run_engine(
         raise translator.fatal_provider_error
     if result is None and not failure:
         raise invalid("TRANSLATION_FAILED")
-    return _outputs(root, outputs, result, failure, metrics)
+    return _translation_path(root, result, failure, metrics)

@@ -15,10 +15,10 @@ from pathlib import Path
 from scisvc.channel import WorkerChannel, protocol_output
 from scisvc.errors import SAFE_ERRORS, ServiceError
 from scisvc.inspection.coverage import evaluate_coverage
-from scisvc.inspection.pages import invalid, read_outputs, within
+from scisvc.inspection.pages import invalid, read_outputs
 from scisvc.links import restore_source_links
 from scisvc.translation.document import DocumentContext
-from scisvc.translation.engine import run_engine
+from scisvc.translation.engine import assemble_editions, run_engine
 from scisvc.translation.font_maps import prepare_font_maps, restore_font_files
 from scisvc.translation.headings import heading_contexts
 from scisvc.translation.rules import repair_reflow
@@ -200,10 +200,9 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
         translator.figure_rows = context.figures
 
     progress_state["stage"] = "engine"
-    resolved_paths = await run_engine(
+    translation = await run_engine(
         job_dir,
         projection if maps else source_path,
-        payload["outputs"],
         translator,
         context.figures,
         phase_metrics,
@@ -211,20 +210,17 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
     )
     emit({"type": "progress", "stage": "render", "percent": 100})
     artifact_validation_started = time.perf_counter()
-    link_candidates = {
-        kind: path
-        for kind, path in resolved_paths.items()
-        if within(output_dir, path) and path.is_file()
-    }
     if not parse_only:
-        restore_font_files(link_candidates.values(), maps)
+        restore_font_files([translation], maps)
         phase_metrics["reflow_corrections"] = repair_reflow(
-            source_path, link_candidates, context.source
+            source_path, {"monolingual": translation}, context.source
         )
+    progress_state["stage"] = "assembly"
+    resolved_paths = assemble_editions(source_path, translation, payload["outputs"])
     progress_state["stage"] = "link_restore"
     hyperlink_metrics = restore_source_links(
         source_path,
-        link_candidates,
+        resolved_paths,
         first_source_page=0,
     )
     # Both extraction and reflow use one-based pages within the selection.

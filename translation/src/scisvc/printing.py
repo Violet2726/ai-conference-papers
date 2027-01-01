@@ -1,12 +1,43 @@
-"""Preserve a passive document colour profile across PDF page assembly."""
+"""Preserve page geometry and passive colour profiles across PDF assembly."""
 
 from dataclasses import dataclass
 
-from pymupdf import mupdf
+import numpy as np
+from pymupdf import Rect, mupdf
 
 _INTENTS = {"GTS_PDFA1", "GTS_PDFX", "ISO_PDFE1"}
 _CHANNELS = {b"GRAY": 1, b"RGB ": 3, b"CMYK": 4}
 _MAX_PROFILE = 8 << 20
+
+
+def _pixel_origin(value: float) -> float:
+    # MuPDF maps page origins to float32 before rasterizing. Rounding
+    # below a grid line puts an aligned rule in the preceding pixel.
+    point = np.float32(value)
+    if float(point) < value:
+        point = np.nextafter(point, np.float32(np.inf))
+    return float(point)
+
+
+def place_page(spread, page, x: float) -> None:
+    """Place a vector page with its original crop and rotation, without fitting it again."""
+    view = mupdf.FzMatrix()
+    mupdf.pdf_page_transform(mupdf.pdf_page_from_fz_page(page.this), mupdf.FzRect(), view)
+    width, height = page.rect.width, page.rect.height
+    # show_pdf_page copies the unrotated content and its dependencies.
+    # Only the new wrapper gets a transform. Fitting by the centre of
+    # a fractional rectangle would round the origin and scale separately.
+    if page.rotation:
+        page.set_rotation(0)
+    inner = spread.show_pdf_page(Rect(x, 0, x + width, height), page.parent, page.number)
+    ref = next(parent for obj, _, parent, _ in spread.get_xobjects() if obj == inner)
+    doc = mupdf.pdf_document_from_fz_document(spread.parent.this)
+    wrapper = mupdf.pdf_load_object(doc, ref)
+    # Convert the top-left display frame to the sheet's bottom-left PDF frame.
+    matrix = mupdf.FzMatrix(
+        view.a, -view.b, view.c, -view.d, _pixel_origin(x + view.e), -_pixel_origin(view.f - height)
+    )
+    mupdf.pdf_dict_put_matrix(wrapper, mupdf.pdf_new_name("Matrix"), matrix)
 
 
 @dataclass(frozen=True, slots=True)

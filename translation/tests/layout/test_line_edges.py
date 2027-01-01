@@ -245,6 +245,69 @@ def test_grouped_font_codes_join_only_an_attested_acronym_in_clear_space(tmp_pat
         assert b == rows[1][2][3:]
 
 
+def test_consecutive_broken_quantities_keep_the_operators_and_text_layer(tmp_path):
+    from scisvc.translation.rules import repair_reflow
+
+    src, out = tmp_path / "source.pdf", tmp_path / "translated.pdf"
+    _sheet(
+        src,
+        [
+            (52, 60, "The relative error was 6.5% under these conditions."),
+            (52, 74, "It varied with the number of samples (n), with the"),
+            (52, 88, "minimum error in the range 2-4%. The data came"),
+            (52, 102, "from separate trials."),
+        ],
+    )
+    rows = [
+        (52, 60, "该条件下相对误差为 6.5"),
+        (52, 74, "%，随样本数（n"),
+        (52, 88, "）而变化，最小误差在 2-4"),
+        (52, 102, "%。观测数据来自不同独立实验。"),
+    ]
+    _sheet(out, rows)
+    files = {"monolingual": out}
+    assert repair_reflow(src, files) == 1
+    assert repair_reflow(src, files) == 0
+    with pdf.open(out) as doc:
+        lines = doc[0].get_text().splitlines()
+        assert lines == [
+            "该条件下相对误差为 6.5%，",
+            "随样本数（n）",
+            "而变化，最小误差在 2-4%。",
+            "观测数据来自不同独立实验。",
+        ]
+        assert doc[0].search_for("6.5%") and doc[0].search_for("2-4%")
+
+
+@pytest.mark.parametrize("case", ["other value", "opposite column", "unit absent", "linked", "ink"])
+def test_unit_requires_local_source_and_free_unlinked_space(tmp_path, case):
+    from scisvc.translation.rules import repair_reflow
+
+    src, out = tmp_path / "source.pdf", tmp_path / "translated.pdf"
+    amount = {"other value": "16.5%", "unit absent": "6.5"}.get(case, "6.5%")
+    start = 286 if case == "opposite column" else 52
+    _sheet(src, [(start, 60, f"The difference was {amount} on a separate trial.")])
+    _sheet(out, [(52, 60, "该条件下相对误差为 6.5"), (52, 74, "%，计算方法见正文。")])
+    with pdf.open(out) as doc:
+        page = doc[0]
+        if case == "linked":
+            page.insert_link(
+                {
+                    "kind": pdf.LINK_URI,
+                    "uri": "https://example.org",
+                    "from": page.search_for("%")[0],
+                }
+            )
+            doc.saveIncr()
+        if case == "ink":
+            end = page.search_for("6.5")[0].x1
+            page.draw_rect((end + 1, 52, end + 5, 59), fill=(0, 0, 0))
+            doc.saveIncr()
+    original = out.read_bytes()
+    assert repair_reflow(src, {"monolingual": out}) == 0
+    assert out.read_bytes() == original
+
+
 @pytest.mark.parametrize("shift", [0, 6.05])
 def test_hanging_pair_cannot_take_a_glyph_from_the_opposite_column(tmp_path, shift):
     from scisvc.translation.rules import repair_reflow

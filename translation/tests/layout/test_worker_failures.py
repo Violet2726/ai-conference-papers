@@ -1,4 +1,5 @@
 import pymupdf
+import pytest
 
 from scisvc.errors import ServiceError
 from scisvc.translation.engine import (
@@ -27,20 +28,21 @@ def test_failed_split_merge_recovers_from_part_outputs(tmp_path):
                 page = document.new_page()
                 page.insert_text((60, 100), f"part {index} page {page_number}")
             document.save(part_dir / name)
-    merged = _merge_part_outputs(
-        tmp_path / "work", tmp_path / "output", "monolingual", "source", "zh-CN"
-    )
+    merged = _merge_part_outputs(tmp_path)
     assert merged is not None and merged.name == "source.zh-CN.mono.pdf"
     with pymupdf.open(merged) as document:
         assert document.page_count == 27
         assert "part 0 page 0" in document[0].get_text()
         assert "part 1 page 6" in document[26].get_text()
-    # A kind with no part files, and a single-part layout, do not
-    # fabricate an output.
-    assert (
-        _merge_part_outputs(tmp_path / "work", tmp_path / "output", "bilingual", "source", "zh-CN")
-        is None
-    )
+    # Neither nonconsecutive parts nor a spread in place of the
+    # translation may be used, even with exactly the right page count.
+    part_dir.rename(work / "part_2_output")
+    assert _merge_part_outputs(tmp_path) is None
+    (work / "part_2_output").rename(part_dir)
+    (part_dir / name).rename(part_dir / "input.zh-CN.dual.pdf")
+    assert _merge_part_outputs(tmp_path) is None
+    part_dir.rename(work / "absent")
+    assert _merge_part_outputs(tmp_path) is None
 
 
 def test_engine_error_capture_keeps_babeldoc_error_records():
@@ -57,7 +59,7 @@ def test_engine_error_capture_keeps_babeldoc_error_records():
     assert capture.records == ["TRANSLATION_FAILED"]
 
 
-def _run_worker_with_engine_error(tmp_path, monkeypatch, capsys, *, with_parts):
+def _run_worker_with_engine_error(tmp_path, monkeypatch, capsys, *, with_parts, bilingual=False):
     # Controlled engine: yields the merge-stage error event the real
     # DPO run produced at Save PDF 99.1%, after logging through the
     # babeldoc logger. parse_only keeps provider/translator out; the
@@ -89,7 +91,7 @@ def _run_worker_with_engine_error(tmp_path, monkeypatch, capsys, *, with_parts):
 
     class FakeConfig:
         def __init__(self, **kwargs):
-            pass
+            assert kwargs["no_dual"] and not kwargs["no_mono"]
 
         @staticmethod
         def create_max_pages_per_part_split_strategy(pages):
@@ -107,7 +109,7 @@ def _run_worker_with_engine_error(tmp_path, monkeypatch, capsys, *, with_parts):
         "max_pdf_bytes": 10_000_000,
         "max_pdf_pages": 100,
         "max_output_bytes": 10_000_000,
-        "outputs": ["monolingual"],
+        "outputs": ["bilingual" if bilingual else "monolingual"],
         "parse_only": True,
         "incomplete_link_pages": [2],
     }
@@ -116,8 +118,11 @@ def _run_worker_with_engine_error(tmp_path, monkeypatch, capsys, *, with_parts):
     return exit_code, events[-1]
 
 
-def test_engine_error_recovers_from_complete_part_outputs(tmp_path, monkeypatch, capsys):
-    exit_code, event = _run_worker_with_engine_error(tmp_path, monkeypatch, capsys, with_parts=True)
+@pytest.mark.parametrize("bilingual", [False, True])
+def test_engine_error_recovers_from_complete_part_outputs(tmp_path, monkeypatch, capsys, bilingual):
+    exit_code, event = _run_worker_with_engine_error(
+        tmp_path, monkeypatch, capsys, with_parts=True, bilingual=bilingual
+    )
     assert exit_code == 0
     assert event["type"] == "complete"
     metrics = event["metrics"]
@@ -127,6 +132,16 @@ def test_engine_error_recovers_from_complete_part_outputs(tmp_path, monkeypatch,
     assert metrics["recovered_after_engine_failure"] == "TRANSLATION_FAILED"
     assert metrics["engine_error_type"] == "engine_event"
     assert metrics["engine_error_log"] == ["TRANSLATION_FAILED"]
+    kind = "bilingual" if bilingual else "monolingual"
+    assert list(event["artifacts"]) == list(metrics["hyperlinks"]) == [kind]
+    job = tmp_path / "job"
+    path = job / event["artifacts"][kind]
+    assert list((job / "output").iterdir()) == [path]
+    with pymupdf.open(path) as doc:
+        assert len(doc) == 3
+        for page in doc:
+            assert ("Source page text" in page.get_text()) is bilingual
+            assert "Translated part page" in page.get_text()
 
 
 def test_engine_error_without_parts_keeps_error_evidence(tmp_path, monkeypatch, capsys):
