@@ -16,6 +16,7 @@ from scisvc.text_shape import (
     MARKER_PATTERN,
     RICH_TAG_PATTERN,
 )
+from scisvc.translation.roles import readings
 
 
 @dataclass(slots=True, frozen=True)
@@ -450,6 +451,26 @@ def _parenthesized_symbol(
     return candidate[: match.start(1)] + token + candidate[match.end(1) :]
 
 
+def _printed_list_label(candidate, source, token, markers, formulas):
+    """A copied list prefix is layout only at the same, proven line boundary."""
+    if not source.startswith(token):
+        return None
+    # Use the very same printed cue as the prompt, including any styled
+    # identifier. Never infer a number from item order or from prose.
+    label = readings({token: markers[token]}, formulas).get(token, "")
+    if not re.fullmatch(r"[•◦▪‣●](?:[A-Za-z0-9][A-Za-z0-9.-]{0,31})?", label):
+        return None
+    if not candidate.startswith(label) or candidate.count(label) != 1:
+        return None
+    rest, tail = source[len(token) :], candidate[len(label) :]
+    if len(label) == 1:
+        if not (rest[:1].isspace() and tail[:1].isspace()):
+            return None
+    elif not (rest.startswith(":") and tail.startswith((":", "："))):
+        return None
+    return token + tail
+
+
 def restore_spelled_identifiers(
     candidate: str,
     source: str,
@@ -479,10 +500,10 @@ def restore_spelled_identifiers(
                     markers = {k: v for k, v in markers.items() if k != heading}
     if len(missing) == 1:
         token, raw = next(iter(missing.items()))
-        if formulas and (
-            bound := _parenthesized_symbol(candidate, source, token, markers, formulas)
-        ):
-            return bound
+        if formulas:
+            for binding in (_printed_list_label, _parenthesized_symbol):
+                if bound := binding(candidate, source, token, markers, formulas):
+                    return bound
         if word := specimen(token[2:].partition("_")[0], raw):
             # A model may print the specimen itself. Reattach the source
             # typography only to an exact and uniquely attributable copy.

@@ -550,6 +550,43 @@ def test_extra_marker_must_be_retranslated_with_its_clause(monkeypatch):
     assert calls == ["paragraph_repair"]
 
 
+@pytest.mark.parametrize(
+    ("lead", "printed", "separator", "rendered"),
+    [
+        ("{v7}", "◦", " ", " "),
+        ("{v7}<style id='4'>S12</style>", "▪S12", ": ", "："),
+        ("{v7}<style id='8'>A4</style>", "•A4", ": ", ": "),
+    ],
+)
+def test_list_glyph_and_styled_label_rebind_once_without_a_model_call(
+    monkeypatch, lead, printed, separator, rendered
+):
+    def unexpected(*args, **kwargs):
+        pytest.fail("An exact, anchored copy needs no provider repair")
+
+    session = _translator_with_completion(monkeypatch, unexpected)
+    source = lead + separator + "Which method is more reliable?"
+    glyphs = {"{v7}": printed[0]}
+    marked, markers = protect(source, formulas=glyphs, translate_counts=True)
+    draft = printed + rendered + "哪种方法更可靠？"
+    text, rebound = restore_model_text(session, draft, marked, markers, formulas=glyphs)
+    assert text == lead + rendered + "哪种方法更可靠？"
+    assert restore_model_text(session, rebound, marked, markers, formulas=glyphs) == (text, rebound)
+
+
+def test_a_list_label_cannot_borrow_a_number_glyph_or_punctuation_boundary():
+    from scisvc.translation.markers import restore_spelled_identifiers as bind
+
+    source = "[[V1]]: Which method?"
+    markers = {"[[V1]]": "{v3}<style id='4'>P9</style>"}
+    glyphs = {"{v3}": "•"}
+    for draft in ("•P8：哪种方法？", "•P91：哪种方法？", "说明•P9：方法", "•P9，方法", "•P9：•P9"):
+        assert bind(draft, source, markers, markers, formulas=glyphs) is None
+    for missing in ({}, {"{v3}": "●"}, {"{v3}": "α"}):
+        assert bind("•P9：哪种方法？", source, markers, markers, formulas=missing) is None
+    assert bind("•P9：哪种方法？", "See " + source, markers, markers, formulas=glyphs) is None
+
+
 def test_spelled_acronym_is_rebound_without_a_repair_or_punctuation_change(monkeypatch):
     from scisvc.translation.markers import restore_spelled_identifiers
 
