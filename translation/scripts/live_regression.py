@@ -108,11 +108,11 @@ def timings(log: Path) -> dict:
     return result
 
 
-def check_context(metrics: dict) -> None:
+def check_context(metrics: dict, *, tokens_per_slot: int = SLOT_CONTEXT) -> None:
     context = metrics.get("context", {})
-    if context.get("slots") != SLOTS or context.get("tokens_per_slot") != SLOT_CONTEXT:
+    if context.get("slots") != SLOTS or context.get("tokens_per_slot") != tokens_per_slot:
         raise ValueError("Could not verify the requested llama.cpp context")
-    if context["truncated"] or (context["max_tokens_at_release"] or 0) > SLOT_CONTEXT:
+    if context["truncated"] or (context["max_tokens_at_release"] or 0) > tokens_per_slot:
         raise ValueError("Model context truncated during the study")
     if context["missing_releases"] or (
         not context["releases"] and ("eval" in metrics or "prompt_eval" in metrics)
@@ -144,7 +144,7 @@ def wait_ready(proc, port, token, model):
 
 
 @contextmanager
-def serve(root, archive, model, name, threads):
+def serve(root, archive, model, name, threads, *, tokens_per_slot: int = SLOT_CONTEXT):
     with tarfile.open(archive, "r:gz") as package:
         package.extractall(root, filter="data")
     binary = root / SERVER.name / "llama-server"
@@ -157,7 +157,7 @@ def serve(root, archive, model, name, threads):
     log = root / "inference.log"
     options = (
         "--offline --host 127.0.0.1 --cors-origins localhost --no-ui --poll 0 "
-        f"--parallel {SLOTS} --ctx-size {SLOTS * SLOT_CONTEXT} --no-context-shift "
+        f"--parallel {SLOTS} --ctx-size {SLOTS * tokens_per_slot} --no-context-shift "
         "--cache-ram 384 --ctx-checkpoints 4 "
         "--temp 0 --seed 405 --reasoning off"
     ).split()
@@ -214,6 +214,13 @@ def main():
     mode.add_argument("--prepare-only", action="store_true")
     mode.add_argument("--resume-from", type=Path, metavar="INTERRUPTED_DIRECTORY")
     parser.add_argument("--threads", type=int, default=cpu_threads())
+    parser.add_argument(
+        "--tokens-per-slot",
+        type=int,
+        choices=(8192, SLOT_CONTEXT),
+        default=SLOT_CONTEXT,
+        help="Context for each of the two concurrent requests (default: %(default)s)",
+    )
     args = parser.parse_args()
     if platform.system() != "Linux" or platform.machine() != "x86_64":
         parser.error("The pinned CPU build requires x86-64 Linux")
@@ -255,7 +262,7 @@ def main():
             study_sha256=source,
             threads=args.threads,
             slots=SLOTS,
-            tokens_per_slot=SLOT_CONTEXT,
+            tokens_per_slot=args.tokens_per_slot,
         )
         previous = None
         if args.resume_from:
@@ -269,7 +276,9 @@ def main():
         start = time.monotonic()
         metrics = {}
         try:
-            with serve(root, archive, model, spec.name, args.threads) as (port, key, seconds):
+            with serve(
+                root, archive, model, spec.name, args.threads, tokens_per_slot=args.tokens_per_slot
+            ) as (port, key, seconds):
                 args.port = port
                 profile.update(startup_seconds=seconds, resumed=bool(previous))
                 public_benchmark.evaluate(
@@ -291,7 +300,7 @@ def main():
                 print(metrics, flush=True)
         # Keep the diagnostics and the original failure on an interrupted
         # study. A successful run must also prove the intended context.
-        check_context(metrics)
+        check_context(metrics, tokens_per_slot=args.tokens_per_slot)
 
 
 if __name__ == "__main__":

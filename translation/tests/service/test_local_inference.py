@@ -281,6 +281,16 @@ def test_slot_measurements_distinguish_context_from_metered_tokens(tmp_path):
         },
     }
     live_regression.check_context(metrics)
+    smaller = start.replace("16384", "8192") + timed + first + second
+    log.write_text(smaller)
+    live_regression.check_context(live_regression.timings(log), tokens_per_slot=8192)
+    with pytest.raises(ValueError, match="requested"):
+        live_regression.check_context(live_regression.timings(log))
+    with pytest.raises(ValueError, match="requested"):
+        live_regression.check_context(metrics, tokens_per_slot=8192)
+    log.write_text(smaller.replace("3541", "8193"))
+    with pytest.raises(ValueError, match="truncated"):
+        live_regression.check_context(live_regression.timings(log), tokens_per_slot=8192)
     for damaged in (
         first,
         start.replace("16384", "2048") + first,
@@ -301,7 +311,7 @@ def test_slot_measurements_distinguish_context_from_metered_tokens(tmp_path):
 async def test_continue_only_an_interrupted_matching_study_and_keep_both_request_counts(tmp_path):
     sample = public_benchmark.PUBLIC_PAPERS["range"]
     digest = sample["sha256"]
-    profile = dict(study_sha256="a" * 64, model_sha256="b" * 64, threads=3)
+    profile = dict(study_sha256="a" * 64, model_sha256="b" * 64, threads=3, tokens_per_slot=8192)
     old = tmp_path / "stopped"
     old.mkdir()
     (old / "inference.json").write_text(
@@ -325,7 +335,12 @@ async def test_continue_only_an_interrupted_matching_study_and_keep_both_request
     memory.persist(memory.checkpoint())
     before = original.read_bytes()
     assert b"sensitive" not in before
-    for changed in ({"threads": 4}, {"study_sha256": "a" * 63}, {"model_sha256": "c" * 64}):
+    for changed in (
+        {"threads": 4},
+        {"study_sha256": "a" * 63},
+        {"model_sha256": "c" * 64},
+        {"tokens_per_slot": 16384},
+    ):
         with pytest.raises(ValueError, match="changed"):
             live_regression.continuation(old, sample, profile | changed, tmp_path)
     for changed in (dict(pages="all"), dict(sha256="f" * 64)):
