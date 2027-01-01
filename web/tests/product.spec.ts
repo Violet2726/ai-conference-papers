@@ -1816,6 +1816,72 @@ test('a large comparison keeps paper order, context and focus while moving betwe
   expect(await d.locator('.dialog-inner').evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
 })
 
+test('a large review loads visible cards and never exports or filters a partial list', async ({
+  page,
+}) => {
+  test.skip(!full, 'uses SDK results across editions')
+  const last = 'acl-2026-long.1232'
+  const choices = ['retrieval augmented generation', 'C++', 'RAG']
+  const source = new Set(choices.flatMap((q) => expectedPage({ q }).ids))
+  source.delete(last)
+  const ids = [...source].slice(0, 59).concat(last)
+  expect(ids.length).toBeGreaterThan(35)
+  let reads = 0
+  let interrupted = false
+  await page.route('**/search/cards/*.bin', (route) => {
+    reads++
+    return interrupted ? route.fulfill({ status: 503 }) : route.continue()
+  })
+  await page.setViewportSize({ width: 393, height: 852 })
+  await page.goto('/#/library')
+  await btn(page, '更多').click()
+  await btn(modal(page), '打开复核文件').click()
+  await modal(page)
+    .locator('input[type=file]')
+    .setInputFiles({
+      name: 'selection.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(review(pin.snapshot, queryFrom({}), ids))),
+    })
+  await btn(modal(page), '打开结果').click()
+  const rows = title(page)
+  await expect(rows).toHaveCount(30)
+  expect(reads).toBeGreaterThan(0)
+  expect(reads).toBeLessThanOrEqual(30)
+  const visible = () => rows.evaluateAll((ns) => ns.map((n) => n.dataset.open))
+  expect(await visible()).toEqual(ids.slice(0, 30))
+  await btn(page, '导出').click()
+  const file = await downloadText(page, btn(modal(page), '下载这些论文的复核文件'))
+  expect(JSON.parse(file).ids).toEqual(ids)
+  await page.keyboard.press('Escape')
+  interrupted = true
+  await page.locator('.show-more').click()
+  const failure = page.locator('.library-entries [role=alert]')
+  await expect(failure).toBeVisible()
+  expect(await visible()).toEqual(ids.slice(0, 30))
+  const filter = page.getByLabel('清单内查找')
+  await filter.fill('Does Memory')
+  await expect(failure).toBeVisible()
+  await expect(page.getByText('没有匹配的记录')).toHaveCount(0)
+  await expect(btn(page, '导出')).toHaveCount(0)
+  interrupted = false
+  await btn(page, '重试').click()
+  await expect(rows).toHaveCount(1)
+  expect(await visible()).toEqual([last])
+  await filter.fill('')
+  await expect(rows).toHaveCount(30)
+  await rows.last().click()
+  const stepper = page.locator('.stepper')
+  await expect(stepper.locator('.ordinal')).toContainText(String(ids.length))
+  await btn(stepper, '下一篇').click()
+  await expect(stepper.locator('.ordinal')).toContainText('31')
+  await expect(page.locator('#reader-title')).toBeVisible()
+  await btn(stepper, '返回列表').click()
+  await expect(rows).toHaveCount(ids.length)
+  expect(await visible()).toEqual(ids)
+  await expect(rows.nth(30)).toBeInViewport()
+})
+
 test('a review from an agent keeps source matches, submitted filters and the selected order', async ({
   page,
 }) => {

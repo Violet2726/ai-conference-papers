@@ -41,7 +41,7 @@ import {
 import { translationRevision } from '../library/translations.ts'
 import { sizeOf } from '../library/database.ts'
 import { saved, annotated, recent, items, searches } from '../library/library.ts'
-import { t, papers, recordVisits, fmtDate, count, download, notify } from '../ui/preferences.ts'
+import { t, papers, recordVisits, fmtDate, count, download, notify, issue } from '../ui/preferences.ts'
 import LocalSearch from '../ui/LocalSearch.vue'
 import PaperRow from './PaperRow.vue'
 import SavedSearches from './SavedSearches.vue'
@@ -60,6 +60,43 @@ function selectArchive(pdf: boolean) {
 const limit = ref(30)
 const pane = ref<HTMLElement>()
 const reviewing = computed(() => route.value.view === 'review' && reviewState.value)
+// Membership and order are already verified. Only a local filter needs
+// the content of every card, and its text never leaves this component.
+const reviewOrder = computed(() =>
+  reviewing.value && !localFilter.value
+    ? reviewing.value.report.matched.map((id) => ({ id }))
+    : undefined,
+)
+const requested = computed(() =>
+  reviewing.value
+    ? Math.min(reviewing.value.report.matched.length, localFilter.value ? Infinity : limit.value)
+    : 0,
+)
+const awaitingCards = computed(() => reviewing.value && reviewing.value.hits.size < requested.value)
+const retry = ref(0)
+const cardError = ref('')
+if (reviewMode)
+  watch(
+    [reviewing, requested, retry],
+    async ([review, end], _, cleanup) => {
+      cardError.value = ''
+      if (!review || review.hits.size >= end) return
+      const request = new AbortController()
+      cleanup(() => request.abort())
+      const ids = review.report.matched.slice(review.hits.size, end)
+      try {
+        const hits = await catalog.call(
+          'reviewHits',
+          { ids, q: route.value.q },
+          { signal: request.signal },
+        )
+        if (!request.signal.aborted) for (const hit of hits) review.hits.set(hit.card.id, hit)
+      } catch (error) {
+        if (!request.signal.aborted) cardError.value = issue(error)
+      }
+    },
+    { immediate: true },
+  )
 const origin = computed(() => describeQuery(route.value.q))
 const localCount = ref<number | undefined>(0)
 if (!reviewMode)
@@ -114,6 +151,7 @@ const queue = computed(() => !reviewing.value && group.value === 'saved')
 const unread = computed(() => queue.value && libraryUnread.value)
 const records = computed(() => {
   const filter = localFilter.value
+  if (filter && awaitingCards.value) return []
   const list = reviewing.value
     ? Array.from(reviewing.value.hits.values(), (h) => h.card)
     : active.value.entries.map((x) => x.card)
@@ -184,6 +222,7 @@ const keepOrder = computed(
 const shown = computed(() =>
   keepOrder.value ? libraryOrder.value.filter((row): row is Card => 'title' in row) : records.value,
 )
+const listSize = computed(() => reviewOrder.value?.length ?? shown.value.length)
 const heads = computed<Hit[]>(() =>
   shown.value.slice(0, limit.value).map((c) => {
     if (reviewing.value && !localFilter.value) return reviewing.value.hits.get(c.id)!
@@ -191,9 +230,10 @@ const heads = computed<Hit[]>(() =>
   }),
 )
 watch(
-  [records, readerId, group, term, unread],
-  ([list, id, section, text, filter], previous) => {
-    const reset = section !== previous[2] || text !== previous[3] || filter !== previous[4]
+  [records, readerId, group, term, unread, reviewing],
+  ([list, id, section, text, filter, review], previous) => {
+    const reset =
+      section !== previous[2] || text !== previous[3] || filter !== previous[4] || review !== previous[5]
     if (reset) {
       limit.value = 30
       if (pane.value) pane.value.scrollTop = 0
@@ -204,8 +244,9 @@ watch(
     }
     // Reading and note edits can reorder items. Freeze only until the user
     // changes the list or filter, or returns from the reader.
-    if (reset || !keepOrder.value || !libraryOrder.value.length) libraryOrder.value = list
-    const i = id ? shown.value.findIndex((x) => x.id === id) : -1
+    if (reset || !keepOrder.value || !libraryOrder.value.length)
+      libraryOrder.value = reviewOrder.value ?? list
+    const i = id ? libraryOrder.value.findIndex((x) => x.id === id) : -1
     if (i >= limit.value) limit.value = i + 30
   },
   { immediate: true },
@@ -364,7 +405,7 @@ const issues = computed(() =>
           <SavedSearches pinned />
         </template>
         <template v-else>
-          <div v-if="term || records.length || unread" class="within-list">
+          <div v-if="term || listSize || unread" class="within-list">
             <div v-if="!reviewing && !split" class="library-summary">
               <h2>{{ active.name }}</h2>
               <span>{{ papers(records.length) }}</span>
@@ -418,9 +459,9 @@ const issues = computed(() =>
                 <span>{{ t('导出文献', 'Export papers') }}</span>
               </button>
             </div>
-            <small v-else>{{ papers(records.length) }}</small>
+            <small v-else-if="!localFilter || !awaitingCards">{{ papers(listSize) }}</small>
           </div>
-          <div v-if="!heads.length" class="blank">
+          <div v-if="!heads.length && !awaitingCards" class="blank">
             <component :is="reviewing ? FileCheck2 : active.icon" />
             <h2>
               {{
@@ -462,7 +503,7 @@ const issues = computed(() =>
               }}
             </button>
           </div>
-          <div v-else class="papers">
+          <div v-else-if="heads.length" class="papers">
             <PaperRow
               v-for="h in heads"
               :key="h.card.id"
@@ -473,8 +514,19 @@ const issues = computed(() =>
               :opened="group === 'recent' ? items.get(h.card.id)?.opened : undefined"
             />
           </div>
-          <button v-if="limit < shown.length" class="button show-more" @click="limit += 30">
-            {{ t('显示更多', 'Show more') }} · {{ count(shown.length - limit) }}
+          <div v-if="cardError" class="notice" role="alert">
+            {{ cardError }}
+            <button class="link" @click="retry++">{{ t('重试', 'Retry') }}</button>
+          </div>
+          <p v-else-if="awaitingCards" class="muted" role="status">
+            {{
+              localFilter
+                ? t('正在核对整份清单…', 'Checking the full list…')
+                : t('正在读取题录…', 'Loading papers…')
+            }}
+          </p>
+          <button v-else-if="limit < listSize" class="button show-more" @click="limit += 30">
+            {{ t('显示更多', 'Show more') }} · {{ count(listSize - limit) }}
           </button>
         </template>
       </div>

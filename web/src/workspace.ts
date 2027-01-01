@@ -91,8 +91,8 @@ export function translationJobs() {
   sheet.value = 'translate'
 }
 export const reviewState = shallowRef<{ document: Review; report: Report; hits: Map<string, Hit> }>()
-// A local translation may exist without a bookmark or reading history.
-export const libraryOrder = shallowRef<(Card | { id: string; translationKey: string })[]>([])
+// Verified review IDs and local translations can both precede their cards.
+export const libraryOrder = shallowRef<(Card | { id: string; translationKey?: string })[]>([])
 // Personal reading order includes saved cards from other snapshots. Public
 // exports must never attribute those records to the installed catalog.
 export function fromOtherCatalog(id: string) {
@@ -102,6 +102,7 @@ export const catalogListIds = computed(() =>
   libraryOrder.value.filter((row) => !fromOtherCatalog(row.id)).map((row) => row.id),
 )
 export function listedCard(id: string | undefined | null) {
+  if (route.value.view === 'review' && id) return reviewState.value?.hits.get(id)?.card
   const row = libraryOrder.value.find((c) => c.id === id)
   return row && 'title' in row ? row : undefined
 }
@@ -299,7 +300,7 @@ export function go(
   if (restore) local = null
   const backToItem = mode === 'pop' && route.value.view === view && !local ? route.value.paper : null
   if (view === 'review') {
-    if (local && !reviewState.value?.hits.has(local)) local = null
+    if (local && !reviewState.value?.report.matched.includes(local)) local = null
     if (!reviewState.value) view = 'home'
   }
   if (view === 'library') {

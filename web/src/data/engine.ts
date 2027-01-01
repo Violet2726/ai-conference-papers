@@ -44,7 +44,9 @@ function missingDetails(error: unknown) {
   throw error
 }
 
-const knownLimit = 2048
+// One complete selection fits between membership verification and opening
+// its cards. Each missing ID would otherwise revisit a lookup bucket.
+const knownLimit = 5000
 
 export class Engine {
   readonly store: Store
@@ -57,8 +59,8 @@ export class Engine {
   }
 
   private remember(id: string, n: number) {
-    if (this.knownIDs.size >= knownLimit && !this.knownIDs.has(id))
-      this.knownIDs.delete(this.knownIDs.keys().next().value!)
+    this.knownIDs.delete(id)
+    if (this.knownIDs.size >= knownLimit) this.knownIDs.delete(this.knownIDs.keys().next().value!)
     this.knownIDs.set(id, n)
   }
 
@@ -269,7 +271,22 @@ export class Engine {
     const query = queryFrom(q)
     const valid = (await this.resolve(ids, signal)).filter((n) => n !== undefined)
     ensure(valid.length === ids.length, 'identity')
-    return this.hits('cards', valid, query, signal)
+    // A file can interleave thousands of papers from unrelated editions.
+    // Load each card block together and return the submitted order.
+    const order = valid.map((n, i) => ({ n, i })).sort((a, b) => a.n - b.n)
+    const cards = await this.hits(
+      'cards',
+      order.map(({ n }) => n),
+      query,
+      signal,
+    )
+    const hits: Hit[] = []
+    order.forEach(({ i }, j) => {
+      const hit = cards[j]!
+      ensure(hit.card.id === ids[i], 'identity')
+      hits[i] = hit
+    })
+    return hits
   }
 
   async review(doc: Review, signal?: AbortSignal): Promise<Report> {

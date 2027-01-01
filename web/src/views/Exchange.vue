@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import FilePicker from '../ui/FilePicker.vue'
 import PaperText from '../ui/PaperText.vue'
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowReactive, shallowRef, watch } from 'vue'
 import { ClipboardCheck, Copy, Download, FileCheck2, ArrowUpRight } from '@lucide/vue'
 import type { Review, Report } from '../../../contracts/catalog.ts'
 import { CatalogFailure, fail } from '../../../contracts/catalog.ts'
@@ -203,25 +203,9 @@ async function open() {
     return
   }
   if (!rep) return
-  working.value = true
-  error.value = ''
-  try {
-    const hits = await catalog.call(
-      'reviewHits',
-      { ids: rep.matched, q: queryFrom(item.query) },
-      { signal: controller.signal },
-    )
-    if (controller.signal.aborted) return
-    if (hits.length !== rep.matched.length || hits.some((hit, i) => hit.card.id !== rep.matched[i]))
-      fail('INTEGRITY_FAILED')
-    reviewState.value = { document: item, report: rep, hits: new Map(hits.map((h) => [h.card.id, h])) }
-    libraryOrder.value = []
-    go('review')
-  } catch (e) {
-    if (!controller.signal.aborted) error.value = issue(e)
-  } finally {
-    working.value = false
-  }
+  reviewState.value = { document: item, report: rep, hits: shallowReactive(new Map()) }
+  libraryOrder.value = []
+  go('review')
 }
 function resetFeedback() {
   done.value = false
