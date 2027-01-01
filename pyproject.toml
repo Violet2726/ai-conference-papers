@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "confpapers"
-version = "2026.12.31"
+version = "2027.1.1"
 description = "Main-conference papers from 11 CCF-A AI venues (2023–2026) with offline, reproducible bibliographic search."
 readme = "README.en.md"
 license = "MIT"

@@ -14,6 +14,28 @@ from .text import clean, clean_or_none, paper_record, strip_tags
 _CROSSREF = "https://api.crossref.org/v1/works"
 
 
+_SCRIPTS = {
+    "sup": str.maketrans("0123456789+-−", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻"),
+    "sub": str.maketrans("0123456789+-−", "₀₁₂₃₄₅₆₇₈₉₊₋₋"),
+}
+_SCRIPT = re.compile(r"<(?P<tag>sup|sub)>\s*(?P<value>[-+−]?[0-9]+)\s*</(?P=tag)>", re.I)
+_INLINE = re.compile(r"(?<![\\$])\$(?!\$)([^$]*?)(?<!\\)\$(?!\$)")
+
+
+def title_text(value: str) -> str:
+    """Preserve numeric scripts before dropping publisher formatting tags."""
+
+    # Some deposits wrap only the tag in dollar signs. Match complete pairs
+    # first so we never join two neighbouring mathematical expressions.
+    def strip_wrapper(match: re.Match[str]) -> str:
+        body = match[1].strip()
+        return body if _SCRIPT.fullmatch(body) else match[0]
+
+    value = _INLINE.sub(strip_wrapper, value)
+    value = _SCRIPT.sub(lambda m: m["value"].translate(_SCRIPTS[m["tag"].lower()]), value)
+    return clean(value.replace("<scp>", "").replace("</scp>", ""))
+
+
 def record(slug: str, year: int, doi: str, **fields) -> dict:
     return paper_record(
         id=f"{slug}-{year}-{doi.split('/', 1)[1]}",
@@ -106,7 +128,7 @@ def from_metadata(entry: dict, slug: str, year: int, track: str) -> dict:
         slug,
         year,
         doi,
-        title=clean(entry["title"][0].replace("<scp>", "").replace("</scp>", "")),
+        title=title_text(entry["title"][0]),
         authors=[name for name in authors if name],
         abstract=clean_or_none(strip_tags(entry.get("abstract"))),
         pdf_url=pdf_url,

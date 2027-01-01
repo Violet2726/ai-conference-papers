@@ -54,6 +54,8 @@
 
 [WWW 2026 主卷目录](https://publications.hse.ru/pubs/share/direct/1152301113.pdf)的 950 篇论文逐项以 DOI 核对，另有 4 场主题演讲。按出版稿首页核对了[自拍碳足迹研究](https://www.iztok-jr-fister.eu/static/publications/357.pdf)和 [CityVerse](https://ndownloader.figshare.com/files/61572697) 的摘要与署名。[From Token to Item](https://arxiv.org/abs/2603.19693v1) 的 v1 与卷册题名和五位作者顺序一致，摘要明确标注为该版预印本。
 
+题名排印以出版方登记为依据。[Smaller but Better](https://doi.org/10.1145/3774904.3792073) 在主卷目录第 60 页和 ACM 登记中均无导出时混入的问号。[AC²L-GAD](https://doi.org/10.1145/3774904.3792482) 的 ACM 登记将数字 2 标为上标，与[预印本首页](https://arxiv.org/pdf/2601.21171v1#page=1)一致。这两项订正只更新题名及其证据，原始署名、摘要与论文身份保持不变。
+
 来源清单见 [abstracts.json](../paperdata/sources/abstracts.json)。原题名的技术符号参与匹配。规范化空白、可辨识的编码和排版标签，数学表达以原文为准。同一篇有会议摘要和预印本时，单独记录预印本链接，检索不混用两份文本。不同版本的科学结论可能不同。
 
 [订正记录](../paperdata/sources/decisions.json)保留日期和证据。预印本撤回只影响该预印本的关联。会议出版状态须依据独立证据判断。同名作者不会仅因书写一致而自动合并。

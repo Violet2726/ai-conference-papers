@@ -1,5 +1,10 @@
 # Changelog
 
+## 2027.1.1
+
+- Updated the offline catalog to data-2027.01.01. Corrected two WWW 2026 titles using the ACM deposits, preserving the superscript in AC²L-GAD and removing stray question marks from Smaller but Better. The 97,150 paper IDs, bylines and abstract sources are unchanged.
+- Rebuilt the indexes with the shared 2.3.0 core. Resolve AC2L-GAD and AC²L-GAD to the same paper. Start a new search before paging across snapshots.
+
 ## 2026.12.31
 
 - Use one versioned search engine for the SDK, the browser worker and iPhone. Keep the data-2026.12.28.2 snapshot, evidence offsets, global relevance statistics and review format.

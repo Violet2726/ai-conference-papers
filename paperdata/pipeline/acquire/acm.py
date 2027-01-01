@@ -88,7 +88,7 @@ def parse_toc(html: str, slug: str, year: int, volume: str) -> dict[str, dict]:
                 slug,
                 year,
                 doi[0],
-                title=clean(article.group(2)),
+                title=acm_metadata.title_text(article.group(2)),
                 authors=[clean(name) for name in _AUTHOR.findall(names[1])] if names else [],
                 abstract=clean_or_none(abstract[1]) if abstract else None,
                 pdf_url=f"https://dl.acm.org/doi/pdf/{doi[0]}",

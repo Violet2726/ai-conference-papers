@@ -107,3 +107,86 @@ def test_dblp_preserves_signature_order_without_disambiguation_suffixes():
     paper = acm_metadata.from_metadata(records["10.1145/3774904.101"], "www", 2026, "Main")
     assert paper["authors"] == ["Ada Lovelace", "Grace Hopper"]
     assert paper["title"] == "Paper"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("F$\n  <sup>2</sup>\n $X: Loss", "F²X: Loss"),
+        ("CO<SUB>2</SUB> and 10<sup>−12</sup>", "CO₂ and 10⁻¹²"),
+        ("$x$<sup>3</sup>$y$", "$x$³$y$"),
+        ("A &amp; B at $a<b$ and $2^n$", "A & B at $a<b$ and $2^n$"),
+        ("<scp>Model</scp> <i>A</i>$^{2}$", "Model A$^{2}$"),
+    ],
+)
+def test_acm_deposits_keep_the_position_of_numeric_scripts(raw, expected):
+    assert acm_metadata.title_text(raw) == expected
+
+
+def test_crossref_review_is_bound_to_the_previous_title_doi_and_every_author(monkeypatch, tmp_path):
+    from paperdata.pipeline.rebuild import apply_reviews, reviewed_title
+    from paperdata.pipeline.records import DECISIONS
+
+    doi = "10.1145/3774904.101"
+    work = {
+        "title": ["Learn<sup>2</sup>: New Views"],
+        "author": [{"given": "Grace", "family": "Hopper"}, {"name": "Ada Lovelace"}],
+        "DOI": doi,
+        "publisher": "ACM",
+        "type": "proceedings-article",
+        "published": {"date-parts": [[2026, 4]]},
+    }
+    row = acm_metadata.from_metadata(work, "www", 2026, "Main")
+    row.update(
+        title="Learn$ 2 $: New Views",
+        status="published",
+        evidence={
+            "source": "www/2026",
+            "observed_on": "2026-04-19",
+            "notice": None,
+            "effective_on": None,
+            "abstract": {"provider": "archive"},
+        },
+    )
+    original = json.loads(json.dumps(row))
+    review = dict(
+        archived_title=row["title"],
+        title="Learn²: New Views",
+        basis="Byline and exponent match the printed volume.",
+        notice="https://api.crossref.org/works/" + doi,
+        corroboration="https://example.org/proceedings.pdf#page=5",
+        effective_on="2026-05-01",
+    )
+    monkeypatch.setitem(DECISIONS, row["id"], review)
+    amended = reviewed_title(row, work)
+    assert amended["title"] == review["title"]
+    assert amended["evidence"]["notice"] == review["notice"]
+    assert amended["evidence"]["abstract"] == original["evidence"]["abstract"]
+    assert row == original
+    for change in (
+        dict(DOI="10.1145/3774904.202"),
+        dict(title=["Learn2: New Views"]),
+        dict(subtitle=["Part two"]),
+        dict(author=work["author"][::-1]),
+        dict(published={"date-parts": [[2025]]}),
+        dict(publisher="Another publisher"),
+    ):
+        with pytest.raises(ValueError):
+            reviewed_title(row, work | change)
+    with pytest.raises(ValueError):
+        reviewed_title(amended, work)
+    with pytest.raises(ValueError):
+        reviewed_title(row | {"title": "Other title"}, work)
+    other = dict(row, doi="10.1145/3774904.303")
+    data = tmp_path / "response.json"
+    data.write_text(json.dumps({"message": work}))
+    with pytest.raises(ValueError, match="duplicate"):
+        apply_reviews([row], [data, data])
+    with pytest.raises(ValueError, match="matching publication"):
+        apply_reviews([other], [data])
+    batch = [row, other]
+    apply_reviews(batch, [data])
+    assert batch == [amended, other]
+    monkeypatch.setitem(DECISIONS, row["id"], review | {"title": "Different Identity"})
+    with pytest.raises(ValueError, match="conflicting"):
+        reviewed_title(row, work | {"title": ["Different Identity"]})

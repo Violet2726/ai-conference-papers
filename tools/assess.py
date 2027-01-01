@@ -7,6 +7,7 @@ import hashlib
 import json
 import math
 import re
+import unicodedata
 from pathlib import Path
 from statistics import fmean
 from tempfile import TemporaryDirectory
@@ -233,12 +234,20 @@ def relevance(db: Catalog, cases: list[dict]) -> dict:
 def printed_names(db: Catalog) -> dict:
     """Mine raw titles independently of the query parser and token index."""
     names: dict[str, set[str]] = {}
+    scripts: dict[str, dict[str, str]] = {}
     for page in db._store.directory("cards"):
         for record in db._store.read(page, cache=False):
             words = record["title"].split(":", 1)[0].split()
             if not words:
                 continue
             first = words[0].strip(".,?!")
+            if (
+                re.search("[⁰¹²³⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉]", first)
+                and re.fullmatch(r"[a-zA-Z0-9-]{3,64}", simple := unicodedata.normalize("NFKC", first))
+                and re.search("[a-zA-Z]", simple)
+                and record["status"] not in {"withdrawn", "retracted"}
+            ):
+                scripts.setdefault(simple, {})[record["id"]] = first
             if not re.search(r"[\^_]\{?\d", first):
                 continue
             compact = re.sub(r"[{}^_$]", "", first)
@@ -269,8 +278,32 @@ def printed_names(db: Catalog) -> dict:
                 ):
                     raise AssertionError(f"unverified title or offsets for {name}")
             replayed[name] = {"query": resolved.q, "ids": [p.id for p in page.items]}
+    # Unicode scripts are a literal query, not a fallback. Test the reverse
+    # mapping too: compact keyboard input must highlight the printed spelling.
+    for name, spellings in sorted(scripts.items()):
+        pending = dict(spellings)
+        cursor = None
+        while pending:
+            page = db.search(Query(name), fields=["title", "match"], limit=50, cursor=cursor)
+            for paper in page.items:
+                if paper.id in pending:
+                    word = pending.pop(paper.id)
+                    if not any(
+                        m["field"] == "title"
+                        and m["start"] == 0
+                        and m["end"] == len(word)
+                        and m["text"] == word == paper.title[: len(word)]
+                        for m in paper.match
+                    ):
+                        raise AssertionError(f"missing original title coordinates for {paper.id}")
+            cursor = page.next_cursor
+            if not cursor:
+                break
+        if pending:
+            raise AssertionError(f"lost printed name {name} in {sorted(pending)}")
     return dict(
         snapshot=db.snapshot,
+        unicode_scripts=scripts,
         inputs=len(names),
         literal=literal,
         unresolved=unresolved,

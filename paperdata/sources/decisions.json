@@ -1884,6 +1884,24 @@
     "effective_on": "2026-12-26",
     "notice": "https://api.crossref.org/works/10.1145/3696410.3714498"
   },
+  "www-2026-3774904.3792073": {
+    "archived_title": "Smaller but Better: ??Plasticity-Preserving Continual Learning for Embedded AI?",
+    "basis": "The publisher deposit and proceedings agree on the full title without the spurious question marks in the SIGWEB export.",
+    "corroboration": "https://publications.hse.ru/pubs/share/direct/1152301113.pdf#page=60",
+    "effective_on": "2027-01-01",
+    "notice": "https://api.crossref.org/works/10.1145/3774904.3792073",
+    "sha256": "44163eda0f16fa34929b98fb13343013d471498c1ca05f212b69b7d686299fce",
+    "title": "Smaller but Better: Plasticity-Preserving Continual Learning for Embedded AI"
+  },
+  "www-2026-3774904.3792482": {
+    "archived_title": "AC$ 2 $L-GAD: Active Counterfactual Contrastive Learning for Graph Anomaly Detection",
+    "basis": "The DOI deposit marks the 2 as a superscript. The printed title and byline on the first page of the separately credited preprint confirm the notation.",
+    "corroboration": "https://arxiv.org/pdf/2601.21171v1#page=1",
+    "effective_on": "2027-01-01",
+    "notice": "https://api.crossref.org/works/10.1145/3774904.3792482",
+    "sha256": "fa9935548894c50c9486713756c29517bcf8d0cd37282c4cd2902e327fec0020",
+    "title": "AC²L-GAD: Active Counterfactual Contrastive Learning for Graph Anomaly Detection"
+  },
   "www-2026-3774904.3792500": {
     "basis": "The proceedings mark the exponent in the method name as a superscript.",
     "corroboration": "https://researchportal.hkust.edu.hk/en/publications/lora-esup2sup-effective-and-efficient-low-rank-adaptation/",
