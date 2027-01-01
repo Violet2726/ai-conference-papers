@@ -37,7 +37,7 @@ from paperdata.index import (
     words,
 )
 
-from .dataset import REPO_DIR
+from .dataset import REPO_DIR, catalog_definitions
 from .records import INACTIVE, admit, check_edition, read_inputs
 
 KIB = 1024
@@ -416,13 +416,7 @@ def compile_into(
         files.append(write("locator", f"lookup/{key}.json.gz", subset, edition=key))
     if sum(e["records"] for e in editions) != len(rows):
         raise ValueError("unregistered record")
-    definitions = {
-        p.name: json.loads(p.read_bytes())
-        for p in sorted((REPO_DIR / "contracts/catalog").glob("*.json"))
-    }
-    if not definitions:
-        raise ValueError("no contracts found")
-    files.append(write("contracts", "contracts/definitions.json.gz", definitions))
+    files.append(write("contracts", "contracts/definitions.json.gz", catalog_definitions()))
     files.append(write("lexicon", "search/lexicon.json.gz", forms(rows)))
     files.append(write("facets", "search/facets.json.gz", facets(rows, editions)))
     order = sorted(range(len(rows)), key=lambda i: normalize(rows[i]["title"]))

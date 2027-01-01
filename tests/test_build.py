@@ -1,8 +1,26 @@
+import gzip
+import json
+
 import pytest
 from conftest import make_record
 
 from paperdata.pipeline.acquire import BuildError, build, pipeline
+from paperdata.pipeline.dataset import catalog_definitions
 from paperdata.pipeline.validate import validate
+from tools.schemas import check_embedded
+
+
+def test_pinned_contract_drift(tmp_path):
+    definitions = catalog_definitions()
+    bundle = tmp_path / "definitions.json.gz"
+    bundle.write_bytes(gzip.compress(json.dumps(definitions).encode()))
+    check_embedded(bundle)
+    definitions.pop("vectors.json")
+    definitions["commands.json"] = {}
+    definitions["obsolete.json"] = {}
+    bundle.write_bytes(gzip.compress(json.dumps(definitions).encode()))
+    with pytest.raises(SystemExit, match=r"commands\.json, obsolete\.json, vectors\.json"):
+        check_embedded(bundle)
 
 
 def test_build_skips_off_cycle_editions_and_reports_missing_results(tmp_path, monkeypatch):

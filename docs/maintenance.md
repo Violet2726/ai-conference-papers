@@ -17,6 +17,8 @@ uv run --no-sync python -m pytest -q
 uv run --no-sync python -m confpapers verify
 ~~~
 
+`tools.schemas --check` 对照源码、`contracts/catalog` 及当前快照的内嵌定义，包括查询向量。修改命令契约后运行 `python -m tools.schemas`，随新快照一起重建并验收，保留已发布快照的原始字节。
+
 激活 `.venv` 后，从已核验的展示记录重建全部索引。重建输出目录必须是新目录。比较页码、来源和查询时保留完整的 SHA-256 指纹。
 
 ~~~sh

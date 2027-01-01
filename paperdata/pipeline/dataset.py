@@ -49,6 +49,16 @@ VenueArg = str | Iterable[str] | None
 YearArg = int | str | Iterable[int | str] | None
 
 
+def catalog_definitions() -> dict:
+    definitions = {
+        p.name: json.loads(p.read_bytes())
+        for p in sorted((REPO_DIR / "contracts/catalog").glob("*.json"))
+    }
+    if not definitions:
+        raise ValueError("no contracts found")
+    return definitions
+
+
 def venue_slug(name: str) -> str:
     """Map a case-insensitive venue name (including "ACM MM") to its directory slug."""
     slug = "".join(str(name).casefold().split())

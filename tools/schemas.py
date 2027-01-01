@@ -1,6 +1,7 @@
 """Materialize the public schemas and fail on contract drift in CI."""
 
 import argparse
+import gzip
 import json
 from pathlib import Path
 
@@ -14,8 +15,24 @@ from confpapers.schema import (
     SCHEMA,
     command,
 )
+from paperdata.pipeline.dataset import REPO_DIR, catalog_definitions
 
-REPO_DIR = Path(__file__).resolve().parents[1]
+
+def check_embedded(bundle: Path) -> None:
+    with gzip.open(bundle) as src:
+        embedded = json.load(src)
+    expected = catalog_definitions()
+    drift = [
+        name
+        for name in sorted(embedded.keys() | expected.keys())
+        if name not in embedded or name not in expected or embedded[name] != expected[name]
+    ]
+    if drift:
+        raise SystemExit(
+            "Pinned catalog differs from contracts/catalog: "
+            + ", ".join(drift)
+            + ". Rebuild and verify a new release before distributing the wheel."
+        )
 
 
 def build(check=False):
@@ -41,6 +58,8 @@ def build(check=False):
                 raise SystemExit(f"outdated contract {name}")
         else:
             file.write_bytes(raw)
+    if check:
+        check_embedded(REPO_DIR / "paperdata/release/contracts/definitions.json.gz")
 
 
 if __name__ == "__main__":
