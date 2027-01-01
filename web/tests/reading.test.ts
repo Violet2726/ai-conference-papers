@@ -222,6 +222,23 @@ test('a page revision never displaces the full copy, even across concurrent offl
   assert.throws(() => checkedPdfPosition({ ...progress, others: [progress] }, Number.isSafeInteger))
   assert.throws(() => checkedPdfPosition({ ...progress, first: 8, last: 11 }, Number.isSafeInteger))
 })
+test('continue reading finds the latest available exact edition across saved ranges', () => {
+  const original = translated()
+  const selection = { ...translated(), pages: { first: 4, last: 7 } }
+  const expired = { ...translated(), pages: { first: 8, last: 10 } }
+  const first = savePdfPage(original, 'monolingual', 7, 500)!
+  const next = savePdfPage(selection, 'monolingual', 3, 520, first)!
+  const history = savePdfPage(expired, 'monolingual', 2, 550, next)!
+  const jobs: Task[] = [original, selection, { ...expired, artifact_state: 'expired' }]
+  assert.deepEqual(lastCopy(jobs, id, history), { task: selection, kind: 'monolingual', page: 6 })
+  assert.equal(pdfStart(selection, history), 3)
+  assert.equal(lastCopy([expired, ...jobs.slice(0, 2)], id, history)?.page, 9)
+  assert.equal(lastCopy([original], id, history)?.page, 7)
+  assert.equal(lastCopy([{ ...selection, source_match: 'unconfirmed' }], id, history), undefined)
+  assert.equal(lastCopy([{ ...selection, id: randomUUID() }], id, history), undefined)
+  const tied = savePdfPage(selection, 'monolingual', 3, first.at)!
+  assert.equal(lastCopy(jobs, id, { ...first, others: [tied] })?.task, selection)
+})
 test('continue reading resolves only the last rendered file and its exact page range', () => {
   const first = translated()
   const another = translated(200)

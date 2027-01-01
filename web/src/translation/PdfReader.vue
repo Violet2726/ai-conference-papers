@@ -79,8 +79,10 @@ const readerIssue = ref('')
 const dialog = ref<HTMLDialogElement>(),
   viewport = ref<HTMLElement>(),
   surface = ref<HTMLElement>()
+// The verified file can open in the browser before a PDF.js worker
+// has started. Use the requested PDF page in that link from the outset.
 const pages = ref(0),
-  page = ref(1),
+  page = ref(start),
   busy = ref(true),
   error = ref(false)
 const firstPage = task.pages && task.pages !== 'all' ? task.pages.first : 1
@@ -1100,7 +1102,7 @@ onBeforeUnmount(() => {
       <footer>
         <button
           class="icon"
-          :disabled="page <= 1 || busy"
+          :disabled="!pages || page <= 1 || busy"
           :aria-label="t('上一页', 'Previous page')"
           @click="jump(page - 1)"
         >
@@ -1111,7 +1113,8 @@ onBeforeUnmount(() => {
             :aria-label="t('PDF 页码', 'PDF page')"
             type="number"
             min="1"
-            :max="pages"
+            :max="pages || undefined"
+            :disabled="!pages"
             :value="page"
             inputmode="numeric"
             @change="enter"

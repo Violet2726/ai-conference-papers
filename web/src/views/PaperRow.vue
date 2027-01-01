@@ -51,7 +51,7 @@ const card = computed(() => props.hit.card)
 const active = computed(() => readerId.value === card.value.id)
 const entry = computed(() => items.get(card.value.id))
 // A single search hit shares the edition picker with the paper reader.
-// Longer lists only offer the reader's exact last copy, without per-row requests.
+// Longer lists show the latest available copy the reader visited, without per-row requests.
 const showCopies = computed(() => connection.value?.cloud && !readerId.value && !props.unavailable)
 const ready = computed(() => (showCopies.value && props.sole ? jobFor(card.value.id, 'pdf') : undefined))
 const last = computed(() =>

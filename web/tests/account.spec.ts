@@ -885,6 +885,7 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
   const blob = 'https://sample.private.blob.vercel-storage.com/reader.pdf'
   let corrupt = true,
     deny = false,
+    listFull = true,
     downloads = 0
   let unblock!: () => void
   const blocked = new Promise<void>((resolve) => {
@@ -915,7 +916,7 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
           client_id: identity.id,
           models: [],
           active: [],
-          recent: [preprint, update, full, earlier],
+          recent: listFull ? [preprint, update, full, earlier] : [preprint, update, earlier],
           uploads: [],
         },
       })
@@ -1294,6 +1295,27 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
   await part.dblclick()
   await expect(reader.getByRole('button', { name: '摘录到笔记' })).toBeVisible()
   await expect(reader.getByRole('button', { name: '缩小', exact: true })).toBeDisabled()
+
+  // The proceedings file has left the recent window. A different job
+  // for the same source must not displace the preprint we actually read.
+  await button(page, '关闭译稿').click()
+  listFull = false
+  await page.reload()
+  await expect(resume).toContainText('2401.12345v2')
+  await expect(resume).toContainText('原文第 3 页')
+  await resume.click()
+  // Reloading also reinstates both worker faults. The browser handoff
+  // must already point to page 2 of the excerpt before PDF.js recovers.
+  await expect(reader.getByRole('alert')).toContainText('本页无法显示')
+  await expect(reader.getByRole('link', { name: '在浏览器中打开' })).toHaveAttribute('href', /#page=2$/)
+  await expect(page.getByLabel('PDF 页码')).toHaveValue('2')
+  await expect(page.getByLabel('PDF 页码')).toBeDisabled()
+  const reopened = fetched.length
+  await button(page, '重新加载').click()
+  await expect(reader.locator('canvas')).toHaveAttribute('aria-label', '译文 PDF · 2')
+  await expect(page.getByLabel('PDF 页码')).toBeEnabled()
+  expect(fetched).toHaveLength(reopened)
+  expect(fetched.at(-1)).toBe(preprint.id)
 })
 
 test('the PDF library reads across the recent window, requires a fresh grant, and drops removed files', async ({

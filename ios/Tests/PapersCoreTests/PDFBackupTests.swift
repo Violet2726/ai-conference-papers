@@ -89,6 +89,25 @@ private let aclDigest = "d4e9e7ebb223af1fcdb4933e9a177e62a304647576984bcba6615bd
     #expect(data.mostRecentlyRead(in: files) == files.first)
     #expect(data.lastVisit(translated) == 0)
     #expect(original.startPosition(in: data.entries[paper.id]).page == 7)
+
+    // A later visit to another page range on a different device must
+    // not hide the newest exact edition that is still available here.
+    let section = PDFPosition(sha256: aclDigest, page: 6, at: 520, first: 4, last: 7,
+                              copy: .init(id: task, kind: "monolingual", point: nil))
+    let elsewhere = PDFPosition(sha256: aclDigest, page: 9, at: 550, first: 8, last: 10,
+                                copy: .init(id: UUID().uuidString, kind: "bilingual", point: nil))
+    let history = try #require(data.entries[paper.id]?.pdfPosition)
+    data.entries[paper.id]?.pdfPosition = history.merged(with: section).merged(with: elsewhere)
+    #expect(data.mostRecentlyRead(in: files) == translated)
+    #expect(data.lastVisit(translated) == 520)
+    #expect(data.lastVisit(original) == 500)
+    #expect(translated.startPosition(in: data.entries[paper.id]).page == 3)
+    #expect(data.mostRecentlyRead(in: [other, fresh]) == nil)
+    #expect(data.mostRecentlyRead(in: [other, fresh, original]) == original)
+    let sameTime = PDFPosition(sha256: aclDigest, page: 5, at: section.at)
+    data.entries[paper.id]?.pdfPosition = section.merged(with: sameTime)
+    #expect(data.mostRecentlyRead(in: files) == translated)
+    #expect(data.mostRecentlyRead(in: files.reversed()) == translated)
 }
 
 @Test func downloadedReviewGoesWithTheVersionWithoutCopyingTermText() throws {

@@ -36,15 +36,21 @@ function latest(rows: Place[]): PdfPosition {
   const [head, ...others] = rows
   return others.length ? { ...head!, others } : head!
 }
+// Match the native reader and shared conflict resolver when two visits
+// to different scopes have the same timestamp.
+function newestFirst(a: Place, b: Place) {
+  if (a.at !== b.at) return b.at - a.at
+  const left = key(a)
+  const right = key(b)
+  return left === right ? 0 : left < right ? 1 : -1
+}
 export function mergePdfPositions(left: PdfPosition | undefined, right: PdfPosition) {
   const byRange = new Map<string, Place>()
   for (const p of [...places(left), ...places(right)]) {
     const previous = byRange.get(key(p))
     if (!previous || p.at > previous.at) byRange.set(key(p), p)
   }
-  // Match the native reader and the shared conflict resolver even when
-  // two clients recorded different scopes during the same millisecond.
-  return latest([...byRange.values()].sort((a, b) => b.at - a.at || (key(a) < key(b) ? 1 : -1)))
+  return latest([...byRange.values()].sort(newestFirst))
 }
 // One scoped location is sufficient to open this file. Never include a
 // paper's other sources or its notes in the artifact response.
@@ -76,23 +82,25 @@ export function pdfPoint(task: Selection & Pick<Task, 'id'>, kind: Format, posit
 export function mirrorPoint(p: PdfPoint, fromSpread: boolean): PdfPoint {
   return { x: fromSpread ? p.x * 2 - (p.x >= 0.5 ? 1 : 0) : 0.5 + p.x / 2, y: p.y }
 }
-// Positions can be shared by two formats of the same pages. A shortcut
-// must reopen the exact file, never a newer translation of those pages.
+// A more recent visit on the phone can refer to a local original or
+// an expired artifact. Each shortcut still needs its own recorded visit.
 export function lastCopy(jobs: Task[], paper: string, position?: PdfPosition) {
-  const copy = position?.copy
-  if (!position || !copy) return
-  const task = jobs.find((j) => j.id === copy.id)
-  if (
-    !task ||
-    !readablePdf(task) ||
-    !task.available_outputs.includes(copy.kind) ||
-    (task.source.paper_id ?? task.source.reader_paper_id) !== paper ||
-    task.source_match === 'unconfirmed' ||
-    key(scope(task)) !== key(position) ||
-    position.page > (task.source_pages ?? Infinity)
-  )
-    return
-  return { task, kind: copy.kind, page: position.page }
+  if (!position || !jobs.length) return
+  for (const place of places(position).sort(newestFirst)) {
+    const { copy, page } = place
+    if (!copy) continue
+    const task = jobs.find((j) => j.id === copy.id)
+    if (
+      task &&
+      readablePdf(task) &&
+      task.available_outputs.includes(copy.kind) &&
+      (task.source.paper_id ?? task.source.reader_paper_id) === paper &&
+      task.source_match !== 'unconfirmed' &&
+      key(scope(task)) === key(place) &&
+      page <= (task.source_pages ?? Infinity)
+    )
+      return { task, kind: copy.kind, page }
+  }
 }
 export function savePdfPage(
   task: Selection & Pick<Task, 'id'>,

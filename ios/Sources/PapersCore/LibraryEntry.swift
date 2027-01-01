@@ -33,13 +33,19 @@ public struct PDFPosition: Codable, Equatable, Sendable {
         self.copy = copy
     }
 
-    var key: String { "\(sha256)/\(first ?? 0)-\(last ?? 0)" }
+    static func key(_ hash: String, first: Int?, last: Int?) -> String {
+        "\(hash)/\(first ?? 0)-\(last ?? 0)"
+    }
 
-    private var all: [PDFPosition] {
+    var key: String { Self.key(sha256, first: first, last: last) }
+
+    private var single: PDFPosition {
         var head = self
         head.others = nil
-        return [head] + (others ?? [])
+        return head
     }
+
+    private var all: [PDFPosition] { [single] + (others ?? []) }
 
     public func merged(with next: PDFPosition) -> PDFPosition {
         var newest = [String: PDFPosition]()
@@ -50,9 +56,13 @@ public struct PDFPosition: Codable, Equatable, Sendable {
         return head
     }
 
+    func exact(_ hash: String, first: Int?, last: Int?) -> PDFPosition? {
+        if sha256 == hash && self.first == first && self.last == last { return single }
+        return others?.first { $0.sha256 == hash && $0.first == first && $0.last == last }
+    }
+
     public func match(_ hash: String, first: Int? = nil, last: Int? = nil) -> PDFPosition? {
-        let rows = all.filter { $0.sha256 == hash }
-        let result = rows.first { $0.first == first && $0.last == last } ?? rows.first { $0.first == nil }
+        let result = exact(hash, first: first, last: last) ?? (first == nil ? nil : exact(hash, first: nil, last: nil))
         guard let result, result.page >= (first ?? 1), result.page <= (last ?? Int.max) else { return nil }
         return result
     }

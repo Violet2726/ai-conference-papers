@@ -131,9 +131,9 @@ public extension LibrarySnapshot {
     /// Page numbers can travel between renditions. Only a visit to the
     /// exact file can make that file the next reading shortcut.
     func lastVisit(_ file: PDFFile) -> Int {
-        guard let id = file.origin.paper, let saved = entries[id]?.pdfPosition,
-              saved.at > file.visited, saved.sha256 == file.source,
-              saved.first == file.origin.first, saved.last == file.origin.last,
+        guard let id = file.origin.paper,
+              let saved = entries[id]?.pdfPosition?.exact(file.source, first: file.origin.first, last: file.origin.last),
+              saved.at > file.visited,
               file.localPage(for: saved.page) != nil else { return file.visited }
         if let copy = saved.copy {
             guard copy.id == file.origin.task, copy.kind == file.origin.kind.rawValue else { return file.visited }
@@ -142,14 +142,17 @@ public extension LibrarySnapshot {
     }
 
     func mostRecentlyRead(in files: [PDFFile]) -> PDFFile? {
+        func scope(_ file: PDFFile) -> String {
+            PDFPosition.key(file.source, first: file.origin.first, last: file.origin.last)
+        }
         var recent: PDFFile?
         var latest = 0
         for file in files {
             let stamp = lastVisit(file)
-            if stamp > latest {
-                latest = stamp
-                recent = file
-            }
+            guard stamp > 0, stamp >= latest else { continue }
+            if let recent, stamp == latest, scope(file) <= scope(recent) { continue }
+            latest = stamp
+            recent = file
         }
         return recent
     }
