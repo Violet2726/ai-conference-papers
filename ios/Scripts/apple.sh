@@ -56,6 +56,12 @@ case "$1" in
     time xcodebuild "${common[@]}" "${destination[@]}" "$version" \
       "${tests[@]}" -resultBundlePath "$out/Tests.xcresult" \
       -test-timeouts-enabled YES -default-test-execution-time-allowance 900 -quiet test-without-building
+    # Preserve the actual candidate for the historical upgrade. The next
+    # command rebuilds in place with a different CFBundleVersion.
+    if [[ -d "$out/reader" ]]; then
+      mkdir -p "$out/Candidate"
+      ditto "$product" "$out/Candidate/Papers.app"
+    fi
     xcodebuild "${common[@]}" "${destination[@]}" "CURRENT_PROJECT_VERSION=$((GITHUB_RUN_NUMBER + 1))" -quiet build
     python3 Scripts/check-update.py "$udid" "$product" "$GITHUB_RUN_NUMBER"
     ;;

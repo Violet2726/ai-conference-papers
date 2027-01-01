@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -19,11 +20,28 @@ TRANSLATED = {
     "PapersUITests/testFullTranslation()": "Full translation resumed",
     "PapersUITests/testTranslatedEditions()": "Partial translation resumed",
 }
+HISTORICAL = {
+    f"PapersUITests/{name}()": REQUIRED[f"PapersUITests/{name}()"]
+    for name in (
+        "testCatalogDownload",
+        "testPublishedPDFAndOfflineResume",
+        "testSaveAndRelaunchOffline",
+        "testVerifyLocalInstallation",
+    )
+}
+BASELINE = json.loads(Path(__file__).with_name("baseline.json").read_bytes())
 
 
-def verify(folder: Path, translated: bool) -> None:
+def _cases(nodes):
+    for node in nodes:
+        if node["nodeType"] == "Test Case":
+            yield node
+        else:
+            yield from _cases(node.get("children", []))
+
+
+def _run(folder: Path, required: dict[str, str]) -> None:
     summary = json.loads((folder / "Summary.json").read_bytes())
-    required = REQUIRED | TRANSLATED if translated else REQUIRED
     if (
         summary["failedTests"]
         or summary["expectedFailures"]
@@ -32,6 +50,21 @@ def verify(folder: Path, translated: bool) -> None:
         or summary["passedTests"] < len(required)
     ):
         raise ValueError("Incomplete iPhone test run")
+    devices = [run["device"] for run in summary["devicesAndConfigurations"]]
+    if len(devices) != 1 or (
+        devices[0]["modelName"],
+        devices[0]["osVersion"],
+        devices[0]["platform"],
+    ) != ("iPhone 17", "26.5", "iOS Simulator"):
+        raise ValueError("Unexpected simulator")
+    cases = list(_cases(json.loads((folder / "Tests.json").read_bytes())["testNodes"]))
+    completed = {case["nodeIdentifier"] for case in cases if case["result"] == "Passed"}
+    if (
+        len(cases) != summary["totalTestCount"]
+        or len(completed) != len(cases)
+        or not required.keys() <= completed
+    ):
+        raise ValueError("Missing, retried or unsuccessful iPhone test")
     manifest = json.loads((folder / "manifest.json").read_bytes())
     for test, checkpoint in required.items():
         if not any(
@@ -44,6 +77,35 @@ def verify(folder: Path, translated: bool) -> None:
             raise ValueError(f"Missing {checkpoint} from {test}")
     if not (folder / "Updated.png").stat().st_size:
         raise ValueError("Missing update capture")
+
+
+def verify_upgrade(folder: Path, commit: str, build: int) -> None:
+    _run(folder, HISTORICAL)
+    proof = json.loads((folder / "Upgrade.json").read_bytes())
+    prior, candidate = proof["from"], proof["to"]
+    if (
+        proof["baseline"] != BASELINE
+        or proof["commit"] != commit
+        or prior["build"] != BASELINE["build"]
+        or candidate["build"] != build
+        or build <= prior["build"]
+        or prior["uuid"].lower() == candidate["uuid"].lower()
+        or any(
+            not re.fullmatch(r"[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}", identity["uuid"], re.I)
+            for identity in (prior, candidate)
+        )
+    ):
+        raise ValueError("Unexpected upgrade baseline or candidate")
+    print(f"Verified historical simulator build {prior['build']} → {build}.")
+
+
+def verify(folder: Path, translated: bool) -> None:
+    required = REQUIRED | TRANSLATED if translated else REQUIRED
+    _run(folder, required)
+    if translated:
+        verify_upgrade(
+            folder / "previous", os.environ["GITHUB_SHA"], int(os.environ["GITHUB_RUN_NUMBER"])
+        )
     print(
         f"Verified {len(required)} required iPhone tests and upgrade. Translated editions: {translated}."
     )

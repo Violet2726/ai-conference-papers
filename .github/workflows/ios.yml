@@ -57,6 +57,25 @@ jobs:
       - name: Exercise native UI on iPhone 17 (iOS 26.5)
         if: inputs.deliver
         run: Scripts/apple.sh simulator
+      - name: Identify the previously accepted app and native core
+        if: inputs.deliver && inputs.reader != ''
+        id: baseline
+        run: echo "commit=$(jq -er .commit Scripts/baseline.json)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: inputs.deliver && inputs.reader != ''
+        with:
+          persist-credentials: false
+          ref: ${{ steps.baseline.outputs.commit }}
+          path: ios/.builds/previous
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /rust-toolchain.toml
+            /core/
+            /ios/
+            /paperdata/release/manifest.json
+      - name: Upgrade the previous executable and its saved library to the candidate
+        if: inputs.deliver && inputs.reader != ''
+        run: Scripts/previous.sh
       - name: Export test captures
         if: always() && hashFiles('ios/.builds/Tests.xcresult/Info.plist') != ''
         run: |
@@ -64,6 +83,14 @@ jobs:
           xcrun xcresulttool get test-results summary --path .builds/Tests.xcresult | tee .builds/captures/Summary.json
           xcrun xcresulttool get test-results tests --path .builds/Tests.xcresult > .builds/captures/Tests.json
           if [[ -s .builds/Updated.png ]]; then mv .builds/Updated.png .builds/captures/; fi
+          if [[ -e .builds/Previous.xcresult/Info.plist ]]; then
+            target=.builds/captures/previous
+            xcrun xcresulttool export attachments --path .builds/Previous.xcresult --output-path "$target"
+            xcrun xcresulttool get test-results summary --path .builds/Previous.xcresult > "$target/Summary.json"
+            xcrun xcresulttool get test-results tests --path .builds/Previous.xcresult > "$target/Tests.json"
+            if [[ -s .builds/Previous.png ]]; then mv .builds/Previous.png "$target/Updated.png"; fi
+            if [[ -s .builds/Previous.json ]]; then mv .builds/Previous.json "$target/Upgrade.json"; fi
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always() && hashFiles('ios/.builds/captures/**') != ''
         with:

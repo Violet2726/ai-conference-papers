@@ -6,7 +6,9 @@ The signing identity and a real iPhone still need separate device checks.
 import base64
 import hashlib
 import json
+import os
 import plistlib
+import re
 import sqlite3
 import subprocess
 import sys
@@ -14,6 +16,13 @@ import time
 from pathlib import Path
 
 udid, product, build = sys.argv[1:4]
+previous = sys.argv[4:] == ["--previous"]
+if sys.argv[4:] and not previous:
+    raise ValueError("unrecognized upgrade selection")
+baseline = json.loads(Path("Scripts/baseline.json").read_bytes()) if previous else None
+destination = int(os.environ["GITHUB_RUN_NUMBER"]) if previous else int(build) + 1
+if destination <= int(build) or (previous and int(build) != baseline["build"]):
+    raise ValueError("expected a forward upgrade from the requested baseline")
 bundle = "io.github.violet2726.papers"
 
 
@@ -21,25 +30,44 @@ def simulator(operation, *args, flags=()):
     return subprocess.check_output(["xcrun", "simctl", operation, *flags, udid, *args], text=True).strip()
 
 
-def snapshot(version):
-    app = Path(simulator("get_app_container", bundle, "app"))
+def identity(app, version):
     info = plistlib.loads((app / "Info.plist").read_bytes())
-    if info["CFBundleVersion"] != str(version) or info["DTPlatformName"] != "iphonesimulator":
+    if (info["CFBundleIdentifier"] != bundle or info["CFBundleVersion"] != str(version)
+            or info["DTPlatformName"] != "iphonesimulator"):
         raise ValueError("incorrect simulator build")
+    # A simulator installation may be re-signed. Compare the linked image
+    # UUID rather than signature bytes or just the editable build number.
+    output = subprocess.check_output(["xcrun", "dwarfdump", "--uuid", app / "Papers"], text=True)
+    ids = re.findall(r"^UUID: ([A-Fa-f0-9-]{36}) ", output, re.MULTILINE)
+    if len(ids) != 1:
+        raise ValueError("expected one simulator executable")
+    return {"build": int(version), "version": info["CFBundleShortVersionString"], "uuid": ids[0]}
+
+
+def installed(version):
+    app = Path(simulator("get_app_container", bundle, "app"))
+    expected = seed if previous and int(version) == int(build) else Path("App/CatalogSeed.json").read_bytes()
+    if (app / "CatalogSeed.json").read_bytes() != expected:
+        raise ValueError("incorrect catalog bundled with executable")
+    return identity(app, version)
+
+
+def snapshot():
     root = Path(simulator("get_app_container", bundle, "data")) / "Library/Application Support/Library"
     directory = root.parent / "Catalog"
     receipt = json.loads((directory / "selection.json").read_bytes())
     current = receipt["current"]
-    seed = Path("App/CatalogSeed.json").read_bytes()
     if (receipt.get("pending") or current["snapshot"] != hashlib.sha256(seed).hexdigest()
             or base64.b64decode(current["manifest"], validate=True) != seed
-            or (app / "CatalogSeed.json").read_bytes() != seed):
+            or len(set(current["hashes"])) != len(current["hashes"])):
         raise ValueError("incomplete catalog transition")
     manifest = json.loads(seed)
     if sorted(current["editions"]) != sorted(e["key"] for e in manifest["editions"]):
         raise ValueError("missing downloaded editions")
     total = 0
     for digest in current["hashes"]:
+        if not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise ValueError("invalid catalog object name")
         data = (directory / "blocks" / digest).read_bytes()
         if hashlib.sha256(data).hexdigest() != digest:
             raise ValueError("damaged offline catalog")
@@ -60,7 +88,7 @@ def library(root):
         db.close()
     receipt = rows["local/comparison"]
     sections = {item["id"]: item["count"] for item in receipt["sections"]}
-    editions = Path(".builds/reader").is_dir()
+    editions = not previous and Path(".builds/reader").is_dir()
     if sections["notes"] != 2 or sections["bookmarks"] != 1 or sections["files"] != (7 if editions else 1):
         raise ValueError("missing comparison for stored notes, bookmark or offline file")
     paper = rows["papers/aaai-2023-25070"]["value"]
@@ -105,29 +133,46 @@ def library(root):
     return rows, files
 
 
-before = snapshot(int(build))
+seed = Path(".builds/previous/paperdata/release/manifest.json" if previous else "App/CatalogSeed.json").read_bytes()
+prior = installed(build)
+candidate = identity(Path(product), destination)
+if previous:
+    source = Path(".builds/PriorDerivedData/Build/Products/Release-iphonesimulator/Papers.app")
+    if (prior != identity(source, build) or prior["uuid"] == candidate["uuid"]
+            or hashlib.sha256(seed).hexdigest() != baseline["snapshot"]):
+        raise ValueError("expected two different releases and a pinned catalog")
+before = snapshot()
 simulator("install", product)
+if installed(destination) != candidate:
+    raise ValueError("different simulator product installed")
 simulator("ui", "appearance", "dark")
 simulator("ui", "content_size", "extra-extra-extra-large")
 simulator("launch", bundle, "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", flags=["--terminate-running-process"])
 
 # Wait for the new executable itself to open the installed receipt and publish
 # its version. An installed bundle by itself is insufficient proof of launch.
-info = plistlib.loads((Path(product) / "Info.plist").read_bytes())
-version = info["CFBundleShortVersionString"]
 preferences = Path(simulator("get_app_container", bundle, "data")) / f"Library/Preferences/{bundle}.plist"
 deadline = time.monotonic() + 45
 while time.monotonic() < deadline:
     if preferences.exists():
         defaults = plistlib.loads(preferences.read_bytes())
-        if defaults.get("install.current") == f"{version} ({int(build) + 1})":
-            if defaults.get("install.previous") != f"{version} ({build})":
+        if defaults.get("install.current") == f"{candidate['version']} ({destination})":
+            if defaults.get("install.previous") != f"{prior['version']} ({build})":
                 raise ValueError("previous installed version lost")
             break
     time.sleep(0.5)
 else:
     raise TimeoutError("the updated app did not record a successful catalog load")
-simulator("io", "screenshot", str(Path(".builds/Updated.png").resolve()))
-if snapshot(int(build) + 1) != before:
+capture = Path(".builds/Previous.png" if previous else ".builds/Updated.png")
+simulator("io", "screenshot", str(capture.resolve()))
+if snapshot() != before:
     raise ValueError("library or document state changed during the upgrade")
-print(f"Simulator update {build} → {int(build) + 1}: offline catalog, library, notes, all PDF digests and positions preserved.")
+if previous:
+    proof = {
+        "baseline": baseline,
+        "commit": os.environ["GITHUB_SHA"],
+        "from": prior,
+        "to": candidate,
+    }
+    capture.with_suffix(".json").write_text(json.dumps(proof, indent=2) + "\n")
+print(f"Simulator update {build} → {destination}: offline catalog, library, notes, all PDF digests and positions preserved.")

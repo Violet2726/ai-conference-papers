@@ -56,7 +56,11 @@ Apple 目标的 `Scripts/build-core.sh` 会执行 [math_package.py](Scripts/math
 
 [集成工作流](../.github/workflows/ci.yml)按改动范围调用 [iPhone 构建](../.github/workflows/ios.yml)。Xcode 26.6 环境运行宿主测试后，`ios/Scripts/apple.sh device` 检查 iPhoneOS arm64 和最低系统版本并生成未签名 IPA，`ios/Scripts/apple.sh simulator` 独立编译 iOS 26.5 模拟器程序，验证 iPhone 17 上的交互和数据保留。目录更新触发宿主检索和下载验证，无需重打设备包。
 
-译本联调使用[两篇已核验的公开论文](../tests/translation-papers.json)。先由集成工作流分别运行 `[model-check] [page-range]` 和 `[model-check] [statistics]`，再在推送的末条提交中加入 `[reader-check 节选运行ID 全文运行ID]`，填写链接中 `actions/runs/` 后的数字。CI 核对两次运行的仓库、分支、PDF 作业、文件散列和原文页码。原文、译文和双语版仅导入模拟器，逐篇核对切换、离线重启与覆盖更新。重开时同时检查工具栏页码和 PDFKit 视口中心实际显示的页面。未指定译稿的普通构建只验证原文阅读及升级，不上传交付包。指定两份译稿时，工作流还核对实际完成的测试、两份译稿的重开截图和更新后截图，再发布未签名包并在 Windows PowerShell 5.1 验证下载。失败时从模拟器附件的 `Summary.json`、`Tests.json` 和 `manifest.json` 定位对应步骤、界面层级与录屏。
+译本联调使用[两篇已核验的公开论文](../tests/translation-papers.json)。先由集成工作流分别运行 `[model-check] [page-range]` 和 `[model-check] [statistics]`，再在推送的末条提交中加入 `[reader-check 节选运行ID 全文运行ID]`，填写链接中 `actions/runs/` 后的数字。CI 核对两次运行的仓库、分支、PDF 作业、文件散列和原文页码。原文、译文和双语版仅导入模拟器，逐篇核对切换、离线重启与覆盖更新。重开时同时检查工具栏页码和 PDFKit 视口中心实际显示的页面。
+
+普通构建验证原文阅读和同一源码递增构建号的覆盖安装，不上传交付包。交付构建另外要求两份译稿通过联读，并在独立模拟器上重建[已验收的历史版本](Scripts/baseline.json)。旧版使用自己的 Rust 核心和 UI 测试下载目录及原文、保存摘录和阅读位置、写入收藏、笔记与标签。随后直接安装本次候选版本。工作流核对两份可执行文件的 UUID、实际启动版本、离线数据块、书库内容和文件散列。更新基线时一并核对旧提交、构建号、目录指纹及归档测试名称。若持久化格式发生迁移，应按新旧数据的实际含义进行比较，并保留旧格式的可恢复性。
+
+工作流核对两次测试的模拟器型号、系统、用例和截图，再发布未签名包并在 Windows PowerShell 5.1 验证下载。模拟器附件中 `Summary.json`、`Tests.json` 和 `manifest.json` 可用于定位失败步骤、界面层级与录屏。`previous/` 保存历史版本的测试记录。`previous/Upgrade.json` 仅在跨版本检查通过后生成。上述过程不涉及个人签名和物理设备。
 
 按[维护文档](../docs/maintenance.md#手动验收)可对集成分支的当前版本单独发起阅读与交付验收。
 
