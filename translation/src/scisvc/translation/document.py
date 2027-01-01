@@ -24,6 +24,7 @@ from scisvc.classification.figures import (
 from scisvc.classification.people import (
     address_line,
     has_readable_prose,
+    indexed_affiliations,
     is_affiliation_line,
     is_author_line,
     is_contact_block,
@@ -68,11 +69,22 @@ def _printed_addresses(page, blocks):
             yield i
 
 
-def _stacked_authors(blocks, height):
-    """Recover repeated name/affiliation pairs across detector and PDF block seams."""
+def _author_blocks(blocks, height):
+    """Match the printed byline once for both layout and final position checks."""
     for end, block in enumerate(blocks):
         if not opening_abstract(block, height):
             continue
+        # Sidebar metadata can share the address block's last baseline.
+        # Count all readable text in it, even outside the detector box.
+        for i in range(1, end - 1):
+            names, places = blocks[i], blocks[i + 1]
+            if not (-1 <= places[1] - names[3] <= 36 and places[3] <= block[1]):
+                continue
+            if is_author_line(names[4]) and indexed_affiliations(
+                names[4],
+                " ".join(line for line in places[4].splitlines() if has_readable_prose(line)),
+            ):
+                return range(i, i + 2)
         count = 0
         start = end
         top = block[1]
@@ -327,7 +339,7 @@ class DocumentContext:
             pages.add(page, layer.extractText(), blocks)
             fixed = set(_printed_addresses(page, blocks))
             if number == 1:
-                fixed.update(_stacked_authors(blocks, page.cropbox.height))
+                fixed.update(_author_blocks(blocks, page.cropbox.height))
                 fixed.update(_licensed_imprint(blocks, page.cropbox.height))
             if fixed:
                 fixed_layout.update(blocks[i][:5] for i in fixed)

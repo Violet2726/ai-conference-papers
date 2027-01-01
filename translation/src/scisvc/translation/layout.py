@@ -15,7 +15,6 @@ from scisvc.classification.figures import (
 )
 from scisvc.classification.people import (
     address_line,
-    indexed_affiliations,
     is_affiliation_line,
     is_author_line,
 )
@@ -73,7 +72,7 @@ from scisvc.translation.structure import (
 )
 
 
-def keep_byline(result, blocks, height: float, words=()):
+def keep_byline(result, blocks, height: float):
     """A name-shaped line needs independent layout evidence to distinguish it from a heading."""
     titles = [b for b in result.boxes if result.names[int(b.cls)] == "title"]
     if not titles:
@@ -83,8 +82,7 @@ def keep_byline(result, blocks, height: float, words=()):
         (b[1] for b in blocks if b[1] > begin and opening_abstract(b, height)),
         default=begin,
     )
-    authors = ""
-    for box in sorted(result.boxes, key=lambda b: b.xyxy[1]):
+    for box in result.boxes:
         x, y, r, z = box.xyxy
         if result.names[int(box.cls)] != "plain text" or not begin <= y < z <= end:
             continue
@@ -97,25 +95,10 @@ def keep_byline(result, blocks, height: float, words=()):
         ]
         # A multi-line byline often shares one detector box with addresses
         # and a project link. Match the printed lines before joining them.
-        text = " ".join(lines)
-        names = is_author_line(text)
-        # A sidebar may share the address block's last baseline. Resolve
-        # the printed indices using only the words inside this column.
-        locations = authors and indexed_affiliations(
-            authors,
-            " ".join(
-                w[4] for w in words if x < (w[0] + w[2]) / 2 < r and y < (w[1] + w[3]) / 2 < z
-            ),
-        )
-        authors = text if names else ""
         contacts = {line for line in lines if address_line(line) or is_affiliation_line(line)}
-        if (
-            names
-            or locations
-            or (
-                contacts
-                and not any(is_sentence_shaped_row(line) for line in lines if line not in contacts)
-            )
+        if is_author_line(" ".join(lines)) or (
+            contacts
+            and not any(is_sentence_shaped_row(line) for line in lines if line not in contacts)
         ):
             box.cls = layout_class(result, GRID_LAYOUT)
             # The detector can also mark one bold author as a nested title.
@@ -693,9 +676,7 @@ class TextBoxLayoutModel:
                     number.cls = layout_class(result, "number")
                     result.boxes.append(number)
             if page_number == 0 and source_page is not None:
-                keep_byline(
-                    result, source_blocks, getattr(source_page.cropbox, "height", 0), source_words
-                )
+                keep_byline(result, source_blocks, getattr(source_page.cropbox, "height", 0))
             fills = compact_fills(drawings)
             split_structured_rows(result, source_page, source_blocks, source_words, rules, fills)
             if lines:

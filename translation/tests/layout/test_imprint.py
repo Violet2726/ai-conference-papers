@@ -29,6 +29,28 @@ def test_repeated_author_affiliation_pairs_can_span_and_share_printed_blocks():
     assert fixed([panel[0], *separate, (195, ["Abstract"])]) == set(names)
 
 
+def test_wrapped_institution_list_shares_the_verified_position_of_its_authors():
+    names = "Liu Yu1, Dana Shaw2, and Boris Kovacic1,2"
+    addresses = [
+        "1 School of Economics in collaboration with the Institute for Policy",
+        "and the Faculty of Commerce 2 University of Technology",
+        "DOI: 10.0000/example",
+    ]
+    title = (38, ["Visual Reasoning"])
+    summary = (157, ["Summary"])
+    panel = [title, (65, [names]), (85, addresses), (137, ["Software"]), summary]
+    assert fixed(panel) == {names, *addresses}
+    assert fixed(panel[:-1]) == set()
+    assert fixed([title, (65, [names.replace("2", "3")]), *panel[2:]]) == set()
+    for text in (
+        "University of Technology. The two sites share the same data.",
+        "We compare these models using a random sample",
+        "We use annotations from the local Research Institute",
+    ):
+        mixed = [addresses[0], "and the Faculty of Commerce 2 " + text, addresses[2]]
+        assert fixed([*panel[:2], (85, mixed), summary]) == set()
+
+
 def test_licensed_imprint_does_not_exempt_footnotes_or_body_text():
     notice = [
         "© 2026 Ana Garcia and Jean Morel",
