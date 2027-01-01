@@ -52,6 +52,8 @@ uv run --no-sync maturin build --release --locked --out dist
 
 Web Worker、命令行与 iPhone 都从 `core/` 选择实现，项目只保留一份 [Rust 依赖声明](../core/NOTICES.txt)。升级依赖后运行 `python core/notices.py`，审阅许可和变动。构建按[文件依赖](../tools/impact.py)选择工作流。共享核心变化时，CI 同时检查各目标和跨端契约。仅更新已发布目录时，CI 复核数据、客户端与定位记录，并输出 `catalog-offline` 和 `catalog-ranges`。原生应用可直接检查更新，Agent 可独立安装数据包。客户端包和网站不会随 CI 自动上线。
 
+集成分支末条提交带 `[model-check]` 时，PDF 作业对[固定来源的公开论文](../tests/translation-papers.json)运行真实模型。默认用 Qwen3 处理论文全文，`[page-range]` 选择另一篇论文的第 4–7 页，`[statistics]` 选择统计学论文。模型可独立切换为 `[qwen35]` 或 `[gemma4]`。参数只作用于验收作业。产物包含原作者署名、文件摘要、页码映射、模型回答与质量提醒，需结合原文检查。用[模拟器联调步骤](../ios/README.md)检查阅读和覆盖安装。
+
 ## 采集更新
 
 1. 用 `paperdata.pipeline.collect` 采集变化的届次，对照 [届次登记](../paperdata/sources/editions.json) 检查来源、输入散列、轨道、条数、DOI 和作者顺序。用 `python -m paperdata.pipeline.volumes --input work/input` 核对 ACL、PMLR 原始卷册和 SIGIR 日程。卷册有误时，在对应论文的 `articles` 条目中登记 PDF、订正后的摘要散列和逐处 `corrections`。原片段必须唯一，替换文字须能在同一篇出版稿的首页摘要中核实。保留上游文件与原始声明，核验材料不进入网页。

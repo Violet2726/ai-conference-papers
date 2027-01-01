@@ -33,6 +33,7 @@ RULES = [
     (("tools/handoff.",), "python web swift"),
     (("tools/accept_wheel.",), "wheels"),
     (("tools/assess.", "tools/oracle."), "data"),
+    (("tests/translation-papers.json",), "translation pdf interop iphone"),
     (("tools/", "tests/"), "python"),
     (("cloud/README",), ""),
     (("cloud/tests/",), "accounts"),

@@ -17,6 +17,7 @@ import pymupdf
 from scisvc.config import Settings
 from scisvc.renderer import PageSelection, render
 from scisvc.sandbox import Sandbox, folder_size
+from scripts.test_support import PUBLIC_PAPERS
 
 # Each input must be obtained separately. A PDF is never a package dependency.
 PUBLIC = {
@@ -24,9 +25,9 @@ PUBLIC = {
         "1534e26ef8f2c9b04313976971c1a208be792252891868792204b724af99f04a",
         "https://proceedings.mlr.press/v267/pituk25a.html",
     ),
-    "acl-2023-short.133": (
-        "d4e9e7ebb223af1fcdb4933e9a177e62a304647576984bcba6615bd6212b2358",
-        "https://aclanthology.org/2023.acl-short.133/",
+    PUBLIC_PAPERS["article"]["paper"]: (
+        PUBLIC_PAPERS["article"]["sha256"],
+        PUBLIC_PAPERS["article"]["url"],
     ),
 }
 

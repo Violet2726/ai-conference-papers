@@ -12,6 +12,10 @@ from scisvc.classification.people import has_readable_prose, is_affiliation_line
 from scisvc.protection import protect
 from scisvc.text_shape import MARKER_PATTERN
 
+PUBLIC_PAPERS = json.loads(
+    (Path(__file__).resolve().parents[2] / "tests/translation-papers.json").read_bytes()
+)
+
 
 def paper_pdf() -> bytes:
     import pymupdf

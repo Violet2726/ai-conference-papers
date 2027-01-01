@@ -89,7 +89,10 @@ jobs:
           SELECTION: >-
             ${{ contains(github.event.head_commit.message, '[statistics]') && 'statistics' ||
                 contains(github.event.head_commit.message, '[page-range]') && 'range' || 'article' }}
-        run: scripts/live_regression.sh "$RUNNER_TEMP/live-model" "$SELECTION"
+          ENGINE: >-
+            ${{ contains(github.event.head_commit.message, '[gemma4]') && 'gemma4' ||
+                contains(github.event.head_commit.message, '[qwen35]') && 'qwen35' || 'qwen3' }}
+        run: scripts/live_regression.sh "$RUNNER_TEMP/live-model" "$SELECTION" "$ENGINE"
       - name: Collect public translations and machine checks for review
         if: always() && github.ref == 'refs/heads/dev/monorepo' && github.event_name == 'push' && contains(github.event.head_commit.message, '[model-check]')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

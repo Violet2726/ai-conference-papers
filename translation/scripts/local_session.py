@@ -17,15 +17,11 @@ from scisvc.app import create_app
 from scisvc.config import DEFAULT_ORIGINS, Settings
 from scisvc.database import Database, sha
 from scisvc.renderer import SavedCompletions
-from scripts.test_support import LocalOpenAIModel, paper_pdf, reference_papers
+from scripts.test_support import PUBLIC_PAPERS, LocalOpenAIModel, paper_pdf, reference_papers
 
 # Only publicly licensed, pinned fixtures can produce a shareable checkpoint.
 # A PDF with a different checksum is refused by TaskManager before inference.
-PUBLIC_SAMPLES = {
-    "d4e9e7ebb223af1fcdb4933e9a177e62a304647576984bcba6615bd6212b2358",
-    "db94931982d58ca9ab25842bf03a4a710fe4b555bd4c24ac2dfbf9b86ca78dbc",
-    "b37ebd9db0c44bb85c37cb3034de46ce4275963a8affe3a86919a7506bd0258d",
-}
+PUBLIC_SAMPLES = {sample["sha256"] for sample in PUBLIC_PAPERS.values()}
 
 
 def record_benchmark(manager, checksum: str, output: Path):

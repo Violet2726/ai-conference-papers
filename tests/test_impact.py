@@ -18,6 +18,7 @@ def test_changes_follow_implementations_and_consumers():
     assert plan(["README.md"]) == set()
     assert plan([], live=True) == {"pdf", "wasm"}
     assert plan([], reader=True) == {"iphone"}
+    assert {"translation", "pdf", "interop", "iphone"} <= plan(["tests/translation-papers.json"])
     assert {"web", "accounts", "interop", "pdf"} <= plan(["contracts/position.ts"])
     assert {"iphone", "web", "interop", "wheels", "python", "data", "rust"} <= plan(["core/src/api.rs"])
     assert plan(["translation/src/scisvc/worker.py"]) == {"translation", "accounts", "pdf", "wasm"}
