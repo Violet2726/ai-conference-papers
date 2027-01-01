@@ -9,6 +9,7 @@ from math import ceil
 from scisvc.classification.decision import classify_row
 from scisvc.classification.rows import layout_label
 from scisvc.classification.surface import (
+    hyphenated_seam,
     join_continuation_slices,
     plain_text,
 )
@@ -223,6 +224,12 @@ def _continuation_shape(
     # can move an index, formula or control keyword away from its operation.
     if re.match(r"^\d+\s*[:：](?:\s|$)", source_text):
         return False
+    # Inside a printed compound, an uppercase letter can start the next
+    # word. Use the same seam as reassembly, before hiding layout tokens.
+    if previous_text.endswith(("-", "\u00ad")) and source_text[0].isupper():
+        if seam := hyphenated_seam(previous_source.rstrip(), source.lstrip()):
+            left, right = seam
+            return len(left[1]) > 1 and right[2][0].isupper()
     # An open grammatical dependency can cross a column before a
     # dataset or model name. It must still lead into lowercase prose.
     if previous_text.split()[-1].casefold() in FUNCTION_WORDS:
@@ -298,7 +305,7 @@ def _continuation_separator(
         return ""
     if second_text[0] in ",.;:!?%)]}，。；：！？、":
         return ""
-    if first_text[-1] in "([{“‘/-":
+    if first_text[-1] in "([{“‘/-\u00ad":
         return ""
     # A decimal cut in two rejoins without a space, or protection
     # sees "3. 7" as two values instead of the one number 3.7.

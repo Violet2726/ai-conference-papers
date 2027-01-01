@@ -143,6 +143,22 @@ def test_a_numbered_label_after_a_sentence_is_not_a_decimal():
     assert _continuation_shape("We use a class imbalance ratio of", "50:1 for testing.")
 
 
+@pytest.mark.parametrize("separator", ["-", "\u00ad"])
+def test_name_can_wrap_before_an_uppercase_word_without_opening_a_new_sentence(separator):
+    from scisvc.translation.continuations import _continuation_shape, joined_source
+
+    first = "We validate our predictions using the held-out set of Cross" + separator
+    following = "Domain with no extra training."
+    assert _continuation_shape(first, following)
+    assert joined_source([{"input": first}, {"input": following}], None) == (
+        "We validate our predictions using the held-out set of Cross-Domain with no extra training."
+    )
+    assert not _continuation_shape(first[:-1] + " " + separator, following)
+    assert not _continuation_shape("The resulting difference is x-", "Y in this example.")
+    assert not _continuation_shape(first, "14: Update the embeddings.")
+    assert not _continuation_shape(first, "{v1} Domain with no extra training.")
+
+
 def test_continuation_seam_word_reaches_the_model_whole(monkeypatch):
     # CLIP gen-2320: merged requests read "more of-ten",
     # "super-<marker><marker>vision", "pre-<marker><marker>training"

@@ -802,6 +802,25 @@ def test_link_at_a_pdf_block_boundary_does_not_end_a_sentence():
     assert joined(lead, "(Algorithm A) Comparison of training cost") == [first, second]
 
 
+def test_hyphenated_name_keeps_the_following_citation_in_its_paragraph():
+    from scisvc.translation.formula_boxes import coherent_slices
+
+    lines = [
+        "We compare the methods on the held-out test split of Multi-",
+        "Genre and with the approach proposed by other authors (Davis",
+        "et al., 2020), using the same measurement protocol.",
+    ]
+    parts = [(50, y, 330, y + 12) for y in (30, 44, 58)]
+
+    def regions(lines):
+        blocks = [(*part, line) for part, line in zip(parts, lines, strict=True)]
+        return coherent_slices(parts, "plain text", blocks)
+
+    assert regions(lines) == [(50, 30, 330, 70)]
+    assert regions([lines[0][:-1] + ".", *lines[1:]])[0] == parts[0]
+    assert regions([lines[0], "• Another data set", lines[2]])[0] == parts[0]
+
+
 def test_upright_named_operator_has_a_sign_and_attached_operand():
     from scisvc.translation.formula_boxes import _operator_runs
 

@@ -120,6 +120,14 @@ _SEAM_LEFT = re.compile(rf"({_BREAK_LEFT})[-\u00ad]((?i:{RICH_TAG_PATTERN.patter
 _SEAM_RIGHT = re.compile(rf"((?i:{RICH_TAG_PATTERN.pattern})*)([^\W_]+)")
 
 
+def hyphenated_seam(first: str, second: str) -> tuple[re.Match[str], re.Match[str]] | None:
+    """Recognize touching word fragments without looking through a formula or a list label."""
+    if right := _SEAM_RIGHT.match(second):
+        if left := _SEAM_LEFT.search(first):
+            return left, right
+    return None
+
+
 _TAG_NAME = re.compile(r"<(/?)([A-Za-z][\w:-]*)\b[^>]*>")
 
 
@@ -162,10 +170,9 @@ def join_continuation_slices(first: str, second: str, separator: str, vocabulary
     """
     first = first.rstrip()
     second = second.lstrip()
-    left = _SEAM_LEFT.search(first)
-    right = _SEAM_RIGHT.match(second)
-    if separator or left is None or right is None:
+    if separator or not (seam := hyphenated_seam(first, second)):
         return first + separator + second
+    left, right = seam
     left_word, first_tags = left.groups()
     second_tags, right_word = right.groups()
     hyphen = _break_hyphen(vocabulary, left_word, right_word)
