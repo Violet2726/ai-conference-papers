@@ -253,6 +253,24 @@ def test_author_introduced_multiword_name_survives_a_font_and_footnote_boundary(
     assert "Example Toolkit" in protect(title, name=name)[1].values()
 
 
+def test_one_mixed_case_abbreviation_is_never_half_transliterated():
+    from scisvc.protection import protect, restore
+    from scisvc.translation.recovery import restore_model_text
+
+    source = "TreeQA and MapIR compare WordCount features in Core."
+    view, slots = protect(source)
+    assert list(slots.values()) == ["TreeQA", "MapIR"]
+    assert "WordCount features in Core" in view and restore(view, slots) == source
+    draft = "TreeQA 和 MapIR 比较了 Core 中的 WordCount 特征。"
+    assert restore_model_text(None, draft, view, slots)[0] == draft
+    terms = [
+        {"src": "TreeQA", "tgt": "树QA"},
+        {"src": "TreeQA model", "tgt": "树QA 模型"},
+        {"src": "MapIR model", "tgt": "MapIR 模型"},
+    ]
+    assert _supported_glossary_terms(terms, "The TreeQA model and the MapIR model.") == terms[2:]
+
+
 def test_project_prefix_needs_literal_evidence_and_preserves_the_title_boundary():
     from scisvc.protection import introduced_name, protect, restore
 

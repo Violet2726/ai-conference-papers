@@ -157,7 +157,7 @@ def _supported_glossary_terms(
         # its own term. Composite forms ("ZS CLIP -> 零样本CLIP")
         # are compositional renderings, not expansions, and stay
         # for the model to interpret in context.
-        if re.fullmatch(r"[A-Z]{2,}", src) and _HAN.search(tgt) and src not in tgt:
+        if ACRONYM.fullmatch(src) and _HAN.search(tgt) and src not in tgt:
             continue
         if (
             not key

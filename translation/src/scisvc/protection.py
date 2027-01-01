@@ -88,7 +88,11 @@ DIMENSION = re.compile(
 )
 
 
-ACRONYM = re.compile(r"(?<![A-Za-z])[A-Z]{2,}(?:-[A-Z0-9]+)*(?:-)?(?![A-Za-z])")
+# A capitalized stem followed by a run of capitals is often a single
+# technical abbreviation. Protect it as a whole so the glossary and
+# renderer cannot transliterate just the stem. Ordinary title case and
+# CamelCase words alone do not establish this shape.
+ACRONYM = re.compile(r"(?<![A-Za-z])(?:[A-Z][a-z]+)?[A-Z]{2,}(?:-[A-Z0-9]+)*-?(?![A-Za-z])")
 
 
 # Fractions and their named approximation guarantees (for example,
