@@ -3,7 +3,7 @@ import { computed, ref, nextTick, onBeforeUnmount, onMounted } from 'vue'
 import { Download, Check } from '@lucide/vue'
 import type { Card, Paper } from '../../../contracts/catalog.ts'
 import { acceptExisting, draftOf, editDraft, flush } from '../library/notes.ts'
-import { notebook } from '../library/notebook.ts'
+import { notebook, notePreview } from '../library/notebook.ts'
 import { storageMode } from '../library/database.ts'
 import { owner } from '../account/session.ts'
 import { offline, syncFailed, syncing, pendingCount, conflicts, lastSync } from '../library/sync.ts'
@@ -19,6 +19,12 @@ const id = props.card.id
 const draft = computed(() => draftOf(id))
 const saved = computed(() => items.get(id))
 const editor = ref<HTMLTextAreaElement>()
+const editing = ref(false)
+const preview = computed(() => notePreview(draft.value.text))
+const canPreview = computed(
+  () => preview.value !== draft.value.text && !['conflict', 'error'].includes(draft.value.state),
+)
+const reading = computed(() => !editing.value && canPreview.value)
 const ask = ref(false)
 const tag = ref('')
 function addTag() {
@@ -65,7 +71,12 @@ function update(value: string) {
   editDraft(props.card, props.snapshot, value)
   ask.value = false
 }
-function bring(text?: string) {
+function input(event: Event) {
+  if (reading.value) return
+  editing.value = true
+  update((event.target as HTMLTextAreaElement).value)
+}
+function bring(text?: string, read = false) {
   const field = editor.value
   if (!field) return false
   if (text) {
@@ -81,14 +92,16 @@ function bring(text?: string) {
     }
     update(value)
   }
-  field.focus({ preventScroll: true })
-  field.scrollIntoView({ block: 'center' })
-  if (text)
-    void nextTick(() => {
-      if (document.activeElement !== field) return
-      field.setSelectionRange(field.value.length, field.value.length)
+  editing.value = !read
+  void nextTick(() => {
+    if (!field.isConnected) return
+    if (!reading.value) field.focus({ preventScroll: true })
+    field.scrollIntoView({ block: reading.value ? 'nearest' : 'center' })
+    if (text) {
+      if (!reading.value) field.setSelectionRange(field.value.length, field.value.length)
       field.scrollTop = field.scrollHeight
-    })
+    }
+  })
   return true
 }
 function downloadNote() {
@@ -145,13 +158,16 @@ function deleteNote() {
 </script>
 <template>
   <section class="notes-area" :class="{ 'inline-note': inline }">
-    <div class="section-heading">
+    <div class="section-heading" :class="{ 'note-controls': canPreview }">
       <h2 v-if="!inline">
         <label for="paper-notes">{{ t('我的笔记', 'My notes') }}</label>
       </h2>
       <small aria-live="polite">
         {{ inline && durable && draft.state === 'clean' && !draft.text ? '' : state }}
       </small>
+      <button v-if="canPreview" class="text" @click="bring(undefined, !reading)">
+        {{ reading ? t('编辑笔记', 'Edit note') : t('预览', 'Preview') }}
+      </button>
     </div>
     <div v-if="!inline" class="paper-tags">
       <button
@@ -180,14 +196,15 @@ function deleteNote() {
       :aria-label="inline ? t('笔记 · ', 'Notes · ') + card.title : undefined"
       dir="auto"
       :rows="inline ? 3 : 4"
-      :value="draft.text"
+      :readonly="reading"
+      :value="reading ? preview : draft.text"
       :placeholder="
         inline
           ? t('添加笔记…', 'Add a note…')
           : t('记录判断、疑问或值得回看的原句…', 'Record a finding, question or passage…')
       "
       maxlength="64000"
-      @input="update(($event.target as HTMLTextAreaElement).value)"
+      @input="input"
       @blur="save"
     ></textarea>
     <div v-if="draft.state === 'conflict'" role="alert" class="conflict">

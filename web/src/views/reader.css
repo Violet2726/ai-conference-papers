@@ -339,6 +339,27 @@
 .notes-area textarea:focus {
   background: var(--paper);
 }
+.notes-area textarea:read-only {
+  min-height: 4.5rem;
+  padding: 0.25rem 0.75rem;
+  resize: none;
+  border: none;
+  border-inline-start: 3px solid var(--stroke);
+  border-radius: 0;
+  background: transparent;
+  cursor: text;
+}
+.notes-area .note-controls {
+  gap: 0.25rem 0.5rem;
+  flex-wrap: wrap;
+}
+.notes-area:not(.inline-note) .note-controls small {
+  order: 1;
+  flex-basis: 100%;
+}
+.inline-note .note-controls {
+  padding-top: 0.25rem;
+}
 .notes-area .row {
   margin-top: 9px;
 }

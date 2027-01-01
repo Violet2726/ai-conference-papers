@@ -43,6 +43,9 @@ private func file(_ kind: PDFKind, _ range: ClosedRange<Int>, task: String = "ed
     let text = try PDFExcerpt.passage("表格检索 𝛼", in: pair, page: 12, translated: true, point: point)
     #expect(text == "【机器译文 · #T40804c3e3ff23cba550de624 · 原文第 12 页】\n“表格检索 𝛼”")
     let other = "【Preprint arXiv 2401.12345v2 · #S4080ff5377aa0be01b467ef3/2 · Source p. 12】\n“typi-\ncally”"
+    let reading = PDFExcerpt.preview(text + "\n\n" + other)
+    #expect(reading == "【机器译文 · 原文第 12 页】\n“表格检索 𝛼”\n\n【Preprint arXiv 2401.12345v2 · Source p. 12】\n“typi-\ncally”")
+    #expect(try PDFExcerpt.read(reading, in: copies).isEmpty)
     let saved = try PDFExcerpt.read(text + "\n\n" + other, in: copies)
     try #require(saved.count == 2)
     #expect(saved[0].files == [mono, pair])

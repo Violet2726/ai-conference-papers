@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Read and share PDF excerpts without long navigation codes. The iPhone and Web clients use core 2.11.0 to keep page numbers, edition details and quoted material visible. Editing and backups retain the original links.
 - Keep later edits on iPhone and Web when a sync reply is lost, including edits that undo a note. If another device also changed the note, core 2.10.1 keeps both versions for review. Web editors also check the saved text when version numbers match.
 - Reopen saved PDF passages on iPhone and the Web. Core 2.10.0 checks the source, printed page and translation task before either reader tries to highlight a quotation. Repeated phrases use their printed position.
 - Review concurrent edits on both clients with core 2.9.0. Appending a draft keeps newer tags and reading progress. A stale window cannot overwrite a newer note or restore a record twice.

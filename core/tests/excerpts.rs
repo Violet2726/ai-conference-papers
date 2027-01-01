@@ -53,6 +53,42 @@ fn matches_source_across_jobs_but_only_the_same_translation_and_physical_range()
 }
 
 #[test]
+fn a_reading_copy_hides_only_generated_locators_and_preserves_quoted_material() {
+    let inner = write("translation", "cost 34%", true);
+    let nested = format!("Data 𝛼\n\n{inner}\n$\\sigma$");
+    let first = write("translation", &nested, false);
+    let second = core(
+        "pdf_passage",
+        json!({"file":copies()[0],"side":"source","page":4,"point":{"x":0.3,"y":0.5},"text":"A claim"}),
+    )["result"].as_str().unwrap().to_owned();
+    let plain = "My note #4\n【#S01234567890123456789 · 原文第 4 页】\nNo quotation";
+    let raw = format!("{plain}\n{first}\n{second}\n");
+    let visible = format!(
+        "{plain}\n【机器译文 · arXiv v2 · 原文第 12 页】\n“{nested}”\n【原文第 4 页】\n“A claim”\n"
+    );
+    for body in [raw.clone(), raw.replace('\n', "\r\n")] {
+        assert_eq!(core("pdf_note_preview", json!(body))["result"], visible);
+    }
+    assert_eq!(read(&raw).as_array().unwrap().len(), 2);
+    assert!(
+        read("【原文第 4 页】\n“A claim”")
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let bad = "【#Sthisisnotasystemcode · 原文第 1 页】\n“Quoted”";
+    assert_eq!(core("pdf_note_preview", json!(bad))["result"], bad);
+    assert_eq!(
+        core("pdf_note_preview", json!(inner))["result"],
+        "【Machine translation · arXiv v2 · Source p. 12】\n“cost 34%”"
+    );
+    assert_eq!(
+        core("pdf_note_preview", json!("a".repeat(64_001)))["code"],
+        "INVALID_ARGUMENT"
+    );
+}
+
+#[test]
 fn changing_a_quote_or_its_target_cannot_rebind_it_to_another_edition() {
     let note = write("translation", "cost 10%", false);
     assert!(note.starts_with("【机器译文 · arXiv v2 · #T"));

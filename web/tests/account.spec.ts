@@ -1,10 +1,38 @@
-import { test, expect, type BrowserContext, type Page } from '@playwright/test'
+import { test as base, expect, type BrowserContext, type Page } from '@playwright/test'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { database } from '../../cloud/db.ts'
 import { sync } from '../../cloud/library.ts'
 import { listModels, updateModel } from '../../cloud/models.ts'
 import { features, initial, orderFor } from '../../cloud/policy.ts'
+
+// Use real receipts wherever an edit must survive leaving the current view.
+type Reader = { id: string; email: string; name: string }
+const test = base.extend<{ person: Reader }, { sql: ReturnType<typeof database> }>({
+  sql: [
+    async ({}, use) => {
+      process.env.DATABASE_URL = process.env.ACP_TEST_DATABASE_URL
+      delete process.env.ACP_DATABASE_NAME
+      const sql = database()
+      try {
+        await use(sql)
+      } finally {
+        await sql.end()
+      }
+    },
+    { scope: 'worker' },
+  ],
+  person: async ({ sql }, use) => {
+    const [person] = await sql<
+      Reader[]
+    >`insert into accounts(subject,email) values(${randomUUID()},'reader@example.org') returning id,email,name`
+    try {
+      await use(person!)
+    } finally {
+      await sql`delete from accounts where id=${person!.id}`
+    }
+  },
+})
 
 test.use({
   trace: 'off',
@@ -27,14 +55,12 @@ test('independent devices sync notes, recover offline edits and share a masked m
   browser,
   browserName,
   baseURL,
+  person,
+  sql,
 }) => {
-  process.env.DATABASE_URL = process.env.ACP_TEST_DATABASE_URL
   process.env.ACP_KEY_VERSION = '1'
   process.env.ACP_KEY_V1 = randomBytes(32).toString('base64')
-  const sql = database()
-  const [person] =
-    await sql`insert into accounts(subject,email) values(${randomUUID()},'reader@example.org') returning id,email,name`
-  const owner = person!.id
+  const owner = person.id
   const key = randomBytes(16).toString('hex')
   const contexts: BrowserContext[] = []
   const device = async (width: number) => {
@@ -300,8 +326,6 @@ test('independent devices sync notes, recover offline edits and share a masked m
     expect(await phone.evaluate(() => document.body.scrollWidth <= innerWidth)).toBeTruthy()
   } finally {
     for (const context of contexts) await context.close()
-    await sql`delete from accounts where id=${owner}`
-    await sql.end()
   }
 })
 
@@ -746,10 +770,11 @@ function paperPdf(prose = false) {
 test('a phone opens the right PDF edition, follows a citation and returns without losing its position', async ({
   page,
   browserName,
+  sql,
+  person: identity,
 }) => {
   const file = paperPdf()
   const digest = createHash('sha256').update(file).digest('hex')
-  const identity = { id: randomUUID(), email: 'reader@example.org', name: '' }
   const item = initial(
     randomUUID(),
     {
@@ -880,19 +905,8 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
       path = url.searchParams.get('path')!
     if (url.pathname === '/api/account') {
       if (path !== 'library') return r.fulfill({ json: identity })
-      const b = req.postDataJSON()
-      return r.fulfill({
-        json: {
-          accepted: b.edits.map((e: { mutation: string }, i: number) => ({
-            mutation: e.mutation,
-            revision: b.cursor + i + 1,
-          })),
-          cursor: b.cursor + b.edits.length,
-          changes: [],
-          conflicts: [],
-          more: false,
-        },
-      })
+      expect(req.headers()['x-acp-account']).toBe(identity.id)
+      return r.fulfill({ json: await sync(identity.id, req.postDataJSON()) })
     }
     if (path === 'session')
       return r.fulfill({
@@ -1090,13 +1104,33 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
     })
   await button(page, '摘录到笔记').click()
   const notes = page.getByRole('dialog', { name: '论文笔记' })
-  await expect(notes.getByRole('textbox')).toHaveValue(
+  const noteField = notes.getByRole('textbox')
+  await expect(noteField).not.toBeEditable()
+  await expect(noteField).toHaveValue(/机器译文[^#]*2401\.12345v2 · 原文第 3 页】\s*“Figure 1”/)
+  await notes.getByRole('button', { name: '编辑笔记', exact: true }).click()
+  await expect(noteField).toBeEditable()
+  await expect(noteField).toHaveValue(
     /机器译文.*2401\.12345v2.*#T[0-9a-f]{24} · 原文第 3 页】\s*“Figure 1”/,
   )
+  const original = await noteField.inputValue()
+  await noteField.fill(original + '\n复核图注')
+  await notes.getByRole('button', { name: '预览', exact: true }).click()
+  await expect(noteField).not.toBeEditable()
+  await expect(noteField).toHaveValue(/^[^#]+“Figure 1”\s*复核图注$/u)
+  await expect
+    .poll(
+      async () =>
+        (
+          await sql`select value->>'note' note from library where owner=${identity.id} and collection='papers'`
+        )[0]?.note,
+    )
+    .toBe(original + '\n复核图注')
+  await expect(notes.getByText('已同步', { exact: true })).toBeVisible()
   await notes.getByRole('button', { name: '关闭', exact: true }).click()
   await button(page, '返回跳转前的位置').click()
   await expect(page.getByLabel('PDF 页码')).toHaveValue('1')
   await button(page, '论文笔记').click()
+  await expect(noteField).toHaveValue(/^[^#]+“Figure 1”\s*复核图注$/u)
   await notes.locator('summary').filter({ hasText: '回到摘录原页' }).click()
   await notes.getByRole('button', { name: /原文第 3 页.*Figure 1/ }).click()
   await expect(page.getByLabel('PDF 页码')).toHaveValue('2')
@@ -1184,6 +1218,7 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
   await expect(reader.getByRole('alert')).toHaveCount(0)
   await button(page, '关闭译稿').click()
   await expect(page.locator('#paper-notes')).toHaveValue(/机器译文.*原文第 3 页/)
+  await expect(page.locator('#paper-notes')).toHaveValue(/^[^#]+“Figure 1”\s*复核图注$/u)
   await page.clock.fastForward(125000)
   await versions.selectOption(full.id)
   await open.click()

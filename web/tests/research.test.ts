@@ -95,7 +95,7 @@ test('Markdown notes retain attribution even when sources are missing, without a
       {
         card: { ...card, id: 'acl-2024-y' },
         snapshot: 'b'.repeat(64),
-        note: '独立笔记',
+        note: '独立笔记\n【机器译文 · #T40804c3e3ff23cba550de624 · 原文第 12 页】\n“表格检索 𝛼”',
         source: undefined,
       },
     ],
@@ -115,6 +115,8 @@ test('Markdown notes retain attribution even when sources are missing, without a
   assert.match(text, /ACL 2025 · Long/)
   assert.ok(text.includes(snapshot) && text.includes('b'.repeat(64)))
   assert.ok(text.includes('acl-2024-y') && text.includes('独立笔记'))
+  assert.ok(text.includes('【机器译文 · 原文第 12 页】') && text.includes('“表格检索 𝛼”'))
+  assert.ok(!text.includes('T40804c3e3ff23cba550de624'))
   assert.doesNotMatch(text, /<script>|!\[image]|<tag>/)
 })
 

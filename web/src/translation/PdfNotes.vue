@@ -82,7 +82,7 @@ function edit(excerpt = false) {
   editing.value = true
   if (quote) window.getSelection()?.removeAllRanges()
   selection.value = undefined
-  void nextTick(() => notes.value?.bring(quote))
+  void nextTick(() => notes.value?.bring(quote, true))
 }
 watch([() => props.page, () => props.view.kind], () => {
   selection.value = undefined
@@ -184,7 +184,7 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', selected))
   line-height: 1.5;
   font-weight: 550;
 }
-.pdf-note-title + .notes-area textarea {
+.pdf-note-title + .notes-area textarea:read-write {
   min-height: min(40dvh, 19rem);
 }
 </style>

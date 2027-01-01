@@ -39,6 +39,14 @@ public struct PDFExcerpt: Identifiable, Equatable, Sendable {
         files.contains { $0.id == file.id } ? file.localPage(for: page) : nil
     }
 
+    /// Reading and plain-text sharing only. Use the saved note to resolve links.
+    public static func preview(_ note: String) -> String {
+        guard note.contains("#"), note.contains("【"), let body = try? JSONEncoder().encode(note),
+              let text: String = try? CatalogEngine().call(.init(op: "pdf_note_preview"), body: body)
+        else { return note }
+        return text
+    }
+
     public static func passage(_ text: String, in file: PDFFile, page: Int, translated: Bool,
                                point: PDFPoint?) throws -> String {
         struct Passage: Encodable {

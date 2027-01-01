@@ -206,20 +206,38 @@ pub struct Excerpt {
     files: Vec<usize>,
 }
 
-fn marked<'a>(heading: &'a str, rest: &[&str]) -> Option<(u32, Side, &'a str, usize, String)> {
-    let title = heading.strip_prefix('【')?.strip_suffix('】')?;
-    let (prefix, location) = title.rsplit_once(" · ")?;
+struct Marked<'a> {
+    prefix: &'a str,
+    location: &'a str,
+    page: u32,
+    side: Side,
+    tag: &'a str,
+    count: usize,
+    text: String,
+}
+
+fn marked<'a>(heading: &'a str, rest: &[&str]) -> Option<Marked<'a>> {
+    let (prefix, stamp) = heading.strip_suffix('】')?.rsplit_once('#')?;
+    if !prefix.starts_with('【') || (prefix != "【" && !prefix.ends_with(" · ")) {
+        return None;
+    }
+    let (tag, location) = stamp.split_once(" · ")?;
     let page = location
         .strip_prefix("Source p. ")
         .or_else(|| location.strip_prefix("原文第 ")?.strip_suffix(" 页"))?
         .parse()
         .ok()?;
-    let tag = prefix.rsplit(" · ").next()?.strip_prefix('#')?;
     let (tag, count) = match tag.split_once('/') {
         Some((tag, n)) => (tag, n.parse::<usize>().ok()?),
         None => (tag, 1),
     };
-    if !matches!(tag.len(), 21 | 25) || !tag.is_ascii() || count == 0 {
+    if !matches!(tag.len(), 21 | 25)
+        || !tag
+            .bytes()
+            .skip(1)
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        || count == 0
+    {
         return None;
     }
     let side = match tag.as_bytes()[0] {
@@ -234,7 +252,44 @@ fn marked<'a>(heading: &'a str, rest: &[&str]) -> Option<(u32, Side, &'a str, us
     }
     let block = lines.join("\n");
     let text = block.strip_prefix('“')?.strip_suffix('”')?;
-    Some((page, side, tag, count, text.to_string()))
+    Some(Marked {
+        prefix,
+        location,
+        page,
+        side,
+        tag,
+        count,
+        text: text.to_owned(),
+    })
+}
+
+/// For reading and sharing only. No file access or identity is implied.
+/// Keep the original for editing, navigation, synchronization and backup.
+pub fn preview(body: &[u8]) -> Result<String> {
+    let note: String = serde_json::from_slice(body).map_err(|_| fail("INVALID_ARGUMENT"))?;
+    if note.encode_utf16().count() > 64_000 {
+        return Err(fail("INVALID_ARGUMENT"));
+    }
+    let normalized = note.replace("\r\n", "\n").replace('\r', "\n");
+    let lines: Vec<_> = normalized.split('\n').collect();
+    let mut out = String::with_capacity(note.len());
+    let mut i = 0;
+    while i < lines.len() {
+        if i > 0 {
+            out.push('\n');
+        }
+        let line = lines[i];
+        i += 1;
+        if let Some(item) = marked(line, &lines[i..]) {
+            // A selection can itself contain stamped notes. Its contents
+            // must be copied literally, including leading and empty lines.
+            write!(out, "{}{}】\n“{}”", item.prefix, item.location, item.text).unwrap();
+            i += item.count;
+        } else {
+            out.push_str(line);
+        }
+    }
+    Ok(out)
 }
 
 pub fn read(body: &[u8]) -> Result<Vec<Excerpt>> {
@@ -251,11 +306,9 @@ pub fn read(body: &[u8]) -> Result<Vec<Excerpt>> {
         let head = lines[i];
         i += 1;
         let id = i;
-        let (page, side, tag, text) = if let Some((page, side, tag, count, text)) =
-            marked(head, &lines[i..])
-        {
-            i += count;
-            (page, side, Some(tag), text)
+        let (page, side, tag, text) = if let Some(item) = marked(head, &lines[i..]) {
+            i += item.count;
+            (item.page, item.side, Some(item.tag), item.text)
         } else {
             // Already saved iOS notes contain only a language and source
             // page. Never downgrade a damaged stamped citation to this path.

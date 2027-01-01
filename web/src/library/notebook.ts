@@ -1,7 +1,24 @@
 import { citationLink } from '../../../contracts/formats.ts'
 import type { Card, Paper } from '../../../contracts/catalog.ts'
+import { localCore } from '../data/local.ts'
 
 type Note = { card: Card; snapshot: string; note: string; source: Paper | undefined }
+
+// For display and Markdown only. Editors, backups and passage links
+// always use the complete, unmodified note, even while offline.
+export function notePreview(note: string) {
+  if (!note.includes('#') || !note.includes('【')) return note
+  try {
+    return (
+      localCore()?.scalar<string>(
+        { op: 'pdf_note_preview' },
+        new TextEncoder().encode(JSON.stringify(note)),
+      ) ?? note
+    )
+  } catch {
+    return note
+  }
+}
 
 // Notes are plain text. A pasted passage or a paper title must not become an
 // image, HTML, or a link when the researcher opens the file in a Markdown app.
@@ -32,7 +49,7 @@ export function notebook(notes: Note[], heading: string) {
     if (card.authors.length) parts.push(card.authors.map(line).join(', '))
     parts.push(citation)
     parts.push(
-      note
+      notePreview(note)
         .replace(/\r\n?/g, '\n')
         .split('\n')
         .map(

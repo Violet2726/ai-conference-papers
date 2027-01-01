@@ -10,6 +10,7 @@ struct NoteEditor: View {
     let card: Paper
     var reader: ReadingSession?
     @State private var note = ""
+    @State private var editingSource = false
     @State private var tag = ""
     @State private var version = 0
     @State private var saved = ""
@@ -28,14 +29,25 @@ struct NoteEditor: View {
     }
 
     var body: some View {
+        let reading = PDFExcerpt.preview(note)
         NavigationStack {
             Form {
                 Section {
                     Text(verbatim: card.title).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                     if let names = entry?.tags, !names.isEmpty { tags(names) }
-                    TextEditor(text: $note)
-                        .font(.body).frame(minHeight: 174).focused($focus, equals: .note)
-                        .accessibilityLabel("论文笔记").accessibilityIdentifier("note")
+                    if !editingSource && !dirty && reading != note {
+                        Text(verbatim: reading)
+                            .font(.body).textSelection(.enabled)
+                            .accessibilityIdentifier("notePreview")
+                        Button("编辑笔记", systemImage: "square.and.pencil") {
+                            editingSource = true
+                        }
+                    } else {
+                        TextEditor(text: $note)
+                            .font(.body).frame(minHeight: 174).focused($focus, equals: .note)
+                            .accessibilityLabel("论文笔记").accessibilityIdentifier("note")
+                            .onAppear { if editingSource { focus = .note } }
+                    }
                 } footer: {
                     HStack {
                         Text(message ?? (dirty || writing ? "正在保存…" : "已在本机保存"))
@@ -65,7 +77,7 @@ struct NoteEditor: View {
                     ToolbarItem(placement: .topBarLeading) {
                         Menu("笔记操作", systemImage: "ellipsis") {
                             if !note.isEmpty {
-                                ShareLink(item: note) { Label("分享笔记", systemImage: "square.and.arrow.up") }
+                                ShareLink(item: reading) { Label("分享笔记", systemImage: "square.and.arrow.up") }
                             }
                             if (message != nil || changedElsewhere) && dirty {
                                 Button("放弃未保存的修改", role: .destructive) { dismiss() }
@@ -77,7 +89,10 @@ struct NoteEditor: View {
                     if focus == .note {
                         Button("添加标签", systemImage: "tag") { focus = .tag }
                     } else if focus == .tag {
-                        Button("编辑笔记", systemImage: "square.and.pencil") { focus = .note }
+                        Button("编辑笔记", systemImage: "square.and.pencil") {
+                            editingSource = true
+                            focus = .note
+                        }
                     }
                     Spacer()
                     Button("收起键盘", systemImage: "keyboard.chevron.compact.down") { focus = nil }
@@ -93,6 +108,9 @@ struct NoteEditor: View {
             guard ready, !writing else { return }
             if !dirty || note == (entry?.note ?? "") { acceptCurrent() }
             else if saved == (entry?.note ?? "") { version = entry?.version ?? 0 }
+        }
+        .onChange(of: focus) { _, target in
+            if target == .note { editingSource = true }
         }
         .task { suggestions = await workspace.data.commonTags() }
         .task(id: note) {

@@ -37,6 +37,7 @@ enum Command {
     ResolveConflict,
     PdfPassage,
     PdfExcerpts,
+    PdfNotePreview,
     PdfExcerptHit,
     Landmarks {
         page: usize,
@@ -220,6 +221,7 @@ impl Session {
             Command::ResolveConflict => response(crate::sync::resolve(body)?),
             Command::PdfPassage => response(crate::reading::excerpts::passage(body)?),
             Command::PdfExcerpts => response(crate::reading::excerpts::read(body)?),
+            Command::PdfNotePreview => response(crate::reading::excerpts::preview(body)?),
             Command::PdfExcerptHit => response(crate::reading::excerpts::choose(body)?),
             Command::PaperId { text } => response(identity::paper_id(&text)),
             Command::ReviewIds { ids } => response(identity::review_ids(ids)?),

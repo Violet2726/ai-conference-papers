@@ -31,6 +31,7 @@ import {
 import { toggleSave, items, comparing, toggleCompare } from '../library/library.ts'
 import { density, issue, notify, t, small, shortcuts, language } from '../ui/preferences.ts'
 import { excerpt } from '../ui/snippet.ts'
+import { notePreview } from '../library/notebook.ts'
 import AuthorNames from './AuthorNames.vue'
 import PaperText from '../ui/PaperText.vue'
 import PdfEditions from '../translation/PdfEditions.vue'
@@ -95,7 +96,7 @@ const rich = computed(
   () => !split.value && ((!personal.value && density.value !== 'compact') || expanded.value),
 )
 const passage = computed(() => {
-  const text = props.annotation || ''
+  const text = notePreview(props.annotation || '')
   const match = localFilter.value?.plain.exec(text)
   const preview = (s: string) => {
     const units = Array.from(s.slice(0, 512))

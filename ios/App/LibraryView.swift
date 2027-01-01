@@ -19,7 +19,7 @@ struct PaperLink: View {
                     Text(line).font(.subheadline).foregroundStyle(.secondary).lineLimit(3)
                 }
                 if let note, !note.isEmpty {
-                    Text(verbatim: note).lineLimit(3).font(.callout).foregroundStyle(.secondary)
+                    Text(verbatim: PDFExcerpt.preview(note)).lineLimit(3).font(.callout).foregroundStyle(.secondary)
                 }
                 if let tags = entry?.tags, !tags.isEmpty {
                     Text(tags.map { "#" + $0 }.joined(separator: "  ")).lineLimit(2).font(.footnote).foregroundStyle(.secondary)

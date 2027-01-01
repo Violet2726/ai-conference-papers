@@ -503,6 +503,10 @@ final class PapersUITests: XCTestCase {
         notes.tap()
         let passage = app.buttons["returnExcerpt-1"]
         XCTAssertTrue(passage.waitForExistence(timeout: 12))
+        let reading = app.descendants(matching: .any).matching(identifier: "notePreview").firstMatch
+        XCTAssertTrue(reading.waitForExistence(timeout: 8))
+        XCTAssertEqual(reading.label, "【原文第 1 页】\n“\(printed)”")
+        XCTAssertTrue(app.buttons["编辑笔记"].isHittable)
         capture("Anchored excerpt")
         passage.tap()
         XCTAssertTrue(page.wait(for: \.label, toEqual: "跳至页码，当前第 1 页", timeout: 15))

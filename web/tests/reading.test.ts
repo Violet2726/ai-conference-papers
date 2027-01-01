@@ -17,6 +17,7 @@ import {
 import { reconcile } from '../src/library/exchange.ts'
 import { Core } from '../../paperdata/reader/core.ts'
 import { prepareLocal } from '../src/data/local.ts'
+import { notePreview } from '../src/library/notebook.ts'
 import { excerpts, passage, uniqueHit } from '../src/translation/pdf-excerpts.ts'
 import { pdfSearch } from '../src/translation/pdf-find.ts'
 import { externalLink, resolveDestination } from '../src/translation/navigation.ts'
@@ -49,6 +50,11 @@ test('a synced PDF quotation is local to the matching file, side and task across
   )
   const translated = '【机器译文 · #T40804c3e3ff23cba550de624 · 原文第 12 页】\n“表格检索 𝛼”'
   const note = [original, translated].join('\n\n')
+  assert.equal(
+    notePreview(note),
+    '【Preprint arXiv 2401.12345v2 · Source p. 12】\n“typi-\ncally”\n\n【机器译文 · 原文第 12 页】\n“表格检索 𝛼”',
+  )
+  assert.deepEqual(excerpts(pair, notePreview(note)), [])
   const results = excerpts(pair, note)
   assert.deepEqual(
     results.map((x) => x.text),

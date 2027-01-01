@@ -47,7 +47,7 @@ struct PaperView: View {
                         Button { notes = true } label: {
                             VStack(alignment: .leading, spacing: 6) {
                                 Label("笔记与摘录", systemImage: "note.text").font(.headline)
-                                Text(verbatim: entry.note).lineLimit(5).font(.body).foregroundStyle(Color.primary)
+                                Text(verbatim: PDFExcerpt.preview(entry.note)).lineLimit(5).font(.body).foregroundStyle(Color.primary)
                             }.multilineTextAlignment(.leading)
                         }
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("paperContent")) } action: { frame in
