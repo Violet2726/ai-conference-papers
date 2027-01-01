@@ -333,6 +333,32 @@ def test_glossary_prompt_carries_mined_candidates(monkeypatch):
     assert context["glossary"]["tractable"] == "可计算"
 
 
+def test_glossary_keeps_unknown_glyphs_out_of_counts_excerpts_and_admission(monkeypatch):
+    prompts = []
+
+    def completion(messages, **kwargs):
+        prompts.append(messages[1]["content"])
+        return json.dumps(
+            {"terms": [["cid", "编号"], ["vector norm", "向量范数"], ["centroid", "质心"]]}
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    for index in range(4):
+        translator.terminology.collect(
+            f"Vector(cid:{index})norm near centroid ( cid: {index} ). "
+            f"We use PCA with the centroid {{v{index}}}."
+        )
+    translator.terminology.labels["(cid:17)"] = 4
+    assert translator.terminology.build() == [{"src": "centroid", "tgt": "质心"}]
+    assert len(prompts) == 1
+    prompt = prompts[0]
+    assert "at most 12 terms" in prompt
+    assert "cid" not in prompt and "{v" not in prompt
+    assert "Vector … norm" in prompt and "centroid ×8" in prompt
+    assert "PCA" in prompt and "PCA ×" not in prompt
+    assert translator.terminology.context("The centroid {v1}")["glossary"] == {"centroid": "质心"}
+
+
 def test_later_part_glossary_failure_keeps_existing_entries(monkeypatch):
     calls = []
 

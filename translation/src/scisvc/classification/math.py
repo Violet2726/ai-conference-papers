@@ -3,7 +3,12 @@
 import re
 
 from scisvc.classification.people import _PROSE_MARKERS
-from scisvc.text_shape import LAYOUT_TOKEN_PATTERN, OPTIMIZER_PATTERN, formula_calls
+from scisvc.text_shape import (
+    LAYOUT_TOKEN_PATTERN,
+    OPTIMIZER_PATTERN,
+    UNMAPPED_CID_PATTERN,
+    formula_calls,
+)
 
 _MATH_PROSE_WORDS = frozenset(
     {
@@ -411,7 +416,7 @@ def _has_prose_context_around_unicode_minus(text: str) -> bool:
 
 
 def _is_math_only_fragment(text: str) -> bool:
-    plain = re.sub(r"\(\s*cid:\s*\d+\s*\)", " ", text, flags=re.IGNORECASE)
+    plain = UNMAPPED_CID_PATTERN.sub(" ", text)
     plain = LAYOUT_TOKEN_PATTERN.sub(" ", plain).strip()
     if plain.endswith("."):
         plain = plain[:-1].rstrip()

@@ -119,6 +119,8 @@ PAIRED_TAG_PATTERN = re.compile(
 # Engine placeholders hide a formula -- or, routinely, a single
 # accented glyph the layout engine could not typeset as text.
 ENGINE_PLACEHOLDER_PATTERN = re.compile(r"\{[vf]\d+\}", re.IGNORECASE)
+# PDFMiner's textual stand-in for a glyph with no Unicode mapping.
+UNMAPPED_CID_PATTERN = re.compile(r"\(\s*cid:\s*\d+\s*\)", re.IGNORECASE)
 # Only recognised layout tokens separate prose. In particular, two
 # comparisons can enclose a sentence, or even many pages of a paper.
 LAYOUT_TOKEN_PATTERN = re.compile(
