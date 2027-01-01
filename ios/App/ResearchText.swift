@@ -46,8 +46,7 @@ struct ResearchText: UIViewRepresentable {
             let selections = ranges.filter { $0.length > 0 }
             let parts = selections.compactMap { range -> String? in
                 if let projection { return projection.quote(range) }
-                guard let span = Range(range, in: text) else { return nil }
-                return String(text[span])
+                return MathText.excerpt(range, in: text)
             }
             guard parts.count == selections.count, !parts.isEmpty else { return nil }
             return parts.joined(separator: "\n…\n")

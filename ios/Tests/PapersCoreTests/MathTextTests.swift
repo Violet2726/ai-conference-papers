@@ -62,3 +62,22 @@ import Testing
     let visible = try #require(layout.visibleRange((text.source as NSString).range(of: "epoch")))
     #expect(layout.quote(visible) == "epoch")
 }
+
+@Test func textKitExcerptsNeverSplitOrRoundACharacter() throws {
+    for character in ["🧮", "e\u{301}", "👩🏽‍🔬", "🇧🇪", "\r\n"] {
+        let text = "A" + character + "B"
+        let width = character.utf16.count
+        let whole = NSRange(location: 1, length: width)
+        #expect(MathText.excerpt(whole, in: text) == character)
+        for i in 1..<width {
+            #expect(MathText.excerpt(NSRange(location: 1, length: i), in: text) == nil)
+            #expect(MathText.excerpt(NSRange(location: 1 + i, length: width - i), in: text) == nil)
+        }
+    }
+    for invalid in [NSRange(location: NSNotFound, length: 1), NSRange(location: 1, length: Int.max)] {
+        #expect(MathText.excerpt(invalid, in: "abc") == nil)
+    }
+    // A variation selector belongs to the closing delimiter. Do not detach it.
+    let joined = try MathText("$x$\u{FE0F} and $y$")
+    #expect(joined.formulas.map(\.latex) == ["y"])
+}

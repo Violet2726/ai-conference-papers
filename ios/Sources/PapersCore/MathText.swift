@@ -12,6 +12,26 @@ public struct MathText: Sendable {
     public let source: String
     public let formulas: [Formula]
 
+    // Foundation's Range(NSRange, in:) may round a split UTF-16 pair to an
+    // empty string on Darwin. Require two genuine Character boundaries,
+    // including for plain text, joined emoji and decomposed accents.
+    private static func indices(_ range: NSRange, in text: String, length: Int) -> Range<String.Index>? {
+        let units = text.utf16
+        guard range.location >= 0, range.location < length, range.length > 0,
+              range.length <= length - range.location,
+              let first = units.index(units.startIndex, offsetBy: range.location, limitedBy: units.endIndex),
+              let last = units.index(first, offsetBy: range.length, limitedBy: units.endIndex),
+              let lower = String.Index(first, within: text),
+              let upper = String.Index(last, within: text),
+              lower < upper else { return nil }
+        return lower..<upper
+    }
+
+    public static func excerpt(_ range: NSRange, in text: String) -> String? {
+        guard let indices = indices(range, in: text, length: text.utf16.count) else { return nil }
+        return String(text[indices])
+    }
+
     public init(_ text: String) throws {
         source = text
         guard text.utf8.contains(where: { $0 == 36 || $0 == 92 }), text.utf16.count <= 100_000 else {
@@ -26,12 +46,13 @@ public struct MathText: Sendable {
         let rows: [Record] = try CatalogEngine().call(.init(op: "math_spans", text: text))
         let length = text.utf16.count
         var next = 0
-        formulas = try rows.map { row in
+        formulas = try rows.compactMap { row -> Formula? in
             guard row.start_utf16 >= next, row.end_utf16 > row.start_utf16,
                   row.end_utf16 <= length, !row.latex.isEmpty else { throw CatalogError.integrity }
             next = row.end_utf16
-            return Formula(range: NSRange(location: row.start_utf16, length: row.end_utf16 - row.start_utf16),
-                           latex: row.latex, display: row.display)
+            let range = NSRange(location: row.start_utf16, length: row.end_utf16 - row.start_utf16)
+            guard Self.indices(range, in: text, length: length) != nil else { return nil }
+            return Formula(range: range, latex: row.latex, display: row.display)
         }
     }
 
@@ -74,8 +95,8 @@ public struct MathText: Sendable {
         }
 
         public func quote(_ visible: NSRange) -> String? {
-            guard visible.length > 0, let raw = originalRange(visible), let range = Range(raw, in: source) else { return nil }
-            return String(source[range])
+            guard let raw = originalRange(visible) else { return nil }
+            return MathText.excerpt(raw, in: source)
         }
 
         private func collapse(_ index: Int, upper: Bool) -> Int {
