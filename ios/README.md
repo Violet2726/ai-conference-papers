@@ -67,7 +67,7 @@ Apple 目标的 `Scripts/build-core.sh` 会执行 [math_package.py](Scripts/math
 
 工作流核对两次测试的模拟器型号、系统、用例和截图，再发布未签名包并在 Windows PowerShell 5.1 验证下载。上述过程不涉及个人签名和物理设备。
 
-`iPhone-17-simulator` 保留截图、界面层级及 `Summary.json`、`Tests.json` 和 `manifest.json`。`previous/` 保存历史版本的测试记录，跨版本检查通过后才会生成 `previous/Upgrade.json`。清单列出 Xcode 导出的全部附件。仅在失败时单独上传已有录屏，按清单的 `exportedFileName` 从 `iPhone-17-videos` 或 `iPhone-17-previous-videos` 查找。测试证据保留 7 天。
+`iPhone-17-simulator` 保留截图、界面层级及 `Summary.json`、`Tests.json` 和 `manifest.json`。`previous/` 保存历史版本的测试记录，跨版本检查通过后才会生成 `previous/Upgrade.json`。清单列出 Xcode 导出的全部附件。作业失败时，`iPhone-17-videos` 单独保留失败、重试和结果不明的录屏。按清单的 `exportedFileName` 查找，历史版本录屏位于包内的 `previous/`。如果所有用例均一次通过，后续升级脚本失败也无需上传整套录屏。测试证据保留 7 天。
 
 界面测试失败后，工作流注释列出失败的候选版或历史版用例和已经录到的固定检查点。注释不转发断言正文、界面内容或附件名。截图只能定位执行进度，应从该次运行的测试记录和附件确认具体原因。
 

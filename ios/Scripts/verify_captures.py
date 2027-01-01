@@ -64,6 +64,39 @@ def _cases(nodes):
             yield from _cases(node.get("children", []))
 
 
+def stage_recordings(folder: Path, destination: Path) -> None:
+    """Exclude only recordings of unambiguously successful tests."""
+    for path in (folder, folder / "previous"):
+        videos = [v for v in path.glob("*.mp4") if v.is_file() and not v.is_symlink()]
+        if not videos:
+            continue
+        passed, keep = set(), set()
+        try:
+            data = json.loads((path / "Tests.json").read_bytes())
+            results = {}
+            for case in _cases(data["testNodes"]):
+                results.setdefault(case["nodeIdentifier"], []).append(case["result"])
+            report = json.loads((path / "Summary.json").read_bytes())
+            failed = {f["testIdentifierString"] for f in report.get("testFailures", [])}
+            manifest = json.loads((path / "manifest.json").read_bytes())
+            for entry in manifest:
+                test = entry["testIdentifier"]
+                success = test not in failed and results.get(test) == ["Passed"]
+                for item in entry["attachments"]:
+                    if success and not item.get("isAssociatedWithFailure"):
+                        passed.add(item["exportedFileName"])
+                    else:
+                        keep.add(item["exportedFileName"])
+        except (FileNotFoundError, ValueError, KeyError, TypeError):
+            # An interrupted export is when a recording can be most valuable.
+            passed.clear()
+        for video in videos:
+            if video.name not in passed or video.name in keep:
+                target = destination / video.relative_to(folder)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.hardlink_to(video)
+
+
 def annotate_failures(folder: Path) -> None:
     """Locate failures without publishing assertion text, user content or attachment names."""
     for path, run in ((folder, "Candidate"), (folder / "previous", "Baseline")):
@@ -195,7 +228,8 @@ def verify(folder: Path, translated: bool) -> None:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 3 and sys.argv[1] == "--annotate-failures":
+    if len(sys.argv) == 4 and sys.argv[1] == "--diagnose":
+        stage_recordings(Path(sys.argv[2]), Path(sys.argv[3]))
         annotate_failures(Path(sys.argv[2]))
     else:
         verify(Path(sys.argv[1]), bool(os.environ["READER_RUNS"]))

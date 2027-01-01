@@ -13,6 +13,7 @@ from ios.Scripts.verify_captures import (
     REQUIRED,
     TRANSLATED,
     annotate_failures,
+    stage_recordings,
     verify,
     verify_formula_note,
     verify_upgrade,
@@ -220,6 +221,33 @@ def test_upgrade_requires_both_literal_paste_and_source_excerpt():
         with pytest.raises(ValueError) as exc:
             verify_formula_note(clipboard, note)
         assert clipboard not in str(exc.value)
+
+
+def test_select_only_failed_or_uncertain_recordings_without_changing_exports(tmp_path):
+    root = tmp_path / "captures"
+    videos = tmp_path / "videos"
+    root.mkdir()
+    tests = list(REQUIRED)[:5]
+    summary, rows = _capture_run(root, {k: REQUIRED[k] for k in tests})
+    for i, row in enumerate(rows):
+        (root / f"{i}.mp4").write_bytes(b"video")
+        row["attachments"].append(dict(exportedFileName=f"{i}.mp4", isAssociatedWithFailure=i == 3))
+    (root / "manifest.json").write_text(json.dumps(rows))
+    summary["testFailures"] = [dict(testIdentifierString=tests[2])]
+    (root / "Summary.json").write_text(json.dumps(summary))
+    data = json.loads((root / "Tests.json").read_bytes())
+    cases = data["testNodes"][0]["children"]
+    cases[1]["result"] = "Failed"
+    cases.append(cases[4])
+    (root / "Tests.json").write_text(json.dumps(data))
+    # Preserve an unattached video and an interrupted export of the prior app.
+    (root / "5.mp4").touch()
+    (root / "previous").mkdir()
+    (root / "previous/0.mp4").touch()
+    stage_recordings(root, videos)
+    assert {p.name for p in videos.glob("*.mp4")} == {f"{i}.mp4" for i in range(1, 6)}
+    assert (videos / "previous/0.mp4").samefile(root / "previous/0.mp4")
+    assert len(list(root.glob("*.mp4"))) == 6
 
 
 def test_simulator_diagnostics_only_publish_named_checkpoints(tmp_path, capsys):
