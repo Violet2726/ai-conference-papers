@@ -2,7 +2,9 @@
 
 import json
 import re
+import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -223,8 +225,15 @@ def test_apple_cleanup_preserves_status_and_reports_independent_failures(failure
         cleanup_result=$2
         exit "$1"
     """
+    shell = "bash"
+    if sys.platform == "win32":
+        # A bare bash.exe can resolve to System32's WSL launcher before
+        # PATH. Git for Windows exposes git.exe through bin/ or cmd/.
+        git = shutil.which("git.exe")
+        assert git, "The acceptance probe needs Git for Windows"
+        shell = str(Path(git).parent.parent / "bin" / "bash.exe")
     result = subprocess.run(
-        ["bash", "-c", script, "probe", str(failure), str(cleanup)],
+        [shell, "-c", script, "probe", str(failure), str(cleanup)],
         cwd=Path(__file__).resolve().parents[1] / "ios",
         capture_output=True,
         text=True,
