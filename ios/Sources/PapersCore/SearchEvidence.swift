@@ -11,6 +11,32 @@ public struct SearchMatch: Hashable, Sendable, Decodable {
 }
 
 public struct SearchEvidence: Equatable, Sendable {
+    public enum Row: Equatable, Sendable {
+        case field(SearchMatch)
+        case author(index: Int, hits: [SearchMatch])
+    }
+
+    /// A multi-word byline query can prove several spans on one credit.
+    /// Keep credits in printed order, even when two people have the same name.
+    public static func rows(_ matches: [SearchMatch], authors: [String]) -> [Row] {
+        var rows = [Row]()
+        var credits = [Int: [SearchMatch]]()
+        var insertion: Int?
+        for match in matches where match.field != "identifier" {
+            if match.field == "author", let index = match.author_index, authors.indices.contains(index) {
+                if insertion == nil { insertion = rows.count }
+                credits[index, default: []].append(match)
+            } else {
+                rows.append(.field(match))
+            }
+        }
+        if let insertion {
+            let ordered = credits.sorted { $0.key < $1.key }.map { Row.author(index: $0.key, hits: $0.value) }
+            rows.insert(contentsOf: ordered, at: insertion)
+        }
+        return rows
+    }
+
     public struct Snippet: Equatable, Sendable {
         public let before, hit, after: String
     }

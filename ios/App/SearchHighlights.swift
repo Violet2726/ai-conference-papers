@@ -13,10 +13,10 @@ extension SearchMatch {
     }
 }
 
-extension SearchEvidence {
-    func highlight(_ text: String, in field: String) -> AttributedString {
-        let offsets = matches.compactMap { match -> Range<Int>? in
-            guard match.field == field, let start = match.start, let end = match.end,
+private extension Array where Element == SearchMatch {
+    func highlighted(_ text: String) -> AttributedString {
+        let offsets = compactMap { match -> Range<Int>? in
+            guard let start = match.start, let end = match.end,
                   start >= 0, start < end, end <= text.unicodeScalars.count else { return nil }
             return start..<end
         }.sorted { $0.lowerBound < $1.lowerBound }
@@ -25,7 +25,7 @@ extension SearchEvidence {
         var result = AttributedString()
         var cursor = scalars.startIndex
         for range in offsets {
-            let a = max(cursor, scalars.index(scalars.startIndex, offsetBy: range.lowerBound))
+            let a = Swift.max(cursor, scalars.index(scalars.startIndex, offsetBy: range.lowerBound))
             let b = scalars.index(scalars.startIndex, offsetBy: range.upperBound)
             guard a < b else { continue }
             result.append(AttributedString(String(scalars[cursor..<a])))
@@ -37,6 +37,12 @@ extension SearchEvidence {
         }
         result.append(AttributedString(String(scalars[cursor...])))
         return result
+    }
+}
+
+extension SearchEvidence {
+    func highlight(_ text: String, in field: String) -> AttributedString {
+        matches.filter { $0.field == field }.highlighted(text)
     }
 
     /// Avoid repeating words already visible in the title.
@@ -57,16 +63,24 @@ struct MatchedFields: View {
     let paper: Paper
 
     var body: some View {
-        let visible = matches.filter { $0.field != "identifier" }
+        let visible = SearchEvidence.rows(matches, authors: paper.authors)
         if !visible.isEmpty {
             Section("命中依据") {
-                ForEach(visible, id: \.self) { hit in
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(hit.fieldLabel + (hit.expanded == true ? " · 扩展匹配" : ""))
-                            .font(.caption).foregroundStyle(.secondary)
-                        if let author = hit.author_index, paper.authors.indices.contains(author) {
-                            Text(verbatim: paper.authors[author])
-                        } else {
+                ForEach(visible.indices, id: \.self) { index in
+                    switch visible[index] {
+                    case .author(let credit, let hits):
+                        VStack(alignment: .leading, spacing: 4) {
+                            let expanded = hits.contains { $0.expanded == true }
+                            Text("第 \(credit + 1) 位作者" + (expanded ? " · 扩展匹配" : ""))
+                                .font(.caption).foregroundStyle(.secondary)
+                            Text(hits.highlighted(paper.authors[credit]))
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("authorEvidence-\(credit)")
+                    case .field(let hit):
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(hit.fieldLabel + (hit.expanded == true ? " · 扩展匹配" : ""))
+                                .font(.caption).foregroundStyle(.secondary)
                             Text(verbatim: hit.text ?? hit.term)
                         }
                     }

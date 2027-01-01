@@ -119,6 +119,10 @@ final class PapersUITests: XCTestCase {
         XCTAssertTrue(evidence.waitForExistence(timeout: 12))
         evidence.tap()
         XCTAssertTrue(app.staticTexts["acl-2026-long.1895"].waitForExistence(timeout: 12))
+        let credits = app.descendants(matching: .any).matching(identifier: "authorEvidence-3")
+        XCTAssertTrue(credits.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertEqual(credits.count, 1)
+        XCTAssertTrue(credits.firstMatch.label.contains("Weizhe Lin"))
         capture("Author evidence")
     }
 
