@@ -56,5 +56,17 @@
     "sha256": "cac0dd798be2e1a7cebc4f9996eab2f17f79838e2d1483b1265d1c6ae6484b1a",
     "source_pages": 40,
     "pages": {"first": 3, "last": 5}
+  },
+  "spatial": {
+    "paper": "10.4230/LIPIcs.GIScience.2023.22",
+    "title": "Multiscale Spatially and Temporally Varying Coefficient Modelling Using a Geographic and Temporal Gaussian Process GAM (GTGP-GAM) (Short Paper)",
+    "authors": "Alexis Comber, Paul Harris and Chris Brunsdon",
+    "url": "https://drops.dagstuhl.de/entities/document/10.4230/LIPIcs.GIScience.2023.22",
+    "pdf_url": "https://drops.dagstuhl.de/storage/00lipics/lipics-vol277-giscience2023/LIPIcs.GIScience.2023.22/LIPIcs.GIScience.2023.22.pdf",
+    "copyright": "© 2023 Alexis Comber, Paul Harris and Chris Brunsdon",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "sha256": "354dd4369f3c3a6c1175115103d15922f292607fbc86a727e6943f2b5eab04b6",
+    "source_pages": 6,
+    "pages": "all"
   }
 }

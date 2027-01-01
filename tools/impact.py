@@ -115,7 +115,10 @@ _SAMPLES = {
     "page-range": "range",
     "statistics": "statistics",
     "holdout": "holdout",
-    **{f"holdout {name}": name for name in ("segmented", "ensembles", "lasso", "indic", "causal")},
+    **{
+        f"holdout {name}": name
+        for name in ("segmented", "ensembles", "lasso", "indic", "causal", "spatial")
+    },
 }
 
 

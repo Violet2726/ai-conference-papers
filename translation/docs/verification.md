@@ -126,6 +126,7 @@ The [public evaluation set](../tests/fixtures/holdout.json) is separate from rea
 * The first pair was selected after freezing the engine at `63a74d06`. The JOSS article was the first Crossref result for “uncertainty regression” in journal 2475-9066. The ACL short paper number was one plus that hexadecimal commit ID modulo 100. Their first results informed later changes to name and sentence handling. They are regression cases now.
 * The second pair was selected by layout with the engine in `46601dee`, before viewing any translations of either paper. The single-column JMLR selection contains mathematical reasoning, explicit conditions and a figure. The full ACL paper combines two-column prose, multilingual examples and dense tables. Only the first runs on this frozen engine are independent of changes informed by their outputs.
 * CausalQueries was selected after freezing the engine at `521e16b6`. The first article in JSS volume 117 has consecutive pages with code, a conditional comparison, a figure and a software table. Use the same frozen engine for both first passes. The sample tests those layouts. It does not establish general performance or constitute human review.
+* The GIScience paper (`spatial`) was selected with the engine at `cde8ebe7`, before inference. It adds a different publisher's page design, maps, statistical tables and a conclusion qualified by the study setting. Both the publisher record and the article specify CC BY 4.0. Run the full six pages on each model with identical study code before making changes based on the results.
 
 Keep the original credits and file hashes. Never send these review questions to the model. Once a result informs a change, retain the case for regression and select new material for independent evaluation.
 
@@ -154,6 +155,9 @@ Before seeing translations, record the evidence to inspect in both files. Keep t
 | CausalQueries | 3 | Check the three object types, order of model operations, prior versus posterior, R prompts, assignment and graph arrows. Follow the full effect, joint conditioning and instrument inequality through both editions. |
 | CausalQueries | 4 | Locate each of ATE, PoC and LATE in Table 1. Verify the means 0.55, 0.63 and 0.70, interval endpoints, and the different plot order. Compare the multiline pipeline, its continuation operators, and the computational caveat. |
 | CausalQueries | 5 | Inspect each package's language, distribution channel and wrapped scope bullets in the comparison table. Check the source page number and links. |
+| Spatial modelling | 1–2 | Check the spline construction, units, the 1991–2006 study period and the distinction between a trend and an explanation. |
+| Spatial modelling | 3–4 | Compare both map and trend panels, the four combinations of settings and their two scores. Check the sign, standard error and significance column for every coefficient. |
+| Spatial modelling | 5–6 | Follow the time axis and intervals, the limits on the preferred fit and the map labels. Check citations, compound page labels and the last references. |
 
 Check the text, rendered figures, math and working link destinations at reading size. `paper.json` counts characters and links on the translated side of each spread. `page-checks.json` compares each half with the corresponding publisher or monolingual page. Live studies and offline replay require the whole requested page range, matching dimensions, visible content and matching words with their boundaries.
 
