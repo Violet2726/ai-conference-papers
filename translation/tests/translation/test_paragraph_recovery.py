@@ -174,6 +174,76 @@ def test_partial_repair_keeps_only_confirmed_sentences_with_identical_context(mo
     assert requests.count("We collect the samples.") == 3
 
 
+@pytest.mark.parametrize(
+    ("draft", "retrieved"),
+    [
+        ("基准准确率为 [[V1]]。用 [[V2]] 轮训练后，误差下降。", [2]),
+        ("准确率为 [[V1]]，覆盖 95 个领域。用 [[V2]] 轮训练后，误差下降。", [1, 2]),
+        ("准确率为 [[V1]]。用 [[V2]] 轮训练。误差下降。", [1, 2]),
+        ("基准准确率为 [[V1]]。用 [[V2]] 轮训练。误差下降", [1, 2]),
+        ("准确率为 [[V1]]。误差下降。", [1, 2]),
+        ("准确率为 [[V1]]。用 [[V1]] 轮训练后，误差下降。", [1, 2]),
+        ("准确率为 [[V2]]。用 [[V1]] 轮训练后，误差下降。", [1, 2]),
+    ],
+)
+def test_recovery_checks_anchored_sentences_before_reusing_them(monkeypatch, draft, retrieved):
+    from scisvc.translation.paragraphs import validate_candidate
+
+    source = "Baseline accuracy is 87%. After 4 training rounds, the error drops by 2%."
+    protected = (
+        "Baseline accuracy is [[V1]]. After [[V2]] training rounds, the error drops by [[V3]]."
+    )
+    markers = {"[[V1]]": "87%", "[[V2]]": "4", "[[V3]]": "2%"}
+    calls = []
+
+    def complete(messages, **options):
+        request = json.loads(messages[-1]["content"])
+        if options["request_kind"] == "paragraph_repair":
+            calls.append("whole")
+            return json.dumps({"translation": "无法恢复完整的段落。"})
+        assert options["request_kind"] == "paragraph_sentence_repair"
+        if request["expected_markers"] == ["[[V1]]"]:
+            calls.append(1)
+            return json.dumps({"translation": "基线准确率为 [[V1]]。"})
+        assert request["expected_markers"] == ["[[V2]]", "[[V3]]"]
+        calls.append(2)
+        return json.dumps({"translation": "经过 [[V2]] 轮训练，误差下降 [[V3]]。"})
+
+    session = _translator_with_completion(monkeypatch, complete)
+    actual = validate_candidate(session, source, protected, draft, markers)
+    assert calls == ["whole", *retrieved]
+    term = "基线" if 1 in retrieved else "基准"
+    assert actual == f"{term}准确率为 87%。经过 4 轮训练，误差下降 2%。"
+    if 1 not in retrieved:
+        # The next batch has no draft. A local sentence must not displace
+        # a proper repair even under identical source and glossary keys.
+        calls.clear()
+        fresh = validate_candidate(session, source, protected, "", markers)
+        assert calls == ["whole", 1]
+        assert fresh.startswith("基线准确率为 87%。")
+
+
+def test_draft_matching_needs_content_anchors_and_whole_sentence_boundaries():
+    from scisvc.translation.pieces import intact_sentences
+
+    pieces = ["[[V1]]This method works[[V2]].", "Accuracy on [[V3]] reaches [[V4]]."]
+    frames = [("", piece, "") for piece in pieces]
+    markers = {
+        "[[V1]]": "<style id='1'>",
+        "[[V2]]": "</style>",
+        "[[V3]]": "A1",
+        "[[V4]]": "80%",
+    }
+    draft = "[[V1]]这种方法有效[[V2]]。在 [[V3]] 上表现很好。"
+    assert not intact_sentences(frames, " ".join(pieces), markers, draft)
+    markers["[[V1]]"] = "B2"
+    markers["[[V2]]"] = "C1"
+    assert intact_sentences(frames, " ".join(pieces), markers, draft) == {
+        0: "[[V1]]这种方法有效[[V2]]。"
+    }
+    assert not intact_sentences(frames, " ".join(pieces).replace(". ", ", "), markers, draft)
+
+
 def test_repaired_sentence_cache_distinguishes_glyphs_vocabulary_and_layout(monkeypatch):
     from scisvc.translation.sentence_repair import translate_piece
 

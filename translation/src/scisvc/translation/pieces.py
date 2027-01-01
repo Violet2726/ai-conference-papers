@@ -2,6 +2,7 @@
 
 import re
 from bisect import bisect_left
+from collections import Counter
 
 from scisvc.errors import ServiceError
 from scisvc.protection import restore
@@ -181,6 +182,46 @@ def sentence_frames(source: str, markers: dict[str, str]) -> list[tuple[str, str
     if len(source) > 80:
         return [("", piece, "") for piece in _clause_pieces(source.strip(), markers)]
     return []
+
+
+def intact_sentences(
+    frames: list[tuple[str, str, str]], source: str, markers: dict[str, str], draft: str
+) -> dict[int, str]:
+    """Identify complete sentences in a draft with local omissions.
+
+    A clause cut, a moved slot or a different sentence count leaves the
+    correspondence uncertain. Formatting alone never identifies a sentence.
+    Every retained draft still needs independent content validation.
+    """
+    if not draft or [piece for _, piece, _ in frames] != list(source_sentences(source)):
+        return {}
+    parts = re.split(r"(?<=[。！？])", draft.strip(), maxsplit=len(frames) - 1)
+    if len(parts) != len(frames):
+        return {}
+    # A final run can close after the full stop. Another sentence, even
+    # one without terminal punctuation, invalidates the correspondence.
+    if end := re.search("[。！？]", parts[-1]):
+        tail = parts[-1][end.end() :]
+        if MARKER_PATTERN.sub(lambda m: markers.get(m[0], "?"), tail).strip() not in {
+            "",
+            "</style>",
+        }:
+            return {}
+    intact = {}
+    omitted = False
+    for index, ((_, piece, _), part) in enumerate(zip(frames, parts, strict=True)):
+        expected = Counter(MARKER_PATTERN.findall(piece))
+        actual = Counter(MARKER_PATTERN.findall(part))
+        if actual - expected:
+            return {}
+        anchored = any(RICH_TAG_PATTERN.sub("", markers[key]).strip() for key in actual)
+        if actual != expected:
+            if not anchored:
+                return {}
+            omitted = True
+        elif anchored:
+            intact[index] = part
+    return intact if omitted else {}
 
 
 def _style_frames(pieces: list[str], markers: dict[str, str]) -> list[tuple[str, str, str]]:

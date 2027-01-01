@@ -16,6 +16,7 @@ from scisvc.translation.markers import model_prose
 from scisvc.translation.pieces import (
     _MAX_DECOMPOSITION_PIECES,
     _piece_failure_feedback,
+    intact_sentences,
     sentence_frames,
 )
 from scisvc.translation.prompts import (
@@ -128,6 +129,7 @@ def translate_piece(
     piece_index: int,
     piece_count: int,
     formulas: dict[str, str] | None = None,
+    draft: str = "",
 ) -> str | None:
     # One bounded second attempt for a failed piece, carrying the
     # deterministic check's verdict back to the model. A dense
@@ -150,6 +152,30 @@ def translate_piece(
     )
     if saved := session.translations.piece(key):
         return saved
+
+    def checked(candidate: str) -> str:
+        text, _ = restore_model_text(session, candidate, piece, piece_markers, formulas=formulas)
+        original = restore(piece, piece_markers)
+        text = fit_formula_styles(original, text.strip())
+        validate_paragraph(
+            opening + original + closing,
+            opening + text + closing,
+            layout_label=layout_label,
+            # A clause may end inside a caption. Measure only its prose here.
+            # The complete label and description are checked after reassembly.
+            minimum_han_source=(
+                restore(prose.text, prose.markers) if prose.left or prose.right else None
+            ),
+        )
+        return text
+
+    if draft:
+        # The original batch may have supplied additional context. Do not
+        # publish this local draft as a reusable sentence in another batch.
+        try:
+            return checked(draft)
+        except ServiceError as error:
+            session.check_repairable(error)
     feedback = ""
     for attempt in range(2):
         response = session._completion(
@@ -202,22 +228,7 @@ def translate_piece(
             )
             return None
         try:
-            piece_translation, _piece_candidate = restore_model_text(
-                session, prose.wrap(parsed["translation"]), piece, piece_markers, formulas=formulas
-            )
-            piece_source = restore(piece, piece_markers)
-            piece_translation = fit_formula_styles(piece_source, piece_translation.strip())
-            validate_paragraph(
-                opening + piece_source + closing,
-                opening + piece_translation + closing,
-                layout_label=layout_label,
-                # A clause may end inside the list described by a caption.
-                # Measure only its requested prose here. The complete label
-                # and description are checked together after reassembly.
-                minimum_han_source=(
-                    restore(prose.text, prose.markers) if prose.left or prose.right else None
-                ),
-            )
+            piece_translation = checked(prose.wrap(parsed["translation"]))
             session.translations.remember_piece(key, piece_translation)
             return piece_translation
         except ServiceError as piece_error:
@@ -261,6 +272,7 @@ def translate_by_sentence(
     protected_source: str,
     markers: dict[str, str],
     *,
+    draft: str = "",
     layout_label: str = "",
     minimum_han_source: str | None = None,
     formulas: dict[str, str] | None = None,
@@ -275,6 +287,7 @@ def translate_by_sentence(
             }
         )
         return None
+    drafts = intact_sentences(pieces, protected_source, markers, draft)
     translated_pieces: list[str] = []
     for piece_index, (opening, piece, closing) in enumerate(pieces):
         # Context from other slices must not supply copyable marker IDs.
@@ -297,6 +310,7 @@ def translate_by_sentence(
             piece_index=piece_index,
             piece_count=len(pieces),
             formulas=formulas,
+            draft=drafts.get(piece_index, ""),
         )
         if piece_translation is None:
             return None

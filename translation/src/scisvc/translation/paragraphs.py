@@ -130,6 +130,7 @@ def validate_candidate(
             translated = ""
 
     if not translated:
+        draft = candidate
         try:
             repaired = repair_translation(
                 session,
@@ -169,6 +170,7 @@ def validate_candidate(
                 source,
                 protected_source,
                 markers,
+                draft=draft,
                 layout_label=layout_label,
                 formulas=formulas,
                 minimum_han_source=minimum_han_source,

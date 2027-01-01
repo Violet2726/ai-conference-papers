@@ -204,6 +204,8 @@ Check each recovered value against its subject in both editions. An omitted mark
 
 For a controlled comparison, hold the first drafts fixed and measure every newly dispatched correction, including sentence fallback. Then translate unseen papers from the original PDFs without replay. Compare both editions, review reasons, requests and tokens for the same pages and provider settings. Unused replies in a historical checkpoint alone cannot establish a saving.
 
+Check that a failed paragraph revision does not force a second translation of every sentence. Reuse is local to that recovery. It requires corresponding sentence boundaries and a content anchor in each damaged sentence. A candidate sentence must contain exactly its source markers, including at least one content anchor. It passes the same checks as a new sentence and the assembled paragraph is checked again. Move an anchor across a boundary, split a sentence, or insert an extra number to test rejection. Verify the subjects of comparisons against the rendered page even when all markers survive.
+
 ### Offline replay of public responses
 
 Download a trusted `public-model-evaluation` artifact and verify its archive digest against the Actions record. Obtain the corresponding publisher PDF separately. Use a fresh output path.
