@@ -139,14 +139,18 @@ def _evidence(before: str, after: str) -> tuple[str, str]:
 
 def _translated_refs(original: str, label: str) -> tuple[str, ...]:
     """Only fixed reference words change language. Names and identifiers survive."""
-    if author := re.fullmatch(r"(.+)\s+et\s+al\.?", original.strip(".,;:)]}([{")):
+    # A publisher's link box can include the opening bracket and trailing
+    # comma. They can move with reflow. Match the names in the same order,
+    # allowing a line break at either side of a translated conjunction.
+    names = original.strip(".,;:)]}([{").strip()
+    if author := re.fullmatch(r"(.+)\s+et\s+al\.?", names):
         # Spaces permit line breaks at these boundaries, never inside the surname.
         return tuple(author[1] + s for s in (" 等 人", " 等"))
-    pair = re.split(r"\s+(?:and|&)\s+", original, maxsplit=1)
+    pair = re.split(r"\s+(?:and|&)\s+", names, maxsplit=1)
     if len(pair) == 2 and all(
         re.fullmatch(r"[A-Z][^\W\d_]+", comparison_surface(name)) for name in pair
     ):
-        return tuple(pair[0] + c + pair[1] for c in ("和", "与"))
+        return tuple(pair[0] + c + pair[1] for c in (" 和 ", " 与 "))
     match = re.fullmatch(rf"([A-Za-z]+)\.?({_IDENTIFIER})", label)
     if not match:
         return ()

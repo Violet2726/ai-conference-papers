@@ -742,6 +742,47 @@ def test_footnote_attached_to_a_year_never_links_an_ordinary_number(tmp_path):
         assert 600 < link["from"].y0 < link["from"].y1 < 620
 
 
+def test_paired_names_keep_their_year_when_punctuation_and_connectors_change(tmp_path):
+    src, dst = tmp_path / "source.pdf", tmp_path / "reading.pdf"
+    with pymupdf.open() as paper, pymupdf.open() as edition:
+        for _ in range(4):
+            paper.new_page(width=320, height=300)
+            edition.new_page(width=320, height=300)
+        p = paper[0]
+        for index, year in enumerate(["2022a", "2022b", "2024"]):
+            p.insert_text((38, 45 + index * 60), f"(Rao and Chen, {year})")
+            p.insert_link(
+                {
+                    "kind": pymupdf.LINK_GOTO,
+                    "from": p.search_for("(Rao and Chen,")[index],
+                    "page": index + 1,
+                    "to": pymupdf.Point(30, 60),
+                }
+            )
+        paper.save(src)
+        p = edition[0]
+        for y, line in [
+            (42, "见 Rao 和 Chen, 2022b"),
+            (84, "（Rao 与"),
+            (99, "Chen，2022a）"),
+            (144, "Rao 和 Chen, 2021"),
+            (188, "Rao 和 Cheng, 2024"),
+            (232, "Chen 和 Rao, 2024"),
+        ]:
+            p.insert_text((38, y), line, fontname="china-s")
+        edition.save(dst)
+    for _ in range(2):
+        restore_source_links(src, {"monolingual": dst}, first_source_page=0)
+    with pymupdf.open(dst) as doc:
+        p = doc[0]
+        jumps = sorted(p.get_links(), key=lambda ref: ref["from"].y0)
+        assert [(j["page"], "".join(p.get_text(clip=j["from"]).split())) for j in jumps] == [
+            (2, "Rao和Chen"),
+            (1, "Rao与"),
+            (1, "Chen"),
+        ]
+
+
 def test_wrapped_author_links_follow_year_suffixes_after_reordering(tmp_path):
     src, dst = tmp_path / "original.pdf", tmp_path / "translated.pdf"
     with pymupdf.open() as paper, pymupdf.open() as translated:
