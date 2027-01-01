@@ -1,17 +1,11 @@
-"""Render dotted leaders, contents entries and fixed section labels."""
+"""Render dotted leaders and contents entries."""
 
 import re
 import unicodedata
 from itertools import groupby, pairwise
 from statistics import median
 
-from scisvc.classification.rows import (
-    normalize_text,
-)
-from scisvc.classification.surface import (
-    plain_text,
-)
-from scisvc.text_shape import DOTTED_LEADERS_PATTERN, LAYOUT_TOKEN_PATTERN, PAIRED_TAG_PATTERN
+from scisvc.text_shape import DOTTED_LEADERS_PATTERN, LAYOUT_TOKEN_PATTERN
 
 BINARY_VALUES = {"Yes": "是", "No": "否"}
 
@@ -199,100 +193,3 @@ def _fill_contents_entries(source: str, translated: str) -> str:
         cursor = match.end()
     rebuilt.append(translated[cursor:])
     return "".join(rebuilt)
-
-
-_STRUCTURAL_LABELS = {
-    "theorem": "定理",
-    "lemma": "引理",
-    "proposition": "命题",
-    "corollary": "推论",
-    "definition": "定义",
-    "proof": "证明",
-    "remark": "注记",
-    "example": "例",
-    "exercise": "习题",
-    "appendix": "附录",
-    "algorithm": "算法",
-    "figure": "图",
-    "table": "表",
-}
-
-
-_STRUCTURAL_HEADING = re.compile(
-    r"^(?:(?P<prefix>[A-Z](?:\.\d+)*|\d+(?:\.\d+)*)\.?\s+)?"
-    r"(?P<label>" + "|".join(_STRUCTURAL_LABELS) + r")"
-    r"(?:\s+(?P<number>[A-Z]|\d+(?:\.\d+)*[a-z]?))?\.?$",
-    re.IGNORECASE,
-)
-
-
-_PROOF_HEADING = re.compile(
-    r"^(?:(?P<prefix>[A-Z](?:\.\d+)*|\d+(?:\.\d+)*)\.?\s+)?"
-    r"proof\s+of\s+(?P<label>theorem|lemma|proposition|corollary)"
-    r"\s+(?P<number>\d+(?:\.\d+)*[a-z]?)\.?$",
-    re.IGNORECASE,
-)
-
-
-def _translated_fixed_label(text: str, label: str = "") -> str | None:
-    """Use stable, short labels for document structure without rewriting prose."""
-    plain = plain_text(text)
-    translations = {
-        "abstract": "摘要",
-        "keywords": "关键词",
-        "references": "参考文献",
-        "bibliography": "参考文献",
-        "contents": "目录",
-        "where": "其中",
-        "acknowledgements": "致谢",
-        "acknowledgments": "致谢",
-    }
-    if label == "list_item" and not LAYOUT_TOKEN_PATTERN.search(text):
-        # Standalone flow-control labels occupy a single line of pseudocode.
-        # Code outside a typeset instruction row keeps its original syntax.
-        translations.update(
-            {
-                "end while": "结束循环",
-                "end for": "结束循环",
-                "end if": "结束分支",
-                "else": "否则",
-                "end": "结束",
-            }
-        )
-    fixed = translations.get(normalize_text(plain))
-    if fixed is None:
-        proof = _PROOF_HEADING.match(plain)
-        heading = _STRUCTURAL_HEADING.match(plain)
-        if proof:
-            prefix = f"{proof.group('prefix')}. " if proof.group("prefix") else ""
-            label = _STRUCTURAL_LABELS[proof.group("label").casefold()]
-            fixed = f"{prefix}{label} {proof.group('number')} 的证明"
-        elif heading:
-            prefix = f"{heading.group('prefix')}. " if heading.group("prefix") else ""
-            label = _STRUCTURAL_LABELS[heading.group("label").casefold()]
-            number = f" {heading.group('number')}" if heading.group("number") else ""
-            fixed = f"{prefix}{label}{number}"
-        else:
-            return None
-    if not PAIRED_TAG_PATTERN.search(text):
-        return fixed
-    # The row's paired rich-text tags are layout apparatus the
-    # coverage gate requires back verbatim: returning the bare
-    # translation for "<style>B.1. Lemma 1</style>" failed SAC at
-    # Save PDF with PROTECTED_CONTENT_MISMATCH. Keep the tag
-    # skeleton and engine placeholders, place the translation at
-    # the first text segment, drop the remaining source text.
-    pieces: list[str] = []
-    placed = False
-    cursor = 0
-    apparatus = re.compile(PAIRED_TAG_PATTERN.pattern + r"|\{[vf]\d+\}", re.IGNORECASE)
-    for match in apparatus.finditer(text):
-        segment = text[cursor : match.start()]
-        if segment.strip() and not placed:
-            pieces.append(fixed)
-            placed = True
-        pieces.append(match.group(0))
-        cursor = match.end()
-    if not placed:
-        pieces.append(fixed)
-    return "".join(pieces)

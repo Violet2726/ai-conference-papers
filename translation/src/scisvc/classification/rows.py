@@ -133,3 +133,77 @@ def title_fragment_context(rows: list[dict]) -> tuple[list[dict], set[int]]:
         )
         required_ids.update((prefix_row["id"], title_row["id"]))
     return contexts, required_ids
+
+
+_STRUCTURAL_LABELS = {
+    "theorem": "定理",
+    "lemma": "引理",
+    "proposition": "命题",
+    "corollary": "推论",
+    "definition": "定义",
+    "proof": "证明",
+    "remark": "注记",
+    "example": "例",
+    "exercise": "习题",
+    "appendix": "附录",
+    "algorithm": "算法",
+    "figure": "图",
+    "table": "表",
+}
+
+_LABELS = {
+    "abstract": "摘要",
+    "keywords": "关键词",
+    "references": "参考文献",
+    "bibliography": "参考文献",
+    "contents": "目录",
+    "where": "其中",
+    "acknowledgements": "致谢",
+    "acknowledgments": "致谢",
+}
+_STEPS = {
+    "end while": "结束循环",
+    "end for": "结束循环",
+    "end if": "结束分支",
+    "else": "否则",
+    "end": "结束",
+}
+
+# Keep section numbers, punctuation, styles and formula slots in their
+# printed positions. Only the matched words belong to the replacement.
+_SECTION = rf"(?:(?:[A-Z](?:\.\d+)*|\d+(?:\.\d+)*|{ENGINE_PLACEHOLDER_PATTERN.pattern})\.?\s+)?"
+_HEADING = re.compile(
+    _SECTION + r"(" + "|".join(_STRUCTURAL_LABELS) + r")"
+    rf"(?:\s+(?:[A-Z]|\d+(?:\.\d+)*[a-z]?|{ENGINE_PLACEHOLDER_PATTERN.pattern}))?\.?",
+    re.I | re.ASCII,
+)
+_PROOF = re.compile(
+    _SECTION + r"(proof\s+of\s+(theorem|lemma|proposition|corollary)\s+(\d+(?:\.\d+)*[a-z]?))\.?",
+    re.I | re.ASCII,
+)
+
+
+def fixed_label(text: str, layout_label: str = "") -> str | None:
+    """One exact structural rendering for the translator and its independent check."""
+    visible = RICH_TAG_PATTERN.sub(lambda m: " " * len(m[0]), text)
+    start = len(visible) - len(visible.lstrip())
+    plain = visible.strip()
+    if heading := _HEADING.fullmatch(plain):
+        return (
+            text[: start + heading.start(1)]
+            + _STRUCTURAL_LABELS[heading[1].casefold()]
+            + text[start + heading.end(1) :]
+        )
+    if proof := _PROOF.fullmatch(plain):
+        target = f"{_STRUCTURAL_LABELS[proof[2].casefold()]} {proof[3]} 的证明"
+        end = start + proof.end(1)
+        start += proof.start(1)
+    else:
+        name = normalize_text(plain)
+        target = _LABELS.get(name)
+        if layout_label == "list_item" and not LAYOUT_TOKEN_PATTERN.search(text):
+            target = _STEPS.get(name, target)
+        end = start + len(plain)
+    if not target or text[start:end] != visible[start:end]:
+        return None
+    return text[:start] + target + text[end:]

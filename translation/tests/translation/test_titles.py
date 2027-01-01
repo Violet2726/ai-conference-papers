@@ -4,9 +4,10 @@ import re
 import pymupdf
 import pytest
 
-from scisvc.classification.rows import title_fragment_context
+from scisvc.classification.rows import fixed_label, title_fragment_context
+from scisvc.errors import ServiceError
 from scisvc.inspection.tracking import inspect_translation_tracking
-from scisvc.translation.contents import _translated_fixed_label
+from scisvc.paragraph_validation import validate_paragraph
 from scisvc.translation.document import DocumentContext
 from tests.translation.support import _batch_texts, _translator_with_completion
 
@@ -63,9 +64,43 @@ def test_fixed_labels_are_translated_without_model_retry(
 def test_structural_heading_with_title_prose_still_goes_to_the_model():
     # Only the whole-row label+numbering form is deterministic; a
     # heading carrying an actual title is prose to translate.
-    assert _translated_fixed_label("Definition 1 (Markov Decision Process)") is None
-    assert _translated_fixed_label("Theorem 1: Convergence of the Algorithm") is None
-    assert _translated_fixed_label("B.3. Proof of the Main Result") is None
+    assert fixed_label("Definition 1 (Markov Decision Process)") is None
+    assert fixed_label("Theorem 1: Convergence of the Algorithm") is None
+    assert fixed_label("B.3. Proof of the Main Result") is None
+
+
+@pytest.mark.parametrize(
+    ("source", "target"),
+    [
+        ("Example", "例"),
+        ("Figure {v1}", "图 {v1}"),
+        ("{f4} Table", "{f4} 表"),
+        ("A.2 Table 12a.", "A.2 表 12a."),
+        (
+            "<style id='1'>Figure</style><style id='2'> 3</style>",
+            "<style id='1'>图</style><style id='2'> 3</style>",
+        ),
+        ("<b>1.</b> <i>Example</i> 2", "<b>1.</b> <i>例</i> 2"),
+    ],
+)
+def test_fixed_rows_use_the_same_evidence_in_routing_and_validation(source, target):
+    assert fixed_label(source, "title") == target
+    validate_paragraph(source, target, layout_label="title", required=True)
+
+
+@pytest.mark.parametrize(
+    ("source", "target"),
+    [("Example", "图"), ("Example 4", "例 3"), ("Figure {v1}", "图"), ("Table 4", "图 4")],
+)
+def test_short_labels_do_not_waive_number_slot_or_language_checks(source, target):
+    with pytest.raises(ServiceError):
+        validate_paragraph(source, target, layout_label="title", required=True)
+
+
+def test_fixed_labels_never_consume_an_interior_anchor():
+    assert fixed_label("FİGURE 1", "title") is None
+    assert fixed_label("<b>Ex</b>ample", "title") is None
+    assert fixed_label("Proof of <b>Lemma</b> 2", "title") is None
 
 
 def test_document_labels_are_preserved_and_excluded_from_translation_coverage(

@@ -216,6 +216,8 @@ Use `article`, `range` or `statistics` for reader studies. For a grouped run use
 
 ## Visual checks on translated pages
 
+Check short structural headings against the printed row. The renderer and inspector use the same exact labels, including single-character translations. Numbering, formula slots, punctuation and style runs stay in their original positions. A label with descriptive prose still requires translation. Inspect actual pixels and text when a coverage change claims to fix only the verdict.
+
 The worker counts visible Greek letters and non-ASCII mathematical operators in formula fonts on each source page. If a translated panel has fewer copies of a symbol, the review links to that page. Counts cannot prove order, attachment to the right base, or the meaning of a formula. Check a repeated variable both in the paragraph and in the next display, including the first and last characters of each wrapped line. An unrecognised font, an outline or an image may be outside this check.
 
 Some single-byte Type 1 fonts assign a mathematical glyph to a control or space code. Without a Unicode map the paragraph parser can discard it. For an observed symbol, the worker tests the font in a disposable document handle and supplies a temporary mapping to the engine. The output must restore the previous font mappings, including shared ones. When changing this path, compare the extracted symbols and rendered glyphs in both editions.

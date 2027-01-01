@@ -107,8 +107,7 @@ def test_venue_row_translation_that_drops_the_year_falls_back_to_source(monkeypa
 def test_batch_bibliography_rows_are_retained_not_sent(monkeypatch):
     # Rows after a References heading inside one batch are
     # reference rows by document structure: retained in routing,
-    # while the heading and the appendix prose after the closing
-    # heading still go to the model.
+    # while the prose after the closing heading still goes to the model.
     fragment = "insic Dimensionality and Subspace Regularization for Low-Rank"
     rows = [
         {"id": 0, "input": "We propose a method.", "layout_label": "plain text"},
@@ -144,7 +143,7 @@ def test_batch_bibliography_rows_are_retained_not_sent(monkeypatch):
         "我们提出一种方法。",
         "参考文献",
         fragment,
-        "A. 附录",
+        "A 附录",
         "我们报告进一步结果。",
     ]
 

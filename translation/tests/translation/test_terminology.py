@@ -596,7 +596,9 @@ def test_repeated_table_labels_are_validated_and_isolated_from_prose(monkeypatch
         result = session.do_llm_translate(_batch_prompt(rows), {"request_json_mode": True})
         assert json.loads(result) == [{"id": 2, "output": "批量大小"}]
     assert requests == ["glossary"]
-    assert session.terminology.label("Batch size in tokens") is None
+    assert (
+        session.terminology.label("Batch size in tokens", "fallback_line", reference=False) is None
+    )
     assert session.terminology.context("The batch size depends on memory.") == {}
     assert session.terminology.adherence() is None
 
@@ -620,15 +622,19 @@ def test_only_a_complete_binary_column_establishes_both_short_labels(monkeypatch
         session.terminology.collect_labels(label_candidates(result, words))
         return session.terminology
 
+    def cell(terms, text):
+        return terms.label(text, "table_cell", reference=False)
+
     terms = collect(["Yes", "No", "No"])
-    assert (terms.label("Yes"), terms.label("No")) == ("是", "否")
-    assert terms.label("No.") is None and terms.label("NO") is None
+    assert (cell(terms, "Yes"), cell(terms, "No")) == ("是", "否")
+    assert cell(terms, "No.") is None and cell(terms, "NO") is None
+    assert terms.label("No", "table_cell", reference=True) is None
     assert terms.context("No further attempts were made.") == {}
     terms.collect_labels([("No", False)])
-    assert (terms.label("Yes"), terms.label("No")) == ("Yes", "No")
-    assert collect(["Yes", "Pending", "No"]).label("No") is None
-    assert collect(["Yes", "Yes"], heading="No").label("No") is None
-    assert collect(["NO", "YES"]).label("NO") is None
+    assert (cell(terms, "Yes"), cell(terms, "No")) == ("Yes", "No")
+    assert cell(collect(["Yes", "Pending", "No"]), "No") is None
+    assert cell(collect(["Yes", "Yes"], heading="No"), "No") is None
+    assert cell(collect(["NO", "YES"]), "NO") is None
     for code in ("Id", "No", "en", "hi", "ms", "LR", "zh"):
         for label in ("fallback_line", "table_cell"):
             assert classify_row(code, label).preserve

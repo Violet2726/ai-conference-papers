@@ -12,6 +12,7 @@ import re
 from scisvc.classification.annotations import inline_annotation_parts
 from scisvc.classification.decision import _is_section_heading, classify_row
 from scisvc.classification.people import is_author_line
+from scisvc.classification.rows import fixed_label
 from scisvc.classification.surface import KEYWORD_LIST_LABEL, plain_text
 from scisvc.errors import ServiceError
 from scisvc.protection import protect
@@ -341,7 +342,9 @@ def validate_paragraph(
             details={"language_mismatch": True},
         )
     credit = retained_name_credit(source, translated, minimum_han)
-    if han_count + credit < minimum_han:
+    # A complete structural label can be just one Han character. Require
+    # the exact rendering and still enforce all integrity checks above.
+    if han_count + credit < minimum_han and translated != fixed_label(source.strip(), layout_label):
         raise ServiceError(
             "MODEL_OUTPUT_INCOMPLETE",
             "The translated paragraph appears incomplete.",

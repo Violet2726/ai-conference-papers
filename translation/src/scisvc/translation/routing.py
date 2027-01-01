@@ -20,7 +20,6 @@ from scisvc.classification.surface import (
     plain_text,
 )
 from scisvc.text_shape import ENGINE_PLACEHOLDER_PATTERN, MARKER_PATTERN
-from scisvc.translation.contents import _translated_fixed_label
 from scisvc.translation.continuations import (
     _continuation_shape,
     joined_source,
@@ -207,9 +206,7 @@ def plan_batch(session: BoundedOpenAITranslator, source_rows: list[dict]) -> Bat
             formulas=formulas or None,
         )
         contexts[row_id] = context
-        fixed_label = _translated_fixed_label(source, label)
-        if label in {"fallback_line", "table_cell"} and row_id not in in_references:
-            fixed_label = session.terminology.label(source) or fixed_label
+        fixed_label = session.terminology.label(source, label, reference=row_id in in_references)
         if fixed_label is not None:
             cached_translations[row_id] = fixed_label
             continue

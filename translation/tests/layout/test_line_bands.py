@@ -325,7 +325,7 @@ def test_printed_listing_preserves_code_and_comments_inside_a_paragraph_detectio
 
 
 def test_algorithm_steps_follow_source_rules_across_a_merged_detector_box():
-    from scisvc.translation.contents import _translated_fixed_label
+    from scisvc.classification.rows import fixed_label
     from scisvc.translation.formula_boxes import glyph_lines
     from scisvc.translation.geometry import horizontal_rules
     from scisvc.translation.grids import GRID_LAYOUT
@@ -366,8 +366,8 @@ def test_algorithm_steps_follow_source_rules_across_a_merged_detector_box():
     assert all(r.x0 > 45 for r in regions("list_item") if r.y0 > 55 and r.y1 < 105)
     assert all(any((80, y) in rect for rect in regions("formula")) for y in (77, 174))
     assert any((80, 220) in rect for rect in regions("plain text"))
-    assert _translated_fixed_label("end for", "list_item") == "结束循环"
-    assert _translated_fixed_label("else", "plain text") is None
+    assert fixed_label("end for", "list_item") == "结束循环"
+    assert fixed_label("else", "plain text") is None
 
 
 def test_margin_bullets_keep_wrapped_prose_attached():

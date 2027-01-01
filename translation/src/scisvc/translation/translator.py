@@ -36,7 +36,6 @@ from scisvc.paragraph_validation import validate_paragraph
 from scisvc.protection import protect
 from scisvc.quality.rich_text import space_rich_boundaries
 from scisvc.translation.batch import translate_batch
-from scisvc.translation.contents import _translated_fixed_label
 from scisvc.translation.continuations import (
     _is_continuation_slice,
     reference_display,
@@ -284,14 +283,13 @@ class BoundedOpenAITranslator(OpenAITranslator):
         label = context.label
         if self._is_keyword_row(text):
             label = KEYWORD_LIST_LABEL
-        fixed_label = _translated_fixed_label(text, label)
-        if label in {"fallback_line", "table_cell"} and not is_reference_row(self, text, label):
-            fixed_label = self.terminology.label(text) or fixed_label
+        reference = is_reference_row(self, text, label)
+        fixed_label = self.terminology.label(text, label, reference=reference)
         if fixed_label is not None:
             return fixed_label
         if preserve_document_label(text, label, self.document_labels):
             return _retained_source_text(text)
-        if is_reference_row(self, text, label):
+        if reference:
             return _retained_source_text(text)
         if self._is_figure_row(text, label, context.pages):
             return _retained_source_text(text)

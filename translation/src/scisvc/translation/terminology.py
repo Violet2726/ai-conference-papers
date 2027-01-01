@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 from scisvc.channel import GLOSSARY_BUILD_LIMIT
 from scisvc.classification.decision import classify_row
 from scisvc.classification.rows import (
+    fixed_label,
     normalize_text,
 )
 from scisvc.errors import ServiceError
@@ -324,8 +325,11 @@ class DocumentGlossary:
                 self.status = "complete"
             return self._terms
 
-    def label(self, source: str) -> str | None:
+    def label(self, source: str, layout_label: str, *, reference: bool) -> str | None:
         """Reuse an exact isolated label only if it passes the normal translation gate."""
+        fixed = fixed_label(source, layout_label)
+        if fixed is not None or reference or layout_label not in {"fallback_line", "table_cell"}:
+            return fixed
         if source in BINARY_VALUES and self._binary_cells:
             # The callback omits geometry. If another column uses the
             # same spelling (e.g. a number header), keep both readings.
