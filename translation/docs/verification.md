@@ -84,6 +84,18 @@ The two-page study is separate. Generating it makes no translation request. For 
 
 Hold the original SHA-256, page range, requested files, model profile, reasoning settings and caller limits fixed. Alternate engine versions over several fresh runs. Count rejected attempts separately and report the median and spread of successful runs, requested and reused responses, repairs and actual provider usage. A checkpoint replay measures recovery. Keep it outside the fresh-run timing series. Account exports can be compared locally with the [cloud comparison tool](../../cloud/tools/compare-translations.ts). Keep exports private.
 
+### Offline replay of public responses
+
+Download a trusted `public-model-evaluation` artifact and verify its archive digest against the Actions record. Obtain the corresponding publisher PDF separately. Use a fresh output path.
+
+~~~sh
+.venv/bin/python -m scripts.replay_benchmark --paper range --artifact "$ARTIFACT" \
+  --pdf "$PDF" --assets "$SCISVC_TEST_ASSETS" --bwrap "$SCISVC_TEST_BWRAP" \
+  --output "$OUT/replay"
+~~~
+
+The three selections `article`, `range` and `statistics` use the same pinned files and pages as the live checks. The isolated renderer runs all parsing, translation checks and layout steps. It has no model endpoint. A request missing from the checkpoint stops the replay. Changes in batching or repairs can leave unused replies, so compare the per-page outputs and the recorded reuse counts. The report is named `replay.json` to keep it separate from a live receipt. Even an identical rendering requires independent semantic review.
+
 ## Visual checks on translated pages
 
 Compare the source, translated page and both halves of the bilingual output at reading size. Check an algorithm's identifiers, aligned comments and line numbers together. In a measurement grid, compare row and column order, metric names, units, decimal points and emphasised scores. The renderer can preserve the numeric grid while translating its caption. A retained label can still require interpretation.
