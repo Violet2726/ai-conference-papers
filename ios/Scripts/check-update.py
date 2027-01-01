@@ -75,7 +75,8 @@ def snapshot():
     if total != current["bytes"] or not total:
         raise ValueError("offline receipt has the wrong size")
     print(f"Verified {len(current['hashes'])} downloaded blocks ({total} bytes).")
-    return library(root), receipt
+    rows, files = library(root)
+    return rows, files, receipt
 
 
 def library(root):
@@ -89,7 +90,8 @@ def library(root):
     receipt = rows["local/comparison"]
     sections = {item["id"]: item["count"] for item in receipt["sections"]}
     editions = not previous and Path(".builds/reader").is_dir()
-    if sections["notes"] != 2 or sections["bookmarks"] != 1 or sections["files"] != (7 if editions else 1):
+    if (sections["notes"] != (2 if previous else 3) or sections["bookmarks"] != 1
+            or sections["files"] != (7 if editions else 1)):
         raise ValueError("missing comparison for stored notes, bookmark or offline file")
     paper = rows["papers/aaai-2023-25070"]["value"]
     if not paper["saved"] or paper["note"] != "Ad hoc teamwork" or paper.get("tags") != ["Agents"]:
@@ -142,6 +144,13 @@ if previous:
             or hashlib.sha256(seed).hexdigest() != baseline["snapshot"]):
         raise ValueError("expected two different releases and a pinned catalog")
 before = snapshot()
+if not previous:
+    # Only the throwaway simulator's clipboard, after the real UIKit menu
+    # action. Never print its contents or include it in a public artifact.
+    copied = simulator("pbpaste")
+    math = before[0]["papers/icml-2023-23694"]["value"]["note"]
+    if not copied.startswith("$") or math != "〔原文摘要〕\n" + copied:
+        raise ValueError("formula clipboard and stored source excerpt differ")
 simulator("install", product)
 if installed(destination) != candidate:
     raise ValueError("different simulator product installed")

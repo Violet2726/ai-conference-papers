@@ -69,15 +69,41 @@ struct ResearchText: UIViewRepresentable {
 
         init(_ annotate: @escaping @MainActor (String) -> Void) { self.annotate = annotate }
 
+        private func excerpt(_ quote: String, in textView: UITextView) -> UIAction {
+            UIAction(title: "摘录到笔记", image: UIImage(systemName: "text.quote")) { [weak self, weak textView] _ in
+                self?.annotate(quote)
+                textView?.selectedTextRange = nil
+            }
+        }
+
+        private func formula(_ item: UITextItem, in textView: UITextView) -> String? {
+            (textView as? TextView)?.projection?.formulaSource(at: item.range)
+        }
+
+        // A tap opens the same contextual menu as a long press. TextKit
+        // still owns selection across the preceding and following prose.
+        func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem,
+                      defaultAction: UIAction) -> UIAction? {
+            formula(textItem, in: textView) == nil ? defaultAction : nil
+        }
+
+        func textView(_ textView: UITextView, menuConfigurationFor textItem: UITextItem,
+                      defaultMenu: UIMenu) -> UITextItem.MenuConfiguration? {
+            guard let source = formula(textItem, in: textView) else {
+                return .init(preview: .default, menu: defaultMenu)
+            }
+            let copy = UIAction(title: "复制公式原文", image: UIImage(systemName: "doc.on.doc")) { _ in
+                UIPasteboard.general.string = source
+            }
+            let menu = UIMenu(title: source, children: [copy, excerpt(source, in: textView)])
+            return .init(preview: nil, menu: menu)
+        }
+
         func textView(_ textView: UITextView, editMenuForTextInRanges ranges: [NSValue],
                       suggestedActions: [UIMenuElement]) -> UIMenu? {
             guard let quote = (textView as? TextView)?.passage(ranges.map(\.rangeValue)),
                   !quote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-            let excerpt = UIAction(title: "摘录到笔记", image: UIImage(systemName: "text.quote")) { [weak self, weak textView] _ in
-                self?.annotate(quote)
-                textView?.selectedTextRange = nil
-            }
-            return UIMenu(children: [excerpt] + suggestedActions)
+            return UIMenu(children: [excerpt(quote, in: textView)] + suggestedActions)
         }
     }
 
@@ -85,7 +111,7 @@ struct ResearchText: UIViewRepresentable {
         let text: String
         let typeSize: DynamicTypeSize
         let size: Int
-        let serif, spacious, translated: Bool
+        let serif, spacious, translated, voiceOver: Bool
         let matches: [SearchMatch]
         let width: CGFloat
         let scheme: ColorScheme
@@ -121,7 +147,7 @@ struct ResearchText: UIViewRepresentable {
         // Keep the complete, navigable string when a screen reader is active.
         let available = math && !voiceOver && width.isFinite ? max(0, floor(width)) : 0
         let layout = Layout(text: text, typeSize: typeSize, size: size, serif: serif && !translated,
-                            spacious: spacious, translated: translated, matches: matches,
+                            spacious: spacious, translated: translated, voiceOver: voiceOver, matches: matches,
                             width: available, scheme: scheme)
         guard coordinator.last != layout || coordinator.last?.text.utf8.elementsEqual(text.utf8) != true else { return }
         let recommended = UIFont.preferredFont(forTextStyle: .body, compatibleWith: view.traitCollection)
@@ -134,7 +160,15 @@ struct ResearchText: UIViewRepresentable {
         let value = NSMutableAttributedString(string: text, attributes: [
             .font: font, .foregroundColor: UIColor.label, .paragraphStyle: style
         ])
-        let projection = typeset(value, font: font, style: style, width: available, traits: view.traitCollection)
+        let parsed = (available > 0 || voiceOver) ? try? MathText(text) : nil
+        if voiceOver, let parsed {
+            // Operators and delimiters are significant in LaTeX. Leave
+            // punctuation settings untouched for the surrounding prose.
+            for formula in parsed.formulas {
+                value.addAttribute(.accessibilitySpeechPunctuation, value: true, range: formula.range)
+            }
+        }
+        let projection = typeset(parsed, into: value, font: font, style: style, width: available, traits: view.traitCollection)
         let scalars = text.unicodeScalars
         for match in matches where match.field == "abstract" {
             guard let lower = match.start, let upper = match.end, lower >= 0, upper > lower, upper <= scalars.count else { continue }
@@ -157,9 +191,9 @@ struct ResearchText: UIViewRepresentable {
         coordinator.last = layout
     }
 
-    private func typeset(_ value: NSMutableAttributedString, font: UIFont, style: NSParagraphStyle,
+    private func typeset(_ parsed: MathText?, into value: NSMutableAttributedString, font: UIFont, style: NSParagraphStyle,
                          width: CGFloat, traits: UITraitCollection) -> MathText.Projection? {
-        guard width > 0, let parsed = try? MathText(text), !parsed.formulas.isEmpty else { return nil }
+        guard width > 0, let parsed, !parsed.formulas.isEmpty else { return nil }
         let color = UIColor.label.resolvedColor(with: traits)
         let format = UIGraphicsImageRendererFormat(for: traits)
         var rendered = IndexSet()
@@ -180,7 +214,8 @@ struct ResearchText: UIViewRepresentable {
             attachment.bounds = CGRect(origin: CGPoint(x: 0, y: -formulaLayout.descent), size: size)
             attachment.accessibilityLabel = (text as NSString).substring(with: formula.range)
             let glyph = NSMutableAttributedString(attributedString: NSAttributedString(attachment: attachment))
-            glyph.addAttributes([.font: font, .paragraphStyle: style], range: NSRange(location: 0, length: glyph.length))
+            glyph.addAttributes([.font: font, .paragraphStyle: style, .textItemTag: "formula-\(index)"],
+                                range: NSRange(location: 0, length: glyph.length))
             value.replaceCharacters(in: formula.range, with: glyph)
             pixels -= area
             rendered.insert(index)

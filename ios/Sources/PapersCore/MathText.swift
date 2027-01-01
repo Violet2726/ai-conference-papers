@@ -99,6 +99,13 @@ public struct MathText: Sendable {
             return MathText.excerpt(raw, in: source)
         }
 
+        /// A formula menu must never reinterpret a nearby letter, a partial
+        /// selection or a literal replacement character as an attachment.
+        public func formulaSource(at visible: NSRange) -> String? {
+            guard visible.length == 1, let raw = originalRange(visible), folded.contains(raw) else { return nil }
+            return MathText.excerpt(raw, in: source)
+        }
+
         private func collapse(_ index: Int, upper: Bool) -> Int {
             var shift = 0
             for range in folded {

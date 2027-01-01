@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 @MainActor
@@ -60,10 +61,15 @@ final class PapersUITests: XCTestCase {
 
     func testNativeMathAndLiteralSource() throws {
         let app = launch()
-        type("icml-2023-23694", in: app.searchFields.firstMatch, app: app)
-        let row = app.descendants(matching: .any).matching(identifier: "hit-icml-2023-23694").firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 25))
-        row.tap()
+        func openPaper() {
+            let field = app.searchFields.firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 20))
+            type("icml-2023-23694", in: field, app: app)
+            let row = app.descendants(matching: .any).matching(identifier: "hit-icml-2023-23694").firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 25))
+            row.tap()
+        }
+        openPaper()
         let typeset = app.descendants(matching: .any).matching(identifier: "typesetAbstract").firstMatch
         let source = app.descendants(matching: .any).matching(identifier: "abstract").firstMatch
         let display = app.buttons["articleDisplay"]
@@ -77,7 +83,35 @@ final class PapersUITests: XCTestCase {
             item.tap()
         }
         XCTAssertTrue(typeset.waitForExistence(timeout: 15))
+        let normalHeight = typeset.frame.height
+        XCTAssertGreaterThan(normalHeight, 0)
         capture("Inline notation")
+        // On a default-size iPhone 17 the first attachment starts the
+        // second line. Tap the ink, not the view's (off-screen) centre.
+        let font = UIFont.preferredFont(forTextStyle: .body)
+        func formulaAction(_ name: String) {
+            let point = typeset.coordinate(withNormalizedOffset: .zero).withOffset(
+                CGVector(dx: font.pointSize * 3, dy: font.lineHeight * 1.75)
+            )
+            XCTAssertTrue(app.frame.contains(point.screenPoint))
+            point.tap()
+            let item = app.descendants(matching: .any).matching(
+                NSPredicate(format: "label == %@", name)
+            ).firstMatch
+            XCTAssertTrue(item.waitForExistence(timeout: 10))
+            if name == "复制公式原文" { capture("Formula actions") }
+            item.tap()
+            XCTAssertTrue(item.waitForNonExistence(timeout: 10))
+        }
+        formulaAction("复制公式原文")
+        formulaAction("摘录到笔记")
+        app.buttons["notes"].tap()
+        let expected = "〔原文摘要〕\n" + #"$\{(x_1, y_1), \ldots, (x_n, y_n)\}$"#
+        let excerpt = app.textViews.matching(NSPredicate(format: "identifier == 'note' AND value == %@", expected)).firstMatch
+        XCTAssertTrue(excerpt.waitForExistence(timeout: 12))
+        capture("Formula excerpt")
+        app.buttons["finishNote"].tap()
+        XCTAssertTrue(excerpt.waitForNonExistence(timeout: 10))
         toggle()
         XCTAssertTrue(source.waitForExistence(timeout: 10))
         XCTAssertTrue((source.value as? String ?? source.label).contains(#"$y_{n+1}$"#))
@@ -86,6 +120,16 @@ final class PapersUITests: XCTestCase {
         XCTAssertTrue(typeset.waitForExistence(timeout: 10))
         XCTAssertFalse(source.exists)
         capture("Restored notation")
+        app.terminate()
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityLarge.rawValue]
+        app.launch()
+        openPaper()
+        XCTAssertTrue(app.buttons["articleDisplay"].waitForExistence(timeout: 15))
+        if !typeset.exists || typeset.frame.minY > app.frame.midY { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(typeset.waitForExistence(timeout: 15))
+        XCTAssertGreaterThan(typeset.frame.height, normalHeight * 1.3)
+        XCTAssertTrue(typeset.frame.intersects(app.frame))
+        capture("Large type notation")
     }
 
     func testPrintedNameAndLiteralSearch() throws {

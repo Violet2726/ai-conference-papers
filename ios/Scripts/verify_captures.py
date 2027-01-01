@@ -8,7 +8,7 @@ from pathlib import Path
 
 REQUIRED = {
     "PapersUITests/testCatalogDownload()": "Offline catalog",
-    "PapersUITests/testNativeMathAndLiteralSource()": "Restored notation",
+    "PapersUITests/testNativeMathAndLiteralSource()": "Large type notation",
     "PapersUITests/testPrintedNameAndLiteralSearch()": "Printed model name",
     "PapersUITests/testPublishedPDFAndOfflineResume()": "Jump to Equations",
     "PapersUITests/testSaveAndRelaunchOffline()": "Bibliography",
@@ -30,6 +30,17 @@ HISTORICAL = {
     )
 }
 BASELINE = json.loads(Path(__file__).with_name("baseline.json").read_bytes())
+
+EXTRA = {
+    "PapersUITests/testNativeMathAndLiteralSource()": (
+        "Inline notation",
+        "Formula actions",
+        "Formula excerpt",
+        "Literal abstract",
+        "Restored notation",
+    ),
+    "PapersUITests/testPublishedPDFAndOfflineResume()": ("Reopened PDF", "Jump to Tables"),
+}
 
 
 def _cases(nodes):
@@ -66,15 +77,20 @@ def _run(folder: Path, required: dict[str, str]) -> None:
     ):
         raise ValueError("Missing, retried or unsuccessful iPhone test")
     manifest = json.loads((folder / "manifest.json").read_bytes())
-    for test, checkpoint in required.items():
-        if not any(
-            capture["suggestedHumanReadableName"].startswith(checkpoint + "_")
-            and (folder / capture["exportedFileName"]).stat().st_size > 0
+    for test, final in required.items():
+        files = [
+            capture
             for case in manifest
             if case["testIdentifier"] == test
             for capture in case["attachments"]
-        ):
-            raise ValueError(f"Missing {checkpoint} from {test}")
+        ]
+        for checkpoint in (*EXTRA.get(test, ()), final):
+            if not any(
+                capture["suggestedHumanReadableName"].startswith(checkpoint + "_")
+                and (folder / capture["exportedFileName"]).stat().st_size > 0
+                for capture in files
+            ):
+                raise ValueError(f"Missing {checkpoint} from {test}")
     if not (folder / "Updated.png").stat().st_size:
         raise ValueError("Missing update capture")
 

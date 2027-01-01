@@ -27,6 +27,22 @@ import Testing
     }
 }
 
+@Test func formulaActionsUseLiteralDelimitersAndOnlyTheChosenAttachment() throws {
+    let raw = #"a\#u{fffc} $11.25%$\(x_i\) then $\unknown$."#
+    let math = try MathText(raw)
+    try #require(math.formulas.count == 3)
+    let layout = math.projection(attachments: [0, 1])
+    let first = try #require(layout.visibleRange(math.formulas[0].range))
+    let second = try #require(layout.visibleRange(math.formulas[1].range))
+    #expect(layout.formulaSource(at: first) == "$11.25%$")
+    #expect(layout.formulaSource(at: second) == #"\(x_i\)"#)
+    #expect(layout.formulaSource(at: NSRange(location: 1, length: 1)) == nil)
+    #expect(layout.formulaSource(at: NSRange(location: first.location, length: 2)) == nil)
+    #expect(layout.formulaSource(at: NSRange(location: second.upperBound, length: 1)) == nil)
+    #expect(layout.formulaSource(at: NSRange(location: NSNotFound, length: 1)) == nil)
+    #expect(layout.quote(NSRange(location: first.location, length: 2)) == #"$11.25%$\(x_i\)"#)
+}
+
 @Test func displayAndInlineMathKeepProseAndPricesLiteral() throws {
     let source = #"$15 billion paid in $35 increments. \$1.20 \(x\) \[x^2\] $$a$$"#
     let text = try MathText(source)

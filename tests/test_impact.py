@@ -6,6 +6,7 @@ import pytest
 
 from ios.Scripts.verify_captures import (
     BASELINE,
+    EXTRA,
     HISTORICAL,
     REQUIRED,
     TRANSLATED,
@@ -149,11 +150,15 @@ def _capture_run(tmp_path, required):
     manifest = tmp_path / "manifest.json"
     (tmp_path / "Updated.png").write_bytes(b"updated")
     rows = []
-    for test, checkpoint in required.items():
-        filename = f"{len(rows)}.png"
-        (tmp_path / filename).write_bytes(b"test")
-        capture = dict(suggestedHumanReadableName=checkpoint + "_0_case.png", exportedFileName=filename)
-        rows.append(dict(testIdentifier=test, attachments=[capture]))
+    for test, final in required.items():
+        captures = []
+        for checkpoint in (*EXTRA.get(test, ()), final):
+            filename = f"{len(rows)}-{len(captures)}.png"
+            (tmp_path / filename).write_bytes(b"test")
+            captures.append(
+                dict(suggestedHumanReadableName=checkpoint + "_0_case.png", exportedFileName=filename)
+            )
+        rows.append(dict(testIdentifier=test, attachments=captures))
     manifest.write_text(json.dumps(rows))
     tests = [dict(nodeType="Test Case", nodeIdentifier=name, result="Passed") for name in required]
     data = {"testNodes": [dict(nodeType="Test Plan", children=tests)]}
@@ -189,6 +194,9 @@ def test_delivery_requires_real_reader_checkpoints_and_no_skipped_cases(tmp_path
     report.write_text(json.dumps(summary))
     manifest.write_text(json.dumps(rows[:-1]))
     with pytest.raises(ValueError, match="Partial translation resumed"):
+        verify(tmp_path, True)
+    with pytest.raises(ValueError, match="Formula excerpt"):
+        manifest.write_text(json.dumps(rows).replace("Formula excerpt_", "Other_"))
         verify(tmp_path, True)
     manifest.write_text(json.dumps(rows))
     (previous / "Upgrade.json").unlink()
