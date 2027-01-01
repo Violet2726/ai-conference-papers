@@ -195,6 +195,15 @@ def marker_feedback(source: str, markers: dict[str, str], extra: Counter[str]) -
     )
 
 
+def repair_text(response: str) -> str | None:
+    """All repair stages accept exactly one translation, including a possibly blank draft."""
+    parsed = model_json(response)
+    if isinstance(parsed, dict) and set(parsed) == {"translation"}:
+        if isinstance(text := parsed["translation"], str):
+            return text
+    return None
+
+
 def repair_translation(
     session: BoundedOpenAITranslator,
     source_request: str,
@@ -391,34 +400,15 @@ def repair_translation(
         {"role": "user", "content": json.dumps(request, ensure_ascii=False)},
     ]
 
-    def complete_repair() -> str:
-        response = session._completion(messages, json_mode=True, request_kind="paragraph_repair")
-        parsed = model_json(response)
-        if (
-            not isinstance(parsed, dict)
-            or set(parsed) != {"translation"}
-            or not isinstance(parsed["translation"], str)
-        ):
-            raise ServiceError(
-                "MODEL_OUTPUT_INVALID",
-                "The paragraph repair returned the wrong structure.",
-                422,
-            )
-        return parsed["translation"]
-
-    translated = complete_repair()
-    if not translated.strip() and not (
-        details.get("incomplete_clause")
-        or details.get("changed_timing")
-        or details.get("changed_results")
-        or details.get("changed_margin")
-    ):
-        session._record_repair_diagnostic(
-            {
-                "stage": "paragraph_repair_empty_retry",
-                "source_characters": len(source_request),
-                "marker_count": len(expected_markers),
-            }
+    response = session._completion(messages, json_mode=True, request_kind="paragraph_repair")
+    translated = repair_text(response)
+    if translated is None:
+        raise ServiceError(
+            "MODEL_OUTPUT_INVALID", "The paragraph repair returned the wrong structure.", 422
         )
-        translated = complete_repair()
+    # A blank field in a completed JSON reply is a local content failure.
+    # Let the caller choose a different recovery strategy or retain a valid
+    # draft for review. Never submit the same billable repair again.
+    if not translated.strip():
+        raise ServiceError("MODEL_OUTPUT_INCOMPLETE", "The paragraph repair was empty.", 422)
     return prose.wrap(translated)

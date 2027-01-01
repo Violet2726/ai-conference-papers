@@ -545,22 +545,22 @@ def test_single_paragraph_fallback_uses_the_same_bounded_repair(monkeypatch):
     assert translated == "数值分别为 95% 和 30%。"
 
 
-def test_empty_paragraph_repair_retries_once_before_failing_closed(monkeypatch):
+def test_empty_repair_for_a_rejected_draft_starts_a_distinct_source_only_request(monkeypatch):
     source = "The evidence remains uncertain and does not establish causality."
-    repair_calls = 0
+    calls = []
 
-    def completion(_messages, *, json_mode=False):
-        nonlocal repair_calls
-        if not json_mode:
-            return ""
-        repair_calls += 1
-        translation = "证据仍不确定，且无法确立因果关系。" if repair_calls == 2 else ""
+    def completion(messages, **options):
+        calls.append(options["request_kind"])
+        if not options["json_mode"]:
+            return source
+        request = json.loads(messages[-1]["content"])
+        translation = "证据仍不确定，且无法确立因果关系。" if "candidate" not in request else ""
         return json.dumps({"translation": translation}, ensure_ascii=False)
 
     translator = _translator_with_completion(monkeypatch, completion)
     translated = translator.do_translate(source)
 
-    assert repair_calls == 2
+    assert calls == ["paragraph_fallback", "paragraph_repair", "paragraph_short_line_repair"]
     assert translated == "证据仍不确定，且无法确立因果关系。"
 
 

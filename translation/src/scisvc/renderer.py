@@ -73,7 +73,10 @@ class SavedCompletions:
             or type(count) is not int
             or len(rows) != count
             or not all(
-                isinstance(k, str) and re.fullmatch("[a-f0-9]{64}", k) and isinstance(v, str) and v
+                isinstance(k, str)
+                and re.fullmatch("[a-f0-9]{64}", k)
+                and isinstance(v, str)
+                and v.strip()
                 for k, v in rows.items()
             )
         ):

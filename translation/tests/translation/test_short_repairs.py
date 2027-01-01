@@ -169,27 +169,34 @@ def test_short_heading_triple_echo_still_fails_closed(monkeypatch):
     assert calls == 3
 
 
-def test_short_line_empty_returns_get_bounded_second_repair(monkeypatch):
-    # A readable fragment the model keeps answering with nothing (a
-    # docstring line inside a code listing) is the same class as an
-    # echoed short heading: one bounded repair without the candidate,
-    # then fail closed. Empty batch + empty repair (+ its empty retry)
-    # must not skip the short-line stage.
+@pytest.mark.parametrize("success", [True, False])
+def test_empty_row_and_blank_repair_reach_the_short_line_stage_once(monkeypatch, success):
+    from scisvc.translation.paragraphs import validate_candidate
+
+    source = "Each pair of indices represents the preference pair."
     requests = []
 
-    def completion(messages, *, json_mode=False):
-        requests.append(json_mode)
-        if not json_mode:
-            return ""
-        if len(requests) <= 3:
-            return json.dumps({"translation": ""})
-        return json.dumps({"translation": "每一对索引代表一个偏好对。"}, ensure_ascii=False)
+    def completion(messages, **options):
+        assert options["json_mode"]
+        requests.append(options["request_kind"])
+        request = json.loads(messages[-1]["content"])
+        assert request["protected_source"] == source
+        if requests[-1] == "paragraph_short_line_repair":
+            assert "candidate" not in request
+            if success:
+                return json.dumps({"translation": "每一对索引代表一个偏好对。"}, ensure_ascii=False)
+        return json.dumps({"translation": "  "})
 
     translator = _translator_with_completion(monkeypatch, completion)
-    translated = translator.do_translate("Each pair of indices represents the preference pair.")
-
-    assert translated == "每一对索引代表一个偏好对。"
-    assert requests == [False, False, True, True]
+    if success:
+        assert validate_candidate(translator, source, source, "", {}) == (
+            "每一对索引代表一个偏好对。"
+        )
+    else:
+        with pytest.raises(ServiceError) as err:
+            validate_candidate(translator, source, source, "", {})
+        assert err.value.code == "MODEL_OUTPUT_INCOMPLETE"
+    assert requests == ["paragraph_repair", "paragraph_short_line_repair"]
 
 
 def test_long_paragraph_language_mismatch_skips_short_line_repair(monkeypatch):
@@ -229,25 +236,25 @@ def test_split_residual_fragment_reaches_translation_fallback(monkeypatch):
     assert calls == [False]
 
 
-def test_empty_paragraph_fallback_retries_the_same_row_once(monkeypatch):
+def test_incomplete_fallback_preserves_the_markers_in_the_targeted_repair(monkeypatch):
     source = "F.2. GDRO with χ2- divergence"
-    calls = 0
+    calls = []
 
-    def completion(messages, *, json_mode=False):
-        nonlocal calls
-        assert json_mode is False
-        calls += 1
-        if calls == 1:
-            return ""
-        markers = re.findall(r"\[\[V[1-9][0-9]*\]\]", messages[-1]["content"])
+    def completion(messages, **options):
+        calls.append(options["request_kind"])
+        if not options["json_mode"]:
+            return "[[V1]]"
+        request = json.loads(messages[-1]["content"])
+        markers = re.findall(r"\[\[V[1-9][0-9]*\]\]", request["protected_source"])
         assert len(markers) == 3
-        return f"{markers[0]} {markers[1]} 与 χ{markers[2]} 散度"
+        assert request["missing_markers"] == markers[1:]
+        return json.dumps({"translation": f"{markers[0]} {markers[1]} 与 χ{markers[2]} 散度"})
 
     translator = _translator_with_completion(monkeypatch, completion)
     translator._batch_rows[source] = RowContext("fallback_line")
     translated = translator.do_translate(source)
 
-    assert calls == 2
+    assert calls == ["paragraph_fallback", "paragraph_repair"]
     assert translated == "F.2. GDRO 与 χ2 散度"
 
 

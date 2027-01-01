@@ -220,14 +220,6 @@ class BoundedOpenAITranslator(OpenAITranslator):
             self.completion_token_count.inc(usage.completion_tokens)
         return output
 
-    def _completion_with_empty_retry(
-        self, messages, *, request_kind: str = "paragraph_fallback"
-    ) -> str:
-        response = self._completion(messages, request_kind=request_kind)
-        return (
-            response if response.strip() else self._completion(messages, request_kind=request_kind)
-        )
-
     def _assemble_inline_annotation(
         self, parts: tuple[str, str, str, str], translated_annotation: str, label: str
     ) -> str:
@@ -257,7 +249,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
         annotation = parts[2]
         protected, markers = self._protect_engine_input(annotation)
         messages = self.prompt(protected, markers)
-        candidate = self._completion_with_empty_retry(messages)
+        candidate = self._completion(messages, request_kind="paragraph_fallback")
         translated_annotation, _candidate = restore_model_text(self, candidate, protected, markers)
         return self._assemble_inline_annotation(parts, translated_annotation, label)
 
@@ -323,7 +315,9 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 )
                 if label == KEYWORD_LIST_LABEL:
                     messages[0]["content"] += _KEYWORD_LIST_GUIDANCE
-                candidate = prose.wrap(self._completion_with_empty_retry(messages))
+                candidate = prose.wrap(
+                    self._completion(messages, request_kind="paragraph_fallback")
+                )
                 translated = prefix + validate_candidate(
                     self,
                     body,

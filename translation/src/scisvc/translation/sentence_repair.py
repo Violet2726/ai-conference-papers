@@ -7,7 +7,6 @@ from collections import Counter
 from typing import TYPE_CHECKING
 
 from scisvc.errors import ServiceError
-from scisvc.json_input import model_json
 from scisvc.paragraph_validation import validate_paragraph
 from scisvc.protection import restore
 from scisvc.quality.rich_text import fit_formula_styles
@@ -28,7 +27,7 @@ from scisvc.translation.prompts import (
 if TYPE_CHECKING:
     from scisvc.translation.translator import BoundedOpenAITranslator
 
-from scisvc.translation.recovery import marker_feedback, restore_model_text
+from scisvc.translation.recovery import marker_feedback, repair_text, restore_model_text
 from scisvc.translation.reuse import repair_key
 from scisvc.translation.roles import marker_guidance
 
@@ -78,19 +77,15 @@ def repair_short_line(
         json_mode=True,
         request_kind="paragraph_short_line_repair",
     )
-    parsed = model_json(response)
-    if (
-        not isinstance(parsed, dict)
-        or set(parsed) != {"translation"}
-        or not isinstance(parsed["translation"], str)
-    ):
+    draft = repair_text(response)
+    if draft is None:
         session._record_repair_diagnostic(
             {"stage": "short_line_repair_structure_invalid", "source_characters": len(source)}
         )
         return None
     try:
         translated, _candidate = restore_model_text(
-            session, prose.wrap(parsed["translation"]), protected_source, markers
+            session, prose.wrap(draft), protected_source, markers
         )
         translated = fit_formula_styles(source, translated.strip())
         translated = _complete_terminal_math_quantifier(source, translated)
@@ -211,12 +206,8 @@ def translate_piece(
             json_mode=True,
             request_kind="paragraph_sentence_repair",
         )
-        parsed = model_json(response)
-        if (
-            not isinstance(parsed, dict)
-            or set(parsed) != {"translation"}
-            or not isinstance(parsed["translation"], str)
-        ):
+        result = repair_text(response)
+        if result is None:
             session._record_repair_diagnostic(
                 {
                     "stage": "sentence_structure_invalid",
@@ -228,7 +219,7 @@ def translate_piece(
             )
             return None
         try:
-            piece_translation = checked(prose.wrap(parsed["translation"]))
+            piece_translation = checked(prose.wrap(result))
             session.translations.remember_piece(key, piece_translation)
             return piece_translation
         except ServiceError as piece_error:
@@ -242,20 +233,18 @@ def translate_piece(
                     "piece_count": piece_count,
                     "piece_characters": len(piece),
                     "piece_marker_count": len(piece_markers),
-                    "piece_output_characters": len(parsed["translation"]),
+                    "piece_output_characters": len(result),
                     "attempt": attempt,
                 }
             )
             if attempt == 1:
                 return None
             feedback = _piece_failure_feedback(piece_error)
-            extras = Counter(MARKER_PATTERN.findall(parsed["translation"])) - Counter(
-                prose.markers.keys()
-            )
+            extras = Counter(MARKER_PATTERN.findall(result)) - Counter(prose.markers.keys())
             if extras:
                 context = {**context, "extra_markers": list(extras.elements())}
                 feedback += marker_feedback(prose.text, prose.markers, extras)
-            omitted = [m for m in prose.markers if m not in parsed["translation"]]
+            omitted = [m for m in prose.markers if m not in result]
             if omitted:
                 context = {**context, "omitted_markers": omitted}
                 feedback += (

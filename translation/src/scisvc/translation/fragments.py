@@ -299,9 +299,7 @@ def translate_continuation(
             "the next, preserving the roles of all variables. Prose can move freely. "
             "Groups by marker ID: " + order + "."
         )
-    candidate = session._completion_with_empty_retry(
-        messages, request_kind="paragraph_continuation"
-    )
+    candidate = session._completion(messages, request_kind="paragraph_continuation")
     if order:
         candidate = _fit_sentence(session, prose.text, candidate, prose.markers, formulas, owners)
     translated = validate_candidate(

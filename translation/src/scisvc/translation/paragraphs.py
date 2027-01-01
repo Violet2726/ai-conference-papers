@@ -176,21 +176,8 @@ def validate_candidate(
                 minimum_han_source=minimum_han_source,
             )
             if translated is None:
-                # A single-sentence short line cannot be decomposed,
-                # so an echoed repair leaves it with no fallback at
-                # all: one 21-character heading once failed a whole
-                # 30-page paper at the coverage gate. One bounded
-                # second repair, without feeding the echoed candidate
-                # back, is the final stage for this class only. Any
-                # failure still raises the original repair error.
-                # The same untranslated short line surfaces as
-                # MODEL_LANGUAGE_MISMATCH when the model expands the
-                # English, as MODEL_OUTPUT_INCOMPLETE with
-                # untranslated fragments when it echoes verbatim, and
-                # as a bare MODEL_OUTPUT_INCOMPLETE when the model
-                # returns nothing at all (a docstring fragment inside
-                # a code listing, DPO p.20). All three are the same
-                # class: no usable translation of one short line.
+                # An empty or echoed short line cannot be split. Translate
+                # from the source once without anchoring on the bad draft.
                 still_untranslated = repair_error.code in {
                     "MODEL_LANGUAGE_MISMATCH",
                     "MODEL_OUTPUT_INCOMPLETE",

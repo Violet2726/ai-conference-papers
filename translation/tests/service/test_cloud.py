@@ -483,6 +483,13 @@ async def test_ambiguous_request_also_wins_over_an_unrelated_rejection():
     assert not pending and error.value.code == "PROVIDER_TIMEOUT"
 
 
+def test_blank_completions_cannot_be_resumed():
+    from scisvc.renderer import SavedCompletions
+
+    with pytest.raises(ValueError, match="Incomplete response checkpoint"):
+        SavedCompletions.from_checkpoint("digest", {"a" * 64: " \n"}, 1)
+
+
 @pytest.mark.parametrize("response", ["metered", "unreported", "timeout", "refusal"])
 async def test_glossary_stops_once_and_replays_only_acknowledged_truncation(monkeypatch, response):
     from scisvc.renderer import SavedCompletions, _complete
@@ -597,6 +604,7 @@ async def test_provider_retry_after_pauses_sibling_rows_before_reserving_usage(m
         "again",
         "legacy",
         "unknown usage",
+        "blank reply",
         "unused space",
         "disconnect",
         "partial bill",
@@ -629,6 +637,10 @@ async def test_only_metered_size_exhaustion_can_expand_an_estimate_once(monkeypa
     async def handler(req):
         limit = json.loads(req.content)[field]
         sent.append(limit)
+        if case == "blank reply":
+            message = {"finish_reason": "stop", "message": {"content": " \n"}}
+            usage = {"completion_tokens": 2, "prompt_tokens": 11}
+            return httpx.Response(200, json={"choices": [message], "usage": usage})
         if len(sent) == 1 or case == "again":
             msg = {"content": "partial"}
             usage = {"completion_tokens": limit - int(case == "unused space"), "prompt_tokens": 17}
@@ -678,9 +690,14 @@ async def test_only_metered_size_exhaustion_can_expand_an_estimate_once(monkeypa
         else:
             with pytest.raises(ServiceError) as err:
                 await _complete(gw, event, 1, memory)
-            expected = "PROVIDER_TIMEOUT" if case == "disconnect" else "MODEL_OUTPUT_TRUNCATED"
+            expected = {
+                "disconnect": "PROVIDER_TIMEOUT",
+                "blank reply": "MODEL_OUTPUT_INVALID",
+            }.get(case, "MODEL_OUTPUT_TRUNCATED")
             assert err.value.code == expected
             assert not memory.saved
+            if case == "blank reply":
+                assert gw.budget.reserved_tokens == (11, 2)
         expanded = case in {"expanded", "again", "legacy", "disconnect", "partial bill"}
         assert sent == ([first, 8192] if expanded else [first])
         assert gw.budget.usage().model_requests == len(sent)
