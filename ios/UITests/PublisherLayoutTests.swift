@@ -33,6 +33,7 @@ final class PublisherLayoutTests: XCTestCase {
         XCTAssertEqual(pdf.pageCount, 10)
         let provider = try XCTUnwrap(CGDataProvider(data: data as CFData))
         let drawing = try XCTUnwrap(CGPDFDocument(provider))
+        try comparePageAccess(data, count: pdf.pageCount)
         var sheets = [Sheet]()
         var equations = [ReadingLandmark]()
         var tables = [ReadingLandmark]()
@@ -90,5 +91,41 @@ final class PublisherLayoutTests: XCTestCase {
             preview.lifetime = .keepAlways
             add(preview)
         }
+    }
+
+    // Scroll the real article in reverse order and compare every page with a
+    // fresh file read. A reused renderer must never carry ink between pages.
+    private func comparePageAccess(_ data: Data, count: Int) throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".pdf")
+        try data.write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        func draw(_ index: Int, using document: CGPDFDocument) throws -> SHA256.Digest {
+            try autoreleasepool {
+                let page = try XCTUnwrap(document.page(at: index))
+                let image = try XCTUnwrap(ReadingLandmark.thumbnail(of: page, pixels: 336))
+                let bytes = try XCTUnwrap(image.dataProvider?.data) as Data
+                // Skip the undefined X byte of RGBX.
+                var visible = bytes
+                visible.withUnsafeMutableBytes { (raw: UnsafeMutableRawBufferPointer) in
+                    for offset in stride(from: 3, to: raw.count, by: 4) { raw[offset] = 0 }
+                }
+                return SHA256.hash(data: visible)
+            }
+        }
+
+        var signatures = [Int: SHA256.Digest]()
+        let start = ContinuousClock.now
+        for index in 1...count {
+            let file = try XCTUnwrap(CGPDFDocument(url as CFURL))
+            signatures[index] = try draw(index, using: file)
+        }
+        let middle = ContinuousClock.now
+        let file = try XCTUnwrap(CGPDFDocument(url as CFURL))
+        for index in (1...count).reversed() {
+            let signature = try draw(index, using: file)
+            XCTAssertEqual(signature, signatures[index], "Preview changed on page \(index)")
+        }
+        print("Publisher thumbnails, \(count) pages: per open \(start.duration(to: middle)), shared \(middle.duration(to: .now))")
     }
 }

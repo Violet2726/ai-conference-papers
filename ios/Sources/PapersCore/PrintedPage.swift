@@ -88,7 +88,11 @@ public extension ReadingLandmark {
         let area = CGRect(x: 0, y: 0, width: width, height: height)
         surface.setFillColor(gray: 1, alpha: 1)
         surface.fill(area)
-        let full = CGRect(x: -crop.minX * factor, y: -crop.minY * factor, width: w * factor, height: h * factor)
+        // Resolve the PDF's own crop origin and rotation at page size. A
+        // zoomed partial page is a viewport, not a page fitting rectangle.
+        let full = CGRect(x: 0, y: 0, width: w, height: h)
+        surface.scaleBy(x: factor, y: factor)
+        surface.translateBy(x: -crop.minX, y: -crop.minY)
         surface.concatenate(page.getDrawingTransform(.cropBox, rect: full, rotate: 0, preserveAspectRatio: true))
         surface.drawPDFPage(page)
         try Task.checkCancellation()
