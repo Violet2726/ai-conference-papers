@@ -3,7 +3,7 @@
 import re
 from collections import Counter
 
-from scisvc.text_shape import AUTHOR_YEAR_CITATION, NUMERIC_CITATION, RICH_TAG_PATTERN
+from scisvc.text_shape import AUTHOR_YEAR_CITATION, following_citation
 
 # Require title-case components linked by lowercase function words. Names
 # survive even in references to the same benchmark outside its definition.
@@ -53,9 +53,7 @@ def without_cited_names(source: str, translated: str) -> str:
         label = _literal(match)
         if _COMPOUND.fullmatch(label):  # Already counted by the title-case rule.
             return None
-        tail = RICH_TAG_PATTERN.sub("", match.string[match.end() : match.end() + 1024]).lstrip()
-        tail = tail.translate(str.maketrans("（），；", "(),;"))
-        citation = AUTHOR_YEAR_CITATION.match(tail) or NUMERIC_CITATION.match(tail)
+        citation = following_citation(match)
         return (label, _literal(citation)) if citation else None
 
     return _consume(_HYPHENATED, source, translated, key)

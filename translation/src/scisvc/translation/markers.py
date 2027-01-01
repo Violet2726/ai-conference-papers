@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from itertools import pairwise
 
 from scisvc.literals import specimen
-from scisvc.protection import ACRONYM
+from scisvc.protection import named_slot
 from scisvc.quality.results import misplaced_results
 from scisvc.quality.rich_text import enclosed_phrases
 from scisvc.text_shape import (
@@ -533,7 +533,7 @@ def _printed_list_label(candidate, source, token, markers, formulas):
 
 def _plain_identifier(word: str) -> bool:
     return bool(
-        ACRONYM.fullmatch(word)
+        named_slot(word)
         and not word.endswith("-")
         or IDENTIFIER_WITH_DIGIT_PATTERN.fullmatch(word)
         or INTEGER_CALL.fullmatch(word)

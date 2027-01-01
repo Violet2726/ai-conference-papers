@@ -813,6 +813,24 @@ def test_hyphenated_names_rebind_as_whole_values_and_never_as_substrings(monkeyp
         assert bind(candidate.replace("QA-NET", bad), src, markers, markers) is None
 
 
+def test_cited_compound_rebinds_only_as_the_exact_source_identifier(monkeypatch):
+    from scisvc.translation.markers import restore_spelled_identifiers as bind
+    from scisvc.translation.roles import readings
+
+    source, slots = protect("We compare QA-Long [7] with QA-Short [8].")
+    assert source == "We compare [[V1]] [[V2]] with [[V3]] [[V4]]."
+    assert readings(slots, {}) == {"[[V1]]": "QA-Long", "[[V3]]": "QA-Short"}
+    draft = "我们比较了 QA-Long [[V2]] 和 QA-Short [[V4]]。"
+    session = _translator_with_completion(monkeypatch, lambda *a, **kw: pytest.fail())
+    assert (
+        restore_model_text(session, draft, source, slots)[0]
+        == "我们比较了 QA-Long [7] 和 QA-Short [8]。"
+    )
+    missing = {t: v for t, v in slots.items() if t not in draft}
+    for bad in ["QA-", "QA-Short", "QA-Long-Mini", "New-QA-Long"]:
+        assert bind(draft.replace("QA-Long", bad), source, missing, slots) is None
+
+
 def test_piece_retry_contains_evidence_for_repeated_subjects_without_relaxing_counts(monkeypatch):
     from scisvc.translation.sentence_repair import translate_piece
 

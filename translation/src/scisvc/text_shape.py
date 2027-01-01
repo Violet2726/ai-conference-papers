@@ -132,6 +132,13 @@ RICH_TAG_PATTERN = re.compile(
 )
 
 
+def following_citation(match: re.Match[str]) -> re.Match[str] | None:
+    """Match an adjacent reference across link styles and localized punctuation."""
+    tail = RICH_TAG_PATTERN.sub("", match.string[match.end() : match.end() + 1024]).lstrip()
+    tail = tail.translate(str.maketrans("（），；", "(),;"))
+    return AUTHOR_YEAR_CITATION.match(tail) or NUMERIC_CITATION.match(tail)
+
+
 PAIRED_TAG_PATTERN = re.compile(
     r"</?(b|i|u|em|strong|span|a|sup|sub|style)\d*\b(?:[^>\"']|\"[^\"]*\"|'[^']*')*>",
     re.IGNORECASE,

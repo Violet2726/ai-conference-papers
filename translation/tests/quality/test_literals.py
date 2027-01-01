@@ -77,6 +77,26 @@ def test_acronyms_and_split_hyphenated_acronyms_are_preserved():
     assert restore(protected, markers) == source
 
 
+def test_cited_compounds_keep_the_distinguishing_suffix_and_separate_link():
+    first = "QA-Direct"
+    second = "QA-<style id='3'>Indirect</style>"
+    link = "<style id='4'>(Wu et al., 2024)</style>"
+    source = f"We evaluate {first} [7] and {second} {link} on QA-based tasks."
+    text, markers = protect(source)
+    assert list(markers.values())[:4] == [first, "[7]", second, link]
+    assert "-based tasks." in text
+    assert restore(text, markers) == source
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    ["AI-Powered tools [8]", "QA-based [2]", "QA-Direct (ours)", "End-to-End [4]"],
+)
+def test_compound_requires_both_identifier_shape_and_adjacent_citation(phrase):
+    text, _ = protect(f"We study {phrase} in detail.")
+    assert phrase.split()[0].split("-")[-1] in text
+
+
 def test_capital_typeset_prose_is_not_hidden_as_acronyms():
     # A title set in capitals is prose, not a row of acronyms: hiding
     # every word behind markers left the model nothing to translate

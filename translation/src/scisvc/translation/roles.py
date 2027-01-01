@@ -8,7 +8,7 @@ from collections import defaultdict
 from collections.abc import Iterable
 
 from scisvc.literals import specimen
-from scisvc.protection import ACRONYM, DIMENSION, MEASUREMENT, METRIC_RUN
+from scisvc.protection import DIMENSION, MEASUREMENT, METRIC_RUN, named_slot
 from scisvc.quality.changes import comparison_phrases
 from scisvc.quality.claims import conditional_roles
 from scisvc.quality.measurements import timing_phrases
@@ -171,7 +171,7 @@ def readings(markers: dict[str, str], formulas: dict[str, str]) -> dict[str, str
             continue
         value = RICH_TAG_PATTERN.sub("", raw).strip()
         if (
-            ACRONYM.fullmatch(value)
+            named_slot(value)
             or INTEGER_CALL.fullmatch(value)
             or NUMBERED_NAME.fullmatch(value)
             or METRIC_RUN.fullmatch(value)
@@ -264,7 +264,7 @@ def marker_guidance(groups: Iterable[dict[str, str]]) -> str:
                 )
             elif _RATIO.fullmatch(plain):
                 kinds["fraction or split ratio"].append(token)
-            elif ACRONYM.fullmatch(plain):
+            elif named_slot(plain):
                 kinds["abbreviations or names, not counts"].append(token)
             elif MEASUREMENT.fullmatch(plain):
                 kinds["measured results with a parenthetical value or uncertainty"].append(token)

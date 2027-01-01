@@ -32,6 +32,7 @@ from scisvc.text_shape import (
     UNCLOSED_MARKER,
     URL_PATTERN,
     abbreviation_end,
+    following_citation,
     formula_calls,
     glued_prose_spans,
     is_uppercase_heading,
@@ -87,6 +88,16 @@ DIMENSION = re.compile(
 # renderer cannot transliterate just the stem. Ordinary title case and
 # CamelCase words alone do not establish this shape.
 ACRONYM = re.compile(r"(?<![A-Za-z])(?:[A-Z][a-z]+)?[A-Z]{2,}(?:-[A-Z0-9]+)*-?(?![A-Za-z])")
+# The prefix alone may identify an entire family. Require a reference
+# directly after the complete name before freezing a mixed-case suffix.
+_COMPOUND_ID = re.compile(
+    r"(?<![A-Za-z0-9_-])[A-Z]{2,}(?:-\s*[A-Z][A-Za-z0-9]{1,40}){1,12}(?![A-Za-z0-9_-])"
+)
+
+
+def named_slot(value: str) -> bool:
+    """Classify an already protected name without freezing ordinary modifiers."""
+    return bool(ACRONYM.fullmatch(value) or _COMPOUND_ID.fullmatch(value))
 
 
 # Fractions and their named approximation guarantees (for example,
@@ -254,6 +265,7 @@ _VALUES = (
     *AUTHOR_CITATIONS,
     NUMERIC_CITATION,
     ACRONYM,
+    _COMPOUND_ID,
     URL_PATTERN,
     EMAIL_PATTERN,
     SPLIT_IDENTIFIER,
@@ -523,8 +535,10 @@ def _protected_spans(
                         ):
                             continue
                     start, end = visible_offsets[start], visible_offsets[end - 1] + 1
-                if pattern is ACRONYM and (
-                    uppercase_prose or any(start < b and end > a for a, b in styled_raw)
+                if pattern in (ACRONYM, _COMPOUND_ID) and (
+                    uppercase_prose
+                    or any(start < b and end > a for a, b in styled_raw)
+                    or (pattern is _COMPOUND_ID and not following_citation(match))
                 ):
                     continue
                 # A compound such as min-max or min-sum is not a duration.

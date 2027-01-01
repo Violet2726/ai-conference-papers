@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from scisvc.errors import ServiceError
 from scisvc.json_input import model_json
-from scisvc.protection import ACRONYM, restore
+from scisvc.protection import named_slot, restore
 from scisvc.quality.claims import reversed_condition
 from scisvc.quality.numbers import missing_count
 from scisvc.text_shape import ENGINE_PLACEHOLDER_PATTERN, MARKER_PATTERN, RICH_TAG_PATTERN
@@ -151,7 +151,7 @@ def _review_condition(
 def marker_feedback(source: str, markers: dict[str, str], extra: Counter[str]) -> str:
     """Rephrase repeated referents instead of deleting a grammatical subject."""
     if any(
-        ACRONYM.fullmatch(markers.get(token, ""))
+        named_slot(markers.get(token, ""))
         and re.search(rf"{re.escape(token)},?\s+(?:which|that)\b", source)
         for token in extra
     ):
