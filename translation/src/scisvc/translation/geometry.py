@@ -108,12 +108,12 @@ def fit_headings(bounds, prose, lines):
     return bounds
 
 
-def background_rects(paths, offset=0):
+def background_rects(paths):
     for path in paths:
         rect = path["rect"]
         fill = path["fill"]
         if (
-            rect.x0 >= offset
+            rect.x0 >= 0
             and path["type"] == "f"
             and path.get("fill_opacity") == 1
             and fill
@@ -123,9 +123,7 @@ def background_rects(paths, offset=0):
             and path["items"][0][0] == "re"
             and 0 < rect.height < rect.width * 3
         ):
-            # Positions can differ by subpixel rounding in the joined PDF.
-            original = rect + (-offset, 0, -offset, 0)
-            yield (tuple(round(v, 1) for v in original), fill), path
+            yield (tuple(round(v, 1) for v in rect), fill), path
 
 
 def horizontal_rules(page):

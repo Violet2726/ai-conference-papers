@@ -96,20 +96,20 @@ class _LabelFilter(mupdf.PdfSanitizeFilterOptions2):
         return int(kind not in (mupdf.FZ_CULL_GLYPH, mupdf.FZ_CULL_CLIP_PATH_DROP))
 
 
-def _matches_ink(source, target, dx, layer):
+def _matches_ink(source, target, layer):
     """Check only painted glyphs. A clipped, hidden or already drawn run is not a blank."""
     scale = min(2.0, 1800 / max(source.rect.width, source.rect.height))
 
-    def raster(page, offset=0, alpha=False):
+    def raster(page, alpha=False):
         return page.get_pixmap(
-            matrix=pdf.Matrix(scale, 0, 0, scale, -offset * scale, 0),
-            clip=source.rect + (offset, 0, offset, 0),
+            matrix=pdf.Matrix(scale, scale),
+            clip=source.rect,
             colorspace=pdf.csGRAY,
             alpha=alpha,
             annots=False,
         )
 
-    ref, dest, ink = raster(source), raster(target, dx), raster(layer, alpha=True)
+    ref, dest, ink = raster(source), raster(target), raster(layer, alpha=True)
     if dest.irect != ref.irect or ink.irect != ref.irect:
         return False
     original, current, paint = ref.samples_mv, dest.samples_mv, ink.samples_mv
@@ -134,8 +134,8 @@ def _matches_ink(source, target, dx, layer):
     return True
 
 
-def restore_labels(source, target, dx, expected):
-    region = source.rect + (dx, 0, dx, 0)
+def restore_labels(source, target, expected):
+    region = source.rect
     if labels(target.get_text("dict", flags=pdf.TEXTFLAGS_TEXT, clip=region)["blocks"]):
         return 0
     with pdf.open() as layer:
@@ -156,7 +156,7 @@ def restore_labels(source, target, dx, expected):
         mupdf.pdf_filter_page_contents(native.doc(), native, options)
         if labels(page.get_text("dict", flags=pdf.TEXTFLAGS_TEXT)["blocks"]) != expected:
             return 0
-        if not _matches_ink(source, target, dx, page):
+        if not _matches_ink(source, target, page):
             return 0
         target.show_pdf_page(region, layer, 0, keep_proportion=False)
     return expected.total()
@@ -244,8 +244,8 @@ def overrunning_cells(page, dx, drawings):
             yield i, j, first, stop, cell, ink
 
 
-def _closed_cell(paths, cell, dx):
-    for x in (cell.x0 - dx, cell.x1 - dx):
+def _closed_cell(paths, cell):
+    for x in (cell.x0, cell.x1):
         edge = pdf.Rect(x, cell.y0, x, cell.y1)
         if not any(
             p["type"] == "s" and max(abs(u - v) for u, v in zip(p["rect"], edge, strict=True)) < 0.6
@@ -254,10 +254,7 @@ def _closed_cell(paths, cell, dx):
             return False
     return all(
         any(
-            r.height < 1
-            and r.x0 <= cell.x0 - dx + 1
-            and r.x1 >= cell.x1 - dx - 1
-            and abs(r.y0 - y) < 1
+            r.height < 1 and r.x0 <= cell.x0 + 1 and r.x1 >= cell.x1 - 1 and abs(r.y0 - y) < 1
             for r in (p["rect"] for p in paths)
         )
         for y in (cell.y0, cell.y1)
@@ -291,7 +288,7 @@ def _cell_stream(data, a, b, scale, x, y):
     return data[:start] + prefix + data[start:end] + b"\nQ\n" + data[end:]
 
 
-def fit_cells(source, page, dx, paths, cells, uses):
+def fit_cells(source, page, paths, cells, uses):
     """Keep a hanging punctuation mark and any formula bars in the same coordinate frame."""
     sites = _paint_sites(page)
     if len(sites) != len(paths):
@@ -308,12 +305,12 @@ def fit_cells(source, page, dx, paths, cells, uses):
             ref != other
             or uses[ref] != 1
             or scale < 0.92
-            or not _closed_cell(original, cell, dx)
+            or not _closed_cell(original, cell)
             or any(link["from"].intersects(ink) for link in page.get_links())
         ):
             continue
         data = page.parent.xref_stream(ref)
-        u = cell.x1 - dx - 3 - (ink.x1 - dx) * scale
+        u = cell.x1 - 3 - ink.x1 * scale
         v = (page.rect.height - ink.y0) * (1 - scale)
         edited = _cell_stream(data, a, b, scale, u, v)
         if not edited:
@@ -322,7 +319,7 @@ def fit_cells(source, page, dx, paths, cells, uses):
         after = page.get_bboxlog()
         # The facing original and every image, stroke and glyph outside
         # the cell must retain their exact placement.
-        mat = pdf.Matrix(scale, 0, 0, scale, u + dx * (1 - scale), ink.y0 * (1 - scale))
+        mat = pdf.Matrix(scale, 0, 0, scale, u, ink.y0 * (1 - scale))
         if (
             len(after) == len(ops)
             and "".join(page.get_text().split()) == prior
@@ -380,8 +377,8 @@ _SINGLE_GLYPH = re.compile(rb"\s*(1 0 0 1 ([-.0-9]+) ([-.0-9]+) Tm (<[0-9A-Fa-f]
 def _origin_lookup(positions):
     """Match coordinates after the PDF stream ↔ page transform, without rounding buckets.
 
-    Moving a page into a spread introduces sub-millipoint floating-point
-    differences. Require a unique candidate even across decimal boundaries.
+    The PDF and display coordinate systems have opposite vertical axes.
+    Require a unique candidate even across decimal rounding boundaries.
     """
     keys = sorted(positions)
     tolerance = 0.001
@@ -405,9 +402,9 @@ def _match_size(mark, base):
     return mark.key[1] == "\ufffd" and abs(base.size - mark.size) > 0.01
 
 
-def _bind_marks(data, moves, dx, height):
+def _bind_marks(data, moves, height):
     def key(point):
-        return point[0] - dx, height - point[1]
+        return point[0], height - point[1]
 
     wanted = {key(g.at): g for a, (b, _) in moves.items() for g in (a, b)}
     if len(wanted) != 2 * len(moves):
@@ -445,7 +442,7 @@ def _bind_marks(data, moves, dx, height):
             mf = mf.split()[0] + b" " + bf.split()[1] + b" Tf"
         # Move the mark *before* its base in text order, not only in the
         # rendered image. Copying a formula must keep the two together.
-        matrix = b" 1 0 0 1 %.6f %.6f Tm " % (x - dx, height - y)
+        matrix = b" 1 0 0 1 %.6f %.6f Tm " % (x, height - y)
         edits.append((*draw.span(1), b""))
         edits.append((anchor.start(1), anchor.start(1), mf + matrix + draw[4] + b" " + bf + b" "))
     for a, b, chunk in sorted(edits, reverse=True):
@@ -461,7 +458,7 @@ def _same_glyphs(page, predicted):
     )
 
 
-def move_glyph_runs(page, dx, shifts, uses):
+def move_glyph_runs(page, shifts, uses):
     """Move complete glyphs. Split a text draw only at a verified CID boundary."""
     original = []
     gids = []
@@ -479,13 +476,12 @@ def move_glyph_runs(page, dx, shifts, uses):
     height = page.rect.height
 
     def point(g):
-        return g.at[0] - dx, height - g.at[1]
+        return g.at[0], height - g.at[1]
 
     index = {}
     for i, g in enumerate(original):
-        if g.at[0] >= dx:
-            key = point(g)
-            index[key] = i if key not in index else None
+        key = point(g)
+        index[key] = i if key not in index else None
     locate = _origin_lookup(index)
     original_text = "".join(page.get_text().split())
     matrix = re.compile(rb"\s*(1 0 0 1 ([-.\d]+) ([-.\d]+) Tm) <([A-Fa-f0-9]+)> Tj\b")
@@ -542,17 +538,17 @@ def move_glyph_runs(page, dx, shifts, uses):
     return 0
 
 
-def restore_accents(source, page, dx, expected, uses):
+def restore_accents(source, page, expected, uses):
     def attached():
-        return Counter(pair for pair, _ in variable_accents(page, left=dx)) + wide_accents(page, dx)
+        return Counter(pair for pair, _ in variable_accents(page)) + wide_accents(page)
 
     absent = expected - attached()
     if not absent:
         return 0
-    moves = reattachments(source, page, dx, absent)
+    moves = reattachments(source, page, absent)
     if not moves or Counter((a.key[1], b.key[1]) for a, (b, _) in moves.items()) != absent:
         return 0
-    # Neither the original half nor any unrelated glyph may change.
+    # Every unrelated glyph must stay at its original position.
     insert = {
         base: mark._replace(at=point, size=base.size if _match_size(mark, base) else mark.size)
         for mark, (base, point) in moves.items()
@@ -568,7 +564,7 @@ def restore_accents(source, page, dx, expected, uses):
             continue
         data = page.parent.xref_stream(xr)
         try:
-            edited = _bind_marks(data, moves, dx, page.rect.height)
+            edited = _bind_marks(data, moves, page.rect.height)
         except ValueError:
             continue
         if not edited:

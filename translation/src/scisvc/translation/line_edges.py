@@ -231,7 +231,7 @@ def _same_type(span, other):
     return all(span[key] == other[key] for key in ("size", "font", "color"))
 
 
-def _continuation(reference, dx, block, first, span, carried):
+def _continuation(reference, block, first, span, carried):
     """Identify the prefix to join and the right edge of its own column."""
     right = "".join(c["c"] for c in span["chars"])
     tail = re.match(r"([%％‰℃°）])[：；，。！？、]?\s*(?=[\u3400-\u9fff])", right)
@@ -275,9 +275,9 @@ def _continuation(reference, dx, block, first, span, carried):
             return None
         term = rf"(?<![.\d]){re.escape(head[0])}\s*{re.escape(tail[1])}"
     edges = [
-        r + dx
+        r
         for u, v, r, b, text, *_ in reference
-        if abs(u + dx - x) < em and v <= baseline <= b and re.search(term, text)
+        if abs(u - x) < em and v <= baseline <= b and re.search(term, text)
     ]
     if len(edges) != 1:
         return None
@@ -286,7 +286,7 @@ def _continuation(reference, dx, block, first, span, carried):
     return tail.end(), edges[0] + hang, {**prev, "chars": line}
 
 
-def _join_word(reference, page, dx, block, first, second, links, carried):
+def _join_word(reference, page, block, first, second, links, carried):
     """Move a source-attested continuation back to its preceding baseline."""
     if len(second["spans"]) != 1 or first["dir"] != (1.0, 0.0) or second["dir"] != first["dir"]:
         return
@@ -295,13 +295,13 @@ def _join_word(reference, page, dx, block, first, second, links, carried):
     em = span["size"]
     baseline = first["spans"][-1]["origin"][1]
     if (
-        x < dx
+        x < 0
         or not 5 <= em <= 20
         or not em < y - baseline < 2 * em
         or abs(first["bbox"][0] - x) > 0.1 * em
     ):
         return
-    join = _continuation(reference, dx, block, first, span, carried)
+    join = _continuation(reference, block, first, span, carried)
     if not join:
         return
     count, edge, prev = join
@@ -317,9 +317,9 @@ def _join_word(reference, page, dx, block, first, second, links, carried):
     end = prev["bbox"][2] + carried
     rest = chars[count]["origin"][0]
     next_end = end + chars[count - 1]["bbox"][2] - x
-    width = page.rect.width - dx
-    if x - dx < width * 0.5 and edge - dx <= width * 0.63:
-        edge = min(edge, dx + width * 0.49)
+    width = page.rect.width
+    if x < width * 0.5 and edge <= width * 0.63:
+        edge = min(edge, width * 0.49)
     trim = max(0.0, next_end - edge)
     gaps = list(_side_bearings(page, first, prev)) if trim and not carried else []
     available = sum(g for _, g in gaps)
@@ -345,7 +345,7 @@ def _join_word(reference, page, dx, block, first, second, links, carried):
     yield pymupdf.Rect(rest - 0.01, y - 0.05, second["bbox"][2], y + 0.05), x - rest, 0
 
 
-def prose_spacing(source, page, dx):
+def prose_spacing(source, page):
     """Keep short words and hanging marks clear of the next column.
 
     Use side bearings only when the white space is visible. The PDF
@@ -366,10 +366,10 @@ def prose_spacing(source, page, dx):
         carried = 0.0
         for (block, first), (other, second) in pairwise(rows):
             offset, carried = carried, 0.0
-            if block["bbox"][0] < dx or block["bbox"][2] - block["bbox"][0] < 0.19 * w:
+            if block["bbox"][0] < 0 or block["bbox"][2] - block["bbox"][0] < 0.19 * w:
                 continue
             shared = block if other is block else None
-            changes = list(_join_word(reference, page, dx, shared, first, second, links, offset))
+            changes = list(_join_word(reference, page, shared, first, second, links, offset))
             if changes:
                 used.update([id(first), id(second)])
                 # The next line may itself end in a divided quantity.
@@ -382,7 +382,7 @@ def prose_spacing(source, page, dx):
         for x, _, r, *_ in source.get_text("blocks", flags=pymupdf.TEXTFLAGS_TEXT)
         if 0.18 * w < r - x < 0.48 * w
     ]
-    right = [x + dx for x, _ in columns if 0.5 * w < x < 0.58 * w]
+    right = [x for x, _ in columns if 0.5 * w < x < 0.58 * w]
     if not right:
         return
     lines = [
@@ -394,16 +394,11 @@ def prose_spacing(source, page, dx):
     opposite = [
         line["bbox"]
         for line in lines
-        if 0.5 * w < line["bbox"][0] - dx < 0.58 * w
-        and line["bbox"][2] - line["bbox"][0] > 0.17 * w
+        if 0.5 * w < line["bbox"][0] < 0.58 * w and line["bbox"][2] - line["bbox"][0] > 0.17 * w
     ]
     for line in lines:
         x, y, r, b = line["bbox"]
-        if not (
-            0.04 * w < x - dx < 0.26 * w
-            and 0.49 * w < r - dx < 0.56 * w
-            and len(line["spans"]) == 1
-        ):
+        if not (0.04 * w < x < 0.26 * w and 0.49 * w < r < 0.56 * w and len(line["spans"]) == 1):
             continue
         span = line["spans"][0]
         chars = span["chars"]
@@ -418,7 +413,7 @@ def prose_spacing(source, page, dx):
             or r + 0.54 * em <= neighbor
             or chars[-1]["origin"][0] >= neighbor - 0.02
             or not any(abs(u - neighbor) < em * 0.35 for u in right)
-            or not any(abs(x - dx - lx) < em and end < w / 2 for lx, end in columns)
+            or not any(abs(x - lx) < em and end < w / 2 for lx, end in columns)
             or any(rect.intersects(line["bbox"]) for rect in links)
         ):
             continue

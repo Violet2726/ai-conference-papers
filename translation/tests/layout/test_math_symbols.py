@@ -8,7 +8,7 @@ import pytest
 from scisvc.errors import ServiceError
 from scisvc.inspection.pages import OutputPages, SourcePages
 from scisvc.translation.document import DocumentContext
-from scisvc.translation.font_maps import prepare_font_maps, restore_font_files, restore_font_maps
+from scisvc.translation.font_maps import prepare_font_maps, restore_font_file, restore_font_maps
 
 
 def _fixture(path, translated="0B2020", *, facing=False):
@@ -57,7 +57,7 @@ def test_control_bytes_in_math_font_use_only_symbols_seen_in_print(math_face, tm
         assert b"2 beginbfchar\n<0B> <03B1>\n<20> <03BE>\nendbfchar" in cmap
     # The existing ToUnicode has priority even if other glyphs are observed.
     assert not prepare_font_maps(projected, tmp_path / "other.pdf", {}, source.symbol_faces)
-    restore_font_files([projected], maps)
+    restore_font_file(projected, maps)
     with pdf.open(projected) as doc:
         assert doc.xref_get_key(font, "ToUnicode")[0] == "null"
         assert doc[0].get_text() == text

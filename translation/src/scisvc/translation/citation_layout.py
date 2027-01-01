@@ -70,7 +70,7 @@ def _reattach_name(line, text, bounds, placements):
     return [_move_point(mark, a + dx * size, b + dy * size), (tail, -gap, 0)]
 
 
-def joined_citations(source, page, dx, paths):
+def joined_citations(source, page, paths):
     """Reunite a wrapped surname only when it fits the original column.
 
     The compositor may break before a wide final letter even after a line
@@ -86,7 +86,7 @@ def joined_citations(source, page, dx, paths):
     evidence = " ".join(source.get_text("text", flags=pymupdf.TEXTFLAGS_TEXT).split())
     lines = []
     for row in glyph_lines(page):
-        if row and row[0][0]["origin"][0] >= dx:
+        if row and row[0][0]["origin"][0] >= 0:
             bounds = pymupdf.Rect()
             for c, _ in row:
                 bounds.include_rect(c["bbox"])

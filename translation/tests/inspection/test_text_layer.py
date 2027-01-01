@@ -3,6 +3,8 @@ import json
 from scisvc.classification.surface import DocumentVocabulary
 from scisvc.inspection.rendered import _page_text_searchable, rule_collision_pages
 from scisvc.inspection.tracking import inspect_translation_tracking
+from scisvc.links import restore_source_links
+from scisvc.translation.engine import assemble_editions
 
 
 def test_searchable_check_samples_han_runs_across_the_page():
@@ -295,33 +297,32 @@ def test_searchable_bilingual_text_cannot_borrow_hits_from_the_source_half():
         assert _page_text_searchable(page, "因", clip=right)
 
 
-def _rule_example(path, *, reflow=False, bilingual=False, obstacle=False, crowded=False):
+def _rule_example(path, *, reflow=False, obstacle=False, crowded=False):
     import pymupdf as pdf
 
     with pdf.open() as doc:
-        page = doc.new_page(width=580 if bilingual else 290, height=380)
-        for offset in [0, 290] if bilingual else [0]:
-            page.insert_text(
-                (offset + 30, 66 if crowded else 61),
-                "The preceding paragraph ends here.",
-                fontsize=10,
-            )
-            page.draw_line((offset + 32, 72), (offset + 102, 72), width=0.4)
-            if obstacle:
-                page.draw_line((offset + 32, 66), (offset + 32, 85), width=0.4)
-            translated = reflow and (not bilingual or offset)
-            page.insert_text(
-                (offset + 28, 77 if translated else 85),
-                "A text span crossing multiple words.",
-                fontsize=10,
-            )
-            page.insert_link(
-                {
-                    "kind": pdf.LINK_URI,
-                    "from": pdf.Rect(offset + 31, 110, offset + 85, 120),
-                    "uri": "https://example.org/record",
-                }
-            )
+        page = doc.new_page(width=290, height=380)
+        page.insert_text(
+            (30, 66 if crowded else 61),
+            "The preceding paragraph ends here.",
+            fontsize=10,
+        )
+        page.draw_line((32, 72), (102, 72), width=0.4)
+        if obstacle:
+            page.draw_line((32, 66), (32, 85), width=0.4)
+        page.insert_text(
+            (28, 77 if reflow else 85),
+            "A text span crossing multiple words.",
+            fontsize=10,
+        )
+        page.insert_text((31, 118), "https://example.org/record", fontsize=7)
+        page.insert_link(
+            {
+                "kind": pdf.LINK_URI,
+                "from": page.search_for("https://example.org/record")[0],
+                "uri": "https://example.org/record",
+            }
+        )
         doc.save(path)
 
 
@@ -332,13 +333,17 @@ def test_single_span_and_short_rule_are_verified_after_reflow(tmp_path):
 
     source = tmp_path / "source.pdf"
     _rule_example(source)
-    paths = {kind: tmp_path / (kind + ".pdf") for kind in ("monolingual", "bilingual")}
+    target = tmp_path / "translated.pdf"
+    _rule_example(target, reflow=True)
+    paths = assemble_editions(source, target, ["monolingual", "bilingual"])
     for kind, p in paths.items():
-        _rule_example(p, reflow=True, bilingual=kind == "bilingual")
-        with pdf.open(p) as d:
-            assert rule_collision_pages(d) == [1]
-    assert repair_reflow(source, paths) == 2
-    assert repair_reflow(source, paths) == 0
+        with pdf.open(p) as doc:
+            assert rule_collision_pages(doc, bilingual=kind == "bilingual") == [1]
+    paths["bilingual"].unlink()
+    assert repair_reflow(source, target) == 1
+    assert repair_reflow(source, target) == 0
+    paths = assemble_editions(source, target, ["monolingual", "bilingual"])
+    restore_source_links(source, paths, first_source_page=0)
     with pdf.open(source) as original:
         for kind, p in paths.items():
             with pdf.open(p) as out:
@@ -360,43 +365,44 @@ def test_table_bottom_requires_glyph_evidence_and_a_clear_gap(tmp_path):
 
     from scisvc.translation.rules import repair_reflow
 
-    def table(path, *, translated=False, bilingual=False, obstacle=None, ruled=True):
+    def table(path, *, translated=False, obstacle=None, ruled=True):
         with pdf.open() as doc:
-            page = doc.new_page(width=500 if bilingual else 250, height=260)
-            for x in [0, 250] if bilingual else [0]:
-                changed = translated and (not bilingual or x)
-                page.insert_text((x + 30, 42), "Name               Scope", fontsize=10)
-                page.insert_text((x + 30, 96), "Model", fontsize=10)
-                if changed:
-                    page.insert_text((x + 128, 101), "检测", fontsize=10, fontname="china-s")
-                else:
-                    page.insert_text((x + 128, 96), "Detection", fontsize=10)
-                if ruled:
-                    for y in [30, 48, 100]:
-                        page.draw_line((x + 25, y), (x + 225, y), width=0.6)
-                if obstacle == "link":
-                    page.insert_link(
-                        {
-                            "kind": pdf.LINK_URI,
-                            "uri": "https://example.org/item",
-                            "from": pdf.Rect(x + 28, 101, x + 82, 114),
-                        }
-                    )
-                if obstacle == "text":
-                    page.insert_text((x + 30, 111), "Below", fontsize=10)
-                if obstacle == "grid":
-                    page.draw_line((x + 25, 30), (x + 25, 100), width=0.6)
+            page = doc.new_page(width=250, height=260)
+            page.insert_text((30, 42), "Name               Scope", fontsize=10)
+            page.insert_text((30, 96), "Model", fontsize=10)
+            if translated:
+                page.insert_text((128, 101), "检测", fontsize=10, fontname="china-s")
+            else:
+                page.insert_text((128, 96), "Detection", fontsize=10)
+            if ruled:
+                for y in [30, 48, 100]:
+                    page.draw_line((25, y), (225, y), width=0.6)
+            if obstacle == "link":
+                page.insert_link(
+                    {
+                        "kind": pdf.LINK_URI,
+                        "uri": "https://example.org/item",
+                        "from": pdf.Rect(28, 101, 82, 114),
+                    }
+                )
+            if obstacle == "text":
+                page.insert_text((30, 111), "Below", fontsize=10)
+            if obstacle == "grid":
+                page.draw_line((25, 30), (25, 100), width=0.6)
             doc.save(path)
 
     source = tmp_path / "source.pdf"
     table(source)
-    paths = {kind: tmp_path / (kind + ".pdf") for kind in ("monolingual", "bilingual")}
+    target = tmp_path / "translated.pdf"
+    table(target, translated=True)
+    paths = assemble_editions(source, target, ["monolingual", "bilingual"])
     for kind, p in paths.items():
-        table(p, translated=True, bilingual=kind == "bilingual")
         with pdf.open(p) as doc:
             assert rule_collision_pages(doc, bilingual=kind == "bilingual") == [1]
-    assert repair_reflow(source, paths) == 2
-    assert repair_reflow(source, paths) == 0
+    paths["bilingual"].unlink()
+    assert repair_reflow(source, target) == 1
+    assert repair_reflow(source, target) == 0
+    paths = assemble_editions(source, target, ["monolingual", "bilingual"])
     for kind, p in paths.items():
         with pdf.open(p) as doc, pdf.open(source) as original:
             assert doc[0].get_text().count("检测") == 1
@@ -413,7 +419,7 @@ def test_table_bottom_requires_glyph_evidence_and_a_clear_gap(tmp_path):
         output = tmp_path / f"{obstacle}.pdf"
         table(output, translated=True, obstacle=obstacle)
         before = output.read_bytes()
-        assert repair_reflow(source, {"monolingual": output}) == 0
+        assert repair_reflow(source, output) == 0
         assert output.read_bytes() == before
         with pdf.open(output) as doc:
             assert rule_collision_pages(doc) == [1]
@@ -439,7 +445,7 @@ def test_a_table_bottom_cannot_move_above_an_overflowing_last_row(tmp_path):
             page.insert_text((30, 115), "Caption below the table", fontsize=10)
             doc.save(path)
     before = target.read_bytes()
-    assert repair_reflow(source, {"monolingual": target}) == 0
+    assert repair_reflow(source, target) == 0
     assert target.read_bytes() == before
     with pdf.open(target) as doc:
         assert rule_collision_pages(doc) == [1]
@@ -454,7 +460,7 @@ def test_intersecting_artwork_is_left_intact_for_review(tmp_path):
     _rule_example(source, obstacle=True)
     _rule_example(dest, reflow=True, obstacle=True)
     before = dest.read_bytes()
-    assert repair_reflow(source, {"monolingual": dest}) == 0
+    assert repair_reflow(source, dest) == 0
     assert dest.read_bytes() == before
     with pdf.open(dest) as out:
         assert rule_collision_pages(out) == [1]
@@ -467,7 +473,7 @@ def test_no_space_between_lines_means_no_layout_change(tmp_path):
     _rule_example(source)
     _rule_example(dest, reflow=True, crowded=True)
     before = dest.read_bytes()
-    assert repair_reflow(source, {"monolingual": dest}) == 0
+    assert repair_reflow(source, dest) == 0
     assert dest.read_bytes() == before
 
 
@@ -476,37 +482,35 @@ def test_reflow_clears_only_displaced_inline_backgrounds(tmp_path):
 
     from scisvc.translation.rules import repair_reflow
 
-    def create(path, *, translated=False, dual=False):
+    def create(path, *, translated=False):
         with pdf.open() as doc:
-            page = doc.new_page(width=660 if dual else 330, height=200)
-            for offset in [0, 330] if dual else [0]:
-                moved = translated and (not dual or offset)
-                x = 25 + offset
-                label = "Labelled cells show "
-                text = "-0.01"
-                left = x + pdf.get_text_length(label, fontsize=11)
-                right = left + pdf.get_text_length(text, fontname="hebo", fontsize=11)
-                box = pdf.Rect(left - 1, 47, right + 1, 64)
-                color = (0.4, 0.9, 0.6)
-                if moved:
-                    page.insert_text((left, 60), "-0.02", fontsize=11)
-                page.draw_rect(box, color=None, fill=color)
-                if not moved:
-                    page.insert_text((x, 60), label, fontsize=11)
-                    page.insert_text((left, 60), text, fontname="hebo", fontsize=11)
-                    page.insert_text((right, 60), " or a greater loss.", fontsize=11)
-                # A highlighted number in a separate table cell is not inline prose.
-                page.draw_rect(box + (0, 60, 0, 60), color=None, fill=color)
-                page.insert_text((left, 120), text, fontname="hebo", fontsize=11)
+            page = doc.new_page(width=330, height=200)
+            x = 25
+            label = "Labelled cells show "
+            text = "-0.01"
+            left = x + pdf.get_text_length(label, fontsize=11)
+            right = left + pdf.get_text_length(text, fontname="hebo", fontsize=11)
+            box = pdf.Rect(left - 1, 47, right + 1, 64)
+            color = (0.4, 0.9, 0.6)
+            if translated:
+                page.insert_text((left, 60), "-0.02", fontsize=11)
+            page.draw_rect(box, color=None, fill=color)
+            if not translated:
+                page.insert_text((x, 60), label, fontsize=11)
+                page.insert_text((left, 60), text, fontname="hebo", fontsize=11)
+                page.insert_text((right, 60), " or a greater loss.", fontsize=11)
+            # A highlighted number in a separate table cell is not inline prose.
+            page.draw_rect(box + (0, 60, 0, 60), color=None, fill=color)
+            page.insert_text((left, 120), text, fontname="hebo", fontsize=11)
             doc.save(path)
 
     source = tmp_path / "original.pdf"
     create(source)
-    paths = {key: tmp_path / f"{key}.pdf" for key in ("bilingual", "monolingual")}
-    for name, path in paths.items():
-        create(path, translated=True, dual=name == "bilingual")
-    assert repair_reflow(source, paths) == 2
-    assert repair_reflow(source, paths) == 0
+    target = tmp_path / "translated.pdf"
+    create(target, translated=True)
+    assert repair_reflow(source, target) == 1
+    assert repair_reflow(source, target) == 0
+    paths = assemble_editions(source, target, ["monolingual", "bilingual"])
     for name, path in paths.items():
         with pdf.open(path) as out, pdf.open(source) as original:
             page = out[0]
@@ -545,11 +549,11 @@ def test_reflow_keeps_numeric_emphasis_and_drops_only_an_orphan_prose_underline(
     render(path, reflow=True)
     with pdf.open(path) as doc:
         data = doc[0].get_text()
-    assert repair_reflow(source, {"monolingual": path}) == 1
+    assert repair_reflow(source, path) == 1
     with pdf.open(path) as doc:
         assert doc[0].get_text() == data
         assert [round(d["rect"].y0) for d in doc[0].get_drawings()] == [82, 120]
-    assert repair_reflow(source, {"monolingual": path}) == 0
+    assert repair_reflow(source, path) == 0
 
 
 def test_reflow_does_not_edit_a_form_shared_across_pages(tmp_path):
@@ -567,7 +571,7 @@ def test_reflow_does_not_edit_a_form_shared_across_pages(tmp_path):
                 pg.show_pdf_page(pg.rect, part, 0)
             doc.save(name)
     data = output.read_bytes()
-    assert repair_reflow(tmp_path / "original.pdf", {"monolingual": output}) == 0
+    assert repair_reflow(tmp_path / "original.pdf", output) == 0
     assert output.read_bytes() == data
 
 
@@ -585,7 +589,7 @@ def test_reflow_keeps_a_footnote_rule_close_to_its_note_across_a_wider_gap(tmp_p
         page.insert_text((28, 77), "A text span crossing multiple words.", fontsize=10)
         doc.save(target)
 
-    assert repair_reflow(source, {"monolingual": target}) == 1
+    assert repair_reflow(source, target) == 1
     with pdf.open(target) as doc:
         assert rule_collision_pages(doc) == []
         assert abs(doc[0].get_drawings()[0]["rect"].y0 - 64) < 0.1
@@ -616,7 +620,7 @@ def test_a_displaced_underline_cannot_also_become_a_movable_separator(tmp_path):
             doc.save(path)
     with pdf.open(target) as doc:
         assert rule_collision_pages(doc) == [1]
-    assert repair_reflow(source, {"monolingual": target}) == 1
+    assert repair_reflow(source, target) == 1
     with pdf.open(target) as doc:
         assert not doc[0].get_drawings()
 
@@ -660,19 +664,18 @@ def test_reflow_recovers_reflected_type3_only_with_consistent_source_evidence(tm
     target = tmp_path / "target.pdf"
     _write_type3(source, [[-1], [-1]])
     _write_type3(target, [[1], [1]])
-    paths = {"monolingual": target}
-    assert repair_reflow(source, paths) == 1
-    assert repair_reflow(source, paths) == 0
+    assert repair_reflow(source, target) == 1
+    assert repair_reflow(source, target) == 0
     with pdf.open(source) as original, pdf.open(target) as output:
         for ref, page in zip(original, output, strict=True):
             assert ref.get_pixmap().digest == page.get_pixmap().digest
             assert ref.get_text() == page.get_text()
 
-    # Reused by a correct page or the original half of a bilingual sheet.
-    for kind, rows in (("monolingual", [[1], [-1]]), ("bilingual", [[-1, 1], [-1, 1]])):
+    # Reused by a correct page or in a document with different dimensions.
+    for rows in ([[1], [-1]], [[-1, 1], [-1, 1]]):
         _write_type3(target, rows)
         unchanged = target.read_bytes()
-        assert repair_reflow(source, {kind: target}) == 0
+        assert repair_reflow(source, target) == 0
         assert unchanged == target.read_bytes()
 
 
@@ -700,8 +703,8 @@ def test_oblique_labels_follow_nested_form_coordinates_without_copying_the_page(
         output.new_page(width=420, height=220).insert_text((10, 15), "Existing output")
         output.save(dest)
         positions = [r.tl for r in page.search_for("axis-label")]
-    assert repair_reflow(source, {"monolingual": dest}, expected) == 2
-    assert repair_reflow(source, {"monolingual": dest}, expected) == 0
+    assert repair_reflow(source, dest, expected) == 2
+    assert repair_reflow(source, dest, expected) == 0
     with pdf.open(dest) as rendered:
         page = rendered[0]
         assert page.get_text().splitlines() == ["Existing output", "axis-label", "axis-label"]
@@ -734,7 +737,7 @@ def test_hidden_oblique_text_is_never_revealed_by_reflow(tmp_path):
         doc.new_page().insert_text((30, 30), "Translated body")
         doc.save(target)
     original = target.read_bytes()
-    assert repair_reflow(source, {"monolingual": target}, expected) == 0
+    assert repair_reflow(source, target, expected) == 0
     assert target.read_bytes() == original
 
 
@@ -788,11 +791,11 @@ def test_wrapped_instruction_needs_a_numbered_row_and_free_space_before_the_rule
         output.insert_text((34, 98), "另一个", fontsize=8, fontname="china-s")
         output.insert_text((34, 110), "字", fontsize=8, fontname="china-s")
         output.draw_line((18, 106), (251, 106))
-        assert not list(_wrapped_labels(plain, output, 0, output.get_drawings()))
-        [(box, right, dy)] = _wrapped_labels(source, output, 0, output.get_drawings())
+        assert not list(_wrapped_labels(plain, output, output.get_drawings()))
+        [(box, right, dy)] = _wrapped_labels(source, output, output.get_drawings())
         assert right > 20 and dy == -12 and (35, 106) in box
         output.draw_rect((61, 93, 65, 96), fill=(0, 0, 0))
-        assert not list(_wrapped_labels(source, output, 0, output.get_drawings()))
+        assert not list(_wrapped_labels(source, output, output.get_drawings()))
 
 
 def test_ocr_overlay_requires_the_same_unpainted_text_in_the_output(tmp_path):

@@ -69,7 +69,7 @@ def marked_examples(blocks, page):
             yield list(rect), tuple(t for b in examples for t in b[4].splitlines() if t.strip())
 
 
-def frames(paths, dx=0):
+def frames(paths):
     for path in paths:
         rect = path["rect"]
         ink = path.get("color")
@@ -79,7 +79,7 @@ def frames(paths, dx=0):
             and path["items"][0][0] == "re"
             and path.get("stroke_opacity") == 1
             and 0 < path["width"] <= 1
-            and rect.x0 >= dx
+            and rect.x0 >= 0
             and 3 < rect.height < 18
             and 1.4 * rect.height < rect.width < 9 * rect.height
             and ink
@@ -311,9 +311,9 @@ def _line_moves(ref, rendered, region, anchor, size):
     return changes if floor <= region.y1 else []
 
 
-def callout_repairs(source, page, dx, paths):
+def callout_repairs(source, page, paths):
     """Check reflow against the same source fields used during layout."""
-    targets = list(frames(paths, dx))
+    targets = list(frames(paths))
     if not targets:
         return [], []
     lines = list(glyph_lines(source, ink=True))
@@ -321,7 +321,7 @@ def callout_repairs(source, page, dx, paths):
     if not labels:
         return [], []
     target = list(glyph_lines(page, ink=True))
-    detached = list(_detached(labels, target, dx, paths, targets))
+    detached = list(_detached(labels, target, paths, targets))
     if len(labels) < 6:
         return detached, []
     tables = _quoted_fields(
@@ -345,15 +345,15 @@ def callout_repairs(source, page, dx, paths):
             if not any(
                 c["c"] == anchor["c"]
                 and s["font"] == style["font"]
-                and abs(c["origin"][0] - dx - start) < 0.1
+                and abs(c["origin"][0] - start) < 0.1
                 and abs(c["origin"][1] - bottom) < 0.1
                 for line in target
                 for c, s in line
             ):
                 continue
-            region = pdf.Rect(x + dx, y - 1, r + dx, b + 1)
+            region = pdf.Rect(x, y - 1, r, b + 1)
             ref = _rows(lines, x, r, y - 1, bottom - 0.2)
-            rows = _rows(target, x + dx, r + dx, y - 1, bottom - 0.2)
+            rows = _rows(target, x, r, y - 1, bottom - 0.2)
             changes = _line_moves(ref, rows, region, anchor["bbox"][1], style["size"])
             if not changes or any(region.intersects(d["rect"]) for d in paths):
                 continue
@@ -365,13 +365,13 @@ def callout_repairs(source, page, dx, paths):
     return detached, moves
 
 
-def _detached(original, target, dx, paths, targets):
+def _detached(original, target, paths, targets):
     """Only remove an original outline whose colored label moved with surrounding text."""
     letters = [
         (c, pdf.sRGB_to_rgb(s["color"]))
         for line in target
         for c, s in line
-        if c["origin"][0] >= dx and not c["c"].isspace()
+        if c["origin"][0] >= 0 and not c["c"].isspace()
     ]
     colored = {
         color: [
@@ -381,12 +381,11 @@ def _detached(original, target, dx, paths, targets):
     }
     outlines = {tuple(b) for b, _ in targets}
     for rect, color in targets:
-        old = rect + (-dx, 0, -dx, 0)
         token = next(
             (
                 label
                 for box, ink, label, _ in original
-                if color == ink and max(abs(a - b) for a, b in zip(old, box, strict=True)) < 0.1
+                if color == ink and max(abs(a - b) for a, b in zip(rect, box, strict=True)) < 0.1
             ),
             None,
         )

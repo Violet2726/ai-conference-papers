@@ -19,7 +19,7 @@ from scisvc.inspection.pages import invalid, read_outputs
 from scisvc.links import restore_source_links
 from scisvc.translation.document import DocumentContext
 from scisvc.translation.engine import assemble_editions, run_engine
-from scisvc.translation.font_maps import prepare_font_maps, restore_font_files
+from scisvc.translation.font_maps import prepare_font_maps, restore_font_file
 from scisvc.translation.headings import heading_contexts
 from scisvc.translation.rules import repair_reflow
 from scisvc.translation.translator import BoundedOpenAITranslator
@@ -211,9 +211,9 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
     emit({"type": "progress", "stage": "render", "percent": 100})
     artifact_validation_started = time.perf_counter()
     if not parse_only:
-        restore_font_files([translation], maps)
+        restore_font_file(translation, maps)
         phase_metrics["reflow_corrections"] = repair_reflow(
-            source_path, {"monolingual": translation}, context.source
+            source_path, translation, context.source
         )
     progress_state["stage"] = "assembly"
     resolved_paths = assemble_editions(source_path, translation, payload["outputs"])

@@ -537,7 +537,7 @@ def test_paired_rows_use_the_same_baseline_only_when_both_grids_match():
         translated = out.reload_page(translated)
 
         def moves():
-            return list(_paired_baselines(original, translated, 0, translated.get_drawings()))
+            return list(_paired_baselines(original, translated, translated.get_drawings()))
 
         first, second = moves()
         assert first[0].y0 == 20 and second[0].y0 == 20

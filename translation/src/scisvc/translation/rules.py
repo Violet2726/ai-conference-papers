@@ -168,12 +168,11 @@ def table_contacts(page, offset, paths):
             yield line, hits
 
 
-def _table_clearance(source, page, dx, line, hits, paths):
+def _table_clearance(source, page, line, hits, paths):
     """Move the original open table edge down only through proven whitespace."""
     rule = line["rect"]
-    original = rule + (-dx, 0, -dx, 0)
     if not any(
-        max(abs(x - y) for x, y in zip(p["rect"], original, strict=True)) < 0.25
+        max(abs(x - y) for x, y in zip(p["rect"], rule, strict=True)) < 0.25
         for p in _table_edges(source.get_drawings(), 0)
     ):
         return
@@ -182,11 +181,11 @@ def _table_clearance(source, page, dx, line, hits, paths):
             c["bbox"][3]
             for row in measured_lines(source)
             for c, _ in row
-            if original.x0 < c["origin"][0] < original.x1 and c["bbox"][1] < original.y0
+            if rule.x0 < c["origin"][0] < rule.x1 and c["bbox"][1] < rule.y0
         ),
-        default=original.y0,
+        default=rule.y0,
     )
-    gap = original.y0 - before
+    gap = rule.y0 - before
     bottom = max(c["bbox"][3] for c in hits)
     height = max(c["bbox"][3] - c["bbox"][1] for c in hits)
     if not 1 <= gap <= 2 * height or bottom - rule.y0 > height / 3:
@@ -238,14 +237,13 @@ def ruled_headings(page, offset, paths=None):
             yield area, (area.height - (bottom - top)) / 2, area.y0 - top
 
 
-def _center_headings(source, page, dx, paths):
-    for area, clearance, overlap in ruled_headings(page, dx, paths):
+def _center_headings(source, page, paths):
+    for area, clearance, overlap in ruled_headings(page, 0, paths):
         if clearance < 1 or overlap > area.height / 3:
             continue
-        original = area + (-dx, 0, -dx, 0)
 
-        def same_row(rect, original=original):
-            return abs(rect.x0 - original.x0 - 1) < 0.6 and abs(rect.x1 - original.x1 + 1) < 0.6
+        def same_row(rect, area=area):
+            return abs(rect.x0 - area.x0 - 1) < 0.6 and abs(rect.x1 - area.x1 + 1) < 0.6
 
         bars = [
             p["rect"] for p in source.get_drawings() if _plain_stroke(p, 0) and same_row(p["rect"])
@@ -262,7 +260,7 @@ def _center_headings(source, page, dx, paths):
         yield area, 0.0, clearance + overlap
 
 
-def _paired_baselines(source, page, dx, paths):
+def _paired_baselines(source, page, paths):
     """Align single-line descriptions with their label in a ruled table.
 
     A short fallback line sits on the bottom of its cell whereas a
@@ -270,9 +268,7 @@ def _paired_baselines(source, page, dx, paths):
     actual ascenders and descenders of both. Leave links, scripts and
     cells with more than one line undisturbed.
     """
-    bars = [
-        (p["seqno"], p["rect"]) for p in paths if _plain_stroke(p, dx) and p["rect"].width > 100
-    ]
+    bars = [(p["seqno"], p["rect"]) for p in paths if _plain_stroke(p, 0) and p["rect"].width > 100]
     if len(bars) < 3:
         return
     ink = original = None
@@ -280,7 +276,7 @@ def _paired_baselines(source, page, dx, paths):
         divider = path["rect"]
         if not (
             path["type"] == "s"
-            and divider.x0 > dx
+            and divider.x0 > 0
             and divider.width < 0.05
             and divider.height > 32
             and len(path["items"]) == 1
@@ -315,17 +311,14 @@ def _paired_baselines(source, page, dx, paths):
                 for p in source.get_drawings()
                 if p["type"] == "s"
             }
-        if any(
-            tuple(round(x, 1) for x in r + (-dx, 0, -dx, 0)) not in original
-            for r in (divider, *rows.values())
-        ):
+        if any(tuple(round(x, 1) for x in r) not in original for r in (divider, *rows.values())):
             continue
         if ink is None:
             ink = [
                 (g, f["size"]) for line in measured_lines(page) for g, f in line if g["c"].strip()
             ]
         links = [item["from"] for item in page.get_links()]
-        links.extend(item["from"] + (dx, 0, dx, 0) for item in source.get_links())
+        links.extend(item["from"] for item in source.get_links())
         edges = sorted(r.y0 for r in rows.values())
         if edges[0] - divider.y0 >= 6:
             edges.insert(0, divider.y0)
@@ -367,35 +360,32 @@ def _paired_baselines(source, page, dx, paths):
             yield pdf.Rect(divider.x0, top, right, bottom), 0.0, target - second
 
 
-def _position(source, page, offset, drawing, crossed, spans, paths):
+def _position(source, page, drawing, crossed, spans, paths):
     """Only an isolated source stroke in a prose gap may move to an adjacent gap."""
     # When a row overflows, raising its bottom edge would put it outside
     # the table. Only _table_clearance can reposition these strokes.
-    if not _plain_stroke(drawing, offset) or any(
-        edge is drawing for edge in _table_edges(paths, offset)
-    ):
+    if not _plain_stroke(drawing, 0) or any(edge is drawing for edge in _table_edges(paths, 0)):
         return
     rule = drawing["rect"]
-    original = rule + (-offset, 0, -offset, 0)
     if not any(
-        max(abs(a - b) for a, b in zip(path["rect"], original, strict=True)) < 0.25
+        max(abs(a - b) for a, b in zip(path["rect"], rule, strict=True)) < 0.25
         for path in source.get_drawings()
     ):
         return
     source_text = list(_spans(source))
     if any(
-        span["bbox"][0] < original.x1
-        and span["bbox"][2] > original.x0
-        and span["bbox"][1] <= original.y0 <= span["bbox"][3]
+        span["bbox"][0] < rule.x1
+        and span["bbox"][2] > rule.x0
+        and span["bbox"][1] <= rule.y0 <= span["bbox"][3]
         for span in source_text
     ):
         return
     # The source line above the rule must contain prose. This excludes
     # fraction bars, grid cells with bare values, and most diagram strokes.
     if not any(
-        s["bbox"][0] < original.x1
-        and s["bbox"][2] > original.x0
-        and 0 < original.y0 - s["bbox"][3] < s["size"]
+        s["bbox"][0] < rule.x1
+        and s["bbox"][2] > rule.x0
+        and 0 < rule.y0 - s["bbox"][3] < s["size"]
         and sum(any(c.isalpha() for c in word) for word in s["text"].split()) >= 3
         for s in source_text
     ):
@@ -414,11 +404,9 @@ def _position(source, page, offset, drawing, crossed, spans, paths):
     # of the article, far from the text it belongs to.
     clearance = min(
         (
-            s["bbox"][1] - original.y0
+            s["bbox"][1] - rule.y0
             for s in source_text
-            if s["bbox"][0] < original.x1
-            and s["bbox"][2] > original.x0
-            and s["bbox"][1] > original.y0
+            if s["bbox"][0] < rule.x1 and s["bbox"][2] > rule.x0 and s["bbox"][1] > rule.y0
         ),
         default=None,
     )
@@ -460,17 +448,17 @@ def _inline_words(page):
                     yield b, run["text"].strip()
 
 
-def _detached(source, page, dx, paths):
+def _detached(source, page, paths):
     """A source word's background can obscure different text after reflow.
 
     Require the same fill in both files, tightly enclosing a complete
     inline run in the source only. Keep charts and table cells intact.
     Never infer which translated word should inherit a lost highlight.
     """
-    targets = list(background_rects(paths, dx))
+    targets = list(background_rects(paths))
     if not targets:
         return []
-    originals = dict(background_rects(source.get_drawings(), 0))
+    originals = dict(background_rects(source.get_drawings()))
     if not originals:
         return []
     runs = list(_inline_words(source))
@@ -492,13 +480,13 @@ def _detached(source, page, dx, paths):
     return masks
 
 
-def _underlines(source, page, dx, paths):
+def _underlines(source, page, paths):
     """Omit a prose underline only if its exact words no longer sit above it."""
 
     def key(rect):
         return tuple(round(v, 1) for v in rect)
 
-    rules = {key(p["rect"] + (-dx, 0, -dx, 0)): p["rect"] for p in paths if _plain_stroke(p, dx)}
+    rules = {key(p["rect"]): p["rect"] for p in paths if _plain_stroke(p, 0)}
     if not rules:
         return []
     rows = sorted(
@@ -567,7 +555,7 @@ def _underlines(source, page, dx, paths):
     return masks
 
 
-def _framed_title(source, page, dx, paths, detached):
+def _framed_title(source, page, paths, detached):
     """A centered title may end in one or two Han glyphs after translation.
 
     Require the same two rules enclosing just the title on both pages. The rules
@@ -579,7 +567,7 @@ def _framed_title(source, page, dx, paths, detached):
     bars = [
         p["rect"]
         for p in paths
-        if _plain_stroke(p, dx)
+        if _plain_stroke(p, 0)
         and p["rect"].width > source.rect.width * 0.65
         and p["rect"].y0 < source.rect.height / 4
     ]
@@ -591,18 +579,14 @@ def _framed_title(source, page, dx, paths, detached):
     band = pdf.Rect(upper.x0, upper.y0 + 1, upper.x1, lower.y0 - 1)
     originals = [p["rect"] for p in source.get_drawings() if _plain_stroke(p, 0)]
     if not all(
-        any(
-            all(abs(x - y) < 0.1 for x, y in zip(r, bar + (-dx, 0, -dx, 0), strict=True))
-            for r in originals
-        )
+        any(all(abs(x - y) < 0.1 for x, y in zip(r, bar, strict=True)) for r in originals)
         for bar in bars
     ):
         return
-    original = band + (-dx, 0, -dx, 0)
-    if any(original.intersects(link["from"]) for link in source.get_links()):
+    if any(band.intersects(link["from"]) for link in source.get_links()):
         return
-    center = (original.x0 + original.x1) / 2
-    heading = [s for s in _spans(source) if original.intersects(s["bbox"])]
+    center = (band.x0 + band.x1) / 2
+    heading = [s for s in _spans(source) if band.intersects(s["bbox"])]
     if len(heading) != 2 or any(
         abs((s["bbox"][0] + s["bbox"][2]) / 2 - center) > s["size"] for s in heading
     ):
@@ -633,7 +617,7 @@ def _framed_title(source, page, dx, paths, detached):
     first, last = pdf.Rect(a["bbox"]), pdf.Rect(b["bbox"])
     if first.width + last.width + 2 * size > band.width:
         return
-    x = dx + center - (first.width + last.width) / 2
+    x = center - (first.width + last.width) / 2
     y = (band.y0 + band.y1 - first.y0 - first.y1) / 2
     return [(first, x - first.x0, y), (last, x + first.width - last.x0, y + first.y0 - last.y0)]
 
@@ -647,12 +631,12 @@ def _proof(page, masks):
     return pix.digest, page.get_text("text", flags=pdf.TEXTFLAGS_TEXT), page.get_links()
 
 
-def _aligned_pages(page, source, dx):
+def _aligned_pages(page, source):
     return (
         not page.rotation
         and not source.rotation
         and not page.first_annot
-        and abs(page.rect.width - dx - source.rect.width) <= 0.5
+        and abs(page.rect.width - source.rect.width) <= 0.5
         and abs(page.rect.height - source.rect.height) <= 0.5
     )
 
@@ -702,10 +686,10 @@ def _glyph_ink(page, fonts):
                     )
 
 
-def _orient_fonts(doc, source, offset):
+def _orient_fonts(doc, source):
     # Some TeX fonts use a reflected FontMatrix and a compensating text
     # matrix. Reflow resets the latter. Change the shared font only if
-    # every use is on the translated side and its ink mirrors the source.
+    # the ink in every occurrence mirrors the corresponding source glyph.
     mirrored = {}
     keep = set()
     for page in doc:
@@ -713,8 +697,7 @@ def _orient_fonts(doc, source, offset):
         if not fonts:
             continue
         ref = source[page.number]
-        dx = ref.rect.width * offset
-        if not _aligned_pages(page, ref, dx):
+        if not _aligned_pages(page, ref):
             keep.update(xr for xr, _, _ in fonts.values())
             continue
         originals = {
@@ -726,7 +709,7 @@ def _orient_fonts(doc, source, offset):
         }
         for (xr, name, raw), x, direction, text, above, below in _glyph_ink(page, fonts):
             if (
-                x < dx
+                x < 0
                 or direction != (1, 0)
                 or (name, raw, text, below, above) not in originals
                 or (name, raw, text, above, below) in originals
@@ -743,7 +726,7 @@ def _orient_fonts(doc, source, offset):
     return len(restore)
 
 
-def _wrapped_labels(source, page, dx, paths):
+def _wrapped_labels(source, page, paths):
     """Rejoin a short translated instruction that wraps through its bottom rule.
 
     Require a numbered source row ending above that line and a clear
@@ -752,7 +735,7 @@ def _wrapped_labels(source, page, dx, paths):
     rules = [
         d["rect"]
         for d in paths
-        if d["rect"].x0 >= dx and d["rect"].width > 40 and d["rect"].height <= 1.5
+        if d["rect"].x0 >= 0 and d["rect"].width > 40 and d["rect"].height <= 1.5
     ]
     if not rules or not re.search(r"[\u3400-\u9fff]\n[\u3400-\u9fff]{1,3}\n", page.get_text()):
         return
@@ -763,7 +746,7 @@ def _wrapped_labels(source, page, dx, paths):
         x, y = head["origin"]
         u, v = tail["origin"]
         if (
-            x < dx
+            x < 0
             or abs(x - u) > 0.2 * size
             or not size < v - y < 2 * size
             or size != tail["size"]
@@ -783,7 +766,7 @@ def _wrapped_labels(source, page, dx, paths):
         ):
             continue
         if not any(
-            re.fullmatch(r"\d+[:.]", label) and 0 < x - dx - right < size * 2 and top < y < end
+            re.fullmatch(r"\d+[:.]", label) and 0 < x - right < size * 2 and top < y < end
             for _, top, right, end, label, *_ in words
         ):
             continue
@@ -794,15 +777,11 @@ def _wrapped_labels(source, page, dx, paths):
             yield spill + (-0.05, -0.05, 0.05, 0.05), left, down
 
 
-def _parameter_strokes(page, dx, paths, names):
+def _parameter_strokes(page, paths, names):
     """Only a newly printed literal can supersede the matching vector."""
     if not names:
         return
-    words = Counter(
-        re.findall(
-            r"\b\w+\b", page.get_text(clip=pdf.Rect(dx, 0, page.rect.width, page.rect.height))
-        )
-    )
+    words = Counter(re.findall(r"\b\w+\b", page.get_text()))
     expected = Counter(name for name, _ in names)
     for name, marks in names:
         if words[name] != expected[name]:
@@ -811,61 +790,55 @@ def _parameter_strokes(page, dx, paths, names):
             hits = [
                 p["rect"]
                 for p in paths
-                if _plain_stroke(p, dx)
-                and max(
-                    abs(p["rect"].x0 - dx - x), abs(p["rect"].x1 - dx - r), abs(p["rect"].y0 - y)
-                )
-                < 0.42
+                if _plain_stroke(p, 0)
+                and max(abs(p["rect"].x0 - x), abs(p["rect"].x1 - r), abs(p["rect"].y0 - y)) < 0.42
             ]
             if len(hits) == 1:
                 yield hits[0]
 
 
-def _adjust(document, original, offset, context):
+def _adjust(document, original, context):
     uses = None
     changes = 0
     for page in document:
         source = original[page.number]
-        dx = offset * source.rect.width
-        if not _aligned_pages(page, source, dx):
+        if not _aligned_pages(page, source):
             continue
         if expected := context.oblique.get(page.number + 1):
-            changes += restore_labels(source, page, dx, expected)
+            changes += restore_labels(source, page, expected)
         paths = page.get_drawings()
-        detached = _detached(source, page, dx, paths)
-        detached.extend(_underlines(source, page, dx, paths))
-        detached.extend(
-            _parameter_strokes(page, dx, paths, context.parameters.get(page.number + 1))
-        )
-        outlines, spacing = callout_repairs(source, page, dx, paths)
+        detached = _detached(source, page, paths)
+        detached.extend(_underlines(source, page, paths))
+        detached.extend(_parameter_strokes(page, paths, context.parameters.get(page.number + 1)))
+        outlines, spacing = callout_repairs(source, page, paths)
         detached.extend(outlines)
         moves = []
-        for line, hits in table_contacts(page, dx, paths):
+        for line, hits in table_contacts(page, 0, paths):
             if line["rect"] in detached:
                 continue
-            y = _table_clearance(source, page, dx, line, hits, paths)
+            y = _table_clearance(source, page, line, hits, paths)
             if y is not None:
                 moves.append((line["rect"], y, line["width"]))
         for drawing, crossed, spans, _ in crossed_rules(page, paths):
             # A detached underline is removed, never moved as a separator.
             if drawing["rect"] in detached:
                 continue
-            y = _position(source, page, dx, drawing, crossed, spans, paths)
+            y = _position(source, page, drawing, crossed, spans, paths)
             if y is not None:
                 moves.append((drawing["rect"], y, drawing["width"]))
         accents = context.accents.get(page.number + 1)
-        title = _framed_title(source, page, dx, paths, detached)
-        shifts = joined_citations(source, page, dx, paths)
+        title = _framed_title(source, page, paths, detached)
+        shifts = joined_citations(source, page, paths)
         shifts.extend(spacing)
-        shifts.extend(_wrapped_labels(source, page, dx, paths))
-        shifts.extend(prose_spacing(source, page, dx))
+        shifts.extend(_wrapped_labels(source, page, paths))
+        shifts.extend(prose_spacing(source, page))
         if not moves:
-            shifts.extend(_center_headings(source, page, dx, paths))
-            shifts.extend(_paired_baselines(source, page, dx, paths))
+            shifts.extend(_center_headings(source, page, paths))
+            shifts.extend(_paired_baselines(source, page, paths))
         if title and not moves:
             shifts.extend(title)
         painted = [p for p in paths if p["type"] in {"s", "f"}]
-        cells = list(overrunning_cells(page, dx, painted)) if not (moves or detached) else []
+        cells = list(overrunning_cells(page, 0, painted)) if not (moves or detached) else []
         if not moves and not detached and not accents and not shifts and not cells:
             continue
         masks = [
@@ -880,11 +853,11 @@ def _adjust(document, original, offset, context):
                 for xr in [*pg.get_contents(), *(r[0] for r in pg.get_xobjects())]
             )
         if shifts:
-            changes += move_glyph_runs(page, dx, shifts, uses)
+            changes += move_glyph_runs(page, shifts, uses)
         if accents:
-            changes += restore_accents(source, page, dx, accents, uses)
+            changes += restore_accents(source, page, accents, uses)
         if cells:
-            changes += fit_cells(source, page, dx, painted, cells, uses)
+            changes += fit_cells(source, page, painted, cells, uses)
         if not moves and not detached:
             continue
         before = _proof(page, masks)
@@ -897,24 +870,18 @@ def _adjust(document, original, offset, context):
         if detached and any(path["rect"] in detached for path in page.get_drawings()):
             return 0
         changes += len(moves) + len(detached)
-    return changes + _orient_fonts(document, original, offset)
+    return changes + _orient_fonts(document, original)
 
 
-def repair_reflow(
-    source_path: Path, artifacts: dict[str, Path], context: SourcePages | None = None
-) -> int:
-    """Keep text and links intact and edit only source-confirmed glyphs and paths."""
-    total = 0
-    with pdf.open(source_path) as original:
-        for kind, path in artifacts.items():
-            with pdf.open(path) as doc:
-                if doc.page_count != original.page_count:
-                    continue
-                count = _adjust(doc, original, int(kind == "bilingual"), context or SourcePages())
-                if not count:
-                    continue
-                temporary = path.with_name(f".{path.name}.rules.partial.pdf")
-                doc.save(temporary, garbage=0, deflate=True)
-            os.replace(temporary, path)
-            total += count
-    return total
+def repair_reflow(source_path: Path, path: Path, context: SourcePages | None = None) -> int:
+    """Apply source-confirmed edits in the translation's own frame before assembly."""
+    with pdf.open(source_path) as original, pdf.open(path) as doc:
+        if doc.page_count != original.page_count:
+            return 0
+        count = _adjust(doc, original, context or SourcePages())
+        if not count:
+            return 0
+        temporary = path.with_name(f".{path.name}.rules.partial.pdf")
+        doc.save(temporary, garbage=0, deflate=True)
+    os.replace(temporary, path)
+    return count

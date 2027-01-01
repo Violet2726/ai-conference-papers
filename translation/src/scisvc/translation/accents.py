@@ -18,15 +18,15 @@ class Glyph(NamedTuple):
     size: float
 
 
-def traced_glyphs(page, left=0.0):
+def traced_glyphs(page):
     for span in page.get_texttrace():
         for code, gid, at, _ in span["chars"]:
-            if at[0] >= left and 0 <= code <= 0x10FFFF:
+            if at[0] >= 0 and 0 <= code <= 0x10FFFF:
                 yield Glyph((span["font"], chr(code)), at, span["size"]), gid
 
 
-def glyphs(page, left=0.0):
-    return [glyph for glyph, _ in traced_glyphs(page, left)]
+def glyphs(page):
+    return [glyph for glyph, _ in traced_glyphs(page)]
 
 
 def _wide_pairs(page, left=0.0):
@@ -136,11 +136,11 @@ def _wide_bases(original, translated, pairs):
     return moved
 
 
-def _pairs(page, left=0):
+def _pairs(page):
     return [
         tuple(Glyph((s["font"], c["c"]), c["origin"], s["size"]) for c, s in pair)
         for line in glyph_lines(page)
-        for pair in accent_pairs(line, left)
+        for pair in accent_pairs(line)
     ]
 
 
@@ -224,7 +224,7 @@ def floating_marks(page, lines, prose):
             yield from boxes
 
 
-def reattachments(source, page, dx, absent=None):
+def reattachments(source, page, absent=None):
     """Prove displaced marks by the ordered glyphs in each original font.
 
     An overlay can be extracted as a line above its formula. Reflow then
@@ -232,12 +232,12 @@ def reattachments(source, page, dx, absent=None):
     to the nearest letter, which can be an unrelated variable.
     """
     pairs = _pairs(source)
-    old, new = glyphs(source), glyphs(page, dx)
+    old, new = glyphs(source), glyphs(page)
     # The compositor can move all wide hats to the start of their paragraph,
     # ahead of unrelated single-letter accents in the same source page.
     ordinary = _accent_moves(old, new, pairs, absent, False)
     if absent:
-        attached = _pairs(page, dx)
+        attached = _pairs(page)
         # A sentence can move another, already marked, variable in front
         # of the missing one. Do not spend its accent on the first match.
         if not ordinary or any(mark in ordinary for mark, _ in attached):
@@ -247,16 +247,16 @@ def reattachments(source, page, dx, absent=None):
         if any(mark == "\ufffd" for mark, _ in absent):
             # The same replacement character can represent a hat, an
             # operator or several different delimiters in an extension font.
-            ordinary = _encoded_accents(source, page, dx, pairs, attached, absent)
+            ordinary = _encoded_accents(source, page, pairs, attached, absent)
     return ordinary | _accent_moves(old, new, list(_wide_pairs(source)), absent, True)
 
 
-def _encoded_accents(source, page, dx, pairs, attached, absent):
+def _encoded_accents(source, page, pairs, attached, absent):
     """Distinguish unencoded marks by glyph ID in the same embedded program."""
     wanted = [(a, b) for a, b in pairs if (a.key[1], b.key[1]) in absent]
     if not wanted:
         return {}
-    old, new = dict(traced_glyphs(source)), dict(traced_glyphs(page, dx))
+    old, new = dict(traced_glyphs(source)), dict(traced_glyphs(page))
     if any(g not in old for pair in wanted for g in pair):
         return {}
     programs = _programs(source, wanted)

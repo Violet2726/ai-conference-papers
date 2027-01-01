@@ -192,13 +192,12 @@ def restore_font_maps(document: pdf.Document, originals: FontMaps) -> int:
     return len(restored)
 
 
-def restore_font_files(paths, originals: FontMaps) -> None:
+def restore_font_file(path: Path, originals: FontMaps) -> None:
     """Commit text mapping separately. A rejected layout repair must roll back cleanly."""
     if not originals:
         return
-    for path in paths:
-        temporary = path.with_suffix(".index.pdf")
-        with pdf.open(path) as doc:
-            restore_font_maps(doc, originals)
-            doc.save(temporary, garbage=1, deflate=True)
-        os.replace(temporary, path)
+    temporary = path.with_suffix(".index.pdf")
+    with pdf.open(path) as doc:
+        restore_font_maps(doc, originals)
+        doc.save(temporary, garbage=1, deflate=True)
+    os.replace(temporary, path)

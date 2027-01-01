@@ -474,10 +474,9 @@ def test_reflow_binds_a_displaced_accent_in_reading_order_without_touching_other
     output = tmp_path / "translated.pdf"
     context = write(source)
     assert context.accents == {1: {("^", "f"): 1}}
-    paths = {"monolingual": output}
     write(output, detached=True)
-    assert repair_reflow(source, paths, context) == 1
-    assert repair_reflow(source, paths, context) == 0
+    assert repair_reflow(source, output, context) == 1
+    assert repair_reflow(source, output, context) == 0
     with pymupdf.open(source) as ref, pymupdf.open(output) as doc:
         assert doc[0].get_pixmap().digest == ref[0].get_pixmap().digest
         assert doc[0].get_text() == ref[0].get_text()
@@ -488,7 +487,7 @@ def test_reflow_binds_a_displaced_accent_in_reading_order_without_touching_other
         context = write(source, shared=shared)
         write(output, detached=True, duplicate=not shared, shared=shared)
         before = output.read_bytes()
-        assert repair_reflow(source, paths, context) == 0
+        assert repair_reflow(source, output, context) == 0
         assert output.read_bytes() == before
 
 
@@ -537,12 +536,12 @@ def test_detached_accents_require_unchanged_formula_context_when_other_variables
         accents, "accent_pairs", lambda _, left=0: [(pair(m), pair(a)), (pair(n), pair(b))]
     )
     monkeypatch.setattr(accents, "glyphs", lambda doc, *_: doc)
-    assert accents.reattachments(source, target, 0) == {target[0]: (a, a.at)}
+    assert accents.reattachments(source, target) == {target[0]: (a, a.at)}
     target[2] = glyph("5", 26)
-    assert not accents.reattachments(source, target, 0)
+    assert not accents.reattachments(source, target)
     # A reordered base at the accent itself has no trustworthy placement.
     uncertain = [glyph("^", 5), y, *suffix, x, a, n, b]
-    assert not accents.reattachments(source, uncertain, 0)
+    assert not accents.reattachments(source, uncertain)
 
 
 def test_fraction_arguments_keep_their_fences_across_extraction_lines():
@@ -806,8 +805,8 @@ def test_a_reordered_intact_accent_cannot_be_loaned_to_a_different_variable(monk
     monkeypatch.setattr(
         m, "_pairs", lambda page, *_: [(first, base), (second, z)] if page is old else [(second, z)]
     )
-    assert m.reattachments(old, new, 0, {("^", "q")}) == {floating: (q, (98, 28))}
-    assert not m.reattachments(old, new[:-1] + [g("j", 104, 32, 7)], 0, {("^", "q")})
+    assert m.reattachments(old, new, {("^", "q")}) == {floating: (q, (98, 28))}
+    assert not m.reattachments(old, new[:-1] + [g("j", 104, 32, 7)], {("^", "q")})
 
 
 def test_a_cited_numeric_name_keeps_its_suffix_but_not_a_footnote_or_count():
@@ -992,7 +991,7 @@ def test_scale_of_a_fixed_mark_requires_the_original_glyph_and_font(monkeypatch)
     monkeypatch.setattr(a, "_programs", lambda page, pairs: fonts)
 
     def moves():
-        return a._encoded_accents(trace, target, 0, [(mark, base)], [], {("\ufffd", "T")})
+        return a._encoded_accents(trace, target, [(mark, base)], [], {("\ufffd", "T")})
 
     assert moves() == {mark: (new, (34.8, 22.4))}
     target[mark] = 41

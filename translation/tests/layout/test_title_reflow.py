@@ -3,6 +3,7 @@
 import pymupdf as pdf
 import pytest
 
+from scisvc.translation.engine import assemble_editions
 from scisvc.translation.rules import repair_reflow
 
 TITLE = "面向车辆路径问题的划分与导航解耦"
@@ -38,29 +39,22 @@ def framed(path, *, rendered=False, obstruction=False):
         doc.save(path)
 
 
-@pytest.mark.parametrize("dual", [True, False])
-def test_single_ideograph_fits_an_isolated_title_without_changing_the_original(tmp_path, dual):
+def test_single_ideograph_fits_an_isolated_title_without_changing_the_original(tmp_path):
     original, target = tmp_path / "src.pdf", tmp_path / "out.pdf"
     framed(original)
     framed(target, rendered=True)
-    if dual:
-        with pdf.open(original) as src, pdf.open(target) as copy, pdf.open() as doc:
-            target = tmp_path / "dual.pdf"
-            page = doc.new_page(width=800, height=720)
-            page.show_pdf_page(pdf.Rect(0, 0, 400, 720), src, 0)
-            page.show_pdf_page(pdf.Rect(400, 0, 800, 720), copy, 0)
-            doc.save(target)
-    paths = {"bilingual" if dual else "monolingual": target}
-    with pdf.open(target) as doc:
+    with pdf.open(target) as doc, pdf.open(original) as source:
         assert TITLE not in doc[0].get_text()
-        original_half = doc[0].get_pixmap(clip=pdf.Rect(0, 0, 400, 720)).digest
-    assert repair_reflow(original, paths) == 1
-    assert repair_reflow(original, paths) == 0
-    with pdf.open(target) as doc:
-        page = doc[0]
-        assert TITLE in page.get_text()
-        if dual:
-            assert page.get_pixmap(clip=pdf.Rect(0, 0, 400, 720)).digest == original_half
+        original_half = source[0].get_pixmap().digest
+    assert repair_reflow(original, target) == 1
+    assert repair_reflow(original, target) == 0
+    editions = assemble_editions(original, target, ["monolingual", "bilingual"])
+    for kind, path in editions.items():
+        with pdf.open(path) as doc:
+            page = doc[0]
+            assert TITLE in page.get_text()
+            if kind == "bilingual":
+                assert page.get_pixmap(clip=pdf.Rect(0, 0, 400, 720)).digest == original_half
 
 
 @pytest.mark.parametrize(("letters", "expected"), [("ACT", 3), ("ALT", 0)])
@@ -79,7 +73,7 @@ def test_detached_initials_require_the_complete_author_acronym(tmp_path, letters
                     (x, 82), (x + pdf.get_text_length(word[0], fontsize=14), 82), width=0.5
                 )
             doc.save(path)
-    assert repair_reflow(source, {"monolingual": target}) == expected
+    assert repair_reflow(source, target) == expected
     with pdf.open(target) as doc:
         assert len(doc[0].get_drawings()) == 3 - expected
         assert "Translated heading" in doc[0].get_text()
@@ -90,7 +84,7 @@ def test_framed_heading_does_not_move_over_graphics(tmp_path):
     framed(original)
     framed(target, rendered=True, obstruction=True)
     before = target.read_bytes()
-    assert repair_reflow(original, {"monolingual": target}) == 0
+    assert repair_reflow(original, target) == 0
     assert before == target.read_bytes()
 
 
@@ -121,12 +115,12 @@ def test_heading_needs_two_matching_rules_and_clear_space(tmp_path, obstacle):
     with pdf.open(out) as doc:
         assert rule_collision_pages(doc) == [1]
         text = doc[0].get_text()
-    changes = repair_reflow(source, {"monolingual": out})
+    changes = repair_reflow(source, out)
     assert changes == (0 if obstacle else 1)
     with pdf.open(out) as doc:
         assert doc[0].get_text() == text
         assert rule_collision_pages(doc) == ([1] if obstacle else [])
-    assert repair_reflow(source, {"monolingual": out}) == 0
+    assert repair_reflow(source, out) == 0
 
 
 @pytest.mark.parametrize("case", ["complete", "missing bottom", "link", "excess"])
@@ -166,11 +160,11 @@ def test_overhanging_cell_keeps_its_formula_and_proves_the_source_frame(tmp_path
         assert rule_collision_pages(doc) == [1]
         other = doc[0].get_pixmap(clip=pdf.Rect(188, 0, 360, 260)).digest
     before = out.read_bytes()
-    edits = repair_reflow(orig, {"monolingual": out})
+    edits = repair_reflow(orig, out)
     if case != "complete":
         assert edits == 0 and out.read_bytes() == before
         return
-    assert edits == 1 and not repair_reflow(orig, {"monolingual": out})
+    assert edits == 1 and not repair_reflow(orig, out)
     with pdf.open(out) as doc:
         assert doc[0].get_text() == text
         assert doc[0].get_pixmap(clip=pdf.Rect(188, 0, 360, 260)).digest == other

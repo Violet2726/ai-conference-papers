@@ -10,6 +10,7 @@ from scisvc.translation.callouts import (
     marked_examples,
     reserve_quoted_fields,
 )
+from scisvc.translation.engine import assemble_editions
 from scisvc.translation.formula_boxes import glyph_lines
 from scisvc.translation.rules import repair_reflow
 from scisvc.translation.structure import _commands
@@ -25,20 +26,21 @@ def tag(page, x, y, ink, text="Query", *, move=0, color=None):
 
 
 def test_translated_side_only_drops_stale_outlines_and_keeps_stationary_ink(tmp_path):
-    source, target = tmp_path / "original.pdf", tmp_path / "spread.pdf"
+    source, target = tmp_path / "original.pdf", tmp_path / "mono.pdf"
+    text = ""
     for path in (source, target):
         with pdf.open() as doc:
-            page = doc.new_page(width=200 if path == source else 400, height=200)
-            for dx in range(0, int(page.rect.width), 200):
-                tag(page, dx + 34, 40, BLUE, move=65 if dx else 0)
-                tag(page, dx + 34, 70, BLUE)
-                tag(page, dx + 34, 100, RED, color=BLUE, move=65 if dx else 0)
-                page.draw_rect((dx + 32.5, 125, dx + 64, 134), color=BLUE)
-            if path == target:
-                text = page.get_text()
+            page = doc.new_page(width=200, height=200)
+            move = 65 if path == target else 0
+            tag(page, 34, 40, BLUE, move=move)
+            tag(page, 34, 70, BLUE)
+            tag(page, 34, 100, RED, color=BLUE, move=move)
+            page.draw_rect((32.5, 125, 64, 134), color=BLUE)
+            text += page.get_text()
             doc.save(path)
-    assert repair_reflow(source, {"bilingual": target}) == 1
-    with pdf.open(target) as doc:
+    assert repair_reflow(source, target) == 1
+    spread = assemble_editions(source, target, ["bilingual"])["bilingual"]
+    with pdf.open(spread) as doc:
         page = doc[0]
         rects = [r for r, _ in frames(page.get_drawings())]
         assert page.get_text() == text
@@ -63,7 +65,7 @@ def test_reused_chart_forms_and_a_white_backdrop_do_not_pin_detached_frames(tmp_
     with pdf.open(target) as doc:
         clip = pdf.Rect(0, 86, 200, 154)
         plot = doc[0].get_pixmap(clip=clip).digest
-    assert repair_reflow(source, {"monolingual": target}) == 1
+    assert repair_reflow(source, target) == 1
     with pdf.open(target) as doc:
         assert doc[0].get_pixmap(clip=clip).digest == plot
         assert len(list(frames(doc[0].get_drawings()))) == 1
@@ -131,7 +133,7 @@ def test_translated_spacing_cannot_cover_the_next_fixed_example():
 
         def moves(step, **kwargs):
             page = draw(doc, step, **kwargs)
-            return callout_repairs(doc[0], page, 0, page.get_drawings())[1]
+            return callout_repairs(doc[0], page, page.get_drawings())[1]
 
         assert [delta for _, _, delta in moves(14)] == [-3, -6, -3, -6]
         assert not moves(11.5)
@@ -195,9 +197,9 @@ def test_real_underscore_strokes_are_claimed_only_by_a_complete_verified_name():
         masked, slots = protect("Set " + text)
         assert restore(masked, slots) == "Set " + text and "learn" not in masked
         names = ctx.source.parameters[1]
-        assert not list(_parameter_strokes(page, 0, page.get_drawings(), names))
+        assert not list(_parameter_strokes(page, page.get_drawings(), names))
         page.insert_text((48, 120), "learn_rate")
-        assert len(list(_parameter_strokes(page, 0, page.get_drawings(), names))) == 1
+        assert len(list(_parameter_strokes(page, page.get_drawings(), names))) == 1
         page.insert_text((48, 166), "We learn rate information.")
         ambiguous = DocumentContext.read(doc)
         assert ambiguous.vocabulary.restore_glued_spaces(value) == value

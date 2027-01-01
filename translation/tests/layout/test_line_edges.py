@@ -233,12 +233,11 @@ def test_grouped_font_codes_join_only_an_attested_acronym_in_clear_space(tmp_pat
     ]
     _sheet(out, rows, obstacle=case == "blocked")
     original = out.read_bytes()
-    files = {"monolingual": out}
-    assert repair_reflow(src, files) == int(case == "word")
+    assert repair_reflow(src, out) == int(case == "word")
     if case != "word":
         assert original == out.read_bytes()
         return
-    assert repair_reflow(src, files) == 0
+    assert repair_reflow(src, out) == 0
     with pdf.open(out) as doc:
         a, b = doc[0].get_text().splitlines()
         assert a.rstrip() == rows[0][2] + "CD"
@@ -265,9 +264,8 @@ def test_consecutive_broken_quantities_keep_the_operators_and_text_layer(tmp_pat
         (52, 102, "%。观测数据来自不同独立实验。"),
     ]
     _sheet(out, rows)
-    files = {"monolingual": out}
-    assert repair_reflow(src, files) == 1
-    assert repair_reflow(src, files) == 0
+    assert repair_reflow(src, out) == 1
+    assert repair_reflow(src, out) == 0
     with pdf.open(out) as doc:
         lines = doc[0].get_text().splitlines()
         assert lines == [
@@ -304,7 +302,7 @@ def test_unit_requires_local_source_and_free_unlinked_space(tmp_path, case):
             page.draw_rect((end + 1, 52, end + 5, 59), fill=(0, 0, 0))
             doc.saveIncr()
     original = out.read_bytes()
-    assert repair_reflow(src, {"monolingual": out}) == 0
+    assert repair_reflow(src, out) == 0
     assert out.read_bytes() == original
 
 
@@ -326,7 +324,7 @@ def test_hanging_pair_cannot_take_a_glyph_from_the_opposite_column(tmp_path, shi
     with pdf.open(out) as doc:
         before = doc[0].get_text("blocks")
     assert before[0][2] + 5.4 > before[2][0]
-    assert repair_reflow(src, {"monolingual": out}) == 1
+    assert repair_reflow(src, out) == 1
     with pdf.open(out) as doc:
         after = doc[0].get_text("blocks")
         assert before[2] == after[2]

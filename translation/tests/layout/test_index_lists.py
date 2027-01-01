@@ -84,7 +84,7 @@ def test_alarm_requires_the_same_subscripts_with_a_lost_separator():
 
 
 def test_index_restoration_covers_every_copy_and_rejects_a_different_font(tmp_path):
-    from scisvc.translation.font_maps import restore_font_files
+    from scisvc.translation.font_maps import restore_font_file
 
     src, projected, dual = [tmp_path / f"{name}.pdf" for name in ("source", "temporary", "dual")]
     _sample(src)
@@ -98,8 +98,8 @@ def test_index_restoration_covers_every_copy_and_rejects_a_different_font(tmp_pa
         other = {("Other", kind, data): original for (_, kind, data), original in maps.items()}
         with pytest.raises(ServiceError):
             restore_font_maps(doc, other)
-    restore_font_files([projected, dual], maps)
     for path in (projected, dual):
+        restore_font_file(path, maps)
         with pdf.open(path) as doc:
             assert all(page.get_text().strip() == "xj,i" for page in doc)
             assert not doc.is_repaired
@@ -148,7 +148,7 @@ def test_tight_index_in_a_math_font_can_share_an_affiliation_separator(monkeypat
 
 @pytest.mark.parametrize("differences", ["44 /comma", "44 /comma 91 /comma", "44 /comma 44 /comma"])
 def test_explicit_type1_comma_projection_is_sparse_and_reversible(tmp_path, differences):
-    from scisvc.translation.font_maps import restore_font_files
+    from scisvc.translation.font_maps import restore_font_file
 
     src, projected = tmp_path / "source.pdf", tmp_path / "projected.pdf"
     with pdf.open() as doc:
@@ -176,7 +176,7 @@ def test_explicit_type1_comma_projection_is_sparse_and_reversible(tmp_path, diff
     with pdf.open(projected) as doc:
         assert "xj，i" in doc[0].get_text()
         assert doc[0].get_pixmap().samples == ink
-    restore_font_files([projected], maps)
+    restore_font_file(projected, maps)
     with pdf.open(projected) as doc:
         assert doc.xref_get_key(font, "ToUnicode")[0] == "null"
         assert doc[0].get_text() == text
