@@ -9,7 +9,7 @@ from itertools import pairwise
 from scisvc.literals import specimen
 from scisvc.protection import ACRONYM
 from scisvc.quality.claims import shared_gain_clauses
-from scisvc.quality.measurements import misplaced_results
+from scisvc.quality.results import misplaced_results
 from scisvc.text_shape import (
     ENGINE_PLACEHOLDER_PATTERN,
     IDENTIFIER_WITH_DIGIT_PATTERN,

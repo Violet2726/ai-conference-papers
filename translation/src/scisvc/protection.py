@@ -7,6 +7,7 @@ from decimal import Decimal
 
 from scisvc.errors import ServiceError
 from scisvc.literals import _literal_spans, _visible_stream
+from scisvc.quality.results import score_bindings
 from scisvc.text_shape import (
     AUTHOR_YEAR_CITATION,
     CITATION_YEAR,
@@ -300,7 +301,7 @@ def introduced_name(title: str, body: str) -> str:
 
 
 def _protected_spans(
-    text: str, formulas: dict[str, str] | None, name: str = ""
+    text: str, formulas: dict[str, str] | None, name: str, scores: dict[tuple[int, int], str]
 ) -> list[tuple[int, int]]:
     # Single-letter units can also be prose or variables in a markerized formula.
     visible_text, visible_offsets, visible_runs = _visible_stream(text)
@@ -364,6 +365,7 @@ def _protected_spans(
     if marker := ENUMERATED_ROW.match(visible_text):
         spans.append((visible_offsets[0], visible_offsets[marker.end() - 1] + 1))
     spans.extend(_split_delimiters(text))
+    spans.extend(scores)
     # Literal markup and syntax are read from the original. Measurements
     # and split operators depend on the visible order across style boundaries.
     for pattern in (MARKER_PATTERN, CODE_PATTERN, _FRACTION, DOTTED_LEADERS_PATTERN, _LABEL_LIST):
@@ -684,14 +686,15 @@ def protect(
     No global counter, cross-job table or opaque model-facing nonce is needed.
     """
     text = separate_model_name(text)
-    spans = _protected_spans(text, formulas, name)
+    scores = score_bindings(text) if translate_counts else {}
+    spans = _protected_spans(text, formulas, name, scores)
     tokens: dict[str, str] = {}
     parts = []
     cursor = 0
     for i, (left, right) in enumerate(spans):
         token = f"[[V{start + i}]]"
         parts.extend((text[cursor:left], token))
-        value = text[left:right]
+        value = scores.get((left, right), text[left:right])
         # Only an isolated numeric slot can consume the following
         # magnitude. Formulas, literal templates and URLs stay opaque.
         if (

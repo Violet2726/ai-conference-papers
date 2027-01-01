@@ -1,0 +1,123 @@
+import json
+
+import pytest
+
+from scisvc.protection import protect, restore
+from scisvc.quality.claims import margin_roles, needs_claim_review
+from scisvc.quality.results import result_alignment, results_by_setting
+from scisvc.translation.paragraphs import validate_candidate
+from scisvc.translation.recovery import restore_model_text
+from scisvc.translation.roles import label_expressions
+from tests.translation.support import _translator_with_completion
+
+
+def test_scores_keep_their_named_scale_and_dense_batch_ids(monkeypatch):
+    source = "We obtain 62.4 mAP on COCO and 63.8 mAP on VOC12."
+    text, slots = label_expressions(*protect(source, translate_counts=True, start=18))
+    assert text == (
+        "We obtain [[Score_V18]] on [[Setting_V19]] and [[Score_V20]] on [[Setting_V21]]."
+    )
+    assert list(slots.values()) == ["62.4 mAP", "COCO", "63.8 mAP", "VOC12"]
+    assert restore(text, slots) == source
+    assert results_by_setting(text, slots) == {
+        "Setting_V19": "Score_V18",
+        "Setting_V21": "Score_V20",
+    }
+    session = _translator_with_completion(monkeypatch, lambda *a, **kw: pytest.fail("model call"))
+    translated, _ = restore_model_text(
+        session, "我们在[[V18]]上得到[[V19]]，在[[V21]]上得到[[V20]]。", text, slots
+    )
+    assert translated == "我们在COCO上得到62.4 mAP，在VOC12上得到63.8 mAP。"
+    assert result_alignment(source, translated) is True
+
+
+def test_unscoped_repeated_measure_is_still_a_score():
+    source = "The methods yield 51.9 BLEU on WMT14 and 52.2 BLEU, respectively."
+    text, slots = protect(source, translate_counts=True)
+    assert list(slots.values()) == ["51.9 BLEU", "WMT14", "52.2 BLEU"]
+    assert restore(text, slots) == source
+    assert not results_by_setting(text, slots)
+
+
+def test_complete_scores_preserve_relative_gain_roles_and_leave_other_sentences_alone():
+    source = "We surpass BASE by 2.5% AP on SET1. We then measured 0.7 AP."
+    text, slots = label_expressions(*protect(source, translate_counts=True))
+    assert margin_roles(text, slots) == ["Score_V2"]
+    assert slots["[[Score_V2]]"] == "2.5% AP"
+    assert "0.7 AP" not in slots.values()
+    assert restore(text, slots) == source
+
+
+@pytest.mark.parametrize(
+    "original",
+    [
+        "We train 4 CNN on DATA-B.",
+        "The value in 2022 USD for COST-X.",
+        "We scored 45.1 on the first and 92.0 on the other.",
+        "We report 38.2, 45.6 and 50.3 FPS for CPU, GPU and FPGA, respectively.",
+        "The authors report 4.2 ± 0.8 SD.",
+        "The range was 1.5-2.5 mAP on COCO.",
+        "The difference was 2.5e-10 mAP on COCO.",
+    ],
+)
+def test_do_not_invent_bindings_for_ambiguous_measurements(original):
+    text, slots = label_expressions(*protect(original, translate_counts=True))
+    assert restore(text, slots) == original
+    assert not any("Score_" in key or "Setting_" in key for key in slots)
+
+
+PAIR = "This reduces performance by 7.2% Macro F1 and MCC on SET-A and 2.5% in SET-B accuracy."
+RIGHT = "在 SET-A 上，Macro F1 和 MCC 下降了 7.2%，在 SET-B 上，准确率下降了 2.5%。"
+
+
+def test_only_explicit_unique_evidence_can_resolve_a_measurement_binding():
+    good = "在 SET-B 上的准确率下降了 2.5%，在 SET-A 上的宏平均 F1 和 MCC 下降了 7.2%。"
+    wrong = "在 SET-A 上的宏平均 F1 下降了 7.2%，在 SET-B 上的 MCC 和准确率下降了 2.5%。"
+    assert result_alignment(PAIR, good) is True
+    assert result_alignment(PAIR, RIGHT) is True
+    assert result_alignment(PAIR, wrong) is False
+    assert needs_claim_review(PAIR, wrong)
+    exchanged = good.replace("SET-B", "@").replace("SET-A", "SET-B").replace("@", "SET-A")
+    assert result_alignment(PAIR, exchanged) is False
+    assert result_alignment(PAIR, "在 SET-A 和 SET-B 上两组指标分别下降了 7.2% 和 2.5%。") is None
+    assert result_alignment(PAIR, good.replace("MCC", "")) is None
+    assert result_alignment(PAIR, good + "MCC 的定义如下。") is None
+    assert result_alignment(PAIR, good.replace("2.5%", "12.5%")) is None
+
+
+@pytest.mark.parametrize(
+    ("revision", "accepted"),
+    [
+        (
+            "在[[Setting_V5]]上的准确率下降了[[Value_V4]]，在[[Setting_V3]]上的[[Measure_V2]]下降了[[Value_V1]]。",
+            True,
+        ),
+        ("在[[V3]]上的[[V2]]下降了[[V4]]，在[[V5]]上的准确率下降了[[V1]]。", False),
+        ("在[[V3]]上的[[V2]]下降了[[V1]]，在[[V5]]上的准确率下降了[[V4]]。", True),
+        ("[[V3]]和[[V5]]上的[[V2]]及准确率分别下降了[[V1]]和[[V4]]。", False),
+        ("", False),
+    ],
+)
+def test_reassignment_gets_one_independent_revision_and_needs_positive_evidence(
+    monkeypatch, revision, accepted
+):
+    calls = []
+
+    def complete(messages, **opts):
+        calls.append(opts)
+        data = json.loads(messages[-1]["content"])
+        assert not data["candidate"]
+        assert data["results_by_setting"] == {
+            "Setting_V3": "Value_V1 Measure_V2",
+            "Setting_V5": "Value_V4",
+        }
+        return json.dumps({"translation": revision})
+
+    session = _translator_with_completion(monkeypatch, complete)
+    protected, slots = session._protect_engine_input(PAIR)
+    assert slots["[[Measure_V2]]"] == "Macro F1 和 MCC"
+    draft = "在[[V3]]上表现下降了[[V1]]，在[[V5]]上的[[V2]]准确率下降了[[V4]]。"
+    result = validate_candidate(session, PAIR, protected, draft, slots)
+    assert len(calls) == 1
+    assert result_alignment(PAIR, result) is accepted
+    assert needs_claim_review(PAIR, result) is not accepted

@@ -23,10 +23,12 @@ from scisvc.quality.claims import (
 )
 from scisvc.quality.language import incomplete_clause, unfinished_link
 from scisvc.quality.measurements import bind_timings, timing_alignment
+from scisvc.quality.results import result_alignment
 from scisvc.quality.rich_text import fit_formula_styles, space_rich_boundaries
 from scisvc.translation.contents import _render_dotted_leaders
 from scisvc.translation.markers import (
     normalize_marker_context,
+    restore_marker_labels,
 )
 from scisvc.translation.pieces import (
     _split_pieces,
@@ -253,30 +255,39 @@ def validate_candidate(
     # restored output still has measurable rates and the fresh translation
     # below needs only the source. Never send the rejected text for review.
     timing = timing_alignment(source, translated) is False
+    results = result_alignment(source, translated) is False
     margin = misplaced_margin(source, translated)
-    if unfinished or timing or margin or (conflict and needs_claim_review(source, translated)):
+    if (
+        unfinished
+        or timing
+        or results
+        or margin
+        or (conflict and needs_claim_review(source, translated))
+    ):
         # The first candidate passed every structural check. Try once,
         # keeping it for review if the edit loses content or introduces
         # a new warning. Never start a cascade of speculative repairs.
         try:
             grouped = bind_timings(protected_source, markers) if timing else None
             prompt, slots = grouped or (protected_source, markers)
-            if conflict and not timing and not margin:
+            if conflict and not timing and not results and not margin:
                 revision = review_predicate(session, candidate, conflict)
             else:
                 revision = repair_translation(
                     session,
                     prompt,
                     # Do not prime a new translation with the wrong assignments.
-                    "" if timing else candidate,
+                    "" if timing or results else candidate,
                     slots,
                     validation_details={
                         "incomplete_clause": bool(unfinished),
                         "changed_timing": bool(timing),
+                        "changed_results": results,
                         "changed_margin": margin,
                         "bound_rates": bool(grouped),
                     },
                 )
+            revision = restore_marker_labels(revision, slots)
             revised = restore(normalize_marker_context(revision, prompt, slots), slots)
             revised = fit_formula_styles(source, revised)
             validate_paragraph(
@@ -289,6 +300,7 @@ def validate_candidate(
             if (
                 not incomplete_clause(source, revised)
                 and (not timing or timing_alignment(source, revised) is True)
+                and (not results or result_alignment(source, revised) is True)
                 and (not margin or margins_confirmed(source, revised))
                 and not needs_claim_review(source, revised)
                 and not reversed_condition(source, revised)

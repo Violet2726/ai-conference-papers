@@ -7,10 +7,10 @@ from collections import Counter
 from scisvc.quality.measurements import (
     NUMBER,
     measurement_changed,
-    misplaced_results,
     timing_alignment,
 )
 from scisvc.quality.numbers import FACTOR_OF
+from scisvc.quality.results import measured_value, misplaced_results, result_alignment
 from scisvc.text_shape import ENGINE_PLACEHOLDER_PATTERN, MARKER_PATTERN, RICH_TAG_PATTERN
 
 _SENTENCE = re.compile(r"[。!?！？]+|(?<!\d)\.|\.(?!\d)|[\n\r]{2,}")
@@ -89,7 +89,7 @@ def margin_roles(source: str, markers: dict[str, str]) -> list[str]:
         value = RICH_TAG_PATTERN.sub("", markers.get(slot[0], "")).strip()
         if source[slot.end() : slot.end() + 12].lstrip().startswith(("%", "％")):
             value += "%"
-        if _PERCENT.fullmatch(value.lstrip("~≈∼")):
+        if _PERCENT.fullmatch(measured_value(value.lstrip("~≈∼"))):
             roles.append(slot[0][2:-2])
     return roles
 
@@ -488,6 +488,7 @@ def needs_claim_review(source: str, translated: str) -> bool:
     target = unicodedata.normalize("NFKC", RICH_TAG_PATTERN.sub("", translated))
     if (
         timing_alignment(source, target) is False
+        or result_alignment(source, target) is False
         or any(misplaced_results(source, target))
         or misplaced_margin(source, target)
         or _quantity_role_changed(source, target)

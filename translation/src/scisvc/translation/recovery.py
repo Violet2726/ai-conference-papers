@@ -297,6 +297,13 @@ def repair_translation(
             else ""
         )
         + (
+            " A result was attached to the wrong evaluation setting. Use results_by_setting "
+            "to write one explicit clause per setting, beginning 在 … 上. Keep the metric "
+            "names, values, qualifiers and direction of change together."
+            if details.get("changed_results")
+            else ""
+        )
+        + (
             " A percentage margin was made the object of comparison. Check "
             "improvement_over_baseline. Express each gain relative to the reference method, "
             "for example '与对照方法相比，该指标提高了 …'. Preserve the winning method, "
@@ -440,6 +447,7 @@ def repair_translation(
     if not translated.strip() and not (
         details.get("incomplete_clause")
         or details.get("changed_timing")
+        or details.get("changed_results")
         or details.get("changed_margin")
     ):
         session._record_repair_diagnostic(

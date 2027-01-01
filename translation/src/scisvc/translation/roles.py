@@ -10,6 +10,7 @@ from collections.abc import Iterable
 from scisvc.literals import specimen
 from scisvc.protection import ACRONYM, DIMENSION, MEASUREMENT, METRIC_RUN
 from scisvc.quality.claims import conditional_roles
+from scisvc.quality.results import result_roles
 from scisvc.text_shape import (
     ENGINE_PLACEHOLDER_PATTERN,
     MARKER_PATTERN,
@@ -67,7 +68,7 @@ def label_expressions(text: str, markers: dict[str, str]) -> tuple[str, dict[str
     Only competing expressions need disambiguating. The word travels in
     the protected marker in the user text and is never an instruction.
     """
-    labels = {}
+    labels = {token: f"[[{role}_{token[2:]}" for token, role in result_roles(text, markers).items()}
     for word, token in _BEFORE_EXPRESSION.findall(text):
         if word.casefold() not in FUNCTION_WORDS and (
             _movable(markers[token].strip(), word) or specimen(word, markers[token])

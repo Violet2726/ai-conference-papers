@@ -1,0 +1,202 @@
+"""Bind reported scores and metric names to their explicit evaluation settings."""
+
+import re
+from collections import Counter
+
+from scisvc.quality.measurements import _UNITS
+from scisvc.text_shape import MARKER_PATTERN, RICH_TAG_PATTERN
+
+# A reported quantity and its named context are different roles. Their
+# *order* is language-dependent. Do not infer a swap from order or from
+# proximity alone. Require a complete noun phrase on either side of the
+# source preposition and an explicit locative and result in the target.
+_SCALAR = r"[+−-]?\d+(?:\.\d+)?[%‰]?"
+_NAME = r"[A-Z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)*"
+_ABBREVIATION = r"[a-z]?[A-Z][A-Z0-9]{1,14}(?:-[A-Z0-9]{1,8})*"
+_METRIC = rf"(?:[A-Z][a-z]{{1,15}}[ -])?{_ABBREVIATION}"
+_PAIR = re.compile(rf"({_METRIC})\s+(and|or|&)\s+({_METRIC})")
+_SCALE = rf"(?:{_PAIR.pattern}|{_METRIC}|[a-zμ]{{1,10}})"
+_SCORE = re.compile(rf"(?<![\w.,+−-])({_SCALAR})\s+({_ABBREVIATION})(?![\w/-])")
+_PLACE = MARKER_PATTERN.pattern
+_RESULT = re.compile(
+    rf"(?<![\w.,+−-])(?P<value>{_SCALAR}|{_PLACE})"
+    rf"(?:\s+(?P<unit>{_SCALE}|{_PLACE}))?"
+    rf"\s+(?:on|for|in|using)\s+(?P<name>{_NAME}|{_PLACE})(?![\w-])"
+)
+_PREVIOUS_AMOUNT = re.compile(rf"({_SCALAR}|{_PLACE})\s*(?:,|,?\s+(?:and|or))\s*$")
+_NEXT_SETTING = re.compile(rf"\s*(?:,|,?\s+(?:and|or))\s+({_NAME}|{_PLACE})(?![\w-])")
+# A result may be a verbal predicate or the complement of a copula.
+# Keep every coordination outside the two arguments. Never cross another
+# slot, amount or clause boundary to find a plausible entity.
+_OUTCOME = (
+    r"(?:(?:达到|取得|获得|测得|录得|实现|得到)了?|"
+    r"的?(?:分值|得分|结果|表现|性能|成绩)?(?:分别)?[为是])"
+)
+
+
+def measured_value(value: str) -> str:
+    """A complete score can still represent a relative gain in its sentence."""
+    return score[1] if (score := _SCORE.fullmatch(value)) else value
+
+
+def _reports(source: str, markers: dict[str, str]):
+    for match in _RESULT.finditer(source):
+        amount = markers.get(match["value"], match["value"])
+        scale = markers.get(match["unit"], match["unit"]) or ""
+        entity = markers.get(match["name"], match["name"])
+        if not re.fullmatch(_NAME, entity) or not any(
+            c.isupper() or c.isdigit() for c in entity[1:]
+        ):
+            continue
+        if score := _SCORE.fullmatch(amount):
+            if scale:
+                continue
+            amount = score[1]
+        if not re.fullmatch(_SCALAR, amount) or amount.lstrip("+−-").isdecimal():
+            continue
+        # The last item of a list can carry a shared unit. Matching it
+        # to the first member of a second list reverses "respectively".
+        previous = _PREVIOUS_AMOUNT.search(source[max(0, match.start() - 64) : match.start()])
+        following = _NEXT_SETTING.match(source, match.end())
+        if (previous and re.fullmatch(_SCALAR, markers.get(previous[1], previous[1]))) or (
+            following and re.fullmatch(_NAME, markers.get(following[1], following[1]))
+        ):
+            continue
+        if scale and not (
+            re.fullmatch(_METRIC, scale)
+            or scale.lower() in _UNITS
+            or _PAIR.fullmatch(scale.replace(" 和 ", " and ").replace(" 或 ", " or "))
+        ):
+            continue
+        yield match
+
+
+def score_bindings(text: str) -> dict[tuple[int, int], str]:
+    """Group descriptors in the raw source before sequential marker IDs are allocated."""
+    bound = {}
+    known = {}
+    for match in _reports(text, {}):
+        unit = match["unit"]
+        if unit and (pair := _PAIR.fullmatch(unit)):
+            # Two named metrics can share one change. Keep the change
+            # separate so it can follow both names in Chinese.
+            join = " 或 " if pair[2] == "or" else " 和 "
+            bound[match.span("unit")] = pair[1] + join + pair[3]
+        elif unit and re.fullmatch(_ABBREVIATION, unit):
+            known.setdefault(unit, []).append(match.start())
+    if known:
+        # Within this sentence the same metric may also be reported
+        # without repeating the setting. Never infer a missing unit.
+        sentence = 0
+        remaining = iter(re.finditer(r"(?<!\d)\.|\.(?!\d)|[!?;\n]", text))
+        end = next(remaining, None)
+        for score in _SCORE.finditer(text):
+            while end and end.start() < score.start():
+                sentence = end.end()
+                end = next(remaining, None)
+            stop = end.start() if end else len(text)
+            if not score[1].lstrip("+−-").isdecimal() and any(
+                sentence <= i < stop for i in known.get(score[2], ())
+            ):
+                bound[score.span()] = score[0]
+    return bound
+
+
+def result_roles(source: str, markers: dict[str, str]) -> dict[str, str]:
+    """Return only closed role names for plain slots. No paper text becomes an instruction."""
+    roles = {}
+    for match in _reports(source, markers):
+        value, scale, place = match["value"], match["unit"], match["name"]
+        if value not in markers or place not in markers or (scale and scale not in markers):
+            continue
+        roles[place] = "Setting"
+        roles[value] = "Score" if _SCORE.fullmatch(markers[value]) else "Value"
+        if scale:
+            roles[scale] = "Measure"
+    return roles
+
+
+def results_by_setting(source: str, markers: dict[str, str]) -> dict[str, str]:
+    """Supply a compact binding table only when settings compete within the row."""
+    references = {}
+    for match in _reports(source, markers):
+        fields = [match["value"]]
+        if match["unit"]:
+            fields.append(match["unit"])
+        setting = match["name"]
+        if setting in markers and all(field in markers for field in fields):
+            references[setting[2:-2]] = " ".join(field[2:-2] for field in fields)
+    return references if len(references) > 1 else {}
+
+
+def _whole(value: str):
+    return re.compile(rf"(?<![A-Za-z0-9_-]){re.escape(value)}(?![A-Za-z0-9_-])")
+
+
+def result_alignment(source: str, target: str) -> bool | None:
+    """Check explicit assignments without assuming that the two languages order results alike.
+
+    One result per setting, one named setting per clause, unique literal
+    evidence. Shared measures and collective predicates are not witnesses.
+    """
+    if "在" not in target:
+        return None
+    source = RICH_TAG_PATTERN.sub("", source)
+    reports = list(_reports(source, {}))
+    names = {m["name"] for m in reports}
+    if len(reports) < 2 or len(names) != len(reports):
+        return None
+    target = RICH_TAG_PATTERN.sub("", target)
+    locations = {}
+    # Keep an introductory locative ("在 … 上，") with its predicate.
+    for clause in re.split(r"[。;；!?！？\n]|(?<![上中])[，,](?!\d)", target):
+        present = [name for name in names if _whole(name).search(clause)]
+        if len(present) != 1:
+            continue
+        name = present[0]
+        if re.search(rf"在\s*{re.escape(name)}\s*(?:上|中)", clause):
+            if name in locations:
+                return None
+            locations[name] = clause
+    if locations.keys() != names:
+        return None
+
+    terms = {}
+    for report in reports:
+        unit = report["unit"] or ""
+        terms[report["name"]] = [
+            report["value"],
+            *re.findall(rf"(?<![a-zA-Z0-9]){_ABBREVIATION}\b", unit),
+        ]
+    counts = Counter(term for values in terms.values() for term in values)
+    confirmed = True
+    for name, values in terms.items():
+        for index, term in enumerate(values):
+            if counts[term] > 1 and index:
+                continue
+            witness = _whole(term)
+            if len(witness.findall(source)) != 1 or len(witness.findall(target)) != 1:
+                confirmed = False
+            elif not witness.search(locations[name]):
+                if any(witness.search(clause) for clause in locations.values()):
+                    return False
+                confirmed = False
+    return True if confirmed else None
+
+
+def misplaced_results(source: str, target: str, markers: dict[str, str] | None = None):
+    """Find a quantity occupying a context and its own context presented as the score."""
+    if "在" not in target:
+        return
+    for report in _reports(source, markers or {}):
+        if not re.match(r"\s*(?:[,.;:)]|$|and\b|or\b|but\b)", source[report.end() :]):
+            continue
+        number, unit, name = report["value"], report["unit"], report["name"]
+        if markers is not None and any(v and v not in markers for v in (number, unit, name)):
+            continue
+        quantity = re.escape(number) + (r"\s*" + re.escape(unit) if unit else "")
+        inverse = re.compile(
+            rf"在\s*(?P<quantity>{quantity})\s*(?:上|中)\s*{_OUTCOME}\s*"
+            rf"(?P<context>{re.escape(name)})(?![A-Za-z0-9_-])"
+        )
+        yield from inverse.finditer(target)

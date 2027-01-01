@@ -132,7 +132,8 @@ def test_numeric_result_and_its_named_context_cannot_trade_roles(
 ):
     from scisvc.quality.claims import needs_claim_review
 
-    marked, slots = protect(source, translate_counts=True)
+    # Raw slots from an ungrouped sentence also need the alignment proof.
+    marked, slots = protect(source)
     session = _translator_with_completion(monkeypatch, lambda *a, **kw: pytest.fail("model call"))
     assert needs_claim_review(source, restore(draft, slots))
     text, corrected = restore_model_text(session, draft, marked, slots)
@@ -144,7 +145,7 @@ def test_numeric_result_and_its_named_context_cannot_trade_roles(
 def test_no_context_swap_without_complete_plain_slots_and_a_clear_result():
     from scisvc.translation.markers import normalize_marker_context
 
-    marked, slots = protect("We report 62.5 F1 on TASK-B.", translate_counts=True)
+    marked, slots = protect("We report 62.5 F1 on TASK-B.")
     for draft in (
         "在 [[V3]] 上取得了 [[V1]] [[V2]]。",
         "在 [[V1]] [[V2]] 上评估 [[V3]]。",
