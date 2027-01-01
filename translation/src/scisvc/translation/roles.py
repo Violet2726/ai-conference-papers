@@ -9,7 +9,9 @@ from collections.abc import Iterable
 
 from scisvc.literals import specimen
 from scisvc.protection import ACRONYM, DIMENSION, MEASUREMENT, METRIC_RUN
+from scisvc.quality.changes import comparison_phrases
 from scisvc.quality.claims import conditional_roles
+from scisvc.quality.measurements import timing_phrases
 from scisvc.quality.results import result_roles
 from scisvc.text_shape import (
     AUTHOR_CITATIONS,
@@ -66,6 +68,38 @@ def _movable(value: str, word: str = "") -> bool:
         word.casefold() in REFERENCE_LABEL_WORDS
         and (payload.isdecimal() or re.fullmatch("[A-Z]", payload) is not None)
     )
+
+
+def bind_measurements(
+    text: str, markers: dict[str, str], start: int, formulas: dict[str, str] | None = None
+) -> tuple[str, dict[str, str]]:
+    """Allocate a single slot for each fully specified list entry.
+
+    Work in source order. Batch slots must stay dense after grouping or
+    the next paragraph can receive the same marker as this paragraph.
+    """
+    if len(markers) < 2 or not any(cue in text for cue in ("per", "/", "by")):
+        return text, markers
+    spans = list(MARKER_PATTERN.finditer(text))
+    if len(spans) != len(markers) or {m[0] for m in spans} != markers.keys():
+        return text, markers
+    groups = timing_phrases(text, markers) + comparison_phrases(text, markers, formulas or {})
+    if not groups:
+        return text, markers
+    bound = {a: (b, role + "_", value) for a, b, role, value in groups}
+    slots = {}
+    parts = []
+    cursor = 0
+    for m in spans:
+        if m.start() < cursor:
+            continue
+        end, role, value = bound.get(m.start(), (m.end(), "", markers[m[0]]))
+        token = f"[[{role}V{start + len(slots)}]]"
+        slots[token] = value
+        parts.extend((text[cursor : m.start()], token))
+        cursor = end
+    parts.append(text[cursor:])
+    return "".join(parts), slots
 
 
 def label_expressions(text: str, markers: dict[str, str]) -> tuple[str, dict[str, str]]:
@@ -131,6 +165,10 @@ def readings(markers: dict[str, str], formulas: dict[str, str]) -> dict[str, str
     """Read-only glyph cues belong to the paper data, never to system instructions."""
     context = {}
     for token, raw in markers.items():
+        # A complete, localized comparison can contain an inline glyph.
+        # Exposing it as a glyph cue would invite duplicating the whole list.
+        if token.startswith("[[Comparator_V") and "（在 " in raw:
+            continue
         value = RICH_TAG_PATTERN.sub("", raw).strip()
         if (
             ACRONYM.fullmatch(value)
@@ -160,6 +198,12 @@ def marker_guidance(groups: Iterable[dict[str, str]]) -> str:
         opening = None
         for token, value in markers.items():
             if not MARKER_PATTERN.fullmatch(token):
+                continue
+            if token.startswith("[[Comparator_V") and "（在 " in value:
+                kinds[
+                    "comparison baselines with the corresponding margins in parentheses "
+                    "(the object of the comparison, never the winner)"
+                ].append(token)
                 continue
             if token.startswith("[[Rate_V") and "（每" in value:
                 kinds[

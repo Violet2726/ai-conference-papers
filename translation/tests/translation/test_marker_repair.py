@@ -52,55 +52,91 @@ def test_unproven_position_cannot_assign_a_style_to_arbitrary_prose(candidate):
 
 
 @pytest.mark.parametrize(
-    ("source", "candidate", "expected"),
+    ("source", "expected"),
     [
         (
             "A beats ANN by 2.3% on DATA-A and by over 4-6% Recall@2 on DATA-B.",
-            "在 [[V3]] 上比 [[V1]] 高出 [[V2]]，在 [[V6]] 上比 [[V1]] 高出超过 [[V4]] 的 [[V5]]。",
-            "与 ANN 相比，在 DATA-A 上高出 2.3%，在 DATA-B 上的 Recall@2 优势超过 4-6%。",
+            "ANN（在 DATA-A 上的优势为 2.3%，在 DATA-B 上的 Recall@2 优势超过 4-6%）",
         ),
         (
             "The method outperforms CNN by 4% on EXP1 and by at least 7% on SET2 "
             "and by about 3.3% on EXP3.",
-            "该方法在[[V3]]上比[[V1]]提高[[V2]]，在[[V5]]上比[[V1]]提高至少[[V4]]，"
-            "在[[V7]]上比[[V1]]提高约[[V6]]。",
-            "该方法与 CNN 相比，在EXP1上提高4%，在SET2上提高至少7%，在EXP3上提高约3.3%。",
+            "CNN（在 EXP1 上的优势为 4%，在 SET2 上的优势至少 7%，在 EXP3 上的优势约 3.3%）",
+        ),
+        (
+            "The model surpasses MLP by 2.3% F1 on TEST1 and by 4.6% BLEU on TEST2.",
+            "MLP（在 TEST1 上的 F1 优势为 2.3%，在 TEST2 上的 BLEU 优势为 4.6%）",
         ),
     ],
 )
-def test_parallel_gains_can_share_one_named_comparator(monkeypatch, source, candidate, expected):
-    marked, slots = protect(source, translate_counts=True)
-    session = _translator_with_completion(monkeypatch, lambda *a, **kw: pytest.fail("model call"))
-    text, corrected = restore_model_text(session, candidate, marked, slots)
-    assert text == expected
-    assert restore_model_text(session, corrected, marked, slots) == (text, corrected)
+def test_parallel_gains_can_share_one_named_comparator(monkeypatch, source, expected):
+    from scisvc.quality.changes import margins_confirmed
+    from scisvc.translation.paragraphs import validate_candidate
+    from scisvc.translation.roles import marker_guidance
+
+    session = _translator_with_completion(monkeypatch, lambda *a, **kw: pytest.fail("repair"))
+    marked, slots = session._protect_engine_input(source)
+    assert slots == {"[[Comparator_V1]]": expected}
+    assert marked.endswith(" [[Comparator_V1]].")
+    assert "comparison baselines" in marker_guidance([slots])
+    candidate = "该方法优于 [[Comparator_V1]]。"
+    text = validate_candidate(session, source, marked, candidate, slots)
+    assert text == "该方法优于 " + expected + "。"
+    assert margins_confirmed(source, text)
+    assert restore_model_text(session, candidate, marked, slots) == (text, candidate)
+
+
+def test_an_unreadable_operand_or_missing_formula_never_proves_a_comparison(monkeypatch):
+    from scisvc.translation.roles import readings
+
+    session = _translator_with_completion(monkeypatch, lambda *a, **kw: pytest.fail("repair"))
+    source = (
+        "<style id='8'>The ensemble beats GNN by </style>{v4}<style id='9'>% on SYS1 "
+        "and by up to 6% NDCG@20 on SYS2. We tested 50 samples.</style>"
+    )
+    for glyph in ("", "A", "3+7", "{v4}"):
+        marked, _ = session._protect_engine_input(source, formulas={"{v4}": glyph})
+        assert "Comparator_" not in marked
+    glyphs = {"{v4}": "≈4.5"}
+    marked, slots = session._protect_engine_input(source, formulas=glyphs, start=8)
+    assert "[[Comparator_V9]]. We tested [[V10]]" in marked
+    assert "[[Comparator_V9]]" not in readings(slots, glyphs)
+    assert slots["[[Comparator_V9]]"] == (
+        "GNN（在 SYS1 上的优势为 </style>{v4}<style id='9'>%，在 SYS2 上的 NDCG@20 优势最多 6%）"
+    )
+    damaged = marked.replace("[[Comparator_V9]]", "[[Comparator_V9]] 和 [[Comparator_V9]]")
+    with pytest.raises(ServiceError, match="protected"):
+        restore_model_text(session, damaged, marked, slots)
 
 
 def test_repetition_cannot_cover_an_unproven_gain_or_an_extra_argument(monkeypatch):
-    from scisvc.translation.markers import factor_comparison
+    from scisvc.translation.roles import bind_measurements
 
     marked, slots = protect(
         "A beats ANN by 2.3% on DATA-A and by over 4-6% Recall@2 on DATA-B.",
         translate_counts=True,
     )
     draft = "在 [[V3]] 上比 [[V1]] 高出 [[V2]]，在 [[V6]] 上比 [[V1]] 高出超过 [[V4]] 的 [[V5]]。"
-    assert factor_comparison(marked, draft, slots) != draft
     for other in (
         marked.replace("beats", "does not beat"),
         marked.replace("beats", "evaluates"),
         marked.replace("and by", "or by"),
         marked.replace("beats", "beats the modified"),
-        marked.replace("by over", "by approximately"),
+        marked.replace("and by", "and a different baseline by"),
+        marked.replace("by over", "by nearly as much as"),
+        marked.replace("[[V6]].", "[[V6]] and two settings."),
         marked + " [[V1]]",
     ):
-        assert factor_comparison(other, draft, slots) == draft
+        assert bind_measurements(other, slots, 1) == (other, slots)
     for changed in (
         {"[[V1]]": "<style id='2'>ANN</style>"},
         {"[[V6]]": "DATA-A"},
         {"[[V2]]": "4"},
         {"[[V5]]": "{v1}"},
+        {"[[V6]]": "ANN"},
     ):
-        assert factor_comparison(marked, draft, slots | changed) == draft
+        values = slots | changed
+        assert bind_measurements(marked, values, 1) == (marked, values)
     session = _translator_with_completion(monkeypatch, lambda *a, **kw: pytest.fail("model call"))
     for other in (
         draft.replace("超过", ""),

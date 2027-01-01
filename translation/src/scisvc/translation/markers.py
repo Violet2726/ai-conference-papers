@@ -8,7 +8,6 @@ from itertools import pairwise
 
 from scisvc.literals import specimen
 from scisvc.protection import ACRONYM
-from scisvc.quality.changes import shared_gain_clauses
 from scisvc.quality.results import misplaced_results
 from scisvc.quality.rich_text import enclosed_phrases
 from scisvc.text_shape import (
@@ -367,24 +366,6 @@ def _restore_reference_kind(candidate: str, source: str, markers: dict[str, str]
         return prefix + label + gap + token
 
     return _REFERENCE_ZH.sub(corrected, candidate)
-
-
-def factor_comparison(source: str, candidate: str, markers: dict[str, str]) -> str:
-    """Move a shared comparator before the list, preserving each measured gain."""
-    clauses = shared_gain_clauses(source, candidate, markers)
-    if not clauses:
-        return candidate
-    end = clauses[0].start()
-    pieces = [candidate[:end], f"与 {clauses[0]['baseline']} 相比，"]
-    for clause in clauses:
-        context = clause[0].split("比", 1)[0].rstrip()
-        metric = f"的 {clause['metric']} " if clause["metric"] else ""
-        gain = clause["gain"].rstrip()
-        if metric and clause["bound"]:
-            gain = f"优势{clause['bound']} {clause['value']}{clause['suffix']}"
-        pieces.extend((candidate[end : clause.start()], context, metric, gain))
-        end = clause.end()
-    return "".join(pieces) + candidate[end:]
 
 
 def _close_markers(candidate: str, source: str, markers: dict[str, str]) -> str:

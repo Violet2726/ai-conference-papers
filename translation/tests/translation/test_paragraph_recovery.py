@@ -987,7 +987,8 @@ def test_recovered_markers_do_not_hide_reassigned_measurements(monkeypatch):
 
 def test_indivisible_rates_preserve_surrounding_claim_and_reject_ambiguous_groups():
     from scisvc.protection import restore
-    from scisvc.quality.measurements import bind_timings, timing_alignment, timing_roles
+    from scisvc.quality.measurements import timing_alignment, timing_roles
+    from scisvc.translation.roles import bind_measurements
 
     source = (
         "It took [[V1]] seconds per image on [[V2]] and [[V3]] [[V4]] per step on Algo-B. "
@@ -998,7 +999,7 @@ def test_indivisible_rates_preserve_surrounding_claim_and_reject_ambiguous_group
         "V2": "V1 seconds per image",
         "Algo-B": "V3 V4 per step",
     }
-    reduced, slots = bind_timings(source, markers)
+    reduced, slots = bind_measurements(source, markers, 1)
     assert (
         reduced == "It took [[Rate_V1]] and [[Rate_V2]]. Evaluation took [[V3]] minutes on Algo-B."
     )
@@ -1021,6 +1022,7 @@ def test_indivisible_rates_preserve_surrounding_claim_and_reject_ambiguous_group
         source.replace("It took", "It took <"),
         source.replace("Algo-B.", "Algo-B.1."),
     ):
-        assert bind_timings(ambiguous, markers) is None
+        assert bind_measurements(ambiguous, markers, 1) == (ambiguous, markers)
     for key, value in (("[[V4]]", "kg"), ("[[V1]]", "1–2"), ("[[V2]]", "Algo-B")):
-        assert bind_timings(source, {**markers, key: value}) is None
+        changed = markers | {key: value}
+        assert bind_measurements(source, changed, 1) == (source, changed)

@@ -34,7 +34,6 @@ from scisvc.errors import ServiceError
 from scisvc.glossary import _term_extraction_source
 from scisvc.paragraph_validation import validate_paragraph
 from scisvc.protection import protect
-from scisvc.quality.measurements import bind_timings
 from scisvc.quality.rich_text import space_rich_boundaries
 from scisvc.translation.batch import translate_batch
 from scisvc.translation.contents import _translated_fixed_label
@@ -55,7 +54,7 @@ from scisvc.translation.prompts import (
 from scisvc.translation.recovery import restore_model_text
 from scisvc.translation.references import is_reference_row, retained_by_selection
 from scisvc.translation.reuse import DocumentTranslations
-from scisvc.translation.roles import label_expressions, marker_guidance
+from scisvc.translation.roles import bind_measurements, label_expressions, marker_guidance
 from scisvc.translation.routing import RowContext
 from scisvc.translation.source import (
     _restore_source_surface,
@@ -372,7 +371,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
         )
         # Freeze complete parallel measurements before the first dispatch.
         # Sentence recovery and batch fallback then share the same bindings.
-        return label_expressions(*(bind_timings(text, tokens, start=start) or (text, tokens)))
+        return label_expressions(*bind_measurements(text, tokens, start, formulas))
 
     def do_llm_translate(self, text, rate_limit_params=None):
         if text is None:

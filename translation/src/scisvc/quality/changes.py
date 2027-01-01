@@ -3,8 +3,13 @@
 import re
 from collections import Counter
 
-from scisvc.quality.results import COST_METRICS, measured_value
-from scisvc.text_shape import MARKER_PATTERN, PERCENT_AMOUNT, RICH_TAG_PATTERN
+from scisvc.quality.results import COST_METRICS, measured_value, named_metric
+from scisvc.text_shape import (
+    ENGINE_PLACEHOLDER_PATTERN,
+    MARKER_PATTERN,
+    PERCENT_AMOUNT,
+    RICH_TAG_PATTERN,
+)
 from scisvc.vocabulary import FUNCTION_WORDS
 
 SENTENCE = re.compile(r"[。!?！？]+|(?<!\d)\.|\.(?!\d)|[\n\r]{2,}")
@@ -191,64 +196,69 @@ _MARGIN_CLAUSE = re.compile(
     r"(?=\s*(?:[,.;:]|and\b|$))",
     re.I,
 )
-_GAIN_CLAUSE = re.compile(
-    rf"在\s*(?P<scope>{_GAIN_SLOT})\s*(?:上|中)\s*比\s*(?P<baseline>{_GAIN_SLOT})\s*"
-    rf"(?P<gain>{_GAIN}\s*(?P<bound>约|大约|超过|至少|多达|最多|至多)?\s*"
-    rf"(?P<value>{_GAIN_SLOT})\s*(?P<suffix>[%％]?))"
-    rf"(?:\s*的?\s*(?P<metric>{_GAIN_SLOT}))?(?=\s*[,，。；;.]|\s*$)"
+_COMPARATOR = re.compile(
+    rf"(?:\s+{_GAIN_SLOT}(?:\s+[a-zA-Z-]+){{0,5}},?\s+and)?\s+({_GAIN_SLOT})\s*"
 )
+_GAIN_LIMIT = {word: zh[0] for en, zh in _LIMITS for word in en}
 
 
-def shared_gain_clauses(source: str, target: str, markers: dict[str, str]) -> list[re.Match[str]]:
-    """Prove one common comparator and all other arguments of parallel gains."""
-    present = Counter(MARKER_PATTERN.findall(target))
-    expected = Counter(markers.keys())
-    extra = present - expected
-    if len(extra) != 1 or expected - present or Counter(MARKER_PATTERN.findall(source)) != expected:
+def comparison_phrases(
+    source: str, markers: dict[str, str], formulas: dict[str, str]
+) -> list[tuple[int, int, str, str]]:
+    """One explicitly named comparator governs a closed list of margins.
+
+    Keep the predicate in the prose. Require a distinct setting for every
+    margin, a literal amount and a common direct object. A metric or its
+    cutoff is never another comparator. Do not infer shared units or bounds.
+    """
+    if len(markers) < 5 or not _LEAD.search(source):
         return []
-    token = next(iter(extra))
-    if not re.fullmatch(r"[A-Z][A-Z0-9_-]{1,39}", markers.get(token, "")):
-        return []
-    gains = set(change_roles(source, markers).get(_GAIN_BY, []))
     clauses = list(_MARGIN_CLAUSE.finditer(source))
-    comparisons = list(_GAIN_CLAUSE.finditer(target))
-    if not (len(clauses) == len(comparisons) == len(gains) == present[token]):
+    if len(clauses) < 2 or not re.match(r"\s*(?:[.;)](?=\s|$)|$)", source[clauses[-1].end() :]):
         return []
-    # A local "by" can also refer to some other action in the sentence.
-    # Require a direct object, or a final coordinated object of the lead verb.
     lead = SENTENCE.split(source[: clauses[0].start()])[-1]
-    verb = _LEAD.search(lead)
-    if not verb or not re.fullmatch(
-        rf"(?:\s+{_GAIN_SLOT}(?:\s+[a-zA-Z-]+){{0,5}},?\s+and)?\s+{re.escape(token)}\s*",
-        lead[verb.end() :],
-    ):
+    if not (verb := _LEAD.search(lead)) or not (obj := _COMPARATOR.fullmatch(lead, verb.end())):
         return []
-    if NEGATIVE_ZH.search(SENTENCE.split(target[: comparisons[0].start()])[-1]):
+    name = markers.get(obj[1], "")
+    if not re.fullmatch(r"[A-Z][A-Z0-9_-]{1,39}", name):
         return []
-    contexts = set()
-    for i, (en, zh) in enumerate(zip(clauses, comparisons, strict=True)):
-        context = markers.get(en["scope"], "")
+    gains = change_roles(source, markers).get(_GAIN_BY, [])
+    if gains != [m["value"][2:-2] for m in clauses]:
+        return []
+    settings = set()
+    phrases = []
+    for i, m in enumerate(clauses):
+        if i and not re.fullmatch(r"\s*,?\s*and\s+", source[clauses[i - 1].end() : m.start()]):
+            return []
+        setting = markers.get(m["scope"], "")
         if (
-            en["value"][2:-2] not in gains
-            or zh["baseline"] != token
-            or en["approx"]
-            or _BOUND_ZH.get(zh["bound"]) != _BOUND_EN.get((en["bound"] or "").casefold())
-            or any(en[key] != zh[key] for key in ("scope", "value", "suffix", "metric"))
-            or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]+", context)
-            or context in contexts
-            or (
-                en["metric"]
-                and not re.fullmatch(r"[A-Za-z][A-Za-z0-9@._/-]+", markers.get(en["metric"], ""))
-            )
+            not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]+", setting)
+            or setting == name
+            or setting in settings
         ):
             return []
-        contexts.add(context)
-        if i:
-            join = source[clauses[i - 1].end() : en.start()]
-            gap = target[comparisons[i - 1].end() : zh.start()]
-            if not re.fullmatch(r"\s*,?\s*and\s+", join) or not re.fullmatch(r"\s*[,，]\s*", gap):
-                return []
-    return comparisons
+        settings.add(setting)
+        raw = markers[m["value"]]
+        value = measured_value(raw)
+        metric = raw[len(value) :].strip()
+        if metric and (m["metric"] or m["suffix"]):
+            return []
+        value += m["suffix"]
+        plain = RICH_TAG_PATTERN.sub("", value)
+        amount = ENGINE_PLACEHOLDER_PATTERN.sub(lambda x: formulas.get(x[0], "…"), plain)
+        if ENGINE_PLACEHOLDER_PATTERN.search(amount) or not PERCENT_AMOUNT.fullmatch(
+            amount.lstrip("~≈∼")
+        ):
+            return []
+        if m["metric"]:
+            metric = markers[m["metric"]]
+        if metric and not named_metric(metric):
+            return []
+        label = f"的 {metric} " if metric else "的"
+        qualifier = _GAIN_LIMIT.get((m["bound"] or "").casefold(), "为")
+        phrases.append(f"在 {setting} 上{label}优势{qualifier} {m['approx']}{value}")
+    start = clauses[0].start() - len(lead) + obj.start(1)
+    return [(start, clauses[-1].end(), "Comparator", name + "（" + "，".join(phrases) + "）")]
 
 
 def _margin_key(value: str) -> str:

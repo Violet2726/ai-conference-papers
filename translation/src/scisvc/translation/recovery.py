@@ -16,7 +16,6 @@ from scisvc.text_shape import ENGINE_PLACEHOLDER_PATTERN, MARKER_PATTERN, RICH_T
 from scisvc.translation.markers import (
     _drop_literal_marker_duplicates,
     _duplicated_literals,
-    factor_comparison,
     model_prose,
     normalize_marker_context,
     preserves_marker_positions,
@@ -85,9 +84,6 @@ def _restore_markers(
         # Only a pure omission can be repaired with the prose frozen.
         present = Counter(MARKER_PATTERN.findall(candidate))
         if any(token not in markers or count > 1 for token, count in present.items()):
-            factored = factor_comparison(source_request, candidate, markers)
-            if factored != candidate:
-                return restore(factored, markers), factored
             raise
 
     missing = {token: value for token, value in markers.items() if token not in present}
