@@ -6,6 +6,7 @@ import pymupdf
 import pytest
 
 from scisvc.links import restore_source_links
+from scisvc.translation.reuse import DocumentTranslations
 
 URI = "https://example.org/studies/29/1"
 WIDTH = 400
@@ -95,6 +96,99 @@ def test_existing_right_hand_target_is_never_overwritten(tmp_path):
     restore_source_links(src, {"bilingual": dst}, first_source_page=0)
     with pymupdf.open(dst) as doc:
         assert sorted(link["uri"] for link in doc[0].get_links()) == [URI, "https://other.example"]
+
+
+def test_link_labels_use_printed_bullets_and_reject_disagreement_or_addresses():
+    rows = DocumentTranslations(lambda text, _: text)
+    rows.remember("{v1}Data", "plain text", "{v1}数据", {"{v1}": "•"})
+    rows.remember("Home", "plain text", "https://other.example")
+    rows.remember("{v1}Set", "plain text", "{v1}集合", {"{v1}": "∅"})
+    assert rows.link_labels() == {"•Data": "数据"}
+    rows.remember("{v2}Data", "plain text", "{v2}数据集", {"{v2}": "•"})
+    assert not rows.link_labels()
+
+
+@pytest.mark.parametrize(
+    ("case", "restored"),
+    [
+        ("exact", True),
+        ("no evidence", False),
+        ("other wording", False),
+        ("different bullet", False),
+        ("ordinary prose", False),
+        ("wrong color", False),
+        ("moved", False),
+        ("wider", False),
+        ("overprint", False),
+    ],
+)
+def test_external_label_requires_the_same_validated_row_and_printed_location(
+    tmp_path, case, restored
+):
+    source, output = tmp_path / "source.pdf", tmp_path / "output.pdf"
+    blue = (0, 0, 1)
+    labels = {"Source code": "源代码"}
+    if case == "no evidence":
+        labels = {}
+    if case == "different bullet":
+        labels = {"•Source code": "源代码"}
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        page.insert_text((40, 100), "Source code", color=blue)
+        box = page.search_for("Source code")[0]
+        page.insert_link({"kind": pymupdf.LINK_URI, "uri": URI, "from": box})
+        doc.save(source)
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        label = "源代码"
+        if case == "other wording":
+            label = "代码库"
+        if case == "ordinary prose":
+            label += "已发布"
+        if case == "wider":
+            label = "查看源代码文件"
+            labels = {"Source code": label}
+        page.insert_text(
+            (40, 120 if case == "moved" else 100),
+            label,
+            color=(0, 0, 0) if case == "wrong color" else blue,
+            fontname="china-s",
+        )
+        if case == "overprint":
+            page.insert_text((40, 100), "测试", fontname="china-s")
+        page.insert_text((40, 200), "源代码", fontname="china-s", color=blue)
+        doc.save(output)
+    metrics = restore_source_links(
+        source, {"monolingual": output}, first_source_page=0, labels=labels
+    )["monolingual"]
+    assert metrics["unmatched_links"] == int(not restored)
+    with pymupdf.open(output) as doc:
+        links = doc[0].get_links()
+        assert len(links) == int(restored)
+        if restored:
+            assert links[0]["uri"] == URI
+            assert abs(links[0]["from"].x1 - 73) < 0.01
+            assert links[0]["from"].y1 < 104
+
+
+def test_external_label_evidence_does_not_mirror_concealed_urls(tmp_path):
+    source, output = tmp_path / "paper.pdf", tmp_path / "spread.pdf"
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=WIDTH)
+        page.insert_text((40, 100), "Code", color=(0, 0, 1))
+        page.insert_link({"kind": pymupdf.LINK_URI, "uri": URI, "from": page.search_for("Code")[0]})
+        doc.save(source)
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=2 * WIDTH)
+        page.insert_text((40, 100), "Code", color=(0, 0, 1))
+        page.insert_text((WIDTH + 40, 100), "代码", fontname="china-s", color=(0, 0, 1))
+        doc.save(output)
+    restore_source_links(
+        source, {"bilingual": output}, first_source_page=0, labels={"Code": "代码"}
+    )
+    with pymupdf.open(output) as doc:
+        (link,) = doc[0].get_links()
+        assert link["from"].x1 < WIDTH
 
 
 @pytest.mark.parametrize("kind", ["monolingual", "bilingual"])

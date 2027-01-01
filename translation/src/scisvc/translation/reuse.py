@@ -10,7 +10,7 @@ from dataclasses import replace
 from scisvc.classification.rows import layout_label, terminal_formula_prose_source
 from scisvc.errors import ServiceError
 from scisvc.paragraph_validation import validate_paragraph
-from scisvc.text_shape import NUMERIC_CITATION
+from scisvc.text_shape import LIST_GLYPHS, NUMERIC_CITATION
 from scisvc.translation.roles import formula_values
 
 _LIMIT = 20_000
@@ -122,6 +122,25 @@ class DocumentTranslations:
             for group, parts in self._groups.items():
                 entries.append((" ".join(key[0] for key, _ in group), "".join(parts)))
             return entries
+
+    def link_labels(self) -> dict[str, str]:
+        """Yield unambiguous whole-row names, with any printed list bullet."""
+        labels = {}
+        with self._lock:
+            for (source, values), (_, target) in self._rows.items():
+                prefix = ""
+                if len(values) == 1:
+                    slot, glyph = values[0]
+                    if glyph in LIST_GLYPHS and source.startswith(slot) and target.startswith(slot):
+                        prefix = glyph
+                        source, target = source[len(slot) :].strip(), target[len(slot) :].strip()
+                if re.fullmatch(r"[A-Za-z]+(?: [A-Za-z]+)*", source):
+                    key = prefix + source
+                    if labels.setdefault(key, target) != target:
+                        labels[key] = ""
+        return {
+            k: v for k, v in labels.items() if re.fullmatch(r"[\u3400-\u4dbf\u4e00-\u9fff]+", v)
+        }
 
     def lookup(self, source: str, label: str, formulas: dict[str, str] | None = None) -> str | None:
         with self._lock:

@@ -11,7 +11,7 @@ from os.path import commonprefix
 import pymupdf
 
 from scisvc.text_normalization import comparison_surface
-from scisvc.text_shape import CITATION_YEAR, NUMERIC_CITATION
+from scisvc.text_shape import CITATION_YEAR, LIST_GLYPHS, NUMERIC_CITATION
 from scisvc.translation.contents import contents_rows
 from scisvc.translation.line_edges import raised_label
 from scisvc.vocabulary import REFERENCE_NAMES
@@ -517,6 +517,33 @@ class PageSearch:
                 label = raw[positions[first][0] : positions[end - 1][0] + 1]
                 best = (label, colors, self._edges(index, first, end))
         return best
+
+    def label_at(self, rect, label: str):
+        """Prove one whole coloured row inside the original click area."""
+        lines = [
+            (raw, positions)
+            for _, raw, positions, line in self.lines
+            if line.intersects(rect)
+            and any(_rect_overlap_fraction(box, rect) >= 0.5 for _, box, _ in positions)
+        ]
+        if len(lines) != 1:
+            return None
+        raw, positions = lines[0]
+        prefix, sep, rest = raw.strip().partition(label)
+        prefix = prefix.strip()
+        if not sep or rest or (prefix and prefix not in LIST_GLYPHS):
+            return None
+        start = raw.index(label)
+        glyphs = [(box, ink) for i, box, ink in positions if i >= start]
+        color = glyphs[0][1]
+        if not color or any(
+            ink != color or _rect_overlap_fraction(box, rect) < 0.95 for box, ink in glyphs
+        ):
+            return None
+        box = pymupdf.Rect()
+        for glyph, _ in glyphs:
+            box |= glyph
+        return prefix, color, box & rect
 
     def _occurrences(self, label: str):
         """One clickable area per printed line, with the original word boundary at a wrap."""

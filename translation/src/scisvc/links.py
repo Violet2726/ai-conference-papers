@@ -11,6 +11,7 @@ import pymupdf
 from scisvc.printing import output_profile
 from scisvc.text_normalization import comparison_surface
 from scisvc.translation.anchors import (
+    Anchor,
     PageSearch,
     _rect_overlap_fraction,
     assign,
@@ -260,7 +261,9 @@ def _across_break(entry, printed, output, offset, bilingual, adjacent):
     return found[0] if len(found) == 1 else None
 
 
-def _restore_page(source, output, offset: int, count: int, bilingual: bool, metrics: dict) -> bool:
+def _restore_page(
+    source, output, offset: int, count: int, bilingual: bool, metrics: dict, labels: dict
+) -> bool:
     links = source.get_links()
     if not links:
         return False
@@ -326,6 +329,17 @@ def _restore_page(source, output, offset: int, count: int, bilingual: bool, metr
             if intact:
                 # Never mirror a URL hidden behind a label.
                 continue
+            if not bilingual and labels and visible and colors:
+                # Bind a translated navigation label only within its original
+                # annotation, never to another occurrence elsewhere on the page.
+                before = printed.label_at(rect, visible)
+                if before and (word := labels.get(before[0] + visible)):
+                    after = search.label_at(rect, word)
+                    boxes = set()
+                    if after and before[:2] == after[:2] and abs(before[2].x0 - after[2].x0) < 1:
+                        boxes.add((tuple(after[2]),))
+                    entries.append(Anchor(destination, rect, boxes, False, len(word)))
+                    continue
         entries.append(search.anchor(destination, rect, visible, colors, context))
     assigned = assign(entries, source.rect, translated)
     adjacent = {}
@@ -356,7 +370,11 @@ def _restore_page(source, output, offset: int, count: int, bilingual: bool, metr
 
 
 def restore_source_links(
-    source_path: Path, artifacts: dict[str, Path], *, first_source_page: int
+    source_path: Path,
+    artifacts: dict[str, Path],
+    *,
+    first_source_page: int,
+    labels: dict[str, str] | None = None,
 ) -> dict[str, dict[str, int | list[int]]]:
     """Copy intact source geometry or reassign reflowed link anchors by page."""
     result = {}
@@ -390,6 +408,7 @@ def restore_source_links(
                             output.page_count,
                             kind == "bilingual",
                             page_metrics,
+                            labels or {},
                         )
                         metrics.update(page_metrics)
                         if (

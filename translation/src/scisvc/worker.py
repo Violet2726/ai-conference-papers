@@ -222,6 +222,9 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
         source_path,
         resolved_paths,
         first_source_page=0,
+        labels=translator.translations.link_labels()
+        if translator and "monolingual" in resolved_paths
+        else None,
     )
     # Both extraction and reflow use one-based pages within the selection.
     # The renderer applies the original page offset once for the whole report.
