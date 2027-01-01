@@ -171,6 +171,33 @@ def test_compact_symbols_keep_their_own_integer_even_when_prose_reorders():
         assert not any("(" in v and v.endswith(")") for v in protect(prose)[1].values())
 
 
+def test_clause_final_number_moves_with_the_name_even_across_a_link():
+    from scisvc.protection import protect, restore
+    from scisvc.quality.fields import validate_text_integrity
+    from scisvc.translation.roles import readings
+
+    linked = "QP (<style id='4'>12</style>)"
+    source = f"We use the group {{v1}}-penalty in {linked}. Compare LP (3), which is simpler."
+    masked, slots = protect(source)
+    assert masked == "We use the group [[V1]]-penalty in [[V2]]. Compare [[V3]], which is simpler."
+    assert readings(slots, {}) == {"[[V2]]": "QP (12)", "[[V3]]": "LP (3)"}
+    assert restore(masked, slots) == source
+    target = f"我们在 {linked} 中使用组 {{v1}} 惩罚。比较更简单的 LP (3)。"
+    validate_text_integrity(source, target)
+    validate_text_integrity(source, target.replace("LP (3)", "LP（3）"))
+    validate_text_integrity(source, target.replace("LP (3)", "LP(3)"))
+    for invalid in (
+        target.replace("QP", "TMP").replace("LP", "QP").replace("TMP", "LP"),
+        target.replace(
+            f"{linked} 中使用组 {{v1}} 惩罚", "QP 中使用组 {v1} 惩罚 (<style id='4'>12</style>)"
+        ),
+    ):
+        with pytest.raises(ServiceError, match="identifier"):
+            validate_text_integrity(source, invalid)
+    for text in ["SQL (1) reads (2) updates", "R (5).", "See DB (1), (2).", "BetaDB (3)."]:
+        assert not any("(" in token and token.endswith(")") for token in protect(text)[1].values())
+
+
 def test_symbolic_label_is_not_retranslated_without_its_glyphs(monkeypatch):
     from scisvc.classification.decision import classify_row
 

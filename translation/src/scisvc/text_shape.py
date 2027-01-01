@@ -150,6 +150,24 @@ OPTIMIZER_PATTERN = re.compile(r"(?<![A-Za-z])arg\s*(?:min|max)(?![A-Za-z])", re
 # expressions. A space before the number may instead start an enumerated
 # claim, and four digits may be a citation year.
 INTEGER_CALL = re.compile(r"(?<![A-Za-z0-9_])[A-Z]+\([0-9]{1,3}\)(?![A-Za-z0-9_])")
+NUMBERED_NAME = re.compile(
+    r"(?<![A-Za-z0-9_/-])[A-Z]{2,}(?:-[A-Z0-9]+)*(?P<gap>[ \t]*)"
+    r"(?:\([0-9]{1,3}\)|（[0-9]{1,3}）)(?![A-Za-z0-9_])"
+)
+_CLAUSE_END = re.compile(r"(?:$|[.!?]|[,;](?!\s*\())")
+
+
+def numbered_names(text: str):
+    """Keep a short parenthetical locator with its printed name.
+
+    A number at the start of an enumerated proposition has no such
+    attachment. Require the end of a source clause after the pair.
+    """
+    for item in NUMBERED_NAME.finditer(text):
+        if item["gap"] and _CLAUSE_END.match(text, item.end()):
+            yield item
+
+
 _ARG = rf"(?:{ENGINE_PLACEHOLDER_PATTERN.pattern}|[·⋅])"
 _APPLICATION = re.compile(
     rf"({ENGINE_PLACEHOLDER_PATTERN.pattern}|(?<![a-z0-9_])[a-z][a-z0-9_]*)"

@@ -13,11 +13,13 @@ from scisvc.text_shape import (
     MARKER_PATTERN,
     METRIC_AT,
     NUMBER_PATTERN,
+    NUMBERED_NAME,
     PRINTED_DIGITS,
     RICH_TAG_PATTERN,
     SPLIT_IDENTIFIER,
     TEMPLATE_FIELD_PATTERN,
     URL_PATTERN,
+    numbered_names,
     spaced_digit_groups,
 )
 
@@ -478,6 +480,11 @@ def _validate_preserved_numbers(source: str, translated: str) -> None:
     # PDF line breaks split identifiers ("Kinet- ics700" in the source, faithfully
     # rendered "Kinet-ics700"), so hyphenation is typography, not
     # identity: join hyphen-space splits and compare hyphen-free.
+    # The translated name can move away from the clause boundary. Count
+    # a compact rendering once, even if it also looks like a function.
+    typography = str.maketrans("（）", "()", " \t")
+    numbered = {m[0].translate(typography) for m in numbered_names(source_text)}
+
     def identifiers(text: str) -> Counter:
         # Only reunite splits recognized by the same grammar as protection.
         # A formula slot between an identifier and a verb leaves a boundary.
@@ -486,6 +493,16 @@ def _validate_preserved_numbers(source: str, translated: str) -> None:
             identifier.replace("-", "")
             for identifier in IDENTIFIER_WITH_DIGIT_PATTERN.findall(joined)
         )
+        if numbered:
+
+            def attached(match):
+                key = match[0].translate(typography)
+                if key not in numbered:
+                    return match[0]
+                result[key] += 1
+                return " "
+
+            joined = NUMBERED_NAME.sub(attached, joined)
         # Counting arguments alone would accept swapped dimensions or
         # even two occurrences of the same group instead of two groups.
         result.update(INTEGER_CALL.findall(joined))

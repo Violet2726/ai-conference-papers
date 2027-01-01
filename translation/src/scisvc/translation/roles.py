@@ -16,6 +16,7 @@ from scisvc.text_shape import (
     ENGINE_PLACEHOLDER_PATTERN,
     INTEGER_CALL,
     MARKER_PATTERN,
+    NUMBERED_NAME,
     RICH_TAG_PATTERN,
     URL_PATTERN,
 )
@@ -131,6 +132,7 @@ def readings(markers: dict[str, str], formulas: dict[str, str]) -> dict[str, str
         if (
             ACRONYM.fullmatch(value)
             or INTEGER_CALL.fullmatch(value)
+            or NUMBERED_NAME.fullmatch(value)
             or METRIC_RUN.fullmatch(value)
             or DIMENSION.fullmatch(value)
             or specimen(token[2:].partition("_")[0], raw)
@@ -185,6 +187,8 @@ def marker_guidance(groups: Iterable[dict[str, str]]) -> str:
                 ].append(token)
             elif INTEGER_CALL.fullmatch(plain):
                 kinds["complete expressions including the argument in parentheses"].append(token)
+            elif NUMBERED_NAME.fullmatch(plain):
+                kinds["names including the printed number in parentheses"].append(token)
             elif DIMENSION.fullmatch(plain):
                 kinds["complete dimensions with units (do not repeat or spell them out)"].append(
                     token

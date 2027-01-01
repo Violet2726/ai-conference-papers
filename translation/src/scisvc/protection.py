@@ -32,6 +32,7 @@ from scisvc.text_shape import (
     formula_calls,
     glued_prose_spans,
     is_uppercase_heading,
+    numbered_names,
     paired_series,
     spaced_digit_groups,
     uppercase_styled_ranges,
@@ -470,6 +471,10 @@ def _protected_spans(
     spans.extend(
         (visible_offsets[a], visible_offsets[b - 1] + 1)
         for a, b in formula_calls(visible_text, formulas)
+    )
+    spans.extend(
+        (visible_offsets[item.start()], visible_offsets[item.end() - 1] + 1)
+        for item in numbered_names(visible_text)
     )
     spans.extend(
         (visible_offsets[a], visible_offsets[b - 1] + 1) for a, b in paired_series(visible_text)
