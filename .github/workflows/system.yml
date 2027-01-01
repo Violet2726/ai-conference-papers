@@ -95,7 +95,9 @@ jobs:
         env:
           SELECTION: ${{ inputs.paper }}
           ENGINE: ${{ inputs.model }}
-        run: scripts/live_regression.sh "$RUNNER_TEMP/live-model" "$SELECTION" "$ENGINE"
+        run: |
+          .venv/bin/python -m scripts.live_regression "$RUNNER_TEMP/live-model" \
+            --engine "$ENGINE" --sample "$SELECTION"
       - name: Collect public translations and machine checks for review
         if: always() && inputs.model != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

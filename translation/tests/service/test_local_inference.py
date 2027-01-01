@@ -1,0 +1,147 @@
+"""Local developer tooling has no path to a metered inference endpoint."""
+
+import hashlib
+import json
+import os
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from scripts import benchmark_checkpoint, live_regression, public_benchmark
+from scripts.inference import BUILD, Download, cpu_threads
+
+
+def test_cache_resumes_an_interrupted_download_and_checks_even_a_cache_hit(tmp_path, monkeypatch):
+    content = b"some test data"
+    spec = Download(
+        "fixture", "https://example.test/file", hashlib.sha256(content).hexdigest(), len(content)
+    )
+    final = tmp_path / spec.digest
+    part = final.with_suffix(".part")
+    offsets = []
+
+    def transfer(command):
+        assert command[-1] == spec.url and command[-2] == part
+        assert command[command.index("--continue-at") + 1] == "-"
+        offsets.append(part.stat().st_size if part.exists() else 0)
+        if len(offsets) == 1:
+            part.write_bytes(content[:5])
+            return subprocess.CompletedProcess(command, 18)
+        with part.open("ab") as stream:
+            stream.write(content[offsets[-1] :])
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(subprocess, "run", transfer)
+    with pytest.raises(subprocess.CalledProcessError):
+        spec.fetch(tmp_path)
+    assert not final.exists()
+    assert spec.fetch(tmp_path) == final and not part.exists()
+    assert spec.fetch(tmp_path) == final and offsets == [0, 5]
+    final.write_bytes(b"!" * len(content))
+    part.write_bytes(b"bad")
+    assert spec.fetch(tmp_path).read_bytes() == content
+    assert offsets == [0, 5, 3, 0]
+
+
+def test_reject_wrong_download_and_do_not_follow_a_partial_symlink(tmp_path, monkeypatch):
+    valid = b"data"
+    spec = Download(
+        "fixture", "https://example.test/file", hashlib.sha256(valid).hexdigest(), len(valid)
+    )
+    private = tmp_path / "other"
+    private.write_bytes(valid)
+    final = tmp_path / spec.digest
+    final.with_suffix(".part").symlink_to(private)
+
+    def transfer(command):
+        command[-2].write_bytes(b"oops")
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(subprocess, "run", transfer)
+    with pytest.raises(ValueError, match="digest"):
+        spec.fetch(tmp_path)
+    assert private.read_bytes() == valid
+    assert not final.exists() and not final.with_suffix(".part").exists()
+
+
+def test_cpu_affinity_quota_and_report_are_independent_of_overlapping_slots(tmp_path, monkeypatch):
+    monkeypatch.setattr(os, "sched_getaffinity", lambda _: set(range(5)), raising=False)
+    cpu = tmp_path / "cpu.max"
+    for value, expected in (("max", 5), ("600000", 5), ("400000", 4), ("70000", 1)):
+        cpu.write_text(f"{value} 100000\n")
+        assert cpu_threads(cpu) == expected
+    log = tmp_path / "log"
+    log.write_text(
+        "private data\nslot | prompt eval time =   1000.00 ms /   100 tokens\n"
+        "slot |        eval time = 500.00 ms /     6 tokens\n"
+        "slot |        eval time = 1500.00 ms /   10 tokens\n"
+    )
+    assert live_regression.timings(log) == {
+        "prompt_eval": {"tokens": 100, "tokens_per_slot_second": 100},
+        "eval": {"tokens": 16, "tokens_per_slot_second": 8},
+    }
+
+
+async def test_continue_only_an_interrupted_matching_study_and_keep_both_request_counts(tmp_path):
+    sample = public_benchmark.PUBLIC_PAPERS["range"]
+    digest = sample["sha256"]
+    profile = dict(study_sha256="a" * 64, model_sha256="b" * 64, threads=3)
+    old = tmp_path / "stopped"
+    old.mkdir()
+    (old / "inference.json").write_text(
+        json.dumps(dict(profile, llama_cpp=BUILD, source_sha256=digest, pages=sample["pages"]))
+    )
+    sessions = []
+
+    async def submit(*args, memory):
+        sessions.append(memory)
+
+    async def record(folder, previous=None):
+        manager = SimpleNamespace(submit=submit)
+        out = folder / "checkpoint.json"
+        benchmark_checkpoint.record_benchmark(manager, digest, out, previous)
+        await manager.submit("owner", "id", SimpleNamespace(kind="pdf"), "sensitive")
+        return sessions[-1], out
+
+    memory, original = await record(old)
+    memory.saved["f" * 64] = "first"
+    memory.by_kind["glossary"] = 1
+    memory.persist(memory.checkpoint())
+    before = original.read_bytes()
+    assert b"sensitive" not in before
+    for changed in ({"threads": 4}, {"study_sha256": "a" * 63}, {"model_sha256": "c" * 64}):
+        with pytest.raises(ValueError, match="changed"):
+            live_regression.continuation(old, sample, profile | changed, tmp_path)
+    for changed in (dict(pages="all"), dict(sha256="f" * 64)):
+        with pytest.raises(ValueError, match="changed"):
+            live_regression.continuation(old, sample | changed, profile, tmp_path)
+    previous = live_regression.continuation(old, sample, profile, tmp_path)
+    resumed, output = await record(tmp_path, previous)
+    assert resumed.previous == memory.saved
+    assert output.read_bytes() == before
+    resumed.saved["e" * 64] = "second"
+    resumed.by_kind["paragraph_batch"] = 1
+    resumed.persist(resumed.checkpoint())
+    assert original.read_bytes() == before
+    assert json.loads(output.read_bytes())["completed"] == {"paragraph_batch": 1, "glossary": 1}
+    assert len(benchmark_checkpoint.read(digest, output, resume=True).previous) == 2
+    original.write_bytes(before.replace(b"first", b"false"))
+    with pytest.raises(ValueError, match="Damaged"):
+        live_regression.continuation(old, sample, profile, tmp_path)
+    original.write_bytes(before)
+    (old / "paper.json").write_text("{}")
+    with pytest.raises(ValueError, match="terminal"):
+        live_regression.continuation(old, sample, profile, tmp_path)
+
+
+def test_frozen_worker_does_not_depend_on_live_source_paths(tmp_path):
+    one, first = live_regression.freeze(tmp_path / "one")
+    two, second = live_regression.freeze(tmp_path / "two")
+    assert first == second
+    relative = Path("src/scisvc/worker.py")
+    (one / relative).write_bytes(b"")
+    assert (two / relative).stat().st_size
+    assert not (one / ".venv").exists()
+    with pytest.raises(ValueError, match="unambiguous"):
+        public_benchmark.cases(["holdout", next(iter(public_benchmark.HOLDOUT_PAPERS))])

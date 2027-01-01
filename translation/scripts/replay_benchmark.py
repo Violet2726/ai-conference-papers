@@ -4,15 +4,15 @@ import argparse
 import asyncio
 import hashlib
 import json
-import re
 import shutil
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
 from scisvc.config import Settings
-from scisvc.renderer import PURPOSES, PageSelection, SavedCompletions, render
+from scisvc.renderer import PageSelection, SavedCompletions, render
 from scisvc.sandbox import Sandbox
+from scripts import benchmark_checkpoint
 from scripts.edition_checks import compare_editions
 from scripts.live_acceptance import evaluate_pdf
 from scripts.test_support import PUBLIC_PAPERS
@@ -36,27 +36,14 @@ class ReplayOnly:
 
 def recorded(sample: dict, artifact: Path) -> SavedCompletions:
     receipt = json.loads((artifact / "paper.json").read_bytes())
-    history = json.loads((artifact / "checkpoint.json").read_bytes())
-    rows = history["replies"]
-    completed = history["completed"]
     if (
         receipt["status"] != "succeeded"
         or receipt["pages"] != sample["pages"]
         or receipt["source_pages"] != sample["source_pages"]
         or receipt["source_sha256"] != sample["sha256"]
-        or history["source_sha256"] != sample["sha256"]
-        or not isinstance(rows, dict)
-        or not rows
-        or not isinstance(completed, dict)
-        or not completed.keys() <= PURPOSES
-        or any(type(n) is not int or n < 1 for n in completed.values())
-        or sum(completed.values()) != len(rows)
-        or not all(
-            re.fullmatch("[0-9a-f]{64}", k) and isinstance(v, str) and v for k, v in rows.items()
-        )
     ):
         raise ValueError("Expected a complete evaluation of this public paper and page range")
-    return SavedCompletions(sample["sha256"], rows, {})
+    return benchmark_checkpoint.read(sample["sha256"], artifact / "checkpoint.json")
 
 
 async def replay(args):

@@ -16,35 +16,8 @@ import uvicorn
 from scisvc.app import create_app
 from scisvc.config import DEFAULT_ORIGINS, Settings
 from scisvc.database import Database, sha
-from scisvc.renderer import SavedCompletions
-from scripts.test_support import PUBLIC_PAPERS, LocalOpenAIModel, paper_pdf, reference_papers
-
-# Only publicly licensed, pinned fixtures can produce a shareable checkpoint.
-# A PDF with a different checksum is refused by TaskManager before inference.
-PUBLIC_SAMPLES = {sample["sha256"] for sample in PUBLIC_PAPERS.values()}
-
-
-def record_benchmark(manager, checksum: str, output: Path):
-    """Reuse the cloud resume protocol for reproducible public PDF evaluations."""
-    if checksum not in PUBLIC_SAMPLES:
-        raise ValueError("Unknown benchmark document")
-    submit = manager.submit
-    memory = SavedCompletions(checksum, {}, {})
-
-    def save(replies):
-        # No prompts, API keys, headers, filesystem paths or request identities.
-        data = dict(source_sha256=checksum, completed=memory.by_kind, replies=replies)
-        tmp = output.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False))
-        tmp.replace(output)
-
-    memory.persist = save
-
-    async def record(owner, key, request, credential):
-        session = memory if request.kind == "pdf" else None
-        return await submit(owner, key, request, credential, memory=session)
-
-    manager.submit = record
+from scripts.benchmark_checkpoint import record_benchmark
+from scripts.test_support import LocalOpenAIModel, paper_pdf, reference_papers
 
 
 def main():
@@ -59,9 +32,13 @@ def main():
     parser.add_argument("--sample-pdf", type=Path)
     parser.add_argument("--delay", type=float, default=0)
     parser.add_argument("--model-port", type=int)
+    parser.add_argument("--require-model-key", action="store_true")
     parser.add_argument("--model", default="reference")
     parser.add_argument("--public-benchmark", nargs=2, metavar=("SHA256", "FILE"))
+    parser.add_argument("--previous-checkpoint", type=Path)
     args = parser.parse_args()
+    if args.previous_checkpoint and not (args.public_benchmark and args.require_model_key):
+        parser.error("Continuation is restricted to authenticated local public studies.")
     if args.public_benchmark and not (args.model_port and args.pdf):
         parser.error("Benchmark recording requires a local inference server and PDF engine.")
     if args.sample_pdf:
@@ -85,7 +62,9 @@ def main():
             max_requests_per_minute=3000,
         )
         if model is None:
-            provider.update(timeout_seconds=7000, max_parallel_requests=2)
+            provider.update(
+                timeout_seconds=7000, max_parallel_requests=2, requires_key=args.require_model_key
+            )
         try:
             settings = Settings(
                 _env_file=None,
@@ -119,7 +98,9 @@ def main():
                 app = create_app(settings)
                 if args.public_benchmark:
                     checksum, output = args.public_benchmark
-                    record_benchmark(app.state.manager, checksum, Path(output))
+                    record_benchmark(
+                        app.state.manager, checksum, Path(output), args.previous_checkpoint
+                    )
                 server = uvicorn.Server(
                     uvicorn.Config(
                         app,

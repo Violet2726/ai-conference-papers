@@ -190,18 +190,9 @@ async def restore(client: httpx.AsyncClient, previous: dict | None) -> SavedComp
                     raw.extend(chunk)
         if len(raw) != previous["bytes"] or hashlib.sha256(raw).hexdigest() != previous["sha256"]:
             raise failure("RESUME_UNAVAILABLE")
-        rows = json.loads(raw)
-        if (
-            not isinstance(rows, dict)
-            or not rows
-            or len(rows) != previous["count"]
-            or not all(
-                re.fullmatch("[a-f0-9]{64}", k) and isinstance(v, str) and v
-                for k, v in rows.items()
-            )
-        ):
-            raise failure("RESUME_UNAVAILABLE")
-        return SavedCompletions(previous["source_sha256"], rows, {})
+        return SavedCompletions.from_checkpoint(
+            previous["source_sha256"], json.loads(raw), previous["count"]
+        )
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
         raise failure("RESUME_UNAVAILABLE") from None
 

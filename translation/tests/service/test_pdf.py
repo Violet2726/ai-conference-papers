@@ -238,7 +238,7 @@ def test_cancel_during_pdf_model_call_settles_before_terminal_status(live, monke
 
 
 def test_benchmark_cannot_record_an_unlisted_pdf(live, tmp_path):
-    from scripts.local_session import PUBLIC_SAMPLES, record_benchmark
+    from scripts.benchmark_checkpoint import PUBLIC_SAMPLES, record_benchmark
 
     client, user, _, model, _ = live
     output = tmp_path / "checkpoint.json"

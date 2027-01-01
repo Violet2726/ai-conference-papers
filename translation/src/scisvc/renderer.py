@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -56,6 +57,22 @@ class SavedCompletions:
     since: float = field(default_factory=time.monotonic)
 
     reserved: tuple[int, int] = (0, 0)
+
+    @classmethod
+    def from_checkpoint(cls, source_sha256: str, rows: object, count: int) -> SavedCompletions:
+        """Accept only a complete set of nonempty replies keyed by request digest."""
+        if (
+            not isinstance(rows, dict)
+            or not rows
+            or type(count) is not int
+            or len(rows) != count
+            or not all(
+                isinstance(k, str) and re.fullmatch("[a-f0-9]{64}", k) and isinstance(v, str) and v
+                for k, v in rows.items()
+            )
+        ):
+            raise ValueError("Incomplete response checkpoint")
+        return cls(source_sha256, rows, {})
 
     def stage(self, name: str):
         now = time.monotonic()

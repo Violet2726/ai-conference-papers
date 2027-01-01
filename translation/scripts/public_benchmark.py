@@ -8,6 +8,7 @@ import tempfile
 from pathlib import Path
 
 from scripts.edition_checks import compare_editions
+from scripts.inference import BUILD
 from scripts.live_acceptance import run
 from scripts.test_support import HOLDOUT_PAPERS, PUBLIC_PAPERS, READER_PAPERS, reference_papers
 
@@ -44,7 +45,7 @@ def download(sample: dict, destination: Path) -> None:
             raise ValueError("The paper no longer matches the authorized edition")
 
 
-def prepare(name: str, directory: Path, model: str) -> None:
+def prepare(name: str, directory: Path, model: str, *, summaries: bool = True) -> None:
     sample = PUBLIC_PAPERS[name]
     if name in READER_PAPERS:
         year = sample["paper"].split("-")[1]
@@ -63,9 +64,9 @@ def prepare(name: str, directory: Path, model: str) -> None:
         "Changes include machine translation, reflow and a side-by-side layout.",
         "checkpoint.json contains unreviewed model replies keyed by digest for offline diagnosis.",
         "It includes rejected translations and incomplete phrases.",
-        f"{model}, llama.cpp b13852. No model weights included.",
+        f"{model}. No model weights included.",
     ]
-    if name in READER_PAPERS:
+    if summaries and name in READER_PAPERS:
         references = [
             {key: record[key] for key in ("paper_id", "authors", "source_url", "title", "abstract")}
             for record in reference_papers()
@@ -79,9 +80,18 @@ def prepare(name: str, directory: Path, model: str) -> None:
     (directory / "SOURCES.txt").write_text("\n".join(lines) + "\n")
 
 
-def evaluate(args) -> None:
-    grouped = args.sample == "holdout"
-    names = list(HOLDOUT_PAPERS) if grouped else [args.sample]
+def cases(selections):
+    names = []
+    for selection in selections:
+        names.extend(HOLDOUT_PAPERS if selection == "holdout" else [selection])
+    if len(names) != len(set(names)) or not set(names) <= PUBLIC_PAPERS.keys():
+        raise ValueError("Each paper must have one unambiguous selection")
+    return names
+
+
+def evaluate(args, *, also=(), frozen=None, model_key=None, profile=None, previous=None) -> None:
+    names = cases([args.sample, *also])
+    grouped = len(names) > 1 or args.sample == "holdout"
     if not names or args.output.exists():
         raise ValueError("Provide a new output directory and a nonempty study")
     # Check every authorized input before the first request. No submitted
@@ -92,11 +102,15 @@ def evaluate(args) -> None:
             pdfs[name] = Path(tmp) / f"{name}.pdf"
             download(PUBLIC_PAPERS[name], pdfs[name])
         failed = []
+        need_summaries = not previous
         for name, pdf in pdfs.items():
             sample = PUBLIC_PAPERS[name]
             out = args.output / name if grouped else args.output
-            prepare(name, out, args.model)
+            prepare(name, out, args.model, summaries=need_summaries)
             pages = sample["pages"]
+            if profile:
+                record = dict(profile, llama_cpp=BUILD, source_sha256=sample["sha256"], pages=pages)
+                (out / "inference.json").write_text(json.dumps(record, indent=2))
             print(f"Evaluating {name} ({sample['source_pages']} pages)", flush=True)
             job = argparse.Namespace(
                 model=args.model,
@@ -105,11 +119,16 @@ def evaluate(args) -> None:
                 bwrap=args.bwrap,
                 pdf=pdf,
                 output=out,
-                only_pdf=name not in READER_PAPERS,
+                only_pdf=name not in READER_PAPERS or not need_summaries,
                 paper_id=sample["paper"] if name in READER_PAPERS else None,
                 pages=None if pages == "all" else (pages["first"], pages["last"]),
                 record_benchmark=True,
+                frozen=frozen,
+                model_key=model_key,
+                previous=previous,
             )
+            if not job.only_pdf:
+                need_summaries = False
             if not run(job):
                 # A terminal task failure doesn't prevent the next independent
                 # paper from running, but must fail the study at the end.

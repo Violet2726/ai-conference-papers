@@ -11,6 +11,7 @@ __pycache__/
 *.egg-info/
 /build/
 *.part
+*.gguf
 *.tmp
 .pytest_cache/
 .coverage

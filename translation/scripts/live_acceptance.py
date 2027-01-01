@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import secrets
 import subprocess
@@ -30,14 +31,24 @@ def session(args):
         "--model",
         args.model,
     ]
+    if getattr(args, "model_key", None):
+        command.append("--require-model-key")
     if args.pdf:
         command.extend(["--pdf", "--assets", str(args.assets), "--bwrap", str(args.bwrap)])
     if args.record_benchmark:
         checksum = hashlib.sha256(args.pdf.read_bytes()).hexdigest()
         command.extend(["--public-benchmark", checksum, str(args.output / "checkpoint.json")])
+        if getattr(args, "previous", None):
+            command.extend(["--previous-checkpoint", str(args.previous)])
     token = secrets.token_urlsafe(48)
+    # A long CPU experiment must keep using the exact worker and fixtures it
+    # began with, even as the checkout is edited for the next experiment.
+    root = getattr(args, "frozen", None)
+    if root:
+        command = ["setpriv", "--pdeathsig", "TERM", "--", *command]
+    env = dict(os.environ, PYTHONPATH=str(root / "src")) if root else None
     with subprocess.Popen(
-        command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+        command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, cwd=root, env=env
     ) as proc:
         try:
             proc.stdin.write(token + "\n")
@@ -102,10 +113,13 @@ def evaluate_pdf(data, quality, requested, kind):
         return counts
 
 
-def translate(client, order, output, prefix):
+def translate(client, order, output, prefix, model_key=None, *, resume=False):
     key = str(uuid4())
     start = time.monotonic()
-    request = client.post("/v1/translations", headers={"Idempotency-Key": key}, json=order)
+    headers = {"Idempotency-Key": key}
+    if model_key:
+        headers["X-Provider-Key"] = model_key
+    request = client.post("/v1/translations", headers=headers, json=order)
     task = request.raise_for_status().json()
     path = f"/v1/translations/{task['id']}"
     assert client.get(f"/v1/operations/{key}").raise_for_status().json()["task"]["id"] == task["id"]
@@ -149,7 +163,11 @@ def translate(client, order, output, prefix):
         receipt.write_text(json.dumps(report, ensure_ascii=False, indent=2))
         print(prefix, report["error"], report["seconds"], flush=True)
         return False
-    assert task["artifact_state"] == "available" and task["usage"]["model_requests"] > 0
+    assert task["artifact_state"] == "available"
+    if resume:
+        assert task["usage"]["reused"] > 0
+    else:
+        assert task["usage"]["model_requests"] > 0 and not task["usage"]["reused"]
     assert set(task["available_outputs"]) == set(order["outputs"])
     assert task["progress"]["percent"] == 100
     for kind in task["available_outputs"]:
@@ -192,6 +210,7 @@ def translate(client, order, output, prefix):
 
 def run(args) -> bool:
     args.output.mkdir(parents=True, exist_ok=True)
+    model_key = getattr(args, "model_key", None)
     results = []
     with session(args) as client:
         caps = client.get("/v1/capabilities").raise_for_status().json()["limits"]
@@ -206,7 +225,7 @@ def run(args) -> bool:
             for index, paper in enumerate(reference_papers(), 1):
                 source = dict(type="text", title=paper["title"], abstract=paper["abstract"])
                 order = dict(**common, kind="summary", source=source, outputs=["text"])
-                results.append(translate(client, order, args.output, f"summary-{index}"))
+                results.append(translate(client, order, args.output, f"summary-{index}", model_key))
         if args.pdf:
             data = args.pdf.read_bytes()
             upload = (
@@ -233,7 +252,16 @@ def run(args) -> bool:
                 outputs=["monolingual", "bilingual"],
                 pages=dict(first=args.pages[0], last=args.pages[1]) if args.pages else "all",
             )
-            results.append(translate(client, order, args.output, "paper"))
+            results.append(
+                translate(
+                    client,
+                    order,
+                    args.output,
+                    "paper",
+                    model_key,
+                    resume=bool(getattr(args, "previous", None)),
+                )
+            )
             client.delete("/v1/uploads/" + upload["upload_id"]).raise_for_status()
     return bool(results) and all(results)
 

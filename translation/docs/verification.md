@@ -84,6 +84,33 @@ The two-page study is separate. Generating it makes no translation request. For 
 
 Hold the original SHA-256, page range, requested files, model profile, reasoning settings and caller limits fixed. Alternate engine versions over several fresh runs. Count rejected attempts separately and report the median and spread of successful runs, requested and reused responses, repairs and actual provider usage. A checkpoint replay measures recovery. Keep it outside the fresh-run timing series. Account exports can be compared locally with the [cloud comparison tool](../../cloud/tools/compare-translations.ts). Keep exports private.
 
+### Local CPU studies
+
+On x86-64 Linux, use the locked PDF environment above, curl, util-linux and a private cache. Check the upstream terms and available disk space for the selected [model](../scripts/inference.py). The three test weights are about 2.5, 3.0 and 5.2 GB respectively. They are optional developer inputs. No application or service installation downloads them.
+
+~~~sh
+export SCISVC_TEST_ASSETS="$HOME/.cache/babeldoc"
+export SCISVC_TEST_BWRAP=/usr/bin/bwrap
+.venv/bin/python -m scripts.live_regression --engine qwen3 --prepare-only
+nice -n 5 .venv/bin/python -m scripts.live_regression "$HOME/papers-study/run1" \
+  --engine qwen3 --sample article range statistics
+~~~
+
+Use one fresh output directory per run. `--sample` accepts one or more distinct cases. Grouped runs fetch and verify all public inputs first, keep one authenticated loopback server in memory and start a fresh isolated application session per paper. The reader summary checks run once per group. Use `--threads` to reduce CPU use below the detected affinity and cgroup quota. Keep memory for the renderer. Two inference slots share the CPU. A second server using the same cache is refused.
+
+The cache is `${XDG_CACHE_HOME:-$HOME/.cache}/ai-conference-papers/inference` (mode 0700). Files are named by SHA-256. The launcher verifies size and hash at each use, resumes partial transfers and extracts the verified runtime in a temporary directory. Stop with Ctrl-C or SIGTERM. The launcher releases the process and discards the session key and server log. Delete unneeded digests or partials when the cache is idle. Keep weights, credentials, raw logs and private inputs out of the checkout and artifacts. Actions runs the same entry point with an empty model cache. Only the separate layout assets use the shared Actions cache.
+
+`inference.json` identifies the model and executable archive, worker source, scripts, lock, fixtures and paper. Each study snapshots the worker before loading the model. Keep its virtual environment unchanged during the run. `timings.json` reports end-to-end study time after cache verification, peak child RSS and rates per active slot. Processed prompt tokens can differ from usage after prefix caching. Use task receipts for actual requests, tokens and elapsed time.
+
+To continue an interrupted local PDF, point to its individual directory. This requires the same study inputs and thread count, a complete checkpoint of the replies received so far and no terminal paper receipt.
+
+~~~sh
+.venv/bin/python -m scripts.live_regression "$HOME/papers-study/continued" \
+  --engine qwen3 --sample article --resume-from "$HOME/papers-study/run1/article"
+~~~
+
+This explicit action reuses recorded replies, runs PDF checks again and may issue new requests to the local model. It skips summaries and counts new usage separately from reused responses. Keep the original receipts. No hosted or potentially billed request is resumed by this tool.
+
 ### Evaluating unfamiliar layouts
 
 The [second set](../tests/fixtures/holdout.json) was selected after freezing the engine at `63a74d06`. It is separate from the reader regressions. The JOSS article was the first result for “uncertainty regression” in Crossref journal 2475-9066. The ACL short paper was selected from numbers 1–100 using one plus the full hexadecimal commit ID modulo 100. The manifest pins both publisher files and credits. Never use these questions in model prompts. Once results inform a change, treat the set as regression evidence and select new material for the next independent evaluation.
@@ -91,8 +118,8 @@ The [second set](../tests/fixtures/holdout.json) was selected after freezing the
 With the Linux engine assets available, run each model into a fresh directory. Each run uses one local model process and a separate service session for each PDF. The scripts download pinned test binaries and weights.
 
 ~~~sh
-scripts/live_regression.sh "$HOME/papers-study/qwen" holdout qwen3
-scripts/live_regression.sh "$HOME/papers-study/gemma" holdout gemma4
+.venv/bin/python -m scripts.live_regression "$HOME/papers-study/qwen" --engine qwen3 --sample holdout
+.venv/bin/python -m scripts.live_regression "$HOME/papers-study/gemma" --engine gemma4 --sample holdout
 ~~~
 
 Before seeing translations, record the evidence to inspect in both files. Keep translation review separate from timing and coverage.
@@ -120,7 +147,7 @@ Download a trusted `public-model-evaluation` artifact and verify its archive dig
   --output "$OUT/replay"
 ~~~
 
-The three selections `article`, `range` and `statistics` use the same pinned files and pages as the live checks. The isolated renderer runs all parsing, translation checks and layout steps. It has no model endpoint. A request missing from the checkpoint stops the replay. Changes in batching or repairs can leave unused replies, so compare the per-page outputs and the recorded reuse counts. The report is named `replay.json` to keep it separate from a live receipt. Even an identical rendering requires independent semantic review.
+Use `article`, `range` or `statistics` for reader studies. For a grouped run use its individual subdirectory and case name, including `segmented` or `ensembles`. The isolated renderer runs all parsing, translation checks and layout steps. It has no model endpoint. A request missing from the checkpoint stops the replay. Changes in batching or repairs can leave unused replies, so compare the per-page outputs and the recorded reuse counts. The report is named `replay.json` to keep it separate from a live receipt. Even an identical rendering requires independent semantic review.
 
 ## Visual checks on translated pages
 
