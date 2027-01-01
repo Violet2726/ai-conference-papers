@@ -334,6 +334,36 @@ def test_an_incomplete_clause_can_preserve_every_link_and_still_need_review(tmp_
     assert "example.org" not in q.model_dump_json()
 
 
+@pytest.mark.parametrize(
+    ("marked", "replacement", "review"),
+    [
+        ("rarely", "极少", False),
+        ("rarely", "  ", True),
+        ("rarely", "", True),
+        (" ", " ", False),
+    ],
+)
+def test_empty_inline_emphasis_keeps_page_evidence_without_rewriting_prose(
+    tmp_path, marked, replacement, review
+):
+    # A complete pair of tags can hide a lost qualifier. The final text
+    # alone cannot distinguish this from emphasis moved into plain prose.
+    src = f"We <style id='3'>{marked}</style> observe such a change under these conditions."
+    output = f'在这些条件下，我们<style id="3">{replacement}</style>观察到这种变化。'
+    visible = f"在这些条件下，我们{replacement}观察到这种变化。"
+    stats, _, error = inspect(
+        tmp_path, [(SOURCE, ZH), (src, output)], {"monolingual": [ZH, visible]}
+    )
+    assert error is None
+    stats["page_mapping"] = [dict(output_page=n, source_page=n) for n in (1, 2)]
+    report = quality(stats, 6, 2)
+    issues = [issue for issue in report.reasons if issue.code == "incomplete_clause"]
+    assert [(issue.source_pages, issue.output_pages) for issue in issues] == (
+        [([8], [2])] if review else []
+    )
+    assert "rarely" not in report.model_dump_json()
+
+
 def test_cross_group_with_unmapped_list_symbol_is_counted_once(tmp_path):
     label = "(cid:9) "
     row = {"pdf_unicode": label + SOURCE, "output": label + ZH}

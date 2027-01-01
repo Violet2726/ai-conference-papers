@@ -513,6 +513,18 @@ def test_complete_link_predicates_and_source_ellipses_do_not_trigger_an_edit():
     assert not incomplete_clause("Positions 1 to 5.", "第 1，2，…，5 个位置。")
 
 
+def test_adjacent_font_runs_do_not_identify_independent_emphasis():
+    from scisvc.quality.language import incomplete_clause
+
+    src = "Each <style id='5'>reference</style><style id='7'> table</style> has a key."
+    out = "每张<style id='5'></style><style id='7'>参考表</style>都有一个键。"
+    assert not incomplete_clause(src, out)
+    assert not incomplete_clause(
+        "We <style id='7'>also</style> compare two runs.",
+        "我们<style id='5'></style>还比较了两次运行。",
+    )
+
+
 def test_unfinished_quoted_sentence_is_reviewable_not_an_invitation_to_invent_an_ending(
     monkeypatch,
 ):

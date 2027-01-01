@@ -33,10 +33,22 @@ def _has_han(text: str) -> bool:
 _OPEN_PREDICATE = re.compile(
     r"(?:将|可[以能]?|能[够]?|须|需[要]?|应[当]?|请)\s*(?:在|于|从|通过|向)\s*$"
 )
+_STYLE = r"""<style id=['"](\d+)['"]>"""
+_EMPTY_RUN = re.compile(_STYLE + r"\s*</style>")
+_INLINE_RUN = re.compile(r"(?<=\w)\s*" + _STYLE + r"([^<>]*)</style>\s*(?=\w)")
 
 
 def incomplete_clause(source: str, translated: str) -> bool:
     """A review signal, independent of lexical coverage and link presence."""
+    # A pair can survive while the qualifier it surrounded disappears.
+    # Only isolated emphasis inside running prose: adjacent style runs
+    # often split one phrase. Never infer the missing words or retry.
+    if "</style>" in translated:
+        empty = set(_EMPTY_RUN.findall(translated))
+        if empty and any(
+            m[1] in empty and any(c.isalpha() for c in m[2]) for m in _INLINE_RUN.finditer(source)
+        ):
+            return True
     if "…" in translated and "…" not in source and "..." not in source:
         # An ellipsis between words of prose is different from one
         # inside a series, formula, code sample or a contents leader.

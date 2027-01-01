@@ -286,8 +286,8 @@ export function sourceLabel(item: Task) {
 export function reasonText(x: Reason) {
   const reasons: Record<string, string> = {
     incomplete_clause: t(
-      '请对照原文核对链接或省略号附近的句子是否完整',
-      'Compare the wording near links or ellipses with the source',
+      '请对照原文，核对句中强调的内容及链接或省略号附近的文字',
+      'Check wording near emphasis, links or ellipses against the source',
     ),
     claim_direction: t(
       '检查否定、增减、限定词和因果方向',
