@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import concurrent.futures
+import threading
 import time
 from uuid import uuid4
 
@@ -37,10 +38,27 @@ def until(condition, seconds=5):
     pytest.fail("operation did not reach the expected state")
 
 
-def test_concurrent_submissions_share_dispatch_not_ownership(local):
+@pytest.fixture
+def release_replies(local, monkeypatch):
+    # Hold actual HTTP requests in flight across assertions. A sleep can
+    # finish before a slow client even submits the operation being tested.
+    model = local[-1]
+    answer = model.answer
+    released = threading.Event()
+
+    def pending(request):
+        if not released.wait(timeout=15):
+            raise TimeoutError("test left a response pending")
+        return answer(request)
+
+    monkeypatch.setattr(model, "answer", pending)
+    yield released.set
+    released.set()
+
+
+def test_concurrent_submissions_share_dispatch_not_ownership(local, release_replies):
     client, user, other, model = local
     request = summary()
-    model.delay_seconds = 0.4
     one, two = uuid4(), uuid4()
     with concurrent.futures.ThreadPoolExecutor(4) as executor:
         jobs = [executor.submit(submit, client, user, request, k) for k in (one, one, two, one)]
@@ -56,6 +74,7 @@ def test_concurrent_submissions_share_dispatch_not_ownership(local):
     for key in (one, two):
         receipt = client.get(f"/v1/operations/{key}", headers=headers(user)).json()
         assert receipt["id"] == rid
+    release_replies()
     assert wait(client, user, rid)["status"] == "succeeded"
     assert wait(client, other, other_id)["status"] == "succeeded"
     assert len(model.requests) == 2
@@ -65,15 +84,16 @@ def test_concurrent_submissions_share_dispatch_not_ownership(local):
     assert len(model.requests) == 3
 
 
-def test_cancel_waiting_and_running_requests_without_replay(local):
+def test_cancel_waiting_and_running_requests_without_replay(local, release_replies):
     client, user, other, model = local
-    model.delay_seconds = 0.65
     keys = [uuid4() for _ in range(3)]
-    ids = [
-        submit(client, user, summary(limits=LIMITS | {"requests": i + 1}), key)
-        for i, key in enumerate(keys)
-    ]
-    until(lambda: len(model.requests) >= 2)
+
+    def send(i):
+        return submit(client, user, summary(limits=LIMITS | {"requests": i + 1}), keys[i])
+
+    ids = [send(0), send(1)]
+    until(lambda: model.active_requests == 2)
+    ids.append(send(2))
     assert task(client, user, ids[2])["status"] == "queued"
     for n in (2, 0):
         path = URL + "/" + ids[n] + "/cancel"
@@ -94,8 +114,8 @@ def test_cancel_waiting_and_running_requests_without_replay(local):
                 ).fetchone()
                 assert lease["finished_at"] is not None and lease["actual_tokens"] is None
         assert client.post(path, headers=headers(user)).json()["status"] == "cancelled"
-        replay = submit(client, user, summary(limits=LIMITS | {"requests": n + 1}), keys[n])
-        assert replay == ids[n]
+        assert send(n) == ids[n]
+    release_replies()
     assert wait(client, user, ids[1])["status"] == "succeeded"
     assert len(model.requests) == 2
     root = client.app.state.manager.settings
