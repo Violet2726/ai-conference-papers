@@ -81,7 +81,8 @@ struct ResearchText: UIViewRepresentable {
         }
     }
 
-    @MainActor final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate, UIEditMenuInteractionDelegate {
+    @MainActor final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate,
+                                        @MainActor UIEditMenuInteractionDelegate {
         var annotate: @MainActor (String) -> Void
         var last: Layout?
         private lazy var formulaMenu = UIEditMenuInteraction(delegate: self)
