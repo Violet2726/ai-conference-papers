@@ -18,6 +18,15 @@ _PAIR = re.compile(rf"({_METRIC})\s+(and|or|&)\s+({_METRIC})")
 _SCALE = rf"(?:{_PAIR.pattern}|{_METRIC}|[a-zμ]{{1,10}})"
 _SCORE = re.compile(rf"(?<![\w.,+−-])({_SCALAR})\s+({_ABBREVIATION})(?![\w/-])")
 _PLACE = MARKER_PATTERN.pattern
+_LABEL = r"[a-z]?[A-Z][A-Za-z0-9]*(?:[-@_.][A-Za-z0-9]+)*"
+_PERCENTAGE = r"\d+(?:\.\d+)?%"
+_ITEM = rf"(?:{_PLACE}|{_LABEL}|{_PERCENTAGE})"
+_MEMBER = re.compile(_ITEM)
+_SERIES = rf"{_ITEM}(?:,\s*{_ITEM}){{0,6}},?\s+and\s+{_ITEM}"
+_PARALLEL = re.compile(
+    rf"(?<![\w@.-])({_SERIES})\s+(?:by|on|for|in terms of)\s+({_SERIES}),?\s+respectively\b"
+)
+_LIST_JOIN = re.compile(r"\s*(?:和|与|及|以及|、|，|,)\s*")
 _RESULT = re.compile(
     rf"(?<![\w.,+−-])(?P<value>{_SCALAR}|{_PLACE})"
     rf"(?:\s+(?P<unit>{_SCALE}|{_PLACE}))?"
@@ -75,6 +84,11 @@ def score_bindings(text: str) -> dict[tuple[int, int], str]:
     """Group descriptors in the raw source before sequential marker IDs are allocated."""
     bound = {}
     known = {}
+    for group in _parallel_results(text, {}):
+        # Bind whole names before isolated acronym matches can split
+        # a mixed-case model or dataset across several unrelated slots.
+        for label, _ in group:
+            bound[label.span()] = label[0]
     for match in _reports(text, {}):
         unit = match["unit"]
         if unit and (pair := _PAIR.fullmatch(unit)):
@@ -116,9 +130,34 @@ def result_roles(source: str, markers: dict[str, str]) -> dict[str, str]:
     return roles
 
 
+def _parallel_results(source: str, markers: dict[str, str]):
+    """Only align two adjacent lists of equal length explicitly tied by 'respectively'."""
+    if "respectively" not in source:
+        return
+    for match in _PARALLEL.finditer(source):
+        a, b = (list(_MEMBER.finditer(source, *match.span(i))) for i in (1, 2))
+        if len(a) != len(b):
+            continue
+        first = a[0][0]
+        names, values = (a, b) if re.fullmatch(_LABEL, markers.get(first, first)) else (b, a)
+        raw = [markers.get(m[0], m[0]) for m in names + values]
+        if len(set(raw)) != len(raw):
+            continue
+        if not all(
+            re.fullmatch(_LABEL, name) and any(c.isupper() or c.isdigit() for c in name[1:])
+            for name in raw[: len(names)]
+        ):
+            continue
+        if all(re.fullmatch(_PERCENTAGE, v) for v in raw[len(names) :]):
+            yield list(zip(names, values, strict=True))
+
+
 def results_by_setting(source: str, markers: dict[str, str]) -> dict[str, str]:
     """Supply a compact binding table only when settings compete within the row."""
     references = {}
+    for series in _parallel_results(source, markers):
+        if all(k[0] in markers and v[0] in markers for k, v in series):
+            references.update({k[0][2:-2]: v[0][2:-2] for k, v in series})
     for match in _reports(source, markers):
         fields = [match["value"]]
         if match["unit"]:
@@ -130,10 +169,55 @@ def results_by_setting(source: str, markers: dict[str, str]) -> dict[str, str]:
 
 
 def _whole(value: str):
-    return re.compile(rf"(?<![A-Za-z0-9_-]){re.escape(value)}(?![A-Za-z0-9_-])")
+    return re.compile(rf"(?<![A-Za-z0-9_@.-]){re.escape(value)}(?![A-Za-z0-9_@-])")
+
+
+def _parallel_alignment(pairs: dict[str, str], target: str) -> bool | None:
+    # A translator may reorder both lists together. Require one occurrence
+    # per label and value and a visible alignment cue within the clause.
+    positions = {}
+    for term in (*pairs, *pairs.values()):
+        hits = list(_whole(term).finditer(target))
+        if len(hits) != 1:
+            return None
+        positions[term] = hits[0]
+    ordered = []
+    for series in (pairs, pairs.values()):
+        items = sorted(series, key=lambda term: positions[term].start())
+        for left, right in zip(items, items[1:], strict=False):
+            gap = target[positions[left].end() : positions[right].start()]
+            if not _LIST_JOIN.fullmatch(gap):
+                return None
+        ordered.append(items)
+    first = min(m.start() for m in positions.values())
+    last = max(m.end() for m in positions.values())
+    clause = target[first:last]
+    if re.search(r"[。；;!?！？\n]", clause):
+        return None
+    if not re.search(r"分别|依次", target[max(0, first - 6) : last]):
+        return None
+    return [pairs[name] for name in ordered[0]] == ordered[1]
 
 
 def result_alignment(source: str, target: str) -> bool | None:
+    """Check both explicit pairings and individually stated settings."""
+    if "在" not in target and "respectively" not in source:
+        return None
+    source = RICH_TAG_PATTERN.sub("", source)
+    target = RICH_TAG_PATTERN.sub("", target)
+    checks = [
+        _parallel_alignment({k[0]: v[0] for k, v in group}, target)
+        for group in _parallel_results(source, {})
+    ]
+    location = _setting_alignment(source, target)
+    if location is False or False in checks:
+        return False
+    if checks:
+        return True if all(checks) else None
+    return location
+
+
+def _setting_alignment(source: str, target: str) -> bool | None:
     """Check explicit assignments without assuming that the two languages order results alike.
 
     One result per setting, one named setting per clause, unique literal
@@ -141,12 +225,10 @@ def result_alignment(source: str, target: str) -> bool | None:
     """
     if "在" not in target:
         return None
-    source = RICH_TAG_PATTERN.sub("", source)
     reports = list(_reports(source, {}))
     names = {m["name"] for m in reports}
     if len(reports) < 2 or len(names) != len(reports):
         return None
-    target = RICH_TAG_PATTERN.sub("", target)
     locations = {}
     # Keep an introductory locative ("在 … 上，") with its predicate.
     for clause in re.split(r"[。;；!?！？\n]|(?<![上中])[，,](?!\d)", target):

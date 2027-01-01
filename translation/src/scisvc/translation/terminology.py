@@ -25,7 +25,8 @@ from scisvc.glossary import (
 from scisvc.json_input import model_json
 from scisvc.paragraph_validation import validate_paragraph
 from scisvc.quality.adherence import _glossary_adherence
-from scisvc.quality.claims import conditional_roles, growth_factor, margin_roles
+from scisvc.quality.changes import change_roles
+from scisvc.quality.claims import conditional_roles, growth_factor
 from scisvc.quality.measurements import timing_roles
 from scisvc.quality.results import results_by_setting
 from scisvc.text_shape import MARKER_PATTERN, RICH_TAG_PATTERN
@@ -298,8 +299,8 @@ class DocumentGlossary:
             context["time_by_method"] = timing
         if markers and (results := results_by_setting(source, markers)):
             context["results_by_setting"] = results
-        if markers and (gains := margin_roles(source, markers)):
-            context["improvement_over_baseline"] = gains
+        if markers:
+            context.update(change_roles(source, markers))
         if "factor" in source.casefold():
             for slot in MARKER_PATTERN.finditer(source):
                 if (markers or {}).get(slot[0], "").isdecimal() and growth_factor(

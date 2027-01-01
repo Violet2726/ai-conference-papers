@@ -297,17 +297,17 @@ def repair_translation(
             else ""
         )
         + (
-            " A result was attached to the wrong evaluation setting. Use results_by_setting "
-            "to write one explicit clause per setting, beginning 在 … 上. Keep the metric "
-            "names, values, qualifiers and direction of change together."
+            " Check results_by_setting. For 'respectively', keep both lists in source order "
+            "and mark them with 分别. Otherwise write one explicit clause per setting, "
+            "beginning 在 … 上. Keep names, values, qualifiers and direction together."
             if details.get("changed_results")
             else ""
         )
         + (
-            " A percentage margin was made the object of comparison. Check "
-            "improvement_over_baseline. Express each gain relative to the reference method, "
-            "for example '与对照方法相比，该指标提高了 …'. Preserve the winning method, "
-            "dataset, qualifiers and every unaffected claim."
+            " A percentage changed its meaning. Distinguish a change by an amount "
+            "(提高了 or 降低了) from reaching a level (提高到 or 降至) and from the "
+            "comparison baseline. Preserve the order of parallel values with 分别, "
+            "their metrics, reference methods, qualifiers and all other claims."
             if details.get("changed_margin")
             else ""
         )

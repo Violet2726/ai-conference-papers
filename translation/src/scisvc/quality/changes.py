@@ -1,0 +1,285 @@
+"""Bind percentage changes and final values to their explicit predicates."""
+
+import re
+from collections import Counter
+
+from scisvc.quality.results import measured_value
+from scisvc.text_shape import ENGINE_PLACEHOLDER_PATTERN, MARKER_PATTERN, RICH_TAG_PATTERN
+
+SENTENCE = re.compile(r"[。!?！？]+|(?<!\d)\.|\.(?!\d)|[\n\r]{2,}")
+NEGATIVE_ZH = re.compile(r"不|未|无|难以|没有|缺乏|并非|无法|不足|否认|排除|避免")
+# A hyphenated attribute names a property. It cannot establish the
+# direction of a separate outcome in the same sentence.
+INCREASE = re.compile(
+    r"\b(?:increas(?:e|es|ed|ing)|ris(?:e|es|ing)|rose|higher|grew|growth)\b(?![-‐‑][a-z])"
+)
+DECREASE = re.compile(
+    r"\b(?:decreas(?:e|es|ed|ing)|declin(?:e|es|ed|ing)|"
+    r"fell|fall(?:s|ing)?|reduc(?:e|es|ed|ing|tion)|drop(?:s|ped|ping)?|lower)\b(?![-‐‑][a-z])"
+)
+QUALIFIED = re.compile(r"\b(?:never|not|no|neither|without|cannot|fail(?:s|ed)? to)\b|n['’]t\b")
+_LEAD = re.compile(r"\b(?:outperform(?:s|ed|ing)?|surpass(?:es|ed|ing)?|beat(?:s|ing)?)\b", re.I)
+_BOUNDS = {
+    "more than": {"超过"},
+    "over": {"超过"},
+    "at least": {"至少"},
+    "up to": {"多达", "最多", "至多"},
+    "about": {"约", "大约"},
+    "around": {"约", "大约"},
+    "approximately": {"约", "大约"},
+    "": {""},
+}
+_BY = re.compile(
+    rf"\bby\s+(?:(?P<bound>{'|'.join(filter(None, _BOUNDS))})\s+)?(?P<approx>[~≈∼]?)\s*",
+    re.I,
+)
+_DECIMAL = r"\d{1,6}(?:\.\d{1,6})?"
+_PERCENT = re.compile(
+    rf"(?:{_DECIMAL}(?:(?:\s*[%％])?\s*[-–−]\s*{_DECIMAL})?|"
+    rf"{ENGINE_PLACEHOLDER_PATTERN.pattern})\s*[%％]"
+)
+_GAIN = r"(?:高出|领先|提高|提升|增加|增长|超出)了?"
+_IMPROVE = re.compile(r"\b(?:improv(?:e[ds]?|ing)|boost(?:s|ed|ing)?)\b")
+_RELATION = re.compile(rf"{_BY.pattern}|\bto\s+(?:(?:about|approximately|around)\s+)?", re.I)
+_CONJUNCTION = re.compile(r"\s*(?:,?\s*(and|or)\s+|,\s*)", re.I)
+_SUFFIX = re.compile(r"\s*[%％]")
+# Use the same relation on the marker stream and on the restored text.
+# A percentage can be the change, the new level or the comparator itself.
+_GAIN_BY = "improvement_over_baseline"
+_RISE_BY = "increase_by"
+_FALL_BY = "decrease_by"
+_LEVEL = "value_after_change"
+
+
+def _role(lead: str, to: bool, markers: dict[str, str] | None = None) -> str | None:
+    clause = SENTENCE.split(lead)[-1]
+    lead = clause.lower()
+    if ";" in lead or QUALIFIED.search(lead):
+        return None
+    # Within a sentence a rise and a fall can qualify different amounts.
+    # Never reuse a comparator when a more local predicate supersedes it.
+    cues = ((_LEAD, _GAIN_BY), (_IMPROVE, _GAIN_BY), (INCREASE, _RISE_BY), (DECREASE, _FALL_BY))
+    last = max(
+        ((m.start(), m.end(), kind) for regex, kind in cues for m in regex.finditer(lead)),
+        default=None,
+    )
+    if not last:
+        return None
+    start, end, kind = last
+    tail = lead[end:].strip()
+    if re.match(r"bounds?\b", tail) or re.search(r"\b(?:while|whereas|although|but)\b", tail):
+        return None
+    if to:
+        # If the subject is a gain, its new level is itself a change.
+        if _LEAD.fullmatch(lead[start:end]) or re.search(
+            r"\b(?:gains?|improvements?|reductions?)\s+(?:\w+ly\s+|further\s+)?$", lead[:start]
+        ):
+            return None
+        if tail:
+            span = clause[end:].strip()
+            if not (origin := re.match(r"from\s+", span, re.I)):
+                return None
+            amount = _amount(span, origin.end(), markers)
+            if not amount or amount[1] != len(span):
+                return None
+        return _LEVEL
+    if kind != _GAIN_BY and re.search(r"[,:%]|\b(?:from|to|by)\b", tail):
+        return None
+    return kind
+
+
+def _amount(text: str, pos: int, markers: dict[str, str] | None):
+    if markers is None:
+        m = _PERCENT.match(text, pos)
+        return (_margin_key(m[0]), m.end()) if m else None
+    if not (slot := MARKER_PATTERN.match(text, pos)):
+        return None
+    value = RICH_TAG_PATTERN.sub("", markers.get(slot[0], "")).strip()
+    end = slot.end()
+    if suffix := _SUFFIX.match(text, end):
+        value += "%"
+        end = suffix.end()
+    if _PERCENT.fullmatch(measured_value(value.lstrip("~≈∼"))):
+        return slot[0][2:-2], end
+    return None
+
+
+def _changes(text: str, markers: dict[str, str] | None = None):
+    for link in _RELATION.finditer(text):
+        first = _amount(text, link.end(), markers)
+        if not first:
+            continue
+        lead = text[max(0, link.start() - 175) : link.start()]
+        if not (kind := _role(lead, link[0][:2].lower() == "to", markers)):
+            continue
+        key, end = first
+        yield key, kind
+        # Share a predicate only across an explicit percentage list.
+        # A comma alone may introduce an unrelated clause.
+        more = []
+        while join := _CONJUNCTION.match(text, end):
+            if not (following := _amount(text, join.end(), markers)):
+                break
+            key, end = following
+            more.append(key)
+            if join[1]:
+                if not re.match(r"\s+of\b", text[end : end + 12], re.I):
+                    for value in more:
+                        yield value, kind
+                break
+
+
+def change_roles(source: str, markers: dict[str, str]) -> dict[str, list[str]]:
+    roles = {}
+    for slot, kind in _changes(source, markers):
+        roles.setdefault(kind, []).append(slot)
+    return roles
+
+
+_GAIN_SLOT = MARKER_PATTERN.pattern
+_MARGIN_CLAUSE = re.compile(
+    rf"{_BY.pattern}(?P<value>{_GAIN_SLOT})\s*(?P<suffix>[%％]?)"
+    rf"(?:\s+(?P<metric>{_GAIN_SLOT}))?\s+(?:on|in|for)\s+(?P<scope>{_GAIN_SLOT})"
+    r"(?=\s*(?:[,.;:]|and\b|$))",
+    re.I,
+)
+_GAIN_CLAUSE = re.compile(
+    rf"在\s*(?P<scope>{_GAIN_SLOT})\s*(?:上|中)\s*比\s*(?P<baseline>{_GAIN_SLOT})\s*"
+    rf"(?P<gain>{_GAIN}\s*(?P<bound>约|大约|超过|至少|多达|最多|至多)?\s*"
+    rf"(?P<value>{_GAIN_SLOT})\s*(?P<suffix>[%％]?))"
+    rf"(?:\s*的?\s*(?P<metric>{_GAIN_SLOT}))?(?=\s*[,，。；;.]|\s*$)"
+)
+
+
+def shared_gain_clauses(source: str, target: str, markers: dict[str, str]) -> list[re.Match[str]]:
+    """Prove one common comparator and all other arguments of parallel gains."""
+    present = Counter(MARKER_PATTERN.findall(target))
+    expected = Counter(markers.keys())
+    extra = present - expected
+    if len(extra) != 1 or expected - present or Counter(MARKER_PATTERN.findall(source)) != expected:
+        return []
+    token = next(iter(extra))
+    if not re.fullmatch(r"[A-Z][A-Z0-9_-]{1,39}", markers.get(token, "")):
+        return []
+    gains = set(change_roles(source, markers).get(_GAIN_BY, []))
+    clauses = list(_MARGIN_CLAUSE.finditer(source))
+    comparisons = list(_GAIN_CLAUSE.finditer(target))
+    if not (len(clauses) == len(comparisons) == len(gains) == present[token]):
+        return []
+    # A local "by" can also refer to some other action in the sentence.
+    # Require a direct object, or a final coordinated object of the lead verb.
+    lead = SENTENCE.split(source[: clauses[0].start()])[-1]
+    verb = _LEAD.search(lead)
+    if not verb or not re.fullmatch(
+        rf"(?:\s+{_GAIN_SLOT}(?:\s+[a-zA-Z-]+){{0,5}},?\s+and)?\s+{re.escape(token)}\s*",
+        lead[verb.end() :],
+    ):
+        return []
+    if NEGATIVE_ZH.search(SENTENCE.split(target[: comparisons[0].start()])[-1]):
+        return []
+    contexts = set()
+    for i, (en, zh) in enumerate(zip(clauses, comparisons, strict=True)):
+        context = markers.get(en["scope"], "")
+        if (
+            en["value"][2:-2] not in gains
+            or zh["baseline"] != token
+            or en["approx"]
+            or (zh["bound"] or "") not in _BOUNDS[(en["bound"] or "").casefold()]
+            or any(en[key] != zh[key] for key in ("scope", "value", "suffix", "metric"))
+            or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]+", context)
+            or context in contexts
+            or (
+                en["metric"]
+                and not re.fullmatch(r"[A-Za-z][A-Za-z0-9@._/-]+", markers.get(en["metric"], ""))
+            )
+        ):
+            return []
+        contexts.add(context)
+        if i:
+            join = source[clauses[i - 1].end() : en.start()]
+            gap = target[comparisons[i - 1].end() : zh.start()]
+            if not re.fullmatch(r"\s*,?\s*and\s+", join) or not re.fullmatch(r"\s*[,，]\s*", gap):
+                return []
+    return comparisons
+
+
+def _margin_key(value: str) -> str:
+    return re.sub(r"\s", "", value).replace("–", "-").replace("−", "-").replace("％", "%")
+
+
+_RISE_NOUN = r"增幅|涨幅|优势|(?:提升|提高|改善|增长|上升)的?(?:幅度|量)"
+_FALL_NOUN = r"降幅|跌幅|(?:下降|降低|减少|下跌)的?(?:幅度|量)"
+_CHANGE_NOUN = re.compile(rf"(?:{_RISE_NOUN}|{_FALL_NOUN})\s*$")
+_ZH_ROLE = re.compile(
+    r"(?:(?P<comparison>优于|胜过|击败|战胜)|"
+    rf"(?P<rise>{_RISE_NOUN})(?:分别)?(?:达到|达|为|是)?了?|"
+    rf"(?P<fall>{_FALL_NOUN})(?:分别)?(?:达到|达|为|是)?了?|"
+    r"(?P<level>达到|达到了|(?:提升|提高|上升|增加|增长|降低|下降|减少|降|升|增|减)(?:至|到)了?)|"
+    rf"(?P<gain>{_GAIN}|上升了?)|(?P<loss>(?:降低|下降|减少|下跌)了?))"
+    r"(?:分别)?\s*(?:约|近|大约|超过|至少|多达|最多|至多)?\s*[~≈∼]?\s*$"
+)
+_ZH_JOIN = re.compile(r"\s*(?:和|与|及|以及|、|或)\s*(?:约|大约|近|超过|至少)?\s*")
+_ZH_ROLES = {
+    "comparison": "baseline",
+    "rise": _RISE_BY,
+    "gain": _RISE_BY,
+    "fall": _FALL_BY,
+    "loss": _FALL_BY,
+    "level": _LEVEL,
+}
+
+
+def _readings(text: str):
+    previous, kind = 0, None
+    for amount in _PERCENT.finditer(text):
+        lead = text[max(previous, amount.start() - 36) : amount.start()]
+        if cue := _ZH_ROLE.search(lead):
+            kind = _ZH_ROLES[cue.lastgroup]
+            # A comparison of changes can itself have a percentage as
+            # its object. It does not identify the reference model.
+            if kind == "baseline" and _CHANGE_NOUN.search(lead[: cue.start()]):
+                kind = None
+        elif not _ZH_JOIN.fullmatch(lead):
+            kind = None
+        if kind:
+            yield _margin_key(amount[0]), kind
+        previous = amount.end()
+
+
+def _unmatched(source: str, translated: str):
+    """Pair signed observations before considering direction-neutral improvements."""
+    expected = Counter(_changes(RICH_TAG_PATTERN.sub("", source)))
+    if not expected:
+        return None
+    observed = Counter(_readings(RICH_TAG_PATTERN.sub("", translated)))
+    missing = expected - observed
+    extra = observed - expected
+    # An improvement in an error rate may be a *decrease*. With no
+    # explicit source direction, require a delta but do not invent a sign.
+    for (value, kind), count in list(missing.items()):
+        if kind == _GAIN_BY:
+            for direction in (_RISE_BY, _FALL_BY):
+                matches = min(count, extra[value, direction])
+                count -= matches
+                extra[value, direction] -= matches
+            missing[value, kind] = count
+    return +missing, +extra
+
+
+def misplaced_margin(source: str, translated: str) -> bool:
+    """Require explicit conflicting roles for the same percentage."""
+    if "%" not in source and "％" not in source:
+        return False
+    if not (unmatched := _unmatched(source, translated)):
+        return False
+    # The same value may occur in unrelated statements. Only compare
+    # unmatched occurrences after pairing all confirmed readings.
+    missing, extra = unmatched
+    values = {k for k, _ in missing}
+    return any(k in values for k, _ in extra)
+
+
+def margins_confirmed(source: str, revision: str) -> bool:
+    """Only accept an edit with positive evidence for each occurrence."""
+    unmatched = _unmatched(source, revision)
+    return unmatched is not None and not unmatched[0]

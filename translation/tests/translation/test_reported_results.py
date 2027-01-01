@@ -3,12 +3,72 @@ import json
 import pytest
 
 from scisvc.protection import protect, restore
-from scisvc.quality.claims import margin_roles, needs_claim_review
+from scisvc.quality.changes import change_roles
+from scisvc.quality.claims import needs_claim_review
 from scisvc.quality.results import result_alignment, results_by_setting
 from scisvc.translation.paragraphs import validate_candidate
 from scisvc.translation.recovery import restore_model_text
 from scisvc.translation.roles import label_expressions
 from tests.translation.support import _translator_with_completion
+
+
+def test_parallel_results_keep_each_measurement_including_across_marker_streams():
+    source = "Scores fell by 5%, 2% and 8% on CAT1, SET2, and MODE3, respectively."
+    text, slots = protect(source, translate_counts=True)
+    assert results_by_setting(text, slots) == {"V4": "V1", "V5": "V2", "V6": "V3"}
+    assert result_alignment(source, "在 CAT1、SET2 和 MODE3 上分别下降了 5%、2% 和 8%。") is True
+    assert result_alignment(source, "在 SET2、CAT1 和 MODE3 上分别下降了 2%、5% 和 8%。") is True
+    assert result_alignment(source, "在 CAT1、SET2 和 MODE3 上分别下降了 2%、5% 和 8%。") is False
+    assert result_alignment(source, "在 CAT1、SET2 和 MODE3 上下降了 2%、5% 和 8%。") is None
+    assert result_alignment(source, "CAT1、MODE3 和 SET2。它们分别下降了 5%、2% 和 8%。") is None
+
+
+def test_noncorresponding_lists_never_supply_parallel_result_evidence():
+    for source in (
+        "We evaluate M1 and M2 by 3% and 7%.",
+        "We beat B by 6%, 3% and 5% on DATA1 and DATA2, respectively.",
+        "Scores fell by 6% and 6% on DATA1 and DATA2, respectively.",
+        "Scores fell by 6% and 5% on DATA1 and DATA1, respectively.",
+        "Scores fell by 6% and 5% on X and Y, respectively.",
+    ):
+        assert not results_by_setting(*protect(source, translate_counts=True))
+
+
+def test_parallel_names_do_not_split_at_their_last_acronym():
+    source = "We gain 3% and 7% on Small-Bench and mVision-NEW, respectively."
+    text, slots = protect(source, translate_counts=True)
+    assert list(slots.values()) == ["3%", "7%", "Small-Bench", "mVision-NEW"]
+    assert results_by_setting(text, slots) == {"V3": "V1", "V4": "V2"}
+    assert restore(text, slots) == source
+
+
+@pytest.mark.parametrize(
+    ("revision", "accepted"),
+    [
+        ("该模型的 [[V1]] 和 [[V2]] 分别提高了 [[V3]] 和 [[V4]]。", True),
+        ("该模型的 [[V2]] 和 [[V1]] 分别提高了 [[V4]] 和 [[V3]]。", True),
+        ("该模型的 [[V1]] 和 [[V2]] 分别提高了 [[V4]] 和 [[V3]]。", False),
+        ("该模型的 [[V1]] 和 [[V2]] 分别提高到 [[V3]] 和 [[V4]]。", False),
+    ],
+)
+def test_repair_preserves_parallel_magnitudes_and_their_meaning(monkeypatch, revision, accepted):
+    calls = []
+
+    def complete(messages, **opts):
+        calls.append(opts)
+        data = json.loads(messages[-1]["content"])
+        assert data["results_by_setting"] == {"V1": "V3", "V2": "V4"}
+        assert data["improvement_over_baseline"] == ["V3", "V4"]
+        return json.dumps({"translation": revision})
+
+    session = _translator_with_completion(monkeypatch, complete)
+    source = "This model improves NDCG@5 and MAP@10 by 6.4% and 3.8%, respectively."
+    protected, slots = session._protect_engine_input(source)
+    draft = "该模型的 [[V1]] 和 [[V2]] 分别达到 [[V4]] 和 [[V3]]。"
+    result = validate_candidate(session, source, protected, draft, slots)
+    assert len(calls) == 1
+    assert needs_claim_review(source, result) is not accepted
+    assert result_alignment(source, result) is accepted
 
 
 def test_scores_keep_their_named_scale_and_dense_batch_ids(monkeypatch):
@@ -42,7 +102,7 @@ def test_unscoped_repeated_measure_is_still_a_score():
 def test_complete_scores_preserve_relative_gain_roles_and_leave_other_sentences_alone():
     source = "We surpass BASE by 2.5% AP on SET1. We then measured 0.7 AP."
     text, slots = label_expressions(*protect(source, translate_counts=True))
-    assert margin_roles(text, slots) == ["Score_V2"]
+    assert change_roles(text, slots) == {"improvement_over_baseline": ["Score_V2"]}
     assert slots["[[Score_V2]]"] == "2.5% AP"
     assert "0.7 AP" not in slots.values()
     assert restore(text, slots) == source

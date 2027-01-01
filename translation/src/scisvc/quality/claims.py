@@ -2,18 +2,24 @@
 
 import re
 import unicodedata
-from collections import Counter
 
+from scisvc.quality.changes import (
+    DECREASE,
+    INCREASE,
+    NEGATIVE_ZH,
+    QUALIFIED,
+    SENTENCE,
+    misplaced_margin,
+)
 from scisvc.quality.measurements import (
     NUMBER,
     measurement_changed,
     timing_alignment,
 )
 from scisvc.quality.numbers import FACTOR_OF
-from scisvc.quality.results import measured_value, misplaced_results, result_alignment
+from scisvc.quality.results import misplaced_results, result_alignment
 from scisvc.text_shape import ENGINE_PLACEHOLDER_PATTERN, MARKER_PATTERN, RICH_TAG_PATTERN
 
-_SENTENCE = re.compile(r"[。!?！？]+|(?<!\d)\.|\.(?!\d)|[\n\r]{2,}")
 _NEGATED_CAUSALITY = re.compile(
     r"\b(?:(?:does|do|did|can|could|would|is|are|has|have)\s+not|cannot|"
     r"(?:does|do|did|ca|could|is|are|has|have)n['’]t|fails?\s+to|insufficient\s+to)\s+"
@@ -25,163 +31,14 @@ _CAUSAL_ASSERTION = re.compile(
     r"(?:证明|证实|确立|建立|确认|表明|说明|支持|意味着|显示|体现|揭示|存在|具有|有|是)"
     r"[^，。！？；]{0,22}因果"
 )
-_NEGATIVE_ZH = re.compile(r"不|未|无|难以|没有|缺乏|并非|无法|不足|否认|排除|避免")
-# A hyphenated attribute names a property. It cannot establish the
-# direction of a separate outcome in the same sentence.
-_UP = re.compile(
-    r"\b(?:increas(?:e|es|ed|ing)|ris(?:e|es|ing)|rose|higher|grew|growth)\b(?![-‐‑][a-z])"
-)
-_DOWN = re.compile(
-    r"\b(?:decreas(?:e|es|ed|ing)|declin(?:e|es|ed|ing)|"
-    r"fell|fall(?:s|ing)?|reduc(?:e|es|ed|ing|tion)|drop(?:s|ped|ping)?|lower)\b(?![-‐‑][a-z])"
-)
 _UP_ZH = re.compile(r"递增|增大|增加|增长|上升|升高|提升|提高|高于|升至|涨至")
 _DOWN_ZH = re.compile(r"递减|减少|降低|下降|下跌|降至|跌至|缩减|减小|低于")
 _UNCERTAIN = re.compile(r"\b(?:may|might|possibly|uncertain|potentially|inconclusive)\b")
 _CERTAIN_ZH = re.compile(r"必然|一定会|确凿|肯定会|必定")
-_QUALIFIED = re.compile(r"\b(?:never|not|no|neither|without|cannot|fail(?:s|ed)? to)\b|n['’]t\b")
 _UPPER = re.compile(r"\b(?:at most|no more than|at or below|up to(?=\s+\d))\b")
 _LOWER = re.compile(r"\b(?:at least|no less than|at or above)\b")
 _UPPER_ZH = re.compile(r"最多|至多|不超过|不大于|上限为|小于等于")
 _LOWER_ZH = re.compile(r"最少|至少|不少于|不低于|下限为|大于等于")
-
-_LEAD = re.compile(r"\b(?:outperform(?:s|ed|ing)?|surpass(?:es|ed|ing)?|beat(?:s|ing)?)\b", re.I)
-_BOUNDS = {
-    "more than": {"超过"},
-    "over": {"超过"},
-    "at least": {"至少"},
-    "up to": {"多达", "最多", "至多"},
-    "about": {"约", "大约"},
-    "around": {"约", "大约"},
-    "approximately": {"约", "大约"},
-    "": {""},
-}
-_BY = re.compile(
-    rf"\bby\s+(?:(?P<bound>{'|'.join(filter(None, _BOUNDS))})\s+)?(?P<approx>[~≈∼]?)\s*",
-    re.I,
-)
-_DECIMAL = r"\d{1,6}(?:\.\d{1,6})?"
-_PERCENT = re.compile(
-    rf"(?:{_DECIMAL}(?:(?:\s*[%％])?\s*[-–−]\s*{_DECIMAL})?|"
-    rf"{ENGINE_PLACEHOLDER_PATTERN.pattern})\s*[%％]"
-)
-_AMOUNT = rf"(?:\s*(?:约|近|大约|超过|至少|多达))?(?:\s*[~≈∼])?\s*({_PERCENT.pattern})"
-_AS_BASELINE = re.compile(rf"(?:优于|胜过|击败|战胜){_AMOUNT}")
-_GAIN = r"(?:高出|领先|提高|提升|增加|增长|超出)了?"
-_AS_GAIN = re.compile(rf"{_GAIN}{_AMOUNT}")
-
-
-def _margins(text: str, value: re.Pattern):
-    """Consider only an explicit comparison within the same short sentence."""
-    for by in _BY.finditer(text):
-        amount = value.match(text, by.end())
-        if not amount:
-            continue
-        lead = _SENTENCE.split(text[max(0, by.start() - 175) : by.start()])[-1]
-        if _LEAD.search(lead) and ";" not in lead and not _QUALIFIED.search(lead.casefold()):
-            yield amount
-
-
-def margin_roles(source: str, markers: dict[str, str]) -> list[str]:
-    """Name the margin slots without exposing their values as copyable prose."""
-    roles = []
-    for slot in _margins(source, MARKER_PATTERN):
-        value = RICH_TAG_PATTERN.sub("", markers.get(slot[0], "")).strip()
-        if source[slot.end() : slot.end() + 12].lstrip().startswith(("%", "％")):
-            value += "%"
-        if _PERCENT.fullmatch(measured_value(value.lstrip("~≈∼"))):
-            roles.append(slot[0][2:-2])
-    return roles
-
-
-_GAIN_SLOT = MARKER_PATTERN.pattern
-_MARGIN_CLAUSE = re.compile(
-    rf"{_BY.pattern}(?P<value>{_GAIN_SLOT})\s*(?P<suffix>[%％]?)"
-    rf"(?:\s+(?P<metric>{_GAIN_SLOT}))?\s+(?:on|in|for)\s+(?P<scope>{_GAIN_SLOT})"
-    r"(?=\s*(?:[,.;:]|and\b|$))",
-    re.I,
-)
-_GAIN_CLAUSE = re.compile(
-    rf"在\s*(?P<scope>{_GAIN_SLOT})\s*(?:上|中)\s*比\s*(?P<baseline>{_GAIN_SLOT})\s*"
-    rf"(?P<gain>{_GAIN}\s*(?P<bound>约|大约|超过|至少|多达|最多|至多)?\s*"
-    rf"(?P<value>{_GAIN_SLOT})\s*(?P<suffix>[%％]?))"
-    rf"(?:\s*的?\s*(?P<metric>{_GAIN_SLOT}))?(?=\s*[,，。；;.]|\s*$)"
-)
-
-
-def shared_gain_clauses(source: str, target: str, markers: dict[str, str]) -> list[re.Match[str]]:
-    """Prove one common comparator and all other arguments of parallel gains."""
-    present = Counter(MARKER_PATTERN.findall(target))
-    expected = Counter(markers.keys())
-    extra = present - expected
-    if len(extra) != 1 or expected - present or Counter(MARKER_PATTERN.findall(source)) != expected:
-        return []
-    token = next(iter(extra))
-    if not re.fullmatch(r"[A-Z][A-Z0-9_-]{1,39}", markers.get(token, "")):
-        return []
-    gains = set(margin_roles(source, markers))
-    clauses = list(_MARGIN_CLAUSE.finditer(source))
-    comparisons = list(_GAIN_CLAUSE.finditer(target))
-    if not (len(clauses) == len(comparisons) == len(gains) == present[token]):
-        return []
-    # A local "by" can also refer to some other action in the sentence.
-    # Require a direct object, or a final coordinated object of the lead verb.
-    lead = _SENTENCE.split(source[: clauses[0].start()])[-1]
-    verb = _LEAD.search(lead)
-    if not verb or not re.fullmatch(
-        rf"(?:\s+{_GAIN_SLOT}(?:\s+[a-zA-Z-]+){{0,5}},?\s+and)?\s+{re.escape(token)}\s*",
-        lead[verb.end() :],
-    ):
-        return []
-    if _NEGATIVE_ZH.search(_SENTENCE.split(target[: comparisons[0].start()])[-1]):
-        return []
-    contexts = set()
-    for i, (en, zh) in enumerate(zip(clauses, comparisons, strict=True)):
-        context = markers.get(en["scope"], "")
-        if (
-            en["value"][2:-2] not in gains
-            or zh["baseline"] != token
-            or en["approx"]
-            or (zh["bound"] or "") not in _BOUNDS[(en["bound"] or "").casefold()]
-            or any(en[key] != zh[key] for key in ("scope", "value", "suffix", "metric"))
-            or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]+", context)
-            or context in contexts
-            or (
-                en["metric"]
-                and not re.fullmatch(r"[A-Za-z][A-Za-z0-9@._/-]+", markers.get(en["metric"], ""))
-            )
-        ):
-            return []
-        contexts.add(context)
-        if i:
-            join = source[clauses[i - 1].end() : en.start()]
-            gap = target[comparisons[i - 1].end() : zh.start()]
-            if not re.fullmatch(r"\s*,?\s*and\s+", join) or not re.fullmatch(r"\s*[,，]\s*", gap):
-                return []
-    return comparisons
-
-
-def _margin_key(value: str) -> str:
-    return re.sub(r"\s", "", value).replace("–", "-").replace("−", "-").replace("％", "%")
-
-
-def misplaced_margin(source: str, translated: str) -> bool:
-    """'A beats B by X%' does not mean 'A beats X%'."""
-    plain = RICH_TAG_PATTERN.sub("", translated)
-    mistaken = {_margin_key(v) for v in _AS_BASELINE.findall(plain)}
-    return bool(mistaken) and any(
-        _margin_key(m[0]) in mistaken for m in _margins(RICH_TAG_PATTERN.sub("", source), _PERCENT)
-    )
-
-
-def margins_confirmed(source: str, revision: str) -> bool:
-    """Accept a speculative edit only with explicit relative gains for every margin."""
-    source = RICH_TAG_PATTERN.sub("", source)
-    wanted = Counter(_margin_key(m[0]) for m in _margins(source, _PERCENT))
-    revised = RICH_TAG_PATTERN.sub("", revision)
-    found = Counter(_margin_key(v) for v in _AS_GAIN.findall(revised))
-    return bool(wanted) and wanted <= found
-
 
 _INSIGNIFICANT = re.compile(
     r"\b(?:not|no|(?:is|are|was|were)n['’]t)\s+statistically\s+significant\b|"
@@ -207,11 +64,11 @@ def _reversed_significance(source: str, target: str) -> bool:
     positive = bool(_SIGNIFICANT.search(source))
     if negative == positive or re.search(r"\b(?:if|whether|unless|assuming)\b", source):
         return False
-    if positive and _QUALIFIED.search(source):
+    if positive and QUALIFIED.search(source):
         return False
     opposed = bool(_INSIGNIFICANT_ZH.search(target))
     confirmed = any(
-        _SIGNIFICANT_ZH.search(clause) and not _NEGATIVE_ZH.search(clause)
+        _SIGNIFICANT_ZH.search(clause) and not NEGATIVE_ZH.search(clause)
         for clause in re.split(r"[。！？；，,;]", target)
     )
     return opposed != confirmed and positive == opposed
@@ -232,7 +89,7 @@ def _slope(source: str, target: str) -> bool | None:
     """
     if "随" not in target:
         return None
-    trends = [(m, sign) for p, sign in ((_UP, 1), (_DOWN, -1)) for m in p.finditer(source)]
+    trends = [(m, sign) for p, sign in ((INCREASE, 1), (DECREASE, -1)) for m in p.finditer(source)]
     if len(trends) != 1:
         return None
     verb, sign = trends[0]
@@ -260,17 +117,17 @@ def _suspicious(source: str, target: str) -> bool:
         return True
     if _NEGATED_CAUSALITY.search(source):
         for clause in re.split(r"[。！？；，,;]", target):
-            if _CAUSAL_ASSERTION.search(clause) and not _NEGATIVE_ZH.search(clause):
+            if _CAUSAL_ASSERTION.search(clause) and not NEGATIVE_ZH.search(clause):
                 return True
     if _opposed(source, target, _LOWER, _UPPER, _LOWER_ZH, _UPPER_ZH):
         return True
-    if _QUALIFIED.search(source) or _NEGATIVE_ZH.search(target):
+    if QUALIFIED.search(source) or NEGATIVE_ZH.search(target):
         return False
     if _UNCERTAIN.search(source) and _CERTAIN_ZH.search(target):
         return True
     if (reversed_trend := _slope(source, target)) is not None:
         return reversed_trend
-    return _opposed(source, target, _UP, _DOWN, _UP_ZH, _DOWN_ZH)
+    return _opposed(source, target, INCREASE, DECREASE, _UP_ZH, _DOWN_ZH)
 
 
 _EVENT_YEAR = re.compile(
@@ -292,7 +149,7 @@ def growth_factor(prefix: str) -> bool:
     # A negated derivative describes a constraint, not the direction
     # of the subsequent multiplicative change (e.g. non-decreasing).
     clause = re.sub(r"\bnon[-‐‑]", "non", clause)
-    return bool(_UP.search(clause) and not _DOWN.search(clause))
+    return bool(INCREASE.search(clause) and not DECREASE.search(clause))
 
 
 def _quantity_role_changed(source: str, target: str) -> bool:
@@ -327,16 +184,16 @@ def reversed_predicate(source: str, target: str):
     """
     if not (_UP_ZH.search(target) or _DOWN_ZH.search(target)):
         return None
-    en = [s.strip() for s in _SENTENCE.split(source) if s.strip()]
-    zh = [s.strip() for s in _SENTENCE.split(target) if s.strip()]
+    en = [s.strip() for s in SENTENCE.split(source) if s.strip()]
+    zh = [s.strip() for s in SENTENCE.split(target) if s.strip()]
     if len(en) != len(zh):
         return None
     found = None
     for original, translated in zip(en, zh, strict=True):
         lower = original.casefold()
-        if not _opposed(lower, translated, _UP, _DOWN, _UP_ZH, _DOWN_ZH):
+        if not _opposed(lower, translated, INCREASE, DECREASE, _UP_ZH, _DOWN_ZH):
             continue
-        verbs = [m for pattern in (_UP, _DOWN) for m in pattern.finditer(lower)]
+        verbs = [m for pattern in (INCREASE, DECREASE) for m in pattern.finditer(lower)]
         edits = _UP_ZH.findall(translated) + _DOWN_ZH.findall(translated)
         if (
             found
@@ -345,14 +202,19 @@ def reversed_predicate(source: str, target: str):
             or target.count(translated) != 1
             or verbs[0][0] in {"higher", "lower", "growth", "reduction"}
             or lower[: verbs[0].start()].endswith(("-", "‐", "‑"))
-            or _QUALIFIED.search(lower)
-            or _NEGATIVE_ZH.search(translated)
+            or QUALIFIED.search(lower)
+            or NEGATIVE_ZH.search(translated)
             or _UNCERTAIN.search(lower)
             or "随" in translated
             or edits[0].endswith(("于", "至"))
         ):
             return None
-        found = original, translated, edits[0], _UP_ZH if _UP.fullmatch(verbs[0][0]) else _DOWN_ZH
+        found = (
+            original,
+            translated,
+            edits[0],
+            _UP_ZH if INCREASE.fullmatch(verbs[0][0]) else _DOWN_ZH,
+        )
     return found
 
 
@@ -388,9 +250,9 @@ def _reversed_replacement(source: str, target: str) -> bool:
     # predicate in each block, rather than pairing unrelated statements.
     if len(_RELATION.findall(source)) != 1 or len(re.findall(_CHANGE, target)) != 1:
         return False
-    en = next(part for part in _SENTENCE.split(source) if _RELATION.search(part))
-    zh = next(part for part in _SENTENCE.split(target) if re.search(_CHANGE, part))
-    if _QUALIFIED.search(en.casefold()) or _NEGATIVE_ZH.search(zh):
+    en = next(part for part in SENTENCE.split(source) if _RELATION.search(part))
+    zh = next(part for part in SENTENCE.split(target) if re.search(_CHANGE, part))
+    if QUALIFIED.search(en.casefold()) or NEGATIVE_ZH.search(zh):
         return False
     claim = _REPLACE_WITH.search(en) or _REPLACED_BY.search(en)
     if not claim:
@@ -466,7 +328,7 @@ def reversed_condition(source: str, target: str) -> tuple[str, str] | None:
     # observation verb in the same sentence before inferring a swap.
     if not pairs and (roles := conditional_roles(source)).get("comparison_context"):
         event, given, other = roles["observed"], roles["context"], roles["comparison_context"]
-        for sentence in _SENTENCE.split(target):
+        for sentence in SENTENCE.split(target):
             if set(_CONTEXT.findall(sentence)) == {event, other} and _OBSERVATION.findall(
                 sentence
             ) == [given]:
@@ -496,8 +358,8 @@ def needs_claim_review(source: str, translated: str) -> bool:
     ):
         return True
     source = source.casefold()
-    en = [s for s in _SENTENCE.split(source) if s.strip()]
-    zh = [s for s in _SENTENCE.split(target) if s.strip()]
+    en = [s for s in SENTENCE.split(source) if s.strip()]
+    zh = [s for s in SENTENCE.split(target) if s.strip()]
     if len(en) == len(zh):
         return any(_suspicious(s, t) for s, t in zip(en, zh, strict=True))
     if len(en) == 1 or len(zh) == 1:

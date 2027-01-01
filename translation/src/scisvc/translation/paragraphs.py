@@ -14,9 +14,8 @@ from scisvc.classification.surface import (
 from scisvc.errors import ServiceError
 from scisvc.paragraph_validation import validate_paragraph
 from scisvc.protection import restore
+from scisvc.quality.changes import margins_confirmed, misplaced_margin
 from scisvc.quality.claims import (
-    margins_confirmed,
-    misplaced_margin,
     needs_claim_review,
     reversed_condition,
     reversed_predicate,

@@ -8,7 +8,7 @@ from itertools import pairwise
 
 from scisvc.literals import specimen
 from scisvc.protection import ACRONYM
-from scisvc.quality.claims import shared_gain_clauses
+from scisvc.quality.changes import shared_gain_clauses
 from scisvc.quality.results import misplaced_results
 from scisvc.text_shape import (
     ENGINE_PLACEHOLDER_PATTERN,
