@@ -109,6 +109,7 @@ NARRATIVE_CITATION = re.compile(
 AUTHOR_CITATIONS = (AUTHOR_YEAR_CITATION, NARRATIVE_CITATION)
 
 
+CAPTION_LAYOUTS = frozenset({"figure_caption", "table_caption", "table_footnote", "fallback_line"})
 CAPTION_PREFIX = re.compile(r"^(?:table|figure|fig\.)\s+(?:[A-Z]?\d+[A-Za-z]?|[IVX]+)\s*[:.]", re.I)
 ENUMERATED_ROW = re.compile(r"^\(?(\d{1,3})\s*[.):](?=\s|$)")
 

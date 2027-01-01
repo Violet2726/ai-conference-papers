@@ -11,6 +11,7 @@ from scisvc.protection import ACRONYM
 from scisvc.quality.results import misplaced_results
 from scisvc.quality.rich_text import enclosed_phrases
 from scisvc.text_shape import (
+    CAPTION_LAYOUTS,
     CAPTION_PREFIX,
     ENGINE_PLACEHOLDER_PATTERN,
     IDENTIFIER_WITH_DIGIT_PATTERN,
@@ -82,9 +83,7 @@ def model_prose(
     body = source.removeprefix(left)
     # Keep the complete label anchored, including a style run enclosing
     # just that label. Body values are still translated and checked in context.
-    if layout_label in {"figure_caption", "table_caption", "table_footnote"} and (
-        caption := _caption_start(body, markers)
-    ):
+    if layout_label in CAPTION_LAYOUTS and (caption := _caption_start(body, markers)):
         heading, body = caption
         if not re.search("[a-zA-Z]", MARKER_PATTERN.sub("", body)):
             return Prose(source, markers)

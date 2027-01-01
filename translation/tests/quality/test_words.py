@@ -391,6 +391,38 @@ def test_numbered_caption_with_prose_is_not_an_optional_short_fragment():
 
 
 @pytest.mark.parametrize(
+    ("source", "complete", "cut"),
+    [
+        ("Table 7: Performance comparison", "表 7：性能对比", "表 7：对比"),
+        ("Fig. 3. Confidence interval", "图 3. 置信区间", "图 3. 区间"),
+        ("Figure 2: Classification map", "图 2：分类图", "图 2：图"),
+        ("Figure 6: Training time and peak memory", "图 6：训练时间与峰值内存", "图 6：训练时间"),
+        ("Fig. 1: GPU and CPU", "图 1：GPU 与 CPU", "图 1：GPU CPU"),
+    ],
+)
+def test_caption_length_uses_description_evidence_across_layouts(source, complete, cut):
+    for layout in ("figure_caption", "table_caption", "table_footnote", "fallback_line"):
+        validate_paragraph(source, complete, layout_label=layout, required=True)
+        with pytest.raises(ServiceError, match="appears incomplete"):
+            validate_paragraph(source, cut, layout_label=layout, required=True)
+
+
+def test_caption_number_and_capitalization_do_not_change_description_length():
+    lengths = {
+        required_han_count(label + " Comparison of initialization strategies", layout_label=layout)
+        for label in (
+            "Table 1:",
+            "TABLE IV:",
+            "Fig. 3b.",
+            "Figure S3:",
+            "<style id='2'>Fig. 2:</style>",
+        )
+        for layout in ("table_caption", "table_footnote", "figure_caption")
+    }
+    assert len(lengths) == 1 and lengths.pop() >= 7
+
+
+@pytest.mark.parametrize(
     ("source", "translated"),
     [
         ("(iv) the dimensionality of the system.", "(iv) 系统的维度。"),

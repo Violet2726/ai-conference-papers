@@ -9,6 +9,7 @@ from scisvc.protection import protect
 from scisvc.quality.phrases import _is_natural_title_case_prose
 from scisvc.text_normalization import comparison_surface
 from scisvc.text_shape import (
+    CAPTION_LAYOUTS,
     CAPTION_PREFIX,
     CODE_PATTERN,
     LAYOUT_TOKEN_PATTERN,
@@ -123,15 +124,37 @@ def _is_identifier_word(word: str) -> bool:
     return any(char.isupper() for char in word[1:])
 
 
+def _title_minimum(word_count: int, letters: int) -> int:
+    """A lone word between protected names may be just one conjunction."""
+    compact = min(5, word_count + 1) if word_count > 1 else word_count
+    return max(compact, ceil(letters * 0.15))
+
+
 def required_han_count(source: str, *, field: str = "paragraph", layout_label: str = "") -> int:
+    # Resolve the printed locator before masking. Roman numerals, a
+    # capitalized label or a panel suffix can otherwise change the count.
+    caption = None
+    if layout_label in CAPTION_LAYOUTS:
+        visible = RICH_TAG_PATTERN.sub("", source).strip()
+        if caption := CAPTION_PREFIX.match(visible):
+            source = visible[caption.end() :].strip()
     protected_source, source_markers = protect(source)
     plain = MARKER_PATTERN.sub(" ", protected_source)
     plain = LAYOUT_TOKEN_PATTERN.sub(" ", plain)
     plain = CODE_PATTERN.sub(" ", plain)
+    words = re.findall(r"[A-Za-z]+", plain)
+    if caption:
+        # Budget one character for the locator. Apply the same title
+        # minimum to its description and count longer runs of lowercase
+        # prose separately, since category names can remain in English.
+        if not words:
+            return 0
+        title = _title_minimum(len(words), sum(map(len, words)))
+        prose = sum(len(word) for word in words if word.islower())
+        return 1 + max(title, ceil(prose / 5))
     heading = re.sub(r"^[\s\d.()]+|[\s\d.()]+$", "", plain).casefold()
     if heading in COMMON_HEADINGS:
         return 1
-    words = re.findall(r"[A-Za-z]+", plain)
     # Capital-typeset prose ("AN IMAGE IS WORTH ...", "ABSTRACT",
     # "EXTENSIONS") is all-uppercase too, but its styled ranges hold
     # ordinary words; a table header's ranges are short acronyms
@@ -210,20 +233,7 @@ def required_han_count(source: str, *, field: str = "paragraph", layout_label: s
     if field == "title":
         if letters <= 2 and plain.strip().isupper():
             return 0
-        # A two- or three-word title may be complete in three or four Han.
-        # Longer titles keep both the prose floor and the length check.
-        return max(min(5, len(words) + 1), ceil(letters * 0.15))
-    if layout_label in {
-        "figure_caption",
-        "table_caption",
-        "fallback_line",
-    } and CAPTION_PREFIX.match(RICH_TAG_PATTERN.sub("", source).strip()):
-        # A numbered caption renders its locator in one Han character.
-        # Count the prose independently of that fixed label. A boundary
-        # at 50 Latin letters would turn a two-character floor into eleven
-        # merely by changing the spelling of a single word.
-        body = sum(map(len, words[1:]))
-        return 1 + ceil(body / 5)
+        return _title_minimum(len(words), letters)
     if layout_label in {"figure_caption", "fallback_line"}:
         return 2 if letters <= 50 else max(4, ceil(letters * 0.2))
     if layout_label == "title":

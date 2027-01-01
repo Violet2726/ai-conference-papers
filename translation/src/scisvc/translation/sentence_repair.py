@@ -211,6 +211,12 @@ def translate_piece(
                 opening + piece_source + closing,
                 opening + piece_translation + closing,
                 layout_label=layout_label,
+                # A clause may end inside the list described by a caption.
+                # Measure only its requested prose here. The complete label
+                # and description are checked together after reassembly.
+                minimum_han_source=(
+                    restore(prose.text, prose.markers) if prose.left or prose.right else None
+                ),
             )
             session.translations.remember_piece(key, piece_translation)
             return piece_translation

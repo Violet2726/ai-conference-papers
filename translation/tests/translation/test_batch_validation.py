@@ -177,6 +177,7 @@ def test_styled_identifier_heading_cannot_take_credit_for_the_body(monkeypatch, 
         ("Fig. 7. ", "figure_caption", "图 7. "),
         ("Table IV: ", "figure_caption", "表 IV："),
         ("Table S5: ", "table_footnote", "表 S5："),
+        ("Figure 9: ", "fallback_line", "图 9："),
         ("<style id='3'>Figure 9: </style>", "figure_caption", "<style id='3'>图 9：</style> "),
     ],
 )
