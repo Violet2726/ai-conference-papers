@@ -457,3 +457,42 @@ def test_aspect_only_variation_needs_an_independent_source_term_and_exact_shared
         ]
         == 1
     )
+    # The verb cannot supply the missing participle in the same row.
+    mixed = ("Calibrating a calibrated sensor.", "校准传感器。")
+    assert _glossary_adherence(terms, [*rows, mixed])["low_adherence_term_count"] == 1
+
+
+def test_adverbial_rendering_needs_independent_evidence_and_one_core_per_mention():
+    terms = [{"src": "global", "tgt": "全局"}, {"src": "globally", "tgt": "全局上"}]
+    base = [("Global scale.", "全局尺度。"), ("A global optimum.", "全局最优解。")]
+    rows = [
+        ("Globally it is stable.", "全局上是稳定的。"),
+        ("Optimize globally.", "进行全局优化。"),
+        ("It converges globally.", "它全局收敛。"),
+        ("A global code is used globally.", "在全局范围内使用全局编码。"),
+    ]
+    review = _glossary_adherence(terms, base + rows)
+    assert (review["rendered_rows"], review["source_rows"]) == (4, 7)
+    assert not review["low_adherence_terms"]
+    for unsupported in (
+        rows,
+        [base[0], base[0], *rows],
+        [*base, *rows, ("Apply globally.", "在局部应用。")],
+        [*base, *rows, ("A global code is used globally.", "使用全局编码。")],
+        [*base, *rows, ("Globally sparse and globally stable.", "全局稀疏且稳定。")],
+        [*base, *rows, ("A global minimum.", "局部最小值。")],
+    ):
+        assert _glossary_adherence(terms, unsupported)["low_adherence_term_count"] == 1
+    for bad_base in ([], [{"src": "global", "tgt": "整体"}], [{"src": "local", "tgt": "全局"}]):
+        review = _glossary_adherence([*bad_base, terms[1]], base + rows)
+        assert "globally" in {term["src"] for term in review["low_adherence_terms"]}
+
+
+def test_a_single_stem_cannot_attest_two_adverbs():
+    terms = [{"src": "significantly", "tgt": "显著地"}]
+    rows = [
+        ("It rises significantly.", "显著上升。"),
+        ("It falls significantly.", "显著下降。"),
+        ("Significantly faster and significantly larger.", "显著更快且更大。"),
+    ]
+    assert _glossary_adherence(terms, rows)["low_adherence_term_count"] == 1

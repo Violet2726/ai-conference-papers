@@ -2,6 +2,7 @@
 
 import re
 
+from scisvc.classification.rows import normalize_text
 from scisvc.glossary import _HAN, _term_occurs, attested_rendering, term_rows
 
 # When does low adherence ask a human to look? A faithful row may
@@ -22,6 +23,16 @@ LOW_ADHERENCE_MAX_RATIO = 0.5
 LOW_ADHERENCE_REPORT_LIMIT = 20
 
 
+def _covers_mentions(rows, forms, core):
+    """A translated occurrence cannot account for multiple related source words."""
+    words = re.compile(r"\b(?:" + "|".join(map(re.escape, forms)) + r")\b")
+    for src, dst in rows:
+        count = len(words.findall(normalize_text(src)))
+        if not count or normalize_text(dst).replace(" ", "").count(core) < count:
+            return False
+    return True
+
+
 def _grammatical_variant(term: dict[str, str], rows: list[tuple[str, str]]) -> bool:
     """Allow a grammatical change only with evidence for *each* mention.
 
@@ -34,7 +45,7 @@ def _grammatical_variant(term: dict[str, str], rows: list[tuple[str, str]]) -> b
     if re.fullmatch(r"[a-zA-Z]{3,}ly", src, re.I) and re.fullmatch(
         r"[\u3400-\u9fff]{2,}地", target
     ):
-        return all(_term_occurs(dst, target[:-1]) for _, dst in rows)
+        return _covers_mentions(rows, (src.casefold(), src[:-2].casefold()), target[:-1])
     # Verb and adjunct have different syntax: "we compared" vs "compared
     # with". Do not extend the equivalence to a noun or a compound term.
     if src.casefold() not in {"compared", "contrasted"} or target not in {
@@ -56,28 +67,37 @@ def _grammatical_variant(term: dict[str, str], rows: list[tuple[str, str]]) -> b
 
 
 def _inflected_phrase(term, glossary, mentions):
-    """A participle can reuse an independently established verb.
+    """Allow a grammatical suffix or prefix with independent lexical evidence.
 
-    Require the matching English stem, an ordinary Chinese aspect
-    construction, and the same complete lexical core in *all* its rows.
+    Require two distinct examples of the base term without the derivative.
     The literal reference score remains separate.
     """
     src, target = term["src"], term["tgt"]
-    if not src.endswith("ed") or len(src) < 6:
+    if re.fullmatch(r"[a-z]{3,}ly", src) and re.fullmatch(r"[\u3400-\u9fff]{2,}上", target):
+        sibling = src[:-2]
+        cores = {target[:-1]}
+    elif src.endswith("ed") and len(src) >= 6:
+        sibling = src[:-2] + "ing"
+        cores = {
+            target[len(prefix) :]
+            for prefix in ("经", "经过", "已", "已经", "被", "进行过")
+            if target.startswith(prefix)
+        }
+    else:
         return False
-    sibling = src[:-2] + "ing"
     for other in glossary:
         core = other["tgt"]
-        if (
-            other["src"] != sibling
-            or len(core) < 2
-            or target.removesuffix(core) not in {"经", "经过", "已", "已经", "被", "进行过"}
-            or not target.endswith(core)
-        ):
+        if other["src"] != sibling or len(core) < 2 or core not in cores:
             continue
-        witness = mentions[sibling]
-        return len(witness) >= 2 and all(
-            _term_occurs(dst, core) for _, dst in witness + mentions[src]
+        evidence = {
+            normalize_text(original)
+            for original, _ in mentions[sibling]
+            if not _term_occurs(original, src)
+        }
+        return len(evidence) >= 2 and _covers_mentions(
+            mentions[sibling] + mentions[src],
+            (sibling.casefold(), src.casefold()),
+            normalize_text(core).replace(" ", ""),
         )
     return False
 
