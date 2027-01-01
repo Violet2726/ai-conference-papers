@@ -75,6 +75,27 @@ def test_nested_single_line_does_not_bisect_first_word(label):
     assert result.boxes[0].xyxy[0] <= 65
 
 
+@pytest.mark.parametrize("inset", [90, 114])
+@pytest.mark.parametrize("reverse", [True, False])
+def test_wrapped_footnote_prefers_complete_text_over_confidence(inset, reverse):
+    from scisvc.translation.geometry import dedupe_text_boxes
+
+    full = ((60, 89, 430, 120), 0.52)
+    narrow = ((inset, 90, 424, 119), 0.72)
+    entries = [narrow, full] if reverse else [full, narrow]
+    words = _words() + [(61, 106, 90, 118, "costs.", 0, 1, 0)]
+    assert dedupe_text_boxes(entries, words, paragraphs=False) == [entries.index(full)]
+
+    # A separate column or a prediction of different lines does not
+    # demonstrate the same wrapped block.
+    if inset == 114:
+        extra = (62, 107, 89, 118, "unit", 1, 0, 0)
+        assert dedupe_text_boxes(entries, _words() + [extra], paragraphs=False) == [0, 1]
+        higher = ((70, 84, 424, 114), 0.72)
+        below = (61, 113, 90, 119, "costs.", 0, 1, 0)
+        assert dedupe_text_boxes([full, higher], _words() + [below], paragraphs=False) == [0, 1]
+
+
 def test_margin_numbers_keep_distinct_prose_detections():
     from scisvc.translation.geometry import dedupe_text_boxes
 

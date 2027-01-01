@@ -606,6 +606,7 @@ _STATEMENT = re.compile(r"^\s*[A-Za-z_$](?=[^;\n]*;)[^;\n]*(?:=|::|\()")
 
 
 _CALL = re.compile(r"[A-Za-z_$][\w$.:]*(?:\.|::|_)[A-Za-z]\w*\([^()\n]*\);?")
+_IDENTIFIER = re.compile(r"(?<![\w./@])_*[A-Za-z][a-zA-Z0-9]*(?:(?:_+|::)[A-Za-z0-9]+)+(?![\w/@])")
 
 
 def _listing_box(rows):
@@ -639,19 +640,42 @@ def _listings(lines, fixed):
             if c["c"].strip()
         )
 
+    def standalone(row, text):
+        # An identifier on its own baseline can have no descenders
+        # except the underscores. A scanline gap can put them on a
+        # separate line in the engine, even inside one formula box.
+        # Leave the printed unit in place, including prose-font quotes.
+        name = text.strip(" \t‘’“”'\"(),.;:")
+        if "_" not in name or not _IDENTIFIER.fullmatch(name):
+            return False
+        start = text.index(name)
+        if not typewriter(row[start : start + len(name)]):
+            return False
+        # PDF extraction can also split a *single* printed line at
+        # font changes. Do not cut adjacent prose into two paragraphs.
+        x, _, r, _ = _listing_box([row])
+        baseline = row[start][0]["origin"][1]
+        size = row[start][1]["size"]
+        return not any(
+            other is not row
+            and other
+            and abs(other[0][0]["origin"][1] - baseline) < 0.35 * size
+            and other[0][0]["bbox"][0] < r + 2 * size
+            and other[-1][0]["bbox"][2] > x - 2 * size
+            for other in lines
+        )
+
     for mono, group in groupby(lines, typewriter):
-        if not mono:
-            continue
         rows = list(group)
         text = ["".join(c["c"] for c, _ in row) for row in rows]
         # A standalone method signature may be the only fixed-pitch cell
         # on a row. Preserve the call but never the adjacent description.
-        if (
+        if not mono or (
             not _template(text)
             and sum(bool(_STATEMENT.match(t)) or is_code_fragment(t) for t in text) < 2
         ):
             for row, t in zip(rows, text, strict=True):
-                if _CALL.fullmatch(t.strip()):
+                if (mono and _CALL.fullmatch(t.strip())) or standalone(row, t):
                     yield _listing_box([row]), (t,)
             continue
         ink = pymupdf.Rect(_listing_box(rows))
@@ -760,13 +784,10 @@ def documented_templates(blocks, rules, page=None):
 
 def listing_rows(page, text):
     """Keep source programs and templates intact, including repeated fields."""
-    if not _template(text.splitlines()) and not any(c in text for c in ";=(){}:"):
+    if not _template(text.splitlines()) and not any(c in text for c in ";=(){}:_"):
         return []
     lines = list(glyph_lines(page, ink=True))
     return [rows for _, rows in _listings(lines, _fixed_width(lines))]
-
-
-_IDENTIFIER = re.compile(r"(?<![\w./@])_*[A-Za-z][a-zA-Z0-9]*(?:(?:_+|::)[A-Za-z0-9]+)+(?![\w/@])")
 
 
 def _underscore(char, strokes):

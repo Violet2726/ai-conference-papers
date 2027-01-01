@@ -266,8 +266,8 @@ def snap_edges(bounds, words, neighbour_bounds, page_width, *, lines=(), obstacl
 def dedupe_text_boxes(entries, words, *, paragraphs=True):
     """Give each printed line a single owner within one detector class.
 
-    Keep separate child entries when they cover the container. For
-    competing predictions of one printed line, keep the fuller one.
+    Keep separate child entries when they cover the container. Prefer
+    the fuller prediction of the same printed line or wrapped block.
     """
 
     def area(bounds):
@@ -278,17 +278,30 @@ def dedupe_text_boxes(entries, words, *, paragraphs=True):
         centre_y = (float(word[1]) + float(word[3])) / 2
         return bounds[0] <= centre_x <= bounds[2] and bounds[1] <= centre_y <= bounds[3]
 
-    def matches_one_line(left, right):
+    def matches_printed_block(left, right):
         # A narrow duplicate may miss the first word or two. Require
         # both predictions to be supported by the same PDF text line.
-        if not same_line_detection(left, right) and overlap_area(left, right) < min(
-            area(left), area(right)
-        ):
+        similar = same_line_detection(left, right)
+        if not similar and overlap_area(left, right) < min(area(left), area(right)):
             return False
         covered = [
             w for w in words if len(w) >= 8 and (centre_inside(w, left) or centre_inside(w, right))
         ]
-        return len(covered) >= 5 and len({(w[5], w[6]) for w in covered}) == 1
+        if len(covered) < 5 or len({w[5] for w in covered}) != 1:
+            return False
+        if len({w[6] for w in covered}) == 1:
+            return True
+        # A detector trimmed at a hanging indent can lose the whole
+        # continuation of a footnote. Require the same vertical extent
+        # and a strict superset of words in a single PDF text block.
+        if not similar:
+            return False
+        fuller, inset = sorted((left, right), key=area, reverse=True)
+        return (
+            all(centre_inside(w, fuller) for w in covered)
+            and all(inset[1] <= (w[1] + w[3]) / 2 <= inset[3] for w in covered)
+            and any(not centre_inside(w, inset) for w in covered)
+        )
 
     kept = list(range(len(entries)))
     # Near-duplicates first: mutual containment would otherwise
@@ -303,7 +316,7 @@ def dedupe_text_boxes(entries, words, *, paragraphs=True):
             union = area(entries[index][0]) + area(entries[other][0]) - overlap
             if not overlap or not union:
                 continue
-            if matches_one_line(entries[index][0], entries[other][0]):
+            if matches_printed_block(entries[index][0], entries[other][0]):
                 drop = min((index, other), key=lambda i: (area(entries[i][0]), entries[i][1]))
             elif overlap / union >= 0.85:
                 drop = other if entries[index][1] >= entries[other][1] else index

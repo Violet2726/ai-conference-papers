@@ -714,6 +714,24 @@ def test_a_standalone_qualified_call_preserves_only_its_own_cell():
         assert listing_rows(page, page.get_text()) == [("ops.extract_span(i, k)",)]
 
 
+def test_a_wrapped_identifier_owns_its_quotes_but_never_adjacent_prose():
+    from scisvc.translation.structure import listing_rows
+
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        page.insert_text((30, 60), "A model instance has type", fontsize=10)
+        page.insert_text((30, 73), "'", fontsize=10)
+        page.insert_text((32, 73), "unit_test", fontname="cour", fontsize=10)
+        page.insert_text((86, 73), "'.", fontsize=10)
+        page.insert_text((30, 95), "field_names", fontname="cour", fontsize=10)
+        page.insert_text((30, 115), "ordinary_prose", fontsize=10)
+        page.insert_text((30, 135), "inline_param", fontname="cour", fontsize=10)
+        page.insert_text((116, 135), "is part of the sentence.", fontsize=10)
+        page.insert_text((30, 155), "See also this", fontsize=10)
+        page.insert_text((100, 155), "more_text", fontname="cour", fontsize=10)
+        assert listing_rows(page, page.get_text()) == [("'unit_test'.",), ("field_names",)]
+
+
 def test_link_at_a_pdf_block_boundary_does_not_end_a_sentence():
     from scisvc.translation.formula_boxes import coherent_slices
 
