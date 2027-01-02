@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const FIELDS: [&str; 4] = ["title", "abstract", "topic", "author"];
+pub const MAX_AUTHOR_WORDS: usize = 24;
 pub const FACETS: [&str; 5] = ["venues", "years", "tracks", "topics", "presentations"];
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
@@ -194,8 +195,8 @@ fn unique(words: Vec<String>) -> Vec<String> {
 
 impl Expression {
     pub fn parse(q: &Query, lex: &Lexicon, exact: bool, literal: Option<&str>) -> Result<Self> {
-        let author = unique(words(&q.author));
-        if !q.author.is_empty() && !(1..=24).contains(&author.len()) {
+        let author = words(&q.author);
+        if !q.author.is_empty() && !(1..=MAX_AUTHOR_WORDS).contains(&author.len()) {
             return Err(field("invalid_author", "author"));
         }
         let mut expr = Self {

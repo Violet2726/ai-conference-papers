@@ -241,11 +241,14 @@ def scan_many(rows: Iterable[dict], queries: list[dict], lexicon: dict) -> list[
             active.add(n)
         for person, docs in names.items():
             for author in paper[3]:
+                available = author.copy()
                 positions = []
                 exact = True
-                for requested in person:
-                    if requested in author:
-                        positions.append(author.index(requested))
+                # Reserve explicitly accented words before assigning plain
+                # forms. A printed word cannot satisfy two name components.
+                for requested in sorted(person, key=str.isascii):
+                    if requested in available:
+                        positions.append(available.index(requested))
                     else:
                         plain = [
                             "".join(
@@ -253,12 +256,13 @@ def scan_many(rows: Iterable[dict], queries: list[dict], lexicon: dict) -> list[
                                 for c in unicodedata.normalize("NFD", v)
                                 if not unicodedata.combining(c)
                             )
-                            for v in author
+                            for v in available
                         ]
                         if not requested.isascii() or requested not in plain:
                             break
                         exact = False
                         positions.append(plain.index(requested))
+                    available[positions[-1]] = ""
                 else:
                     rank = 1 + 2 * exact + (max(positions) < len(person))
                     docs[n] = max(rank, docs.get(n, 0))

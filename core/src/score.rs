@@ -56,6 +56,39 @@ pub struct Lexical {
     pub unmatched: Vec<String>,
 }
 
+/// Each byline has 32 physical word positions. Both posting lists and
+/// displayed evidence choose the fewest substitutions, then earliest slots.
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Byline {
+    substitutions: u8,
+    occupied: u32,
+}
+
+impl Byline {
+    pub fn terms(words: &[String]) -> impl Iterator<Item = (usize, &String)> {
+        // Only ASCII queries can use accent variants. Assign the fixed
+        // spellings first, leaving disjoint families of alternatives.
+        let terms = words.iter().enumerate();
+        terms
+            .clone()
+            .filter(|(_, w)| !w.is_ascii())
+            .chain(terms.filter(|(_, w)| w.is_ascii()))
+    }
+
+    pub fn take(self, offset: usize, exact: bool) -> Option<Self> {
+        let slot = 1u32.checked_shl(offset.try_into().ok()?)?;
+        (self.occupied & slot == 0).then_some(Self {
+            substitutions: self.substitutions + u8::from(!exact),
+            occupied: self.occupied | slot,
+        })
+    }
+
+    pub fn quality(self) -> u8 {
+        let prefix = self.occupied.trailing_ones() == self.occupied.count_ones();
+        2 * u8::from(self.substitutions == 0) + u8::from(prefix)
+    }
+}
+
 impl Scorer<'_> {
     fn size(&self) -> usize {
         self.facets.columns.edition.len()
@@ -108,41 +141,47 @@ impl Scorer<'_> {
         if words.is_empty() {
             return None;
         }
-        let mut people: Option<HashMap<u64, u8>> = None;
-        for word in words {
-            let mut matches = HashMap::<u64, u8>::new();
+        let mut hits = Hits::empty(self.size());
+        let mut record = |person: u64, matched: Byline| {
+            hits.best((person / 2048) as usize, 1 + u32::from(matched.quality()));
+        };
+        let mut people = HashMap::<u64, Byline>::new();
+        for (_, word) in Byline::terms(words) {
+            let mut matches = HashMap::new();
             for form in self.lex.spellings(word) {
                 for &p in self.posts.list(form) {
                     if p & 65535 < 49152 {
                         continue;
                     }
                     let person = p / 32;
-                    if people
-                        .as_ref()
-                        .is_some_and(|old| !old.contains_key(&person))
-                    {
+                    let prior = if people.is_empty() {
+                        Byline::default()
+                    } else if let Some(&prior) = people.get(&person) {
+                        prior
+                    } else {
+                        continue;
+                    };
+                    let Some(found) = prior.take((p % 32) as usize, form == word) else {
+                        continue;
+                    };
+                    // A single surname needs no per-person intersection.
+                    if words.len() == 1 {
+                        record(person, found);
                         continue;
                     }
-                    let quality =
-                        (2 * u8::from(form == word)) | u8::from(p % 32 < words.len() as u64);
-                    let slot = matches.entry(person).or_default();
-                    *slot = (*slot).max(quality);
+                    matches
+                        .entry(person)
+                        .and_modify(|best| *best = found.min(*best))
+                        .or_insert(found);
                 }
             }
-            if let Some(old) = &people {
-                for (person, quality) in &mut matches {
-                    *quality &= old[person];
-                }
-            }
-            let done = matches.is_empty();
-            people = Some(matches);
-            if done {
+            people = matches;
+            if people.is_empty() {
                 break;
             }
         }
-        let mut hits = Hits::empty(self.size());
-        for (person, quality) in people.unwrap_or_default() {
-            hits.best((person / 2048) as usize, 1 + u32::from(quality));
+        for (person, matched) in people {
+            record(person, matched);
         }
         Some(hits)
     }

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Find authors whose names repeat a word, such as Li Li. Core 2.11.2 requires distinct matches within one name, even when a search allows accent variants.
 - Read formulas in saved notes on iPhone and the Web. Copy a typeset expression with its original delimiters or edit the exact source, including any PDF excerpt links.
 - Reopen papers from verified results and reading lists without fetching their identifier blocks again. Core 2.11.1 shares this shortcut across the SDK, Web and iPhone within an open snapshot.
 - Read and share PDF excerpts without long navigation codes. The iPhone and Web clients use core 2.11.0 to keep page numbers, edition details and quoted material visible. Editing and backups retain the original links.

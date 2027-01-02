@@ -1,6 +1,7 @@
 use crate::positions::variants;
-use crate::query::{FIELDS, Lexicon};
+use crate::query::{FIELDS, Lexicon, MAX_AUTHOR_WORDS};
 use crate::rank::Ranked;
+use crate::score::Byline;
 use crate::text::{Token, spans};
 use serde::{Deserialize, Serialize};
 
@@ -57,6 +58,18 @@ impl<'a> Source<'a> {
         }
     }
 
+    fn hit(&self, start: usize, end: usize, term: String, original: bool) -> Match {
+        Match {
+            field: FIELDS[self.field],
+            term,
+            expanded: Some(!original),
+            start: Some(start),
+            end: Some(end),
+            text: Some(self.value.chars().skip(start).take(end - start).collect()),
+            author_index: self.author,
+        }
+    }
+
     fn occurrences(&self, terms: &[String], original: bool) -> impl Iterator<Item = Match> {
         self.words
             .windows(terms.len())
@@ -64,35 +77,38 @@ impl<'a> Source<'a> {
             .map(move |range| {
                 let start = range[0].1;
                 let end = range[range.len() - 1].2;
-                Match {
-                    field: FIELDS[self.field],
-                    term: terms.join(" "),
-                    expanded: Some(!original),
-                    start: Some(start),
-                    end: Some(end),
-                    text: Some(self.value.chars().skip(start).take(end - start).collect()),
-                    author_index: self.author,
-                }
+                self.hit(start, end, terms.join(" "), original)
             })
     }
 
     fn name(&self, requested: &[String], lex: &Lexicon) -> Option<(u8, Vec<Match>)> {
-        let mut quality = 3;
-        let mut matches = Vec::new();
-        for word in requested {
-            let (spelling, offset) = lex
-                .spellings(word)
-                .find_map(|s| self.words.iter().position(|t| t.0 == s).map(|i| (s, i)))?;
-            quality &= (u8::from(spelling == word) * 2) | u8::from(offset < requested.len());
-            matches.push(
-                self.occurrences(
-                    std::slice::from_ref(&self.words[offset].0),
-                    spelling == word,
-                )
-                .next()?,
-            );
+        if requested.len() > self.words.len() {
+            return None;
         }
-        Some((quality, matches))
+        let mut matched = Byline::default();
+        let mut positions = [0; MAX_AUTHOR_WORDS];
+        for (index, word) in Byline::terms(requested) {
+            (matched, positions[index]) = lex
+                .spellings(word)
+                .flat_map(|form| {
+                    self.words.iter().enumerate().filter_map(move |(i, token)| {
+                        if token.0 != form {
+                            return None;
+                        }
+                        matched.take(i, form == word).map(|next| (next, i))
+                    })
+                })
+                .min()?;
+        }
+        let hits = positions
+            .into_iter()
+            .zip(requested)
+            .map(|(offset, word)| {
+                let token = &self.words[offset];
+                self.hit(token.1, token.2, token.0.clone(), &token.0 == word)
+            })
+            .collect();
+        Some((matched.quality(), hits))
     }
 }
 

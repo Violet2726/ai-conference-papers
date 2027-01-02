@@ -20,7 +20,7 @@ from paperdata.pipeline.compile import build_release, fixture, forms, vocabulary
 from paperdata.pipeline.package import pack
 from paperdata.pipeline.records import admit
 from paperdata.verify import verify
-from tools.oracle import generate
+from tools.oracle import generate, scan_many
 
 BASE = Path(__file__).resolve().parents[1]
 A, B, C = ("iclr-2025-" + c for c in "abc")
@@ -608,3 +608,56 @@ def test_name_filter_prefers_original_spelling_and_preserves_ambiguity(tmp_path)
         assert db.search(Query(author="Zoë Müller")).total == 1
         assert db.search(Query('author:"Zoe Muller"')).total == 1
         assert db.search(Query(author="Sam Black")).total == 0
+
+
+def test_each_author_word_needs_its_own_position_in_one_byline(tmp_path):
+    rows, editions = fixture()
+    boundary = "Yu " * 8 + " ".join(["An"] * 24)
+    for row, authors in zip(
+        rows, [["Li Lu", "Wei Li", boundary], ["Li-Kai Li"], ["Li Li", "Li Li"]], strict=True
+    ):
+        row["authors"] = authors
+    path = tmp_path / "bylines"
+    pin = build_release(path, rows, editions, "bylines", example=True)
+    with Catalog.open(pin["snapshot"], path) as db:
+        q = Query(author="Li Li")
+        result = db.search(q, fields=["match"])
+        assert [hit.id for hit in result.items] == [C, B]
+        assert [[m["start"] for m in row.match] for row in result.items] == [[0, 3], [0, 7]]
+        assert db.search(Query(author="Li Li Li")).total == 0
+        assert db.search(Query('author:"Li Li"')).total == 1
+        assert db.search(Query(author="Li")).total == 3
+        longest = db.search(Query(author="An " * 24), fields=["match"])
+        assert [m["start"] for m in longest.items[0].match] == list(range(24, 96, 3))
+        with pytest.raises(CatalogError):
+            db.search(Query(author="An " * 25))
+        order = db._reader.call("rank", query=q.json(), limit=3)["order"]
+        cards = db._reader.call("hits", query=q.json(), role="cards", ordinals=order, marks=True)
+        assert [(m["author_index"], m["start"]) for m in cards[0]["authorHits"]] == [
+            (0, 0),
+            (0, 3),
+            (1, 0),
+            (1, 3),
+        ]
+
+
+def test_byline_reserves_accented_spellings_before_flexible_words(tmp_path):
+    rows, editions = fixture()
+    for row, authors in zip(rows, [["Éva Green"], ["Éva Èva"], ["Éva Eva"]], strict=True):
+        row["authors"] = authors
+    path = tmp_path / "accents"
+    pin = build_release(path, rows, editions, "accents", example=True)
+    queries = [Query(author=name) for name in ("Eva Éva", "Éva Eva", "Eva Eva", "Éva Éva")]
+    expected = scan_many(rows, [q.json() for q in queries], forms(rows))
+    assert expected == [[C, B], [C, B], [B, C], []]
+    with Catalog.open(pin["snapshot"], path) as db:
+        for query, ids in zip(queries, expected, strict=True):
+            page = db.search(query, fields=["match"])
+            assert [item.id for item in page.items] == ids
+            if query.author in ("Eva Eva", "Éva Éva"):
+                continue
+            for item, other in zip(page.items, ["Eva", "Èva"], strict=True):
+                assert [m["text"] for m in item.match] == [
+                    "Éva" if word == "Éva" else other for word in query.author.split()
+                ]
+                assert sorted(m["start"] for m in item.match) == [0, 4]
