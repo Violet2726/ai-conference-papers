@@ -26,7 +26,7 @@ export default endpoint(async (request, path, cookies) => {
   const opening = path === 'session' && method === 'GET'
   const account = await authenticate(request, cookies, opening)
   if (opening) return reply(account)
-  if (path === 'export' && method === 'GET') return exportRecords(account)
+  if (path === 'export' && method === 'GET') return exportRecords(account, request.signal)
   if (path === 'sessions' && method === 'DELETE') {
     await logoutEverywhere(account.id, request, cookies)
     return reply()

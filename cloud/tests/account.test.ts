@@ -4,6 +4,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { context, encrypt, decrypt } from '../vault.ts'
 import { database } from '../db.ts'
 import { sync } from '../library.ts'
+import { json } from '../http.ts'
 import { listModels, updateModel, bindModel, jobKey, checkInput } from '../models.ts'
 import account from '../../api/account.ts'
 
@@ -314,3 +315,38 @@ test(
     }
   },
 )
+
+test('the account JSON limit applies to streamed bytes even without a trustworthy length', async () => {
+  const bytes = new TextEncoder().encode('{"note":"湖"}')
+  const init = {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    duplex: 'half' as const,
+  }
+  for (const length of [undefined, '1']) {
+    let stopped = false
+    const headers = new Headers(init.headers)
+    if (length) headers.set('content-length', length)
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(bytes.slice(0, -1))
+        c.enqueue(bytes.slice(-1))
+      },
+      cancel() {
+        stopped = true
+      },
+    })
+    const request = new Request('https://papers.example', { ...init, body, headers })
+    await assert.rejects(json(request, bytes.length - 1), { message: 'REQUEST_TOO_LARGE', status: 413 })
+    assert(stopped)
+  }
+  const exact = new Request('https://papers.example', { ...init, body: bytes })
+  assert.deepEqual(await json(exact, bytes.length), { note: '湖' })
+  await assert.rejects(
+    json(new Request('https://papers.example', { ...init, body: bytes.slice(0, -1) })),
+    {
+      message: 'INVALID_REQUEST',
+      status: 400,
+    },
+  )
+})

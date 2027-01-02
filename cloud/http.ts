@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { isObject } from '../contracts/catalog.ts'
+import { CatalogFailure, isObject } from '../contracts/catalog.ts'
+import { readLimited } from '../contracts/bytes.ts'
 
 export class Problem extends Error {
   status: number
@@ -41,8 +42,12 @@ export async function json(request: Request, limit = 160 * 1024) {
     'INVALID_REQUEST',
     415,
   )
-  const bytes = await request.arrayBuffer()
-  requireThat(bytes.byteLength <= limit, 'REQUEST_TOO_LARGE', 413)
+  requireThat(request.body, 'INVALID_REQUEST', 400)
+  // The transport may not know the size, including for a streamed upload.
+  const bytes = await readLimited(request.body, limit).catch((error: unknown) => {
+    if (error instanceof CatalogFailure) throw new Problem(413, 'REQUEST_TOO_LARGE')
+    throw new Problem(400, 'INVALID_REQUEST')
+  })
   try {
     const obj: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
     if (isObject(obj)) return obj
