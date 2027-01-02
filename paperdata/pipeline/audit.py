@@ -20,7 +20,7 @@ from .records import CORRECTABLE, DECISIONS, UNRESOLVED, check_edition, edition_
 def review_inputs(source: Path, metadata: Path) -> dict:
     """Show what a new admission would change. Never update the registry here."""
     records, _ = read_inputs(source)
-    supplement(records, metadata)
+    variants = supplement(records, metadata)
     groups: dict[str, list[dict]] = defaultdict(list)
     for row in records:
         groups[row["evidence"]["source"]].append(row)
@@ -34,6 +34,9 @@ def review_inputs(source: Path, metadata: Path) -> dict:
             "abstracts": sum(bool(r["abstract"]) for r in group),
             "providers": Counter(r["evidence"]["abstract"]["provider"] for r in group if r["abstract"]),
             "decisions": sorted(r["id"] for r in group if r["id"] in DECISIONS),
+            "preprint_byline_review": {
+                r["id"]: variants[r["id"]] for r in group if r["id"] in variants
+            },
         }
     return result
 

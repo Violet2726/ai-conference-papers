@@ -4,6 +4,78 @@
     "url": "https://github.com/Violet2726/ai-conference-papers/tree/f5fbfbe3daa08740befdc80bea181b82a9ece580/data"
   },
   "arxiv": {
+    "byline_reviews": {
+      "acmmm-2025-3746027.3755536": {
+        "association_sha256": "f3c7726b220e25c6deab7eb20da65ef997b830b2019f517d9c7a027ebf53a46c",
+        "basis": "Second author Bingxin Mei on the preprint title page and in the publisher registration. The preprint metadata reads Binxin Mei.",
+        "locator": "https://arxiv.org/abs/2508.20513v1",
+        "publication": "https://doi.org/10.1145/3746027.3755536",
+        "reviewed_on": "2027-01-02"
+      },
+      "acmmm-2026-3767308.3836215": {
+        "association_sha256": "e762cea5922f7d8cfe14764acd26fc60e53e35997f3a2dc9a3dc82d84546b899",
+        "basis": "Unique title, shared Tongji affiliation and 17 other authors in order. The fourth byline reads Chenyu Liu in v1 and Chenyv Liu in the publisher registration. This identifies a related version only.",
+        "locator": "https://arxiv.org/abs/2510.24161v1",
+        "publication": "https://doi.org/10.1145/3767308.3836215",
+        "reviewed_on": "2027-01-02"
+      },
+      "neurips-2026-yxwL9oTlWU": {
+        "association_sha256": "2fb78821c6440c2742726da01c7ae21ba647765c1efbe75877224d2be2be922c",
+        "basis": "Conference lists William Cohen fourth. Preprint includes the middle initial W. Title and all seven other authors align in order.",
+        "locator": "https://arxiv.org/abs/2608.20316v2",
+        "publication": "https://neurips.cc/virtual/2026/poster/148290",
+        "reviewed_on": "2027-01-02"
+      },
+      "www-2026-3774904.3792646": {
+        "association_sha256": "91533ba36d8675998984f3cc6892c3459a6bc49704caeac6b2ca30638be1756b",
+        "basis": "Sixth author Jie Zhang in the volume and on the preprint title page. The preprint metadata reads Ji Zhang.",
+        "locator": "https://arxiv.org/abs/2501.15032v2",
+        "publication": "https://publications.hse.ru/pubs/share/direct/1152301113.pdf#page=69",
+        "reviewed_on": "2027-01-02"
+      },
+      "www-2026-3774904.3792656": {
+        "association_sha256": "3f645865c869cce957139ff6e22f6863eb42d8e323cfe6b2fc1fc45b89f39275",
+        "basis": "Third author Haoyu Wang in the volume. Preprint adds Peter as a middle name.",
+        "locator": "https://arxiv.org/abs/2504.10917v2",
+        "publication": "https://publications.hse.ru/pubs/share/direct/1152301113.pdf#page=21",
+        "reviewed_on": "2027-01-02"
+      },
+      "www-2026-3774904.3792680": {
+        "association_sha256": "bf1d36a09273d010cabdcf4a115942c3826827dc6a4c8d58a1bfa91bacb08ae4",
+        "basis": "Fourth author Carl Yang in the volume. Preprint adds the middle initial J.",
+        "locator": "https://arxiv.org/abs/2509.21391v2",
+        "publication": "https://publications.hse.ru/pubs/share/direct/1152301113.pdf#page=54",
+        "reviewed_on": "2027-01-02"
+      },
+      "www-2026-3774904.3792841": {
+        "association_sha256": "6adb6c7954354723904f5e960b453e7df1bb8f02564f704c905b5ecfb2f893de",
+        "basis": "Fourth author Rohit K Patra in the volume. Preprint omits the middle initial.",
+        "locator": "https://arxiv.org/abs/2601.15552v1",
+        "publication": "https://publications.hse.ru/pubs/share/direct/1152301113.pdf#page=94",
+        "reviewed_on": "2027-01-02"
+      },
+      "www-2026-3774904.3793005": {
+        "association_sha256": "95dc347ca7ca0bc4acbf55553ad275577881a210f2976a6d615382cf71b48384",
+        "basis": "Third author Haytham Fayek in the volume and preprint. Catalog includes the middle initial M.",
+        "locator": "https://arxiv.org/abs/2601.14971v1",
+        "publication": "https://publications.hse.ru/pubs/share/direct/1152301113.pdf#page=120",
+        "reviewed_on": "2027-01-02"
+      },
+      "www-2026-3774904.3793010": {
+        "association_sha256": "e8e59a249511189064b36164ded2e6f40190980a2302525cfd8339aa929fbae0",
+        "basis": "Same DOI in v5. Seventh author C. Raina MacIntyre in the volume, Chandini Raina MacIntyre in the metadata.",
+        "locator": "https://arxiv.org/abs/2505.22692v5",
+        "publication": "https://publications.hse.ru/pubs/share/direct/1152301113.pdf#page=113",
+        "reviewed_on": "2027-01-02"
+      },
+      "www-2026-3774904.3793028": {
+        "association_sha256": "c2b943a24b536012c18ef899dab1393d15ce1a00ff59d3cbc004d6e81c321965",
+        "basis": "Sixth author Flora D. Salim in the volume. Preprint omits the middle initial.",
+        "locator": "https://arxiv.org/abs/2601.12856v2",
+        "publication": "https://publications.hse.ru/pubs/share/direct/1152301113.pdf#page=112",
+        "reviewed_on": "2027-01-02"
+      }
+    },
     "observed_on": "2026-12-22",
     "path": "arxiv.zip",
     "sha256": "ed5ef123cd71880c0151f94e59d35706d5ca1079fa3ef999237b92e02202e0a0",

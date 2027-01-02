@@ -262,6 +262,74 @@ def test_preprint_must_match_the_paper_and_have_no_recall_notice(changes):
     assert item["evidence"]["abstract"] is None
 
 
+def test_review_surfaces_weak_positions_only_on_the_selected_preprint(monkeypatch):
+    from paperdata.pipeline.abstracts import PINS, arxiv
+    from paperdata.verify import check_abstract
+
+    variant = _preprint(authors_parsed=[["Lovelace", "Ada", ""], ["Turing", "Alex", ""]])
+    item = _unpublished_text()
+    case = arxiv([item], [variant])[item["id"]]
+    assert case["positions"] == [2] and case["action"] == "withhold"
+    assert not item["abstract"] and item["evidence"]["missing"]["abstract"] == "ambiguous"
+    check_abstract(item, synthetic=False)
+
+    # Approval is specific to both bylines, their version and the text.
+    pin = {
+        "locator": case["locator"],
+        "association_sha256": case["association_sha256"],
+        "basis": "Both title pages checked",
+        "publication": "https://papers.example.invalid/1",
+        "reviewed_on": "2026-12-01",
+    }
+    monkeypatch.setitem(PINS["arxiv"]["byline_reviews"], item["id"], pin)
+    assert arxiv([item], [variant])[item["id"]]["action"] == "reviewed"
+    assert item["evidence"]["abstract"]["provider"] == "arxiv"
+    check_abstract(item, synthetic=False)
+    for change in [
+        {"versions": [{"version": "v3"}]},
+        {"abstract": variant["abstract"] + " We add a benchmark."},
+        {"authors_parsed": [["Lovelace", "Ada", ""], ["Turing", "Amelia", ""]]},
+    ]:
+        fresh = _unpublished_text()
+        assert arxiv([fresh], [{**variant, **change}])[fresh["id"]]["action"] == "withhold"
+        assert not fresh["abstract"]
+    renamed = _unpublished_text()
+    renamed["authors"] = ["Ada Lovelace", "Alice Turing"]
+    arxiv([renamed], [variant])
+    assert not renamed["abstract"]
+
+    # A second candidate invalidates the association and its review entry.
+    item = _unpublished_text()
+    assert arxiv([item], [variant, _preprint(id="2501.23457")]) == {}
+    assert not item["abstract"]
+
+    for spelling in ["A.", "Ad", "Ada B."]:
+        partial = _preprint(authors_parsed=[["Lovelace", spelling, ""], ["Turing", "Alan", ""]])
+        assert arxiv([item], [partial])[item["id"]]["positions"] == [1]
+        assert not item["abstract"]
+
+
+def test_review_link_does_not_replace_text_or_link_a_preprint_to_itself():
+    from paperdata.pipeline.abstracts import archived, arxiv
+    from paperdata.verify import check_abstract
+
+    variant = _preprint(authors_parsed=[["Lovelace", "Ada", ""], ["Turing", "Alex", ""]])
+    row = _unpublished_text()
+    published = _preprint()["abstract"] + " The conference paper includes additional results."
+    archived(row, {**row, "abstract": published}, "2026-12-01")
+    case = arxiv([row], [variant])[row["id"]]
+    assert case["positions"] == [2] and case["action"] == "link"
+    assert row["abstract"] == published
+    assert case["locator"] == row["evidence"]["preprint"]
+    check_abstract(row, synthetic=False)
+
+    row = _unpublished_text()
+    arxiv([row], [_preprint()])
+    arxiv([row], [_preprint()])
+    assert "preprint" not in row["evidence"]
+    check_abstract(row, synthetic=False)
+
+
 def test_multiple_preprints_and_doi_conflicts_are_not_guessed():
     from paperdata.pipeline.abstracts import arxiv
 

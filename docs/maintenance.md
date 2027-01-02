@@ -116,6 +116,8 @@ gh workflow run ci.yml --ref dev/monorepo -f suite=full -f reader_runs="$RANGE_R
 1. 用 `paperdata.pipeline.collect` 采集变化的届次，对照 [届次登记](../paperdata/sources/editions.json) 检查来源、输入散列、轨道、条数、DOI 和作者顺序。用 `python -m paperdata.pipeline.volumes --input work/input` 核对 ACL、PMLR 原始卷册和 SIGIR 日程。卷册有误时，在对应论文的 `articles` 条目中登记 PDF、订正后的摘要散列和逐处 `corrections`。原片段必须唯一，替换文字须能在同一篇出版稿的首页摘要中核实。保留上游文件与原始声明，核验材料不进入网页。
 2. 按 [来源清单](../paperdata/sources/abstracts.json) 准备独立的 `work/metadata`。`archive/` 是指定历史提交的 `data/` 目录，`openreview/` 存放按年固定的记录，`arxiv.zip` 为元数据快照。来源清单中 `observations.path` 指向按 ID 排序的逐条核对结果，每行含 `id`、`title`、`doi`、`provider`、`locator`、`abstract` 和 `observed_on`。单独核实的预印本须保留版本链接和与出版记录一致的 `authors`。使用首页订正时另存 `<id>.pdf`，在 [订正记录](../paperdata/sources/decisions.json) 登记文件与核对文本的散列。核对公式、断行、摘要末尾和作者顺序，勿把正文、页脚或单独的材料链接并入摘要。
 3. 运行 `python -m paperdata.pipeline.audit --input work/input --metadata work/metadata`，逐届核对观察日期、来源数量及变动项。新输入无法自动改写登记。确认后才更新 `release_sha256`。确切的订正要注明公开证据，预印本变更与会议出版状态分开处理。
+
+   逐届查看 `preprint_byline_review`，作者位置从 1 起算。`link` 标出附加版本中仅有首字母和姓氏等弱证据的位置。对没有其他摘要的论文，自动匹配遇到规范化后仍有差异的署名时会暂缓采用文本（`withhold`）。逐项核对出版登记、预印本版本及首页，在 `abstracts.json` 的 `arxiv.byline_reviews` 按论文 ID 登记版本地址、出版依据、日期、说明和报告中的 `association_sha256`。复跑应显示 `reviewed`。双方题名、DOI、署名及顺序、预印本版本和原始摘要均参与摘要来源核验。不要批量复制指纹作为审核。
 4. 在独立目录编译。新快照完成审阅后将 `paperdata/release/` 和 `paperdata/pin.json` 一起提交到 Git。工具的 `--release` 是本地目录版本名。
 
 设置 `RELEASE` 为本次唯一的目录版本名，例如 `data-YYYY.MM.DD.N`，再运行以下命令。

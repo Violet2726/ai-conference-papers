@@ -11,7 +11,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
-from paperdata.codec import digest
+from paperdata.codec import digest, encode
 
 from .acquire.text import clean, clean_abstract
 from .records import DECISIONS, INACTIVE, SOURCES, abstract_source, known_incomplete
@@ -83,8 +83,9 @@ def openreview(rows: list[dict], notes: Iterable[dict]) -> None:
         byline = [n.split() for n in (note.get("author") or "").split(";") if n.strip()]
         names = {key(" ".join(n)) for n in byline}
         if not names.intersection(map(key, row["authors"])):
-            if not _byline_matches(
-                row["authors"], [[n[-1], n[0], ""] for n in byline], same_forum=True
+            if (
+                _byline_evidence(row["authors"], [[n[-1], n[0], ""] for n in byline], same_forum=True)
+                is None
             ):
                 continue
         _attach(
@@ -179,44 +180,79 @@ def arxiv_records(path: Path) -> Iterator[dict]:
         yield from map(json.loads, src)
 
 
-def _byline_matches(names: list[str], authors: list[list[str]], *, same_forum: bool = False) -> bool:
+def _byline_evidence(
+    names: list[str], authors: list[list[str]], *, same_forum: bool = False, sole_source: bool = False
+) -> list[int] | None:
+    """Return one-based positions needing review, or None for a conflicting byline."""
     if len(names) != len(authors) or not names:
-        return False
-    # A verified forum ID anchors an OpenReview note independently of the
-    # name variant on a profile. A preprint lacks that shared identifier.
-    corroborated = same_forum
-    for name, parts in zip(names, authors, strict=True):
+        return None
+    variants = []
+    weak = []
+    for position, (name, parts) in enumerate(zip(names, authors, strict=True), 1):
         if len(parts) < 3 or not all(isinstance(x, str) for x in parts[:3]):
-            return False
+            return None
         family, given, suffix = parts[:3]
         full = key(name)
         if key(given + family + suffix) == full:
-            corroborated = True
             continue
+        variants.append(position)
         last, first = key(family), key(given)
         if not (first and last and full.startswith(first[0]) and full.endswith(last + key(suffix))):
-            return False
-        # Initials alone can hide a different given name. Require at least
-        # one aligned name or a documented abbreviation in the byline.
+            return None
         normalized = full.removesuffix(last + key(suffix))
         if (
-            bool(normalized)
+            normalized
             and (normalized.startswith(first) or first.startswith(normalized))
-            or (given and re.fullmatch(r"[A-Z. ]+", given) and len(first) <= 3)
+            or re.fullmatch(r"[A-Z. ]+", given)
+            and len(first) <= 3
         ):
-            corroborated = True
-        elif given and len(key(given.split()[0])) == 1 and len(given.split()) > 1:
-            corroborated |= normalized.endswith(key("".join(given.split()[1:])))
-    return corroborated
+            continue
+        words = given.split()
+        if len(words) > 1 and len(key(words[0])) == 1 and normalized.endswith(key("".join(words[1:]))):
+            continue
+        weak.append(position)
+    # A forum ID corroborates the whole association. A title alone cannot
+    # resolve a byline where every given name matches only on its initial.
+    if len(weak) == len(names) and not same_forum:
+        return None
+    # Even expanding a middle name is a separate admission decision when
+    # the record would otherwise have no abstract.
+    return variants if sole_source else weak
 
 
-def arxiv(rows: list[dict], records: Iterable[dict]) -> None:
+def _review_byline(row: dict, doc: dict, link: str, positions: list[int]) -> dict:
+    # A supplemental link cannot replace a conference abstract. Admitting
+    # the only abstract needs a separate review of this exact association.
+    case = {"locator": link, "positions": positions}
+    if row["abstract"] is not None:
+        return {**case, "action": "link"}
+    association = {
+        "publication": [row[k] for k in ("id", "title", "doi", "authors")],
+        "preprint": [link, doc["title"], doc.get("doi"), doc["authors_parsed"], doc["abstract"]],
+    }
+    fingerprint = digest(encode(association, sort=True))
+    pin = PINS["arxiv"]["byline_reviews"].get(row["id"], {})
+    reviewed = (
+        pin.get("locator") == link
+        and pin.get("association_sha256") == fingerprint
+        and pin.get("basis")
+        and pin.get("reviewed_on")
+        and pin.get("publication", "").startswith("https://")
+    )
+    return {
+        **case,
+        "association_sha256": fingerprint,
+        "action": "reviewed" if reviewed else "withhold",
+    }
+
+
+def arxiv(rows: list[dict], records: Iterable[dict]) -> dict[str, dict]:
     # A title collision, conflicting DOI or second matching preprint makes
     # the association unsuitable for automatic publication.
     titles: dict[str, list[dict]] = defaultdict(list)
     for row in rows:
         titles[title_key(row["title"])].append(row)
-    candidates: dict[str, dict | None] = {}
+    candidates: dict[str, tuple[dict, list[int]] | None] = {}
     for doc in records:
         title = title_key(doc["title"])
         group = titles.get(title)
@@ -226,11 +262,17 @@ def arxiv(rows: list[dict], records: Iterable[dict]) -> None:
         decision = DECISIONS.get(row["id"], {})
         if row["status"] in INACTIVE or decision.get("exclude_preprint"):
             continue
+        if (row["evidence"]["abstract"] or {}).get("provider") == "arxiv":
+            # A separate, version-specific observation already supplies the text.
+            continue
         if not re.fullmatch(r"\d{4}\.\d{4,5}", doc["id"]):
             continue
         if doc.get("doi") and row.get("doi") and doc["doi"].lower() != row["doi"].lower():
             continue
-        if not _byline_matches(row["authors"], doc["authors_parsed"]):
+        positions = _byline_evidence(
+            row["authors"], doc["authors_parsed"], sole_source=row["abstract"] is None
+        )
+        if positions is None:
             continue
         if re.search(
             r"\b(?:withdraw(?:n|ing|al|s)?|retract(?:ed|ing|ion|s)?)\b", doc.get("comments") or "", re.I
@@ -239,21 +281,30 @@ def arxiv(rows: list[dict], records: Iterable[dict]) -> None:
         versions = doc.get("versions") or []
         if not versions or not re.fullmatch(r"v[1-9]\d*", versions[-1]["version"]):
             continue
-        candidates[title] = None if title in candidates else doc
-    for title, doc in candidates.items():
-        if doc:
+        candidates[title] = None if title in candidates else (doc, positions)
+    review = {}
+    for title, candidate in candidates.items():
+        if candidate:
+            doc, positions = candidate
             version = doc["versions"][-1]["version"]
             link = f"https://arxiv.org/abs/{doc['id']}{version}"
             row = titles[title][0]
-            if row["abstract"] is not None:
-                row["evidence"]["preprint"] = link
-            else:
+            if positions:
+                case = _review_byline(row, doc, link, positions)
+                review[row["id"]] = case
+                if case["action"] == "withhold":
+                    row["evidence"]["missing"]["abstract"] = "ambiguous"
+                    continue
+            if row["abstract"] is None:
                 _attach(row, "arxiv", link, doc["abstract"], PINS["arxiv"]["observed_on"])
+            else:
+                row["evidence"]["preprint"] = link
+    return review
 
 
-def supplement(rows: list[dict], root: Path) -> None:
+def supplement(rows: list[dict], root: Path) -> dict[str, dict]:
     additional(rows, root)
     openreview(rows, _source(root, "openreview"))
     archive(rows, root / "archive")
     metadata = PINS["arxiv"]
-    arxiv(rows, arxiv_records(checked(root / metadata["path"], metadata["sha256"])))
+    return arxiv(rows, arxiv_records(checked(root / metadata["path"], metadata["sha256"])))
