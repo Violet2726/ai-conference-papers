@@ -12,6 +12,7 @@ import Testing
     var entry = LibraryEntry(card: paper, snapshot: pin)
     entry.saved = 10
     entry.opened = 12
+    entry.tags = ["\u{00C5}", "A\u{030A}"]
     entry.note = "摘录 🧩\n第二段 / 不改写 \"ratio\":1e-05"
     entry.position = .init(snapshot: pin, section: ".abstract-block", ratio: 1.23e-5, at: 12)
     entry.pdfPosition = PDFPosition(sha256: pin, page: 2, at: 12, copy: .init(

@@ -112,7 +112,7 @@ public enum LibraryBackup {
         for var entry in file.papers {
             entry.card = entry.card.libraryCard
             if let labels = entry.tags {
-                var seen = Set<String>()
+                var seen = Set<LibraryText>()
                 entry.tags = labels.isEmpty ? nil : labels.filter { seen.insert($0).inserted }
             }
             try add(.paper(entry))

@@ -6,13 +6,13 @@ public enum LibraryShelf: CaseIterable, Sendable, Hashable {
     case saved, recent, notes, read
 
     @concurrent
-    public func select(_ state: LibrarySnapshot, tag: String? = nil, text: String = "") async throws
-        -> (entries: [LibraryEntry], tags: [String]) {
+    public func select(_ state: LibrarySnapshot, tag: LibraryText? = nil, text: String = "") async throws
+        -> (entries: [LibraryEntry], tags: [LibraryText]) {
         let start = ContinuousClock.now
         defer { LocalTiming.report("Library filter", since: start) }
         let term = text.trimmingCharacters(in: .whitespacesAndNewlines)
         var matches = [(rank: Int, id: String)]()
-        var labels = Set<String>()
+        var labels = Set<LibraryText>()
         for (index, entry) in state.entries.values.enumerated() {
             if index.isMultiple(of: 64) { try Task.checkCancellation() }
             if let tags = entry.tags { labels.formUnion(tags) }
@@ -29,7 +29,7 @@ public enum LibraryShelf: CaseIterable, Sendable, Hashable {
                 let paper = entry.card
                 func contains(_ field: String) -> Bool { field.localizedStandardContains(term) }
                 guard contains(paper.title) || contains(paper.id) || contains(paper.venue) ||
-                    paper.authors.contains(where: contains) || entry.tags?.contains(where: contains) == true ||
+                    paper.authors.contains(where: contains) || entry.tags?.contains(where: { contains($0.text) }) == true ||
                     contains(entry.note) else { continue }
             }
             matches.append((rank, entry.id))

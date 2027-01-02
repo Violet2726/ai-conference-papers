@@ -9,24 +9,26 @@ struct NoteEditor: View {
     @FocusState private var focus: Focus?
     let card: Paper
     var reader: ReadingSession?
-    @State private var note = ""
+    @State private var draft = LibraryText()
     @State private var editingSource = false
     @State private var notation: MathText?
     @State private var tag = ""
     @State private var version = 0
-    @State private var saved = ""
+    @State private var saved = LibraryText()
     @State private var message: String?
     @State private var tagError: String?
     @State private var writing = false
     @State private var tagging = false
     @State private var ready = false
-    @State private var suggestions = [String]()
+    @State private var suggestions = [LibraryText]()
 
     private var entry: LibraryEntry? { workspace.data.entries[card.id] }
-    private var dirty: Bool { saved != note }
+    private var note: String { draft.text }
+    private var stored: LibraryText { LibraryText(entry?.note ?? "") }
+    private var dirty: Bool { saved != draft }
     private var label: String { tag.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var changedElsewhere: Bool {
-        dirty && !writing && (entry?.note ?? "") != saved && (entry?.note ?? "") != note
+        dirty && !writing && stored != saved && stored != draft
     }
 
     var body: some View {
@@ -48,7 +50,7 @@ struct NoteEditor: View {
                             editingSource = true
                         }
                     } else {
-                        TextEditor(text: $note)
+                        TextEditor(text: $draft.text)
                             .font(.body).frame(minHeight: 174).focused($focus, equals: .note)
                             .accessibilityLabel("论文笔记").accessibilityIdentifier("note")
                             .onAppear { if editingSource { focus = .note } }
@@ -111,14 +113,14 @@ struct NoteEditor: View {
         }
         .onChange(of: entry) {
             guard ready, !writing else { return }
-            if !dirty || note == (entry?.note ?? "") { acceptCurrent() }
-            else if saved == (entry?.note ?? "") { version = entry?.version ?? 0 }
+            if !dirty || draft == stored { acceptCurrent() }
+            else if saved == stored { version = entry?.version ?? 0 }
         }
         .onChange(of: focus) { _, target in
             if target == .note { editingSource = true }
         }
         .task { suggestions = await workspace.data.commonTags() }
-        .task(id: note) {
+        .task(id: draft) {
             guard ready && dirty else { return }
             do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
             await flush()
@@ -126,21 +128,21 @@ struct NoteEditor: View {
         .onChange(of: phase) { _, value in if value != .active { Task { await flush() } } }
     }
 
-    private func tags(_ names: [String]) -> some View {
+    private func tags(_ names: [LibraryText]) -> some View {
         ScrollView(.horizontal) {
             HStack(spacing: 20) {
                 ForEach(names, id: \.self) { name in
                     Button {
-                        Task { await setTag(name, included: false) }
+                        Task { await setTag(name.text, included: false) }
                     } label: {
                         HStack(spacing: 6) {
-                            Text(verbatim: name)
+                            Text(verbatim: name.text)
                             Image(systemName: "xmark.circle").foregroundStyle(.secondary)
                         }.frame(minHeight: 38)
                     }
                     .buttonStyle(.borderless)
-                    .accessibilityLabel("移除标签 " + name)
-                    .accessibilityIdentifier("tag-" + name)
+                    .accessibilityLabel("移除标签 " + name.text)
+                    .accessibilityIdentifier("tag-" + name.text)
                 }
             }
         }.scrollIndicators(.hidden).disabled(tagging)
@@ -160,7 +162,7 @@ struct NoteEditor: View {
                     if !available.isEmpty {
                         Menu("常用标签", systemImage: "tag") {
                             ForEach(available, id: \.self) { value in
-                                Button(value) { Task { await setTag(value, included: true) } }
+                                Button(value.text) { Task { await setTag(value.text, included: true) } }
                             }
                         }.buttonStyle(.borderless)
                     }
@@ -185,15 +187,15 @@ struct NoteEditor: View {
             Button(text.isEmpty ? "保留本机文字" : "把本机文字接在新版本后") {
                 let local = note
                 acceptCurrent()
-                note = [text, local].filter { !$0.isEmpty }.joined(separator: "\n\n")
+                draft.text = [text, local].filter { !$0.isEmpty }.joined(separator: "\n\n")
                 Task { await flush() }
             }
         }
     }
 
     private func acceptCurrent() {
-        note = entry?.note ?? ""
-        saved = note
+        draft = stored
+        saved = draft
         // Parse the saved reading once. Typing and automatic saves stay
         // in the literal editor, including any private passage locators.
         if !editingSource {
@@ -220,9 +222,9 @@ struct NoteEditor: View {
         defer { writing = false }
         do {
             while dirty {
-                let text = note
-                version = try await workspace.saveNote(text, to: card, replacing: saved, version: version)
-                saved = text
+                let change = draft
+                version = try await workspace.saveNote(change.text, to: card, replacing: saved.text, version: version)
+                saved = change
                 message = nil
             }
         } catch { message = error.localizedDescription }
@@ -234,7 +236,7 @@ struct NoteEditor: View {
         defer { tagging = false }
         do {
             try await workspace.setTag(value, included: included, card: card)
-            if included && label == value { tag = "" }
+            if included && label.utf8.elementsEqual(value.utf8) { tag = "" }
             tagError = nil
         } catch { tagError = error.localizedDescription }
     }
@@ -242,8 +244,8 @@ struct NoteEditor: View {
 
 private extension LibrarySnapshot {
     @concurrent
-    func commonTags() async -> [String] {
-        var uses = [String: Int]()
+    func commonTags() async -> [LibraryText] {
+        var uses = [LibraryText: Int]()
         for entry in entries.values {
             if Task.isCancelled { return [] }
             for name in entry.tags ?? [] { uses[name, default: 0] += 1 }

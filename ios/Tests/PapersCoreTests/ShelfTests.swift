@@ -2,6 +2,24 @@ import Foundation
 import Testing
 @testable import PapersCore
 
+@Test func aTagFromAnotherClientKeepsItsExactIdentity() async throws {
+    let catalog = try testCatalog()
+    let pin = catalog.info.snapshot
+    var a = LibraryEntry(card: try await catalog.paper(id: "acl-2023-short.133"), snapshot: pin)
+    var b = LibraryEntry(card: try await catalog.paper(id: "aaai-2023-25070"), snapshot: pin)
+    try a.setTag("\u{00C5}", included: true, at: 1)
+    try a.setTag("A\u{030A}", included: true, at: 2)
+    try b.setTag("\u{00C5}", included: true, at: 3)
+    #expect(a.tags?.count == 2)
+    try a.setTag("\u{00C5}", included: false, at: 4)
+    var state = LibrarySnapshot()
+    state.entries = [a.id: a, b.id: b]
+    let all = try await LibraryShelf.saved.select(state)
+    #expect(all.tags.count == 2)
+    #expect(try await LibraryShelf.saved.select(state, tag: "A\u{030A}").entries == [a])
+    #expect(try await LibraryShelf.saved.select(state, tag: "\u{00C5}").entries == [b])
+}
+
 @Test func independentLibraryScopesPreserveFiltersAndOrder() async throws {
     let catalog = try testCatalog()
     let pin = catalog.info.snapshot

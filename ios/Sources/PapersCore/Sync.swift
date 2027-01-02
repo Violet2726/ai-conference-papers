@@ -62,7 +62,7 @@ public enum LibraryValue: Sendable, Equatable, Codable {
         switch self {
         case .paper(let entry):
             guard entry.note.utf16.count <= 64000, (entry.tags ?? []).allSatisfy({
-                !$0.isEmpty && $0 == $0.trimmed && $0.utf16.count <= 64
+                !$0.text.isEmpty && $0.text == $0.text.trimmed && $0.text.utf16.count <= 64
             }) else { throw LibraryError.oversized }
             guard isPaperID(entry.id), !entry.card.title.trimmed.isEmpty, time(entry.card.year),
                   hash(entry.snapshot), time(entry.version), time(entry.saved), time(entry.modified), time(entry.opened),

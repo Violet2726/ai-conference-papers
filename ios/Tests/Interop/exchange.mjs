@@ -149,8 +149,9 @@ try {
     console.log('Verified Services artifact in Swift and Web library.')
   }
   const old = reply.changes.find((r) => r.table === 'papers')
+  assert.ok(old.value.note.endsWith('3 A\u030A'))
   const value = { ...old.value, note: old.value.note + ' · Web', version: 2, read: true,
-    modified: 810, tags: [...old.value.tags, '网页'],
+    modified: 810, tags: [...old.value.tags, '网页', '\u00C5'],
     pdfPosition: mergePdfPositions(old.value.pdfPosition, {
       sha256: old.value.pdfPosition.sha256, page: 7, first: 7, last: 9, at: 770,
     }) }
@@ -170,8 +171,8 @@ try {
   console.log('Matched WASM and native decisions on the same PostgreSQL conflict and simultaneous excerpts.')
   const final = await sync(owner, read('batch'))
   assert.equal(final.accepted.length, 1)
-  assert.equal(final.changes[0].value.tags.length, 4)
-  assert.ok(final.changes[0].value.note.endsWith('iPhone'))
+  assert.deepEqual(final.changes[0].value.tags.toSorted(), ['TableQA', '检索', '网页', '离线', '\u00C5', 'A\u030A'].sort())
+  assert.equal(final.changes[0].value.note, old.value.note + ' · iPhone')
   write('reply', final)
   swift('done')
   assert.equal(read('batch').edits.length, 0)

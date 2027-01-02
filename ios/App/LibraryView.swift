@@ -22,7 +22,7 @@ struct PaperLink: View {
                     Text(verbatim: PDFExcerpt.preview(note)).lineLimit(3).font(.callout).foregroundStyle(.secondary)
                 }
                 if let tags = entry?.tags, !tags.isEmpty {
-                    Text(tags.map { "#" + $0 }.joined(separator: "  ")).lineLimit(2).font(.footnote).foregroundStyle(.secondary)
+                    Text(tags.map { "#" + $0.text }.joined(separator: "  ")).lineLimit(2).font(.footnote).foregroundStyle(.secondary)
                 }
             }
         }
@@ -81,16 +81,16 @@ struct LibraryView: View {
     private struct Request: Equatable {
         let revision: UUID
         let shelf: LibraryShelf
-        let tag: String?
+        let tag: LibraryText?
         let text: String
     }
-    @State private var result: (request: Request, entries: [LibraryEntry], tags: [String])?
+    @State private var result: (request: Request, entries: [LibraryEntry], tags: [LibraryText])?
     @Environment(Workspace.self) private var workspace
     @Binding var account: Bool
     let repeatSearch: (Query) -> Void
     @State private var shelf = LibraryShelf.saved
     @State private var text = ""
-    @State private var tag: String?
+    @State private var tag: LibraryText?
     @State private var citations: CitationSelection?
 
     private struct CitationSelection: Identifiable {
@@ -111,7 +111,7 @@ struct LibraryView: View {
                         ForEach(LibraryShelf.allCases, id: \.self) { Text($0.label).tag($0) }
                     }.pickerStyle(.segmented).padding(.vertical, 5)
                     if let tag {
-                        Button("移除筛选 · " + tag, systemImage: "xmark.circle.fill") { self.tag = nil }
+                        Button("移除筛选 · " + tag.text, systemImage: "xmark.circle.fill") { self.tag = nil }
                     }
                     if !workspace.data.conflicts.isEmpty || workspace.expired {
                         Button("需处理同步问题", systemImage: "exclamationmark.circle") { account = true }
@@ -191,7 +191,7 @@ struct LibraryView: View {
                         Menu("标签", systemImage: tag == nil ? "tag" : "tag.fill") {
                             Button("全部标签") { tag = nil }
                             ForEach(tags, id: \.self) { value in
-                                Button(value) { tag = value }
+                                Button(value.text) { tag = value }
                             }
                         }
                     }

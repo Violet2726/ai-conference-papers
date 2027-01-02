@@ -302,6 +302,43 @@ func lostReplyMustNotUndoTheReadersLaterEdits(anotherWriter: Bool) async throws 
     }
 }
 
+@Test func noteEditsAndReceiptsPreserveTheExactUnicodeSource() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let (catalog, paper, db) = try await stores(directory)
+    let pin = catalog.info.snapshot
+    // Swift treats the angstrom sign and A with ring as equivalent. The editor
+    // must still be able to reproduce exactly what the reader selected.
+    let old = "λ = 3 \u{212B}", replacement = "λ = 3 A\u{030A}"
+    #expect(old == replacement)
+    let entry = try await db.change(card: paper, snapshot: pin) {
+        try $0.updateNote(old, replacing: "", version: 0, at: 1)
+    }
+    let initial = try await db.batch()
+    try await db.apply(receipt(initial, revision: 1), sent: initial, owner: owner)
+    // Even if versions and timestamps coincide, another base text is stale.
+    var other = entry
+    other.note = replacement
+    #expect(other != entry)
+    #expect(throws: LibraryError.conflict) {
+        try other.updateNote("correction", replacing: old, version: 1, at: 2)
+    }
+    let changed = try await db.change(card: paper, snapshot: pin) {
+        try $0.updateNote(replacement, replacing: old, version: 1, at: 2)
+    }
+    #expect(changed.version == 2 && changed.modified == 2)
+    let after = try await db.batch()
+    let edit = try #require(after.edits.first)
+    let payload = try JSONSerialization.jsonObject(with: JSONEncoder().encode(edit)) as? [String: Any]
+    let encoded = try #require((payload?["value"] as? [String: Any])?["note"] as? String)
+    #expect(encoded.utf8.elementsEqual(replacement.utf8))
+    try await db.apply(receipt(after, revision: 2), sent: after, owner: owner)
+    let reboot = try LibraryStore(directory: directory, owner: owner)
+    let snapshot = try await reboot.snapshot()
+    #expect(snapshot.entries[paper.id]?.note.utf8.elementsEqual(replacement.utf8) == true)
+    #expect(snapshot.pending == 0)
+}
+
 @Test func combiningNotesKeepsOtherEditsButRefusesASecondConcurrentChange() async throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }

@@ -153,7 +153,7 @@ import Foundation
                 $0.searchId = id
                 $0.opened = 512
                 $0.saved = 500
-                $0.note = "核对表格的检索与生成阶段"
+                $0.note = "核对表格的检索与生成阶段 · 3 A\u{030A}"
                 $0.modified = 500
                 $0.version = 1
                 $0.tags = ["TableQA", "检索"]
@@ -177,6 +177,7 @@ import Foundation
                     $0.modified = 800
                     $0.version += 1
                     $0.tags?.append("离线")
+                    $0.tags?.append("A\u{030A}")
                     $0.pdfPosition = progress.merged(with: .init(sha256: progress.sha256, page: 4, at: 770, first: 3, last: 5))
                 }
             case "merge":
@@ -188,7 +189,8 @@ import Foundation
                 try await library.resolve(disagreement, choosing: .useLocal)
             case "done":
                 guard state.pending == 0, state.conflicts.isEmpty, entry.note.hasSuffix("iPhone"), entry.read,
-                      entry.tags?.count == 4 else { throw LibraryError.invalid }
+                      entry.tags?.count == 6, entry.tags?.contains("A\u{030A}") == true,
+                      entry.tags?.contains("\u{00C5}") == true else { throw LibraryError.invalid }
                 try LibraryBackup.export(state) { data in
                     try data.write(to: directory.appending(path: "from-iphone"), options: .atomic)
                 }

@@ -40,7 +40,7 @@ public struct LibraryCheck: Codable, Sendable, Equatable {
         for entry in library.entries.values {
             try Task.checkCancellation()
             if entry.saved != 0 || !(entry.tags ?? []).isEmpty {
-                try add(.bookmarks, [entry.id, entry.saved != 0 ? "1" : "0"] + (entry.tags ?? []).sorted())
+                try add(.bookmarks, [entry.id, entry.saved != 0 ? "1" : "0"] + (entry.tags ?? []).sorted().map(\.text))
             }
             if !entry.note.isEmpty { try add(.notes, [entry.id, entry.note]) }
             if entry.read { try add(.read, entry.id) }

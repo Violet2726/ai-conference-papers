@@ -68,6 +68,32 @@ public struct PDFPosition: Codable, Equatable, Sendable {
     }
 }
 
+/// A selection or an edit may change the spelling of a symbol without changing
+/// Swift's canonical string equality. Notes and tags have the same identity as
+/// on the Web and in the shared core. Both stay plain strings on the wire.
+@propertyWrapper
+public struct LibraryText: Codable, Hashable, Comparable, ExpressibleByStringLiteral, Sendable {
+    public var text: String
+    public var wrappedValue: String {
+        get { text }
+        set { text = newValue }
+    }
+    public init(_ text: String = "") { self.text = text }
+    public init(stringLiteral value: String) { text = value }
+    public init(from decoder: Decoder) throws { text = try String(from: decoder) }
+    public func encode(to encoder: Encoder) throws { try text.encode(to: encoder) }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.text.utf8.elementsEqual(rhs.text.utf8)
+    }
+
+    public static func < (lhs: Self, rhs: Self) -> Bool {
+        // Preserve existing bookmark digest order, breaking ties by source.
+        if lhs.text != rhs.text { return lhs.text < rhs.text }
+        return lhs.text.utf8.lexicographicallyPrecedes(rhs.text.utf8)
+    }
+}
+
 public struct LibraryEntry: Codable, Equatable, Sendable, Identifiable {
     public struct Position: Codable, Equatable, Sendable {
         public let snapshot, section: String
@@ -86,8 +112,8 @@ public struct LibraryEntry: Codable, Equatable, Sendable, Identifiable {
     public var snapshot: String
     public var saved = 0, opened = 0, modified = 0, version = 0
     public var read = false
-    public var note = ""
-    public var tags: [String]?
+    @LibraryText public var note: String
+    public var tags: [LibraryText]?
     public var searchId: String?
     public var position: Position?
     public var pdfPosition: PDFPosition?
@@ -100,8 +126,8 @@ public struct LibraryEntry: Codable, Equatable, Sendable, Identifiable {
     /// An editor may be open across a sync or deletion. Compare both the text
     /// it actually displayed and its version before replacing an existing note.
     public mutating func updateNote(_ text: String, replacing original: String, version expected: Int, at stamp: Int) throws {
-        guard note != text else { return }
-        guard version == expected, note == original else { throw LibraryError.conflict }
+        guard _note != LibraryText(text) else { return }
+        guard version == expected, _note == LibraryText(original) else { throw LibraryError.conflict }
         guard text.utf16.count <= 64000 else { throw LibraryError.oversized }
         note = text
         modified = stamp
@@ -109,8 +135,8 @@ public struct LibraryEntry: Codable, Equatable, Sendable, Identifiable {
     }
 
     public mutating func setTag(_ tag: String, included: Bool, at stamp: Int) throws {
-        let label = tag.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !label.isEmpty, label.utf16.count <= 64 else { throw LibraryError.oversized }
+        let label = LibraryText(tag.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard !label.text.isEmpty, label.text.utf16.count <= 64 else { throw LibraryError.oversized }
         var current = tags ?? []
         if included {
             guard !current.contains(label) else { return }
