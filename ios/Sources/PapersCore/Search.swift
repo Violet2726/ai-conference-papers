@@ -11,7 +11,8 @@ public struct SearchPage: Sendable {
     public let items: [Paper]
     public let evidence: [String: SearchEvidence]
     public let total, scope, abstracts: Int
-    public let unmatched: [String]
+    public let terms, unmatched: [String]
+    public let expansions: [String: String]
     public let outsideScope: Bool
 }
 
@@ -21,7 +22,8 @@ struct Ranked: Decodable {
     let order: [Int]
     let total: Int
     let scope: Scope
-    let unmatched, warnings: [String]
+    let terms, unmatched, warnings: [String]
+    let expansions: [String: String]
     let facets: [String: [String: Int]]
     let exact, rankable, requiresAbstract: Bool
 }
@@ -59,7 +61,8 @@ extension Catalog {
         }
         return SearchPage(query: result.query, items: values.map(\.paper.libraryCard), evidence: evidence,
                           total: total, scope: result.scope.records,
-                          abstracts: result.scope.abstracts, unmatched: result.unmatched,
+                          abstracts: result.scope.abstracts, terms: result.terms,
+                          unmatched: result.unmatched, expansions: result.expansions,
                           outsideScope: result.warnings.contains("OUTSIDE_SCOPE"))
     }
 

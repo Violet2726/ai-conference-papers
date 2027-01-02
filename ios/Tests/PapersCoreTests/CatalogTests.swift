@@ -29,6 +29,8 @@ private struct Vector: Decodable {
     let ids: [String]?
     let error: String?
     let matches: [[SearchMatch]]?
+    let terms, unmatched: [String]?
+    let expansions: [String: String]?
     let counts: [String: [String: Int]]?
 }
 
@@ -53,6 +55,11 @@ func sdkParity(_ name: String) async throws {
             #expect(test.error == nil, "\(q)")
             #expect(page.total == (test.total ?? test.ids?.count), "\(q)")
             #expect(page.items.map(\.id) == test.ids, "\(q)")
+            if !fixture {
+                #expect(page.terms == test.terms, "\(q)")
+                #expect(page.unmatched == test.unmatched, "\(q)")
+                #expect(page.expansions == test.expansions, "\(q)")
+            }
             if let matches = test.matches {
                 #expect(page.items.count == matches.count)
                 for (paper, expected) in zip(page.items, matches) {

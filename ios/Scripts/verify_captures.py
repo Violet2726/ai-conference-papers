@@ -42,7 +42,7 @@ EXTRA = {
     "PapersUITests/testVerifyLocalInstallation()": ("Offline verification", "Upgrade comparison"),
     "PapersUITests/testCatalogTabs()": ("Translation tab",),
     "PapersUITests/testSharedSearchLink()": ("Verified link",),
-    "PapersUITests/testTopicSearchAndReturn()": ("Strict question", "Partial matches"),
+    "PapersUITests/testTopicSearchAndReturn()": ("Strict question", "Partial matches", "Topic terms"),
     "PapersUITests/testFullTranslation()": (
         "Full downloaded editions",
         "Full downloads",

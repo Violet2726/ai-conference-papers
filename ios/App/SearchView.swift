@@ -2,6 +2,19 @@ import SwiftUI
 import UniformTypeIdentifiers
 import PapersCore
 
+private extension Query {
+    // Keep matching mode and sort when widening a search. With no
+    // search text, clearing the last scope returns to the directory.
+    var unfiltered: Query {
+        var cleared = Query(q)
+        if !q.isEmpty {
+            cleared.explore = explore
+            cleared.sort = sort
+        }
+        return cleared
+    }
+}
+
 struct SearchView: View {
     let search: CatalogSearch
     var linked = false
@@ -41,10 +54,14 @@ struct SearchView: View {
         })
     }
 
-    private var hasFilters: Bool {
+    private var hasFilters: Bool { query != query.unfiltered }
+    private var scopeLabel: String {
         var copy = query
-        copy.q = ""
-        return copy != Query()
+        if !query.q.isEmpty {
+            copy.explore = false
+            copy.sort = .relevance
+        }
+        return copy.filters
     }
 
     var body: some View {
@@ -55,7 +72,7 @@ struct SearchView: View {
             } else {
                 if hasFilters {
                     Button {
-                        query = Query(resolved.q)
+                        query = resolved.unfiltered
                     } label: {
                         Label(scopeLabel + " · 清除筛选", systemImage: "xmark.circle.fill").font(.subheadline)
                     }
@@ -150,8 +167,6 @@ struct SearchView: View {
         if let selected = resolved.restricted(to: workspace.downloads.editions) { query = selected }
     }
 
-    private var scopeLabel: String { query.filters }
-
     @ViewBuilder private var directory: some View {
         let info = catalog.info
         let years = Set(info.editions.map(\.year)).sorted(by: >)
@@ -217,12 +232,53 @@ struct SearchView: View {
         }
     }
 
+    @ViewBuilder private func interpretation(_ page: SearchPage) -> some View {
+        // Use the core's terms, including its normalization and vocabulary.
+        // Keep long questions out of the sticky results header.
+        let question = linked && !page.query.q.isEmpty
+        if page.query.explore || !page.expansions.isEmpty || !page.unmatched.isEmpty {
+            DisclosureGroup {
+                if !page.terms.isEmpty {
+                    Text(page.terms.joined(separator: " · ")).textSelection(.enabled)
+                }
+                if !page.unmatched.isEmpty {
+                    Text("未收录 " + page.unmatched.joined(separator: " · ")).foregroundStyle(.secondary)
+                }
+                ForEach(page.expansions.keys.sorted(), id: \.self) { term in
+                    if let alias = page.expansions[term] {
+                        Text("\(term) → \(alias)").textSelection(.enabled)
+                    }
+                }
+            } label: {
+                VStack(alignment: .leading, spacing: 5) {
+                    if question {
+                        Text(verbatim: page.query.q).font(.body.weight(.medium))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if page.query.explore {
+                        Text("允许部分匹配 · \(page.terms.count) 个检索词").foregroundStyle(.secondary)
+                    } else if !page.expansions.isEmpty {
+                        Text("已扩展 \(page.expansions.count) 个缩写")
+                    }
+                    if !page.unmatched.isEmpty { Text("\(page.unmatched.count) 个词未收录") }
+                }
+            }
+            .font(.subheadline)
+            .accessibilityIdentifier("queryInterpretation")
+        } else if question {
+            Text(verbatim: page.query.q).font(.body.weight(.medium)).textSelection(.enabled)
+        }
+    }
+
     @ViewBuilder private func results(_ page: SearchPage) -> some View {
         let rows = search.rows
+        interpretation(page)
         if rows.isEmpty {
             ContentUnavailableView(page.outsideScope ? "论文在所选范围之外" : "没有匹配的论文",
                                    systemImage: "doc.text.magnifyingglass",
-                                   description: Text(hasFilters ? "可尝试调整筛选范围。" : "可尝试修改检索词。"))
+                                   description: Text(page.query.explore && page.terms.isEmpty
+                                       ? "请核对拼写，或试试原文中的英文术语。"
+                                       : hasFilters ? "可尝试调整筛选范围。" : "可尝试修改检索词。"))
                 .accessibilityIdentifier("noResults")
         } else {
             Section {
@@ -254,11 +310,9 @@ struct SearchView: View {
                         page.evidence.values.first?.matches.first?.field != "identifier" {
                         Text("范围内有 \((page.scope - page.abstracts).formatted()) 篇未收录摘要")
                     }
-                    if page.query.explore { Text("主题探索 · 允许部分关键词匹配") }
                     if !query.author.isEmpty {
                         Text("按署名匹配，可能包含同名作者。")
                     }
-                    if !page.unmatched.isEmpty { Text("未匹配 " + page.unmatched.joined(separator: "、")) }
                 }
             }
         }
@@ -325,7 +379,7 @@ private struct FilterSheet: View {
                         option(value, value.lowercased().replacingOccurrences(of: " ", with: ""), $query.venues)
                     }
                 }
-                Button("清除全部筛选") { query = Query(query.q) }
+                Button("清除全部筛选") { query = query.unfiltered }.disabled(query == query.unfiltered)
             }
             .navigationTitle("筛选与排序").navigationBarTitleDisplayMode(.inline)
             .toolbar {

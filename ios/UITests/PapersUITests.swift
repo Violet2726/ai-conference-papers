@@ -323,7 +323,16 @@ final class PapersUITests: XCTestCase {
         XCTAssertTrue(bar.waitForExistence(timeout: 12))
         XCTAssertTrue(other.waitForExistence(timeout: 25))
         XCTAssertFalse(explore.exists)
+        let interpretation = elements.matching(identifier: "queryInterpretation").firstMatch
+        XCTAssertTrue(interpretation.wait(for: \.isHittable, toEqual: true, timeout: 12))
+        XCTAssertTrue(interpretation.label.contains(query))
+        XCTAssertFalse(app.buttons["clearFilters"].exists)
         capture("Partial matches")
+        interpretation.tap()
+        let terms = "long · document · summarization · factual · consistency"
+        let expanded = app.staticTexts.matching(NSPredicate(format: "label == %@", terms)).firstMatch
+        XCTAssertTrue(expanded.waitForExistence(timeout: 10))
+        capture("Topic terms")
         bar.buttons.firstMatch.tap()
         XCTAssertTrue(explore.waitForExistence(timeout: 12))
         XCTAssertTrue(exact.exists)
