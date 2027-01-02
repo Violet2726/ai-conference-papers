@@ -486,13 +486,16 @@ def _printed_symbol(
     """Reattach a unique printed variable to its PDF glyph."""
     slot = RICH_TAG_PATTERN.sub("", markers[token]).strip()
     glyph = formulas.get(slot, "")
-    if not ENGINE_PLACEHOLDER_PATTERN.fullmatch(slot) or len(glyph) != 1 or not glyph.isalpha():
+    if not ENGINE_PLACEHOLDER_PATTERN.fullmatch(slot):
+        return None
+    identifier = named_slot(glyph) and not glyph.endswith("-")
+    if not identifier and (len(glyph) != 1 or not glyph.isalpha()):
         return None
     enclosed = re.search(r"\(\s*" + re.escape(token) + r"\s*\)", source)
     if not enclosed:
-        # A bare Latin letter could be ordinary prose. For a free Greek
-        # symbol require independent boundaries in both languages.
-        if not unicodedata.name(glyph, "").startswith("GREEK ") or not re.search(
+        # A bare Latin letter could be ordinary prose. For free
+        # symbols and identifiers require independent boundaries in both languages.
+        if not (identifier or unicodedata.name(glyph, "").startswith("GREEK ")) or not re.search(
             rf"(?<!\S){re.escape(token)}(?=[.,;:?!]?(?:\s|$))", source
         ):
             return None
@@ -511,7 +514,7 @@ def _printed_symbol(
         match = re.search(r"[（(]\s*(" + re.escape(glyph) + r")\s*[）)]", candidate)
     else:
         match = re.search(
-            rf"(?:^|[\s\u3400-\u9fff，、。：；])({glyph})(?=$|[\s\u3400-\u9fff，、。：；！？])",
+            rf"(?:^|[\s\u3400-\u9fff，、。：；])({re.escape(glyph)})(?=$|[\s\u3400-\u9fff，、。：；！？])",
             candidate,
         )
     if not match:

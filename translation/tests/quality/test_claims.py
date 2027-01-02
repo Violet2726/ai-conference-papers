@@ -474,3 +474,30 @@ def test_a_percentile_comparison_is_not_an_improvement_margin():
     assert not needs_claim_review(
         "We beat BASE. Training time is reduced by 20%.", "我们优于 BASE。训练时间降幅优于 20%。"
     )
+
+
+def test_parenthetical_pairs_follow_their_measurement_even_when_clauses_move():
+    source = "Saving 2.5 ms (a 10% reduction) on reads and 4 ms (a 15% reduction) on writes."
+    assert not needs_claim_review(
+        source, "写入节省 4 毫秒（减少 15%），读取节省 2.5 毫秒（减少 10%）。"
+    )
+    assert needs_claim_review(
+        source, "写入节省 4 毫秒（减少 10%），读取节省 2.5 毫秒（减少 15%）。"
+    )
+    assert needs_claim_review(source, "节省 2.5ms（读取和 4ms 的降幅为 10%），写入降低了 15%。")
+    # No evidence when the translator uses two parallel lists, or the
+    # parenthesis only restates the correct absolute and relative savings.
+    assert not needs_claim_review(source, "读写分别节省了 2.5ms 和 4ms，降幅为 10% 和 15%。")
+    assert not needs_claim_review(source, "读取节省 10%（2.5ms），写入节省 15%（4ms）。")
+
+
+def test_parenthetical_pairing_requires_distinct_unambiguous_anchors():
+    source = "A used 8 kg (12% less) and B used 9 kg (2% less)."
+    assert not needs_claim_review(source, "A 使用 8 kg（比 9 kg 少 12%，相差 2%）。")
+    assert not needs_claim_review(
+        source.replace("12%", "2%"), "A 使用 8 kg（少 2%），B 使用 9 kg（少 2%）。"
+    )
+    assert not needs_claim_review(source, "8 kg，9 kg（对照组少 12%，实验组少 2%）。")
+    assert not needs_claim_review(
+        source, "A 使用 8 kg（少 12%，95% 置信区间），B 使用 9 kg（少 2%）。"
+    )

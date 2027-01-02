@@ -1067,3 +1067,40 @@ def test_unmatched_style_anchor_keeps_strict_marker_recovery(candidate):
     }
     missing = {m: v for m, v in markers.items() if m not in candidate}
     assert restore_boundary_styles(candidate, source, missing, markers) is None
+
+
+def test_unique_printed_identifier_can_recover_its_pdf_slot_without_guessing(monkeypatch):
+    from scisvc.translation.markers import restore_spelled_identifiers
+
+    token, slot = "[[metric_V2]]", "{v4}"
+    markers = {token: slot}
+    source = f"We compute {token} for each trial."
+    formulas = {slot: "MeanSNR"}
+    session = _translator_with_completion(monkeypatch, lambda *a, **kw: pytest.fail())
+    for text in ("逐次计算MeanSNR。", "每次都计算 MeanSNR。"):
+        result, draft = restore_model_text(session, text, source, markers, formulas=formulas)
+        assert result == text.replace("MeanSNR", slot)
+        assert draft == text.replace("MeanSNR", token)
+    for text in (
+        "计算 SNR。",
+        "另一项 MeanSNR²。",
+        "计算MeanSNR-2。",
+        "计算MeanSNR(x)。",
+        "MeanSNR 与 MeanSNR。",
+        "计算[[MeanSNR]]。",
+        "计算MeanSNRα。",
+    ):
+        assert (
+            restore_spelled_identifiers(text, source, markers, markers, formulas=formulas) is None
+        )
+    for other in ("MeanSNR", "2MeanSNR", "{v5}"):
+        assert (
+            restore_spelled_identifiers(
+                "仅计算MeanSNR。",
+                source + " See [[V3]].",
+                markers,
+                {**markers, "[[V3]]": other},
+                formulas={**formulas, "{v5}": "(MeanSNR)"},
+            )
+            is None
+        )

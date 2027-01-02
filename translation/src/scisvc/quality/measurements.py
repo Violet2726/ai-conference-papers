@@ -1,6 +1,7 @@
 """Conservative checks for units, values and the direction of explicit numeric ranges."""
 
 import re
+from collections import Counter
 from decimal import Decimal
 
 from scisvc.text_shape import MARKER_PATTERN, RICH_TAG_PATTERN
@@ -235,9 +236,61 @@ def timing_alignment(source: str, target: str) -> bool | None:
     return True if len(verified) == len(rates) else None
 
 
+_PARENTHESIS = re.compile(r"\(([^()\n;；。!?！？]+)\)")
+_PERCENTAGE = re.compile(r"(?<![\d.])" + NUMBER + r"\s*%")
+
+
+def _measurement_groups(text: str):
+    """Yield a unique percentage and the measurements just before and inside its aside."""
+    measurements = {
+        match.end(): (match[1], _UNITS.get(match[2], match[2]))
+        for match in _MEASUREMENT.finditer(text)
+    }
+    counts = Counter(measurements.values())
+    shares = Counter(_PERCENTAGE.findall(text))
+    for aside in _PARENTHESIS.finditer(text):
+        rates = _PERCENTAGE.findall(aside[1])
+        if len(rates) != 1 or shares[rates[0]] != 1:
+            continue
+        start = aside.start()
+        while start and text[start - 1].isspace():
+            start -= 1
+        outside = measurements.get(start)
+        inside = [
+            measurements[m.end()] for m in _MEASUREMENT.finditer(text, aside.start(1), aside.end(1))
+        ]
+        if (outside and counts[outside] != 1) or any(counts[v] != 1 for v in inside):
+            continue
+        yield rates[0], outside, inside
+
+
+def _crossed_measurements(source: str, target: str) -> bool:
+    """A review cue only. Never guess a missing owner or edit a comparison."""
+    if source.count("%") < 2 or source.count("(") < 2 or "(" not in target:
+        return False
+    pairs = {
+        share: value for share, value, inside in _measurement_groups(source) if value and not inside
+    }
+    if len(pairs) < 2:
+        return False
+    owners = set(pairs.values())
+    for share, outside, inside in _measurement_groups(target):
+        # A direct swap, or a second measurement swallowed by the first
+        # parenthesis. Moving both intact pairs or using lists is inconclusive.
+        if share not in pairs or outside not in owners:
+            continue
+        if not inside and outside != pairs[share]:
+            return True
+        if outside == pairs[share] and len(inside) == 1 and inside[0] in owners:
+            return True
+    return False
+
+
 def measurement_changed(source: str, target: str) -> bool:
     if not any(c.isdecimal() for c in source):
         return False
+    if _crossed_measurements(source, target):
+        return True
     source_units = _units(source)
     if source_units:
         target_units = _units(target)
