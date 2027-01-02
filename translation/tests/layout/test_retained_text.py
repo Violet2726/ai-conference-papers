@@ -57,6 +57,49 @@ def test_literal_duplicate_beside_marker_is_dropped_not_repaired():
     assert _drop_literal_marker_duplicates("[[V3]]ResNet-50", tagged) == "[[V3]]ResNet-50"
 
 
+@pytest.mark.parametrize("slot", ["[[V1]]", "[[V31]]", "[[layers_V7]]"])
+def test_echo_depends_on_visible_text_only(slot):
+    markers = {slot: "1", "[[V11]]": "CNN"}
+    source = f"See page {slot} for [[V11]]."
+    adjacent = f"在第{slot}1页查看[[V11]]。"
+    distant = f"在第{slot}页查看[[V11]]，见第1页。"
+    assert _drop_literal_marker_duplicates(adjacent, markers, source) == adjacent.replace(
+        "1页", "页"
+    )
+    assert _duplicated_literals(distant, markers, source) == ["1"]
+    assert _duplicated_literals(f"{slot}和[[V11]]", markers, source) == []
+    assert _duplicated_literals(distant, markers, source + " See also page 1.") == []
+
+
+@pytest.mark.parametrize(
+    ("value", "other"),
+    [
+        ("4", "4.5"),
+        ("4", "0.4"),
+        ("4", "4,500"),
+        ("4", "4–8"),
+        ("4", "4%"),
+        ("4", "-4"),
+        ("-4", "4"),
+        ("4", "4×10"),
+        ("4", "Recall@4"),
+        ("CNN", "CNN-LSTM"),
+        ("CNN", "Fast-CNN"),
+    ],
+)
+def test_echo_never_removes_or_reports_part_of_another_value(value, other):
+    source, markers = "Check [[V2]].", {"[[V2]]": value}
+    for candidate in (f"检查[[V2]] {other}。", f"检查{other}[[V2]]。", f"检查{other}（[[V2]]）。"):
+        assert _drop_literal_marker_duplicates(candidate, markers, source) == candidate
+        assert _duplicated_literals(candidate, markers, source) == []
+
+
+def test_removing_a_repeated_number_keeps_the_source_multiplier():
+    markers = {"[[V1]]": "4"}
+    clean = _drop_literal_marker_duplicates("加速[[V1]]4×。", markers, "A [[V1]]× speedup.")
+    assert restore(clean, markers) == "加速4×。"
+
+
 def test_mathematical_ellipses_are_not_expanded_as_contents_leaders():
     source = "Let X = (x1, x2, . . . , xn) and H = (h1, h2, . . . , hn)."
     translated = "令 X = (x1, x2, . . . , xn)，H = (h1, h2, . . . , hn)。"

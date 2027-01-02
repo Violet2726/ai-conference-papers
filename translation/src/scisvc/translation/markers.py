@@ -3,6 +3,7 @@
 import re
 import unicodedata
 from collections import Counter
+from collections.abc import Iterator
 from dataclasses import dataclass
 from itertools import pairwise
 
@@ -16,6 +17,7 @@ from scisvc.text_shape import (
     ENGINE_PLACEHOLDER_PATTERN,
     IDENTIFIER_WITH_DIGIT_PATTERN,
     INTEGER_CALL,
+    LAYOUT_TOKEN_PATTERN,
     LIST_GLYPHS,
     MARKER_PATTERN,
     RICH_TAG_PATTERN,
@@ -173,17 +175,41 @@ def _literal_variants(plain: str) -> list[str]:
     protected "4"). Longest first so a suffixed copy is consumed
     whole instead of leaving its suffix behind.
     """
-    variants = {plain, plain.replace("-", ""), plain.replace("-", " ")}
     if plain.isdigit():
-        variants.update(f"{plain}{suffix}" for suffix in "xX×")
-    return sorted((variant for variant in variants if variant), key=len, reverse=True)
+        return [f"{plain}x", f"{plain}X", f"{plain}×", plain]
+    if "-" in plain and plain[0].isalpha():
+        return [plain, plain.replace("-", " "), plain.replace("-", "")]
+    return [plain]
 
 
-def _parenthesized_echo(text: str, token: str, literal: str, source: str) -> str:
+def _literal_echoes(
+    candidate: str, markers: dict[str, str], source: str
+) -> Iterator[tuple[str, str, str]]:
+    """Use the same evidence for local edits and for hints sent to a repair."""
+    # Slot numbers and style IDs are not printed values.
+    source = LAYOUT_TOKEN_PATTERN.sub(" ", MARKER_PATTERN.sub(" ", source))
+    visible = LAYOUT_TOKEN_PATTERN.sub(" ", MARKER_PATTERN.sub(" ", candidate))
+    for marker, original in markers.items():
+        plain = original.strip()
+        if not plain or "<" in plain or plain in source or marker not in candidate:
+            continue
+        for literal in _literal_variants(plain):
+            if literal in source or literal not in visible:
+                continue
+            # A sign, unit, decimal, range or compound is a different value.
+            word = (
+                rf"(?<![A-Za-z0-9_@+−–×/-])(?<!\d[.,]){re.escape(literal)}"
+                r"(?![A-Za-z0-9_@+−–×/%％-]|[.,]\d)"
+            )
+            if re.search(word, visible):
+                yield marker, literal, word
+
+
+def _parenthesized_echo(text: str, token: str, word: str, source: str) -> str:
     """Drop an adjacent duplicate without losing a source abbreviation's brackets."""
     if "(" not in text and "（" not in text:
         return text
-    value, slot = re.escape(literal), re.escape(token)
+    slot = re.escape(token)
     gap = r"[ \t\u00a0]*"
     wrapped = re.search(rf"\({gap}{slot}{gap}\)|（{gap}{slot}{gap}）", source)
     for left, right in (("（", "）"), ("(", ")")):
@@ -191,17 +217,15 @@ def _parenthesized_echo(text: str, token: str, literal: str, source: str) -> str
             continue
         opening, closing = re.escape(left) + gap, gap + re.escape(right)
         bracketed_token = opening + slot + closing
-        bracketed_value = opening + value + closing
+        bracketed_value = opening + word + closing
         alternatives = [
             slot + gap + bracketed_value,
-            rf"(?<![A-Za-z0-9_-]){value}{gap}{bracketed_token}",
+            word + gap + bracketed_token,
         ]
         if wrapped:
             # Only the source can license the reverse order. An arbitrary
             # parenthesized quantity before the slot may be a separate term.
-            alternatives.extend(
-                (bracketed_value + gap + slot, rf"{bracketed_token}{gap}{value}(?![A-Za-z0-9_-])")
-            )
+            alternatives.extend((bracketed_value + gap + slot, bracketed_token + gap + word))
         text = re.sub("|".join(alternatives), left + token + right if wrapped else token, text)
     return text
 
@@ -209,21 +233,7 @@ def _parenthesized_echo(text: str, token: str, literal: str, source: str) -> str
 def _drop_literal_marker_duplicates(
     candidate: str, markers: dict[str, str], protected_source: str = ""
 ) -> str:
-    """Remove literal copies glued directly to their own marker.
-
-    A copy immediately beside its marker, or parenthesised around it
-    ("ResNet-50[[V1]]", "[[V1]]（ResNet-50）", "第[[V1]]4 页"), occupies the
-    same slot the marker restores, so removing it cannot change what
-    the sentence says. A copy anywhere else is a different matter:
-    it may carry its own semantic role ("训练[[V1]]，即 ResNet-50 的四倍
-    模型"), and deleting it to satisfy a count check leaves a
-    dangling fragment while the gate passes. Distant copies are
-    therefore left in place for the identifier/numeric gate to
-    reject and the bounded repair to remove semantically (see
-    _duplicated_literals). A literal is removed only when the
-    protected source itself contains no unprotected copy of it, so
-    genuinely unprotected text is never touched.
-    """
+    """Remove copies adjacent to their own marker. Distant copies need context."""
     # Models sometimes write the name in place, then append its ID
     # *after* the sentence. Both texts must have the same terminal
     # punctuation. Rebind only an exact, unique bare spelling.
@@ -243,68 +253,30 @@ def _drop_literal_marker_duplicates(
                 )
                 if rebound is not None:
                     candidate = rebound
-    for marker, original in markers.items():
-        plain = original.strip()
-        if not plain or "<" in plain or marker not in candidate:
+    for marker, literal, word in _literal_echoes(candidate, markers, protected_source):
+        slot = re.escape(marker)
+        plain = markers[marker].strip()
+        # A marker restoring only the number cannot replace its printed multiplier.
+        if plain.isdigit() and literal != plain and marker + literal[-1] in protected_source:
+            candidate = re.sub(rf"{slot} ?{word}", marker + literal[-1], candidate)
             continue
-        if protected_source and plain in protected_source:
-            continue
-        # The delimiter can be copied along with a leading label.
-        # Require both the original delimiter and an adjacent exact
-        # repeat, so labels at different positions stay independent.
-        if re.match(rf"{re.escape(marker)}\s*[:：]", protected_source.lstrip()):
+        # A leading label can be repeated with its colon.
+        if literal == plain and re.match(rf"{slot}\s*[:：]", protected_source.lstrip()):
             candidate = re.sub(
-                rf"^(\s*){re.escape(marker)}\s*[:：]\s*{re.escape(plain)}\s*([:：])",
-                rf"\g<1>{marker}\g<2>",
-                candidate,
+                rf"^(\s*){slot}\s*[:：]\s*{word}\s*([:：])", rf"\g<1>{marker}\g<2>", candidate
             )
-        for variant in _literal_variants(plain):
-            if variant in protected_source or variant not in candidate:
-                continue
-            # Parenthesised copies first, so no unbalanced bracket remains.
-            candidate = _parenthesized_echo(candidate, marker, variant, protected_source)
-            escaped = re.escape(variant)
-            candidate = re.sub(
-                rf"(?<![A-Za-z0-9_]){escaped} ?{re.escape(marker)}",
-                marker,
-                candidate,
-            )
-            candidate = re.sub(
-                rf"{re.escape(marker)} ?{escaped}(?![A-Za-z0-9_])",
-                marker,
-                candidate,
-            )
+        candidate = _parenthesized_echo(candidate, marker, word, protected_source)
+        candidate = re.sub(rf"{word} ?{slot}", marker, candidate)
+        candidate = re.sub(rf"{slot} ?{word}", marker, candidate)
     return candidate
 
 
 def _duplicated_literals(
     candidate: str, markers: dict[str, str], protected_source: str = ""
 ) -> list[str]:
-    """Literal copies of protected values remaining in the candidate.
-
-    After adjacent copies are dropped, any remaining standalone copy
-    is one the model placed at its own position. Naming these in the
-    repair request lets the model remove them by rewriting the
-    sentence, instead of the service deleting text until a count
-    check passes. Values the source itself shows unprotected are
-    real text and are never named.
-    """
-    found: list[str] = []
-    for marker, original in markers.items():
-        plain = original.strip()
-        if not plain or "<" in plain or marker not in candidate:
-            continue
-        if protected_source and plain in protected_source:
-            continue
-        for variant in _literal_variants(plain):
-            if variant in protected_source or variant in found:
-                continue
-            if re.search(
-                rf"(?<![A-Za-z0-9_]){re.escape(variant)}(?![A-Za-z0-9_])",
-                candidate,
-            ):
-                found.append(variant)
-    return found
+    """Distant copies can have their own role. Name them for repair, never delete them."""
+    echoes = _literal_echoes(candidate, markers, protected_source)
+    return list(dict.fromkeys(literal for _, literal, _ in echoes))
 
 
 _WRAPPED_MARKER = re.compile(rf"([（(])[ \t]*({MARKER_PATTERN.pattern})[ \t]*([）)])")
