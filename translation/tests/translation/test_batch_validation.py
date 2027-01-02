@@ -403,3 +403,29 @@ def test_printed_footnote_is_never_offered_as_an_experimental_count(monkeypatch)
         (source + " {v1}", "abandon", "8"),
     ):
         assert not vocabulary.layout_prefix(text, label, {"{v1}": digit})
+
+
+def test_a_numbered_layout_run_stays_at_the_sentence_boundary():
+    from scisvc.translation.markers import model_prose
+
+    slots = {
+        "[[V4]]": "</style><style id='11'>",
+        "[[V5]]": "3",
+        "[[V6]]": "</style><style id='13'>",
+        "[[V7]]": "LED",
+    }
+    label = "[[V4]]([[V5]]) [[V6]]"
+    text = "The [[V7]] blinks."
+    span = model_prose(label + text, slots, fragment=True)
+    assert span.text == text
+    assert span.markers == {"[[V7]]": "LED"}
+    assert span.wrap("[[V7]]闪烁。") == label + "[[V7]]闪烁。"
+    assert span.wrap("") == ""
+    # A reference year, operator or visible payload is not a layout label.
+    for replacement in (
+        {"[[V5]]": "2024"},
+        {"[[V5]]": "{v2}"},
+        {"[[V6]]": "</style>if<style id='3'>"},
+    ):
+        plain = model_prose(label + text, slots | replacement, fragment=True)
+        assert plain.text.startswith("([[V5]]) [[V6]]")

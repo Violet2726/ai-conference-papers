@@ -15,6 +15,7 @@ from scisvc.text_shape import (
     CAPTION_LAYOUTS,
     CAPTION_PREFIX,
     ENGINE_PLACEHOLDER_PATTERN,
+    ENUMERATED_ROW,
     IDENTIFIER_WITH_DIGIT_PATTERN,
     INTEGER_CALL,
     LAYOUT_TOKEN_PATTERN,
@@ -50,6 +51,7 @@ class Prose:
 
 
 _STYLE_EDGE = re.compile(r"""(?:</style>|<style id=['"]\d+['"]>)+""")
+_NUMBERED_RUN = re.compile(rf"\(({MARKER_PATTERN.pattern})\)\s*({MARKER_PATTERN.pattern})")
 _REFERENCE_EN = re.compile(rf"\b(Table|Fig(?:ure)?\.?)\s*({MARKER_PATTERN.pattern})")
 
 
@@ -101,6 +103,16 @@ def model_prose(
     elif (not left or not right) and not fragment:
         return Prose(source, markers)
     body = body.removesuffix(right)
+    # A numbered item can have a separate style just for its label.
+    # Keep the complete run together, including the original punctuation.
+    if (
+        left
+        and (run := _NUMBERED_RUN.match(body))
+        and ENUMERATED_ROW.fullmatch(f"({markers.get(run[1], '')})")
+        and _STYLE_EDGE.fullmatch(markers.get(run[2], ""))
+    ):
+        left += run[0]
+        body = body[run.end() :]
     if not (left or right) or not MARKER_PATTERN.sub("", body).strip():
         return Prose(source, markers)
     hidden = set(MARKER_PATTERN.findall(left + right))
@@ -223,6 +235,7 @@ def _literal_echoes(
 ) -> Iterator[tuple[str, str, str]]:
     """Use the same evidence for local edits and for hints sent to a repair."""
     # Slot numbers and style IDs are not printed values.
+    slots = Counter(MARKER_PATTERN.findall(source))
     source = LAYOUT_TOKEN_PATTERN.sub(" ", MARKER_PATTERN.sub(" ", source))
     visible = LAYOUT_TOKEN_PATTERN.sub(" ", MARKER_PATTERN.sub(" ", candidate))
     # Chinese prose can touch a name. A Greek letter, superscript or
@@ -230,9 +243,26 @@ def _literal_echoes(
     component = r"(?:[^\W\u3400-\u9fff]|[@+−–×/-])"
     for marker, original in markers.items():
         plain = original.strip()
-        if not plain or "<" in plain or plain in source or marker not in candidate:
+        if not plain or plain in source or marker not in candidate:
             continue
-        for literal in _literal_variants(plain):
+        if "<" in plain:
+            # A PDF style change may contain the complete name shown in
+            # notation. Require a unique slot and the exact printed name.
+            # Other markup and alternate spellings remain opaque.
+            label = _STYLE_EDGE.sub("", plain).strip()
+            if (
+                slots[marker] != 1
+                or candidate.count(marker) != 1
+                or not named_slot(label)
+                or label not in plain
+                or label.endswith("-")
+                or any(label in value for key, value in markers.items() if key != marker)
+            ):
+                continue
+            variants = [label]
+        else:
+            variants = _literal_variants(plain)
+        for literal in variants:
             if literal in source or literal not in visible:
                 continue
             # A sign, unit, decimal, range or compound is a different value.

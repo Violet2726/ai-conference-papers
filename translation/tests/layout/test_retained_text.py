@@ -143,3 +143,25 @@ def test_a_leading_label_and_its_colon_can_be_duplicated_as_one_unit():
     )
     for original in ("[[V3]] vs. a baseline", "[[V3]]: AB-CD: a benchmark"):
         assert _drop_literal_marker_duplicates(candidate, markers, original) == candidate
+
+
+def test_adjacent_printed_name_and_its_own_pdf_run_are_one_value():
+    names = {
+        "[[V2]]": "</style><style id='7'> RADAR </style><style id='8'>",
+        "[[V3]]": "</style><style id='9'>SONAR </style><style id='10'>",
+    }
+    source = "We compare [[V2]]and [[V3]]sensors."
+    clean = "我们比较[[V2]]和[[V3]]传感器。"
+    text = "我们比较[[V2]]RADAR和SONAR[[V3]]传感器。"
+    assert _drop_literal_marker_duplicates(text, names, source) == clean
+    assert restore(clean, names).count("RADAR") == restore(clean, names).count("SONAR") == 1
+    for answer in ("RADAR-X", "RADARs", "RADAR@3", "radar", "βRADAR"):
+        other = clean.replace("[[V2]]", "[[V2]]" + answer)
+        assert _drop_literal_marker_duplicates(other, names, source) == other
+    # An unbound name or an additional copy in the source can be intentional.
+    item = clean.replace("[[V2]]", "[[V2]]RADAR")
+    for original in ("", "RADAR " + source, source + " [[V2]]"):
+        assert _drop_literal_marker_duplicates(item, names, original) == item
+    assert _drop_literal_marker_duplicates(item, {**names, "[[V5]]": "RADAR"}, source) == item
+    for raw in ("<sup>RADAR</sup>", "<style id='3'>RADAR count</style>", "<style>RADAR</style>"):
+        assert _drop_literal_marker_duplicates(item, {**names, "[[V2]]": raw}, source) == item
