@@ -6,7 +6,8 @@ from PIL import ImageCms
 from scripts.edition_checks import compare_editions, editions_match
 
 from scisvc.errors import ServiceError
-from scisvc.links import restore_source_links
+from scisvc.links import _restore_source_toc, restore_source_links
+from scisvc.preflight import _copy_selection_links
 from scisvc.printing import output_profile
 from scisvc.translation.engine import assemble_editions
 
@@ -98,6 +99,67 @@ def test_spreads_reuse_exact_printed_pages_after_crop_rotation_and_colour_restor
         assert all(
             page.get_text().split() == ["Source", "28.5%", "Translation", "28.5%"] for page in doc
         )
+
+
+@pytest.mark.parametrize("angle", [0, 90, 180, 270])
+def test_rotated_annotations_survive_selection_and_both_final_frames(tmp_path, angle):
+    # Set up the reference in ordinary PDF coordinates first. Rotate, crop
+    # and scale the two pages independently, then read the publisher PDF
+    # back as a viewer would. Neither destination has the anchor page's size.
+    original = tmp_path / "original.pdf"
+    selected = tmp_path / "selected.pdf"
+    mono = tmp_path / "translated.pdf"
+    with pymupdf.open() as doc:
+        doc.new_page()
+        doc.new_page(width=400, height=620)
+        doc.new_page(width=500, height=790).insert_text((70, 102), "References")
+        page = doc[1]
+        page.insert_text((83, 174), "See [28]")
+        page.insert_link(
+            {
+                "kind": pymupdf.LINK_GOTO,
+                "page": 2,
+                "to": pymupdf.Point(70, 100),
+                "from": page.search_for("[28]")[0],
+            }
+        )
+        doc.set_toc([[1, "References", 3, 100]])
+        doc[1].set_cropbox(pymupdf.Rect(20, 25, 390, 610))
+        doc[2].set_cropbox(pymupdf.Rect(35, 40, 480, 765))
+        doc[1].set_rotation(angle)
+        doc[2].set_rotation((angle + 90) % 360)
+        doc.xref_set_key(doc.page_xref(1), "UserUnit", "1.25")
+        doc.xref_set_key(doc.page_xref(2), "UserUnit", "1.5")
+        doc.save(original)
+
+    with pymupdf.open(original) as doc, pymupdf.open() as subset:
+        (reference,) = doc[1].get_links()
+        bookmark = doc.get_toc(False)[0][3]["to"]
+        left, right = doc[1].rect.width, doc[2].rect.width
+        subset.insert_pdf(doc, from_page=1, to_page=2, links=False)
+        subset.save(mono)
+        assert _copy_selection_links(doc, subset, 1) == []
+        assert _restore_source_toc(doc, subset, first_source_page=1) == 1
+        subset.save(selected)
+
+    editions = assemble_editions(selected, mono, ["monolingual", "bilingual"])
+    restore_source_links(selected, editions, first_source_page=0)
+    checks = compare_editions(original, mono, editions["bilingual"], first=2)
+    assert editions_match(checks, range(2, 4)), checks
+    for path in (selected, mono, editions["bilingual"]):
+        with pymupdf.open(path) as doc:
+            links = sorted(doc[0].get_links(), key=lambda link: link["from"].x0)
+            assert len(links) == (2 if path == editions["bilingual"] else 1)
+            for side, link in enumerate(links):
+                assert link["page"] == 1
+                assert tuple(link["to"]) == pytest.approx(
+                    (reference["to"].x + side * right, reference["to"].y), abs=0.01
+                )
+                box = pymupdf.Rect(reference["from"]) + (side * left, 0, side * left, 0)
+                assert tuple(link["from"]) == pytest.approx(tuple(box), abs=0.02)
+            (entry,) = doc.get_toc(False)
+            assert entry[:3] == [1, "References", 2]
+            assert tuple(entry[3]["to"]) == pytest.approx(tuple(bookmark), abs=0.01)
 
 
 @pytest.mark.parametrize("damage", ["short", "resized"])

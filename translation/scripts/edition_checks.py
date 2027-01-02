@@ -1,11 +1,125 @@
 """Independent checks on the visible halves of credited, checksum-pinned PDF studies."""
 
+from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
 import pymupdf
 
+from scisvc.links import web_link
+from scisvc.printing import display_matrix
+
 DPI = 144
+# Annotation coordinates round-trip through decimal PDF arrays and float32.
+# A 0.02 pt movement is four hundredths of a pixel at the inspection resolution.
+_POSITION_EPSILON = 0.02
+
+
+def _near(a, b):
+    return len(a) == len(b) and all(
+        abs(x - y) <= _POSITION_EPSILON for x, y in zip(a, b, strict=True)
+    )
+
+
+def _point(doc, index, entry):
+    point = pymupdf.Point(entry.get("to") or (0, 0))
+    if entry.get("kind") == pymupdf.LINK_NAMED:
+        point *= display_matrix(doc[index])
+    return point
+
+
+def _bookmarks(doc):
+    by_page = defaultdict(list)
+    for _, title, number, entry in doc.get_toc(simple=False):
+        index = entry.get("page", number - 1)
+        if type(index) is int and 0 <= index < len(doc):
+            by_page[index].append((title, _point(doc, index, entry)))
+    return by_page
+
+
+def _links(page, start, count, *, right=None):
+    """Group click rectangles by destination, normalizing each half independently."""
+    links = defaultdict(list)
+    excluded = 0
+    for entry in page.get_links():
+        rect = pymupdf.Rect(entry["from"])
+        if right is not None:
+            seam = page.rect.width / 2
+            if (rect.x0 + rect.x1 >= 2 * seam) != right:
+                continue
+            if rect.x0 < seam < rect.x1:
+                excluded += 1
+                continue
+            if right:
+                rect += (-seam, 0, -seam, 0)
+        kind, dest = entry.get("kind"), entry.get("page")
+        if kind == pymupdf.LINK_URI and web_link(entry.get("uri")):
+            links[entry["uri"]].append(tuple(rect))
+        elif (
+            kind in (pymupdf.LINK_GOTO, pymupdf.LINK_NAMED)
+            and type(dest) is int
+            and start <= dest < start + count
+            and entry.get("to") is not None
+        ):
+            point = _point(page.parent, dest, entry)
+            if right:
+                # A citation may target a page of a different width.
+                point.x -= page.parent[dest].rect.width / 2
+            links[dest - start].append((*rect, *point))
+        else:
+            excluded += 1
+    return links, excluded
+
+
+def _navigation(page, spread, start, bookmarks, paired_bookmarks, *, right):
+    """Compare actual annotations. Identical pixels cannot attest a working link."""
+    count = len(spread.parent)
+    expected, excluded = _links(page, start, count)
+    actual, invalid = _links(spread, 0, count, right=right)
+    # A reflowed label may be clickable only in the standalone edition.
+    # A visible address must still work. Never accept a new mirror target.
+    text = "".join(page.get_text().split()) if right else ""
+    source_urls = (
+        {
+            link.get("uri")
+            for link in spread.get_links()
+            if link.get("kind") == pymupdf.LINK_URI and link["from"].x1 <= spread.rect.width / 2
+        }
+        if right
+        else set()
+    )
+    matched = missing = label_only = 0
+    for target, boxes in expected.items():
+        # A changed URL behind a label in the standalone PDF cannot
+        # silently turn into an intentional omission on the right.
+        if right and isinstance(target, str) and target not in source_urls:
+            invalid += len(boxes)
+            continue
+        remaining = actual[target]
+        for box in boxes:
+            hit = next((i for i, other in enumerate(remaining) if _near(box, other)), None)
+            if hit is not None:
+                remaining.pop(hit)
+                matched += 1
+            elif right and isinstance(target, str) and target.removeprefix("https://") not in text:
+                label_only += 1
+            else:
+                missing += 1
+    # A spread has one outline, pointing into the source half.
+    entries = bookmarks[page.number]
+    paired = paired_bookmarks[spread.number]
+    outline = len(entries) == len(paired) and all(
+        a == b and _near(p, q) for (a, p), (b, q) in zip(entries, paired, strict=True)
+    )
+    return {
+        "matched": matched,
+        "missing": missing,
+        "unexpected": invalid + sum(map(len, actual.values())) + (excluded if right else 0),
+        "excluded_source": 0 if right else excluded,
+        "unmirrored_labels": label_only,
+        "bookmarks": len(entries),
+        "bookmarks_equal": outline,
+    }
 
 
 def _render(page, area):
@@ -65,6 +179,9 @@ def editions_match(checks: list[dict], requested: range) -> bool:
         not side["blank"]
         and side["text_equal"]
         and side["word_boundaries_equal"]
+        and side["navigation"]["bookmarks_equal"]
+        and not side["navigation"]["unexpected"]
+        and not side["navigation"]["missing"]
         and side["max_channel_delta"] < 16
         and side["sum_pixel_delta"] < 255
         for page in checks
@@ -83,14 +200,16 @@ def compare_editions(original: Path, mono: Path, bilingual: Path, first: int) ->
         ):
             raise ValueError("Inconsistent edition lengths or source range")
         result = []
+        original_toc, mono_toc, paired_toc = map(_bookmarks, (source, translation, spreads))
         for index, page in enumerate(spreads):
             left, right = page.rect, page.rect
             left.x1 = right.x0 = page.rect.width / 2
-            result.append(
-                {
-                    "source_page": first + index,
-                    "original": _compare(source[first + index - 1], page, left),
-                    "translation": _compare(translation[index], page, right),
-                }
+            published, translated = source[first + index - 1], translation[index]
+            before = _compare(published, page, left)
+            after = _compare(translated, page, right)
+            before["navigation"] = _navigation(
+                published, page, first - 1, original_toc, paired_toc, right=False
             )
+            after["navigation"] = _navigation(translated, page, 0, mono_toc, paired_toc, right=True)
+            result.append({"source_page": first + index, "original": before, "translation": after})
         return result

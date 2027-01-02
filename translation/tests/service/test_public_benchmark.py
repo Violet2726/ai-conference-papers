@@ -173,6 +173,7 @@ def test_group_inference_preserves_attribution_and_never_retries_a_task(
             blank=False,
             text_equal=True,
             word_boundaries_equal=True,
+            navigation=dict(bookmarks_equal=True, missing=0, unexpected=0),
             max_channel_delta=0,
             sum_pixel_delta=0,
         )

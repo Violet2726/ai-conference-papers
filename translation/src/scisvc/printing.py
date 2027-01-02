@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 import numpy as np
-from pymupdf import Rect, mupdf
+from pymupdf import Matrix, Rect, mupdf
 
 _INTENTS = {"GTS_PDFA1", "GTS_PDFX", "ISO_PDFE1"}
 _CHANNELS = {b"GRAY": 1, b"RGB ": 3, b"CMYK": 4}
@@ -19,10 +19,16 @@ def _pixel_origin(value: float) -> float:
     return float(point)
 
 
-def place_page(spread, page, x: float) -> None:
-    """Place a vector page with its original crop and rotation, without fitting it again."""
+def display_matrix(page) -> Matrix:
+    """Map native PDF coordinates to the displayed crop, including /Rotate and /UserUnit."""
     view = mupdf.FzMatrix()
     mupdf.pdf_page_transform(mupdf.pdf_page_from_fz_page(page.this), mupdf.FzRect(), view)
+    return Matrix(view.a, view.b, view.c, view.d, view.e, view.f)
+
+
+def place_page(spread, page, x: float) -> None:
+    """Place a vector page with its original crop and rotation, without fitting it again."""
+    view = display_matrix(page)
     width, height = page.rect.width, page.rect.height
     # show_pdf_page copies the unrotated content and its dependencies.
     # Only the new wrapper gets a transform. Fitting by the centre of

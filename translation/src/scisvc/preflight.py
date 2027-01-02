@@ -11,7 +11,7 @@ from difflib import SequenceMatcher
 import pymupdf
 
 from scisvc.channel import protocol_output
-from scisvc.links import _page_point, _restore_source_toc, web_link
+from scisvc.links import _page_point, _restore_source_toc, insert_display_link, web_link
 from scisvc.printing import output_profile
 
 
@@ -57,7 +57,7 @@ def _copy_selection_links(doc, selected, offset: int) -> list[int]:
                 continue
             item["from"] = link["from"]
             try:
-                target.insert_link(item)
+                insert_display_link(target, item)
             except (TypeError, ValueError, RuntimeError):
                 missing.add(index + 1)
     return sorted(missing)

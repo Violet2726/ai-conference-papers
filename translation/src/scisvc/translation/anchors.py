@@ -280,6 +280,11 @@ class PageSearch:
     def __init__(self, page, clip):
         self.page = page
         self.clip = clip
+        # PyMuPDF's rotation_matrix translates by the unscaled crop size.
+        # Text extraction has already applied /UserUnit. Rotate that extent.
+        self.rotation = pymupdf.Matrix(page.rotation)
+        bounds = page.rect * ~self.rotation
+        self.rotation.pretranslate(bounds.x0, bounds.y0)
         self.cache: dict[tuple[str, str, bool], dict[tuple, tuple]] = {}
         self.urls: dict[str, set[tuple]] = {}
         self.superscripts: dict[str, set[tuple]] = {}
@@ -356,9 +361,12 @@ class PageSearch:
         # bracket can share a hit with a year, but is never its anchor.
         # Record glyph positions on the translated side once per page.
         output = []
-        for block in self.page.get_text("rawdict", clip=self.clip, flags=pymupdf.TEXTFLAGS_TEXT)[
-            "blocks"
-        ]:
+        # Link boxes and the assembled spread use the displayed page frame.
+        # Extract in that frame so rotated glyphs stay under their annotations.
+        text = self.page.get_textpage(
+            clip=self.clip, flags=pymupdf.TEXTFLAGS_TEXT, matrix=self.rotation
+        )
+        for block in text.extractRAWDICT()["blocks"]:
             for line in block.get("lines", ()):
                 raw = []
                 letters = []
@@ -643,7 +651,9 @@ class PageSearch:
 
     @cached_property
     def _words(self):
-        return self.page.get_text("words", clip=self.clip)
+        return self.page.get_textpage(
+            clip=self.clip, flags=pymupdf.TEXTFLAGS_WORDS, matrix=self.rotation
+        ).extractWORDS()
 
     @cached_property
     def _contents(self):

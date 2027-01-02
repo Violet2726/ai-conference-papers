@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 import pymupdf
 
-from scisvc.printing import output_profile
+from scisvc.printing import display_matrix, output_profile
 from scisvc.translation.anchors import (
     Anchor,
     PageSearch,
@@ -47,8 +47,29 @@ def _page_point(source, page: int, destination: dict) -> pymupdf.Point:
         return pymupdf.Point(0, 0)
     point = pymupdf.Point(destination["to"])
     if destination.get("kind") == pymupdf.LINK_NAMED:
-        return point * source[page].transformation_matrix
+        return point * display_matrix(source[page])
     return point
+
+
+def insert_display_link(page, link: dict) -> None:
+    """get_links reads display coordinates. insert_link writes unrotated ones."""
+    item = link.copy()
+    if page.rotation:
+        item["from"] = (
+            pymupdf.Rect(link["from"]) * ~display_matrix(page) * page.transformation_matrix
+        )
+    if item["kind"] == pymupdf.LINK_GOTO:
+        dest = page.parent[item["page"]]
+        if dest.rotation:
+            item["to"] = item["to"] * ~display_matrix(dest) * dest.transformation_matrix
+    page.insert_link(item)
+
+
+def _outline_point(page, point: pymupdf.Point) -> pymupdf.Point:
+    # set_toc flips y at the crop height, then applies the rotation matrix.
+    # Invert that convention after mapping the desired point back to PDF space.
+    native = point * ~display_matrix(page) * ~page.rotation_matrix
+    return pymupdf.Point(native.x, page.cropbox.height - native.y)
 
 
 def _restore_source_toc(source, translated, *, first_source_page: int) -> int:
@@ -74,7 +95,7 @@ def _restore_source_toc(source, translated, *, first_source_page: int) -> int:
                 {
                     "kind": pymupdf.LINK_GOTO,
                     "page": target_page,
-                    "to": point,
+                    "to": _outline_point(translated[target_page], point),
                 },
             ]
         )
@@ -136,7 +157,7 @@ def _put(
         if not overlaps:
             pending.append({**target, "from": pymupdf.Rect(box)})
     for link in pending:
-        page.insert_link(link)
+        insert_display_link(page, link)
         existing.append(link)
     if mirror:
         metrics["translated_url_links" if "uri" in target else "translated_internal_links"] += len(
