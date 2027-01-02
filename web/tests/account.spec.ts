@@ -1813,11 +1813,10 @@ test('account erasure protects an unsaved peer, offline edits and a new remote r
   expect(requests).toBe(2)
   expect(revoked).toBe(1)
   expect((await sql`select 1 from accounts where id=${owner}`).length).toBe(0)
-  const snapshot = await context.storageState({ indexedDB: true })
-  expect(snapshot.origins[0]?.indexedDB?.some((db) => db.name === 'conference-papers')).toBe(true)
-  expect(snapshot.origins[0]?.indexedDB?.some((db) => db.name === 'conference-papers:' + owner)).toBe(
-    false,
-  )
+  const databaseNames = () =>
+    page.evaluate(async () => (await indexedDB.databases()).map((db) => db.name))
+  await expect.poll(databaseNames).not.toContain('conference-papers:' + owner)
+  expect(await databaseNames()).toContain('conference-papers')
   await expect(editor).toHaveValue('guest stays on this device')
   await peer.close()
 })
