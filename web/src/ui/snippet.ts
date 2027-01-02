@@ -66,28 +66,29 @@ export function excerpt(text: string, matches: Match[], compact: boolean, full =
 }
 
 // KaTeX contains parallel visual and accessible trees. When a selection
-// touches a formula, take its exact source once, delimiters included.
+// includes part of a formula, take its exact source once, delimiters included.
 // Prose stays selectable word by word. Only restore its markup for a
 // complete group. Work on a clone so the user's selection does not change.
 export function texSelection(s: Selection) {
   if (!s.rangeCount || s.isCollapsed) return
-  const range = s.getRangeAt(0).cloneRange()
-  const formula = (node: Node) =>
-    (node instanceof Element ? node : node.parentElement)?.closest('span.tex')
-  const start = formula(range.startContainer),
-    end = formula(range.endContainer)
-  if (start) range.setStartBefore(start)
-  if (end) range.setEndAfter(end)
-  // A selection wholly inside a styled group clones its children only.
-  // Restore the delimiters for the complete group, never a substring.
-  const root = range.commonAncestorContainer
-  const group = (root instanceof Element ? root : root.parentElement)?.closest<HTMLElement>('.tex-prose')
-  if (group && range.toString().length === Number(group.dataset.length)) return group.title
+  const range = s.getRangeAt(0)
+  // A selection inside one group clones only its children.
+  const node = range.commonAncestorContainer
+  const root = node instanceof Element ? node : node.parentElement
+  const group = root?.closest<HTMLElement>('span.tex, .tex-prose')
+  if (group) {
+    const length = range.toString().length
+    if (length && (group.classList.contains('tex') || length === Number(group.dataset.length)))
+      return group.title
+    return
+  }
   const fragment = range.cloneContents()
   const rendered = fragment.querySelectorAll<HTMLElement>('span.tex, .tex-prose')
   if (!rendered.length) return
   for (const eq of rendered) {
-    if (eq.classList.contains('tex') || eq.textContent?.length === Number(eq.dataset.length))
+    // An endpoint just inside a formula can clone an empty shell.
+    if (!eq.textContent) eq.remove()
+    else if (eq.classList.contains('tex') || eq.textContent.length === Number(eq.dataset.length))
       eq.replaceWith(eq.title)
   }
   return fragment.textContent

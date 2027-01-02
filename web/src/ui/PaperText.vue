@@ -31,20 +31,24 @@ watch(
   (el, _, onCleanup) => {
     if (el && props.math) {
       const dispose = typeset(el)
-      if (dispose) onCleanup(dispose)
+      // Selecting a whole paragraph can put both the range and the copy
+      // event on the paragraph, outside this component's inline root.
+      const container = el.parentElement ?? el
+      container.addEventListener('copy', copyMath)
+      onCleanup(() => {
+        container.removeEventListener('copy', copyMath)
+        dispose?.()
+      })
     }
   },
   { flush: 'post' },
 )
 function copyMath(event: ClipboardEvent) {
+  const el = host.value
+  if (event.defaultPrevented || !event.clipboardData || !el) return
+  const scope = el.parentElement?.childNodes.length === 1 ? el.parentElement : el
   const s = window.getSelection()
-  if (
-    !event.clipboardData ||
-    !s ||
-    !host.value?.contains(s.anchorNode) ||
-    !host.value.contains(s.focusNode)
-  )
-    return
+  if (!s || !scope.contains(s.anchorNode) || !scope.contains(s.focusNode)) return
   const text = texSelection(s)
   if (text) {
     event.clipboardData.setData('text/plain', text)
@@ -59,7 +63,6 @@ function copyMath(event: ClipboardEvent) {
     class="rich"
     :class="{ 'full-match': hits?.length && chunks.length === 1 }"
     dir="auto"
-    @copy="copyMath"
   >
     <template v-for="(chunk, i) in chunks" :key="i">
       <component

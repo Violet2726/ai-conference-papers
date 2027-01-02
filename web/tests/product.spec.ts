@@ -1698,6 +1698,46 @@ test('a late math renderer preserves a partial source selection until the excerp
   await expectClipboard(page, 'epsilon')
 })
 
+test('copy and excerpt respect paragraph and formula boundaries in either direction', async ({
+  page,
+}) => {
+  test.skip(!full, 'published mathematical abstract')
+  await lookup(page, 'icml-2025-fPOkujQBVb')
+  await title(page).first().click()
+  const paragraph = page.locator('.reader p.abstract')
+  const area = paragraph.locator('.rich')
+  await expect(area.locator('.katex')).toHaveCount(9)
+  const original = await copyRange(area)
+  // Selecting the paragraph makes it the range container. The native
+  // copy event may arrive there or on the first word inside it.
+  await paragraph.evaluate((p) => getSelection()!.selectAllChildren(p))
+  await page.keyboard.press('ControlOrMeta+c')
+  await expectClipboard(page, original)
+
+  const equation = area.locator('.tex').first()
+  await equation.evaluate((el) => {
+    const before = el.previousSibling!
+    const offset = before.textContent!.indexOf('nonparametric regression risk of')
+    getSelection()!.setBaseAndExtent(el, 0, before, offset)
+  })
+  await page.keyboard.press('ControlOrMeta+c')
+  await btn(page, '摘录到笔记').click()
+  const editor = page.locator('#paper-notes')
+  const saved = '“nonparametric regression risk of”\n'
+  await expect(editor).toHaveValue(saved)
+  await editor.blur()
+  await expect(page.locator('.notes-area small')).toHaveText('已保存在本机')
+  await expectClipboard(page, 'nonparametric regression risk of ')
+
+  await equation.evaluate((el) => {
+    getSelection()!.setBaseAndExtent(el, el.childNodes.length, el.nextSibling!, 14)
+  })
+  await page.keyboard.press('ControlOrMeta+c')
+  await expectClipboard(page, ', which is the')
+  await page.reload()
+  await expect(editor).toHaveValue(saved)
+})
+
 test('copying or excerpting a typeset abstract preserves original TeX and the visible caret', async ({
   page,
 }) => {
