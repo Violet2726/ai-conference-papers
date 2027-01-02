@@ -1698,6 +1698,53 @@ test('a late math renderer preserves a partial source selection until the excerp
   await expectClipboard(page, 'epsilon')
 })
 
+test('a formula opens at its occurrence, copies the original and returns to the same line', async ({
+  page,
+}) => {
+  test.skip(!full, 'scrollable expressions with repeated notation')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await lookup(page, 'iclr-2025-h6ktwCPYxE')
+  await title(page).first().click()
+  const paragraph = page.locator('.reader p.abstract')
+  const wide = paragraph.locator('.tex.wide').first()
+  await expect(wide).toBeVisible()
+  const browse = btn(page, '浏览摘要公式')
+  const dialog = modal(page)
+  const code = dialog.locator('code')
+  await browse.press('Enter')
+  await expect(code).toHaveText('$\\mathcal{F}$')
+  await expect(btn(dialog, '上一个公式')).toBeDisabled()
+  await btn(dialog, '下一个公式').click()
+  await expect(dialog.getByRole('status')).toHaveText('2 / 11')
+  await page.keyboard.press('Escape')
+  await expect(browse).toBeFocused()
+
+  await wide.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+  const y = (await wide.boundingBox())!.y
+  const tex = (await wide.getAttribute('title'))!
+  await wide.click()
+  await expect(dialog).toHaveAccessibleName('原文公式')
+  await expect(code).toHaveText(tex)
+  await expect(dialog.locator('.tex math')).toHaveCount(1)
+  await verifyAccessibility(page)
+  await btn(dialog, '复制 TeX').click()
+  const manual = dialog.getByText('请复制选中的公式原文。')
+  await expect(btn(dialog, '已复制').or(manual)).toBeVisible()
+  if (await manual.isVisible()) {
+    expect(await page.evaluate(() => getSelection()?.toString())).toBe(tex)
+    await page.keyboard.press('ControlOrMeta+c')
+  }
+  await expectClipboard(page, tex)
+  await btn(dialog, '关闭').click()
+  expect(Math.abs((await wide.boundingBox())!.y - y)).toBeLessThan(2)
+  await wide.press('Enter')
+  await expect(code).toHaveText(tex)
+  await btn(dialog, '摘录到笔记').click()
+  const editor = page.locator('#paper-notes')
+  await expect(editor).toBeFocused()
+  await expect(editor).toHaveValue('“' + tex + '”\n')
+})
+
 test('copy and excerpt respect paragraph and formula boundaries in either direction', async ({
   page,
 }) => {

@@ -192,6 +192,12 @@
 .font-pair {
   gap: 0;
 }
+.abstract-block:not(:has(.abstract .tex)) .browse-formulas {
+  display: none;
+}
+.abstract-pair .abstract .tex {
+  cursor: zoom-in;
+}
 .font-pair button {
   min-width: 35px;
   min-height: 33px;
@@ -668,6 +674,7 @@
 @container parallel (width < 43em) {
   .reading-language .dual-label,
   .bilingual .original-block,
+  .bilingual .abstract-head:not(:has(+ .abstract-pair .translation-block .tex)) .browse-formulas,
   .bilingual .abstract-head .locate {
     display: none;
   }

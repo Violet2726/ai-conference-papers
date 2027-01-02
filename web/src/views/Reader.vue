@@ -33,6 +33,7 @@ import {
   ChevronDown,
   Copy,
   Highlighter,
+  Sigma,
   LoaderCircle,
   Ellipsis,
 } from '@lucide/vue'
@@ -91,6 +92,7 @@ import { CatalogFailure } from '../../../contracts/catalog.ts'
 import { texSelection } from '../ui/snippet.ts'
 import { listMarks, localMarks } from '../ui/search.ts'
 import AuthorNames from './AuthorNames.vue'
+import FormulaReader from './FormulaReader.vue'
 const p = computed(() => current.value?.paper)
 const translation = ref<Translation>()
 const translationProblem = ref<'mismatch' | 'storage'>()
@@ -248,7 +250,9 @@ const highlightAll = ref(true)
 const matchPos = ref(-1),
   matchCount = ref(0)
 const translated = ref<HTMLElement>()
-const selection = ref<{ text: string; machine: boolean }>()
+type Passage = { text: string; machine: boolean }
+const selection = ref<Passage>()
+const formulas = ref<{ items: Passage[]; start: number }>()
 // Count rendered passages. Overlapping terms and one intact formula each
 // have a single destination, regardless of how many words matched.
 watch(
@@ -289,9 +293,25 @@ function getSelection() {
     break
   }
 }
-function excerpt() {
-  if (!selection.value) return
-  const { text, machine } = selection.value
+function browseFormulas(event?: MouseEvent | KeyboardEvent) {
+  const target = event?.target
+  const frame = target instanceof Element ? target.closest<HTMLElement>('span.tex') : null
+  if (event && (!frame || !window.getSelection()?.isCollapsed)) return
+  // Read the actual frames, in reading order. A repeated expression can
+  // occur on both sides of a translation or several times in one paragraph.
+  const frames = [abstract.value, translated.value].flatMap((node) =>
+    node?.getClientRects().length ? [...node.querySelectorAll<HTMLElement>('span.tex')] : [],
+  )
+  const start = frame ? frames.indexOf(frame) : 0
+  if (!frames[start]) return
+  // Opening the dialog moves focus. The same Enter must not activate
+  // its first enabled button and change the expression before it is read.
+  if (event instanceof KeyboardEvent) event.preventDefault()
+  const items = frames.map((el) => ({ text: el.title, machine: !!translated.value?.contains(el) }))
+  formulas.value = { items, start }
+}
+function excerpt({ text, machine }: Passage) {
+  formulas.value = undefined
   const label = machine ? t('【机器译文】', '[Machine translation] ') : ''
   if (!notes.value?.bring(label + '“' + text + '”')) return
   window.getSelection()?.removeAllRanges()
@@ -344,6 +364,7 @@ watch(
   () => p.value?.id,
   () => {
     selection.value = undefined
+    formulas.value = undefined
   },
 )
 onMounted(() => document.addEventListener('selectionchange', getSelection))
@@ -683,6 +704,15 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
                 </div>
                 <div class="font-pair">
                   <button
+                    class="icon browse-formulas"
+                    :aria-label="t('浏览摘要公式', 'Browse abstract formulas')"
+                    :title="t('浏览摘要公式', 'Browse abstract formulas')"
+                    aria-haspopup="dialog"
+                    @click="browseFormulas()"
+                  >
+                    <Sigma />
+                  </button>
+                  <button
                     :disabled="readerSize <= 15"
                     :aria-label="t('A− 缩小正文', 'A− Smaller text')"
                     @click="readerSize--"
@@ -698,7 +728,7 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
                   </button>
                 </div>
               </div>
-              <div class="abstract-pair">
+              <div class="abstract-pair" @click="browseFormulas" @keydown.enter="browseFormulas">
                 <div class="original-block">
                   <p
                     v-if="p.abstract"
@@ -831,7 +861,18 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
           </button>
         </footer>
       </article>
-      <button class="button primary excerpt" v-if="selection" @pointerdown.prevent @click="excerpt">
+      <FormulaReader
+        v-if="formulas"
+        v-bind="formulas"
+        @close="formulas = undefined"
+        @excerpt="excerpt"
+      />
+      <button
+        class="button primary excerpt"
+        v-if="selection"
+        @pointerdown.prevent
+        @click="excerpt(selection)"
+      >
         <NotebookPen />
         {{
           selection.machine

@@ -650,8 +650,12 @@ test('an uncertain POST resolves once, and an absent submission never blocks ano
   expect({ posts, checked }).toEqual({ posts: 2, checked: 2 })
 })
 
-test('a phone verifies the inline summary before caching it for reading', async ({ page }) => {
-  const person = { id: randomUUID(), name: '', email: 'reader@example.org' }
+test('a phone verifies the inline summary and syncs excerpts with their translation label', async ({
+  page,
+  person,
+  sql,
+}) => {
+  const formula = '$\\sigma_i^2$'
   const profile = {
     id: 'm' + randomUUID().replaceAll('-', ''),
     version: 1,
@@ -665,7 +669,7 @@ test('a phone verifies the inline summary before caching it for reading', async 
   const text = Buffer.from(
     JSON.stringify({
       title: '贝叶斯神经网络',
-      abstract: '核验摘要字节并保留数学记号。',
+      abstract: '核验摘要字节并保留数学记号 ' + formula + '。',
       target_language: 'zh-CN',
     }),
   )
@@ -678,21 +682,7 @@ test('a phone verifies the inline summary before caching it for reading', async 
     const req = r.request(),
       url = new URL(req.url()),
       path = url.searchParams.get('path')
-    if (path === 'library') {
-      const { edits, cursor } = req.postDataJSON()
-      return r.fulfill({
-        json: {
-          changes: [],
-          conflicts: [],
-          accepted: edits.map((e: { mutation: string }, i: number) => ({
-            mutation: e.mutation,
-            revision: cursor + i + 1,
-          })),
-          cursor: cursor + edits.length,
-          more: false,
-        },
-      })
-    }
+    if (path === 'library') return r.fulfill({ json: await sync(person.id, req.postDataJSON()) })
     if (url.pathname === '/api/account') return r.fulfill({ json: person })
     if (path === 'session')
       return r.fulfill({
@@ -735,8 +725,24 @@ test('a phone verifies the inline summary before caching it for reading', async 
   await expect(button(page, '对照阅读')).toHaveCount(0)
   await button(page, '获取译文').click()
   await button(page, '对照阅读').click()
-  await expect(page.getByText('核验摘要字节并保留数学记号。', { exact: true })).toBeVisible()
+  const paragraph = page.locator('.translation-block p.abstract')
+  await expect(paragraph).toContainText('核验摘要字节并保留数学记号')
+  await expect(paragraph.locator('.tex')).toHaveAttribute('title', formula)
   expect(reads).toBe(2)
+  await button(page, '浏览摘要公式').click()
+  await expect(page.getByRole('dialog', { name: '机译公式' }).locator('code')).toHaveText(formula)
+  await button(page, '摘录机译到笔记').click()
+  const note = '【机器译文】“' + formula + '”\n'
+  await expect(page.locator('#paper-notes')).toHaveValue(note)
+  await page.locator('#paper-notes').blur()
+  await expect
+    .poll(
+      async () =>
+        (
+          await sql`select value->>'note' note from library where owner=${person.id} and collection='papers'`
+        )[0]?.note,
+    )
+    .toBe(note)
 })
 
 test('a completed shortcut reads the newest file retention after another device saves', async ({
