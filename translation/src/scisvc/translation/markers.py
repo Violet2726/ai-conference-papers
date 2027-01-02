@@ -553,6 +553,17 @@ def _plain_identifier(word: str) -> bool:
     )
 
 
+# A protected name may be only one component of a printed compound.
+# Han prose often touches its Latin or Greek spelling without a space.
+_NAME_EDGE = re.compile(r"-(?:[^\W\u3400-\u9fff]|-)*")
+
+
+def _name_edges(text: str, start: int, end: int) -> tuple[str, str]:
+    left = _NAME_EDGE.match(text[:start][::-1]) if start and text[start - 1] == "-" else None
+    right = _NAME_EDGE.match(text, end)
+    return (left[0][::-1] if left else "", right[0] if right else "")
+
+
 def restore_spelled_identifiers(
     candidate: str,
     source: str,
@@ -636,17 +647,26 @@ def restore_spelled_identifiers(
             return None
         if any(t not in missing and t not in candidate for t, v in markers.items() if v == word):
             return None
-        pattern = rf"(?<![A-Za-z0-9_\[-]){re.escape(word)}(?![A-Za-z0-9_\]])"
+        pattern = rf"(?<![A-Za-z0-9_\[]){re.escape(word)}(?![A-Za-z0-9_\]])"
         found = list(re.finditer(pattern, candidate))
         if len(found) != len(tokens):
             return None
-        # A hyphenated continuation outside the marker must be exactly
-        # the suffix printed in this position in the source.
-        for hit, token in zip(found, tokens, strict=True):
-            tail = re.match(r"-[\w-]+", candidate[hit.end() :])
-            if tail and not re.search(re.escape(token + tail[0]) + r"(?![\w-])", source):
+        # The same stem may occur alone and in several compounds. Bind by
+        # the complete spelling, even if translation reversed their order.
+        copies: dict[tuple[str, str], list[str]] = {}
+        for token in reversed(tokens):
+            start = source.find(token)
+            if start == -1:
                 return None
-        sequence = iter(tokens)
+            edges = _name_edges(source, start, start + len(token))
+            copies.setdefault(edges, []).append(token)
+        replacements = []
+        for hit in found:
+            matching = copies.get(_name_edges(candidate, *hit.span()))
+            if not matching:
+                return None
+            replacements.append(matching.pop())
+        sequence = iter(replacements)
         candidate = re.sub(pattern, lambda _, sequence=sequence: next(sequence), candidate)
     return candidate
 

@@ -157,22 +157,24 @@ _NUMBER_TAIL = re.compile(
 _FOLLOWING_PROSE = re.compile(r"\s+(?:[万亿]\s+)?[A-Za-z][A-Za-z-]+\b")
 
 
+def prose_counts(source: str, markers: dict[str, str]) -> dict[str, str]:
+    """Bare integer slots modifying prose, in their original reading order."""
+    return {
+        marker[0]: value
+        for marker in MARKER_PATTERN.finditer(source)
+        if (value := markers.get(marker[0], "")).isdecimal()
+        and not re.fullmatch(r"(?:19|20)\d\d", value)
+        and _FOLLOWING_PROSE.match(source, marker.end())
+    }
+
+
 def missing_count(source: str, candidate: str, missing: dict[str, str]) -> bool:
     """Would inserting a bare integer require translating the noun phrase again?"""
-    values = {
-        key
-        for key, value in missing.items()
-        if value.isdecimal() and not re.fullmatch(r"(?:19|20)\d\d", value)
-    }
+    values = prose_counts(source, missing)
     if not values:
         return False
     spelled = set(NUMBER_PATTERN.findall(MARKER_PATTERN.sub(" ", candidate)))
-    return any(
-        marker[0] in values
-        and missing[marker[0]] not in spelled
-        and _FOLLOWING_PROSE.match(source, marker.end())
-        for marker in MARKER_PATTERN.finditer(source)
-    )
+    return any(value not in spelled for value in values.values())
 
 
 def _detached_quantity(source: str, translated: str) -> bool:

@@ -881,6 +881,95 @@ def test_compound_names_leave_no_ambiguous_standalone_copies():
     assert bind("QA-Ben。", "[[V1]]-Bench.", short, short) is None
 
 
+def test_rebinding_compound_stems_requires_both_original_edges_even_after_reordering():
+    from scisvc.translation.markers import restore_spelled_identifiers as bind
+
+    source, names = protect("We train Coastal-BaseNET, BaseNET and Salt-BaseNET-Large.")
+    assert list(names.values()) == ["BaseNET"] * 3
+    draft = "我们训练了Salt-BaseNET-Large模型、BaseNET和Coastal-BaseNET。"
+    rebound = bind(draft, source, names, names)
+    assert rebound == "我们训练了Salt-[[V3]]-Large模型、[[V2]]和Coastal-[[V1]]。"
+    assert restore(rebound, names) == draft
+    for invalid in (
+        "BaseNET",
+        "BaseNET-Large",
+        "Salt-BaseNET",
+        "Coastal-BaseNET",
+        "Salt-BaseNET-Larger",
+        "New-Salt-BaseNET-Large",
+        "Salt-BaseNET-Large-X",
+    ):
+        assert bind(draft.replace("Salt-BaseNET-Large", invalid), source, names, names) is None
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "研究人员在7个城市调查了32所学校。",
+        "研究人员在32个城市调查了7所学校。",
+        "研究人员在7个城市调查了学校。",
+        "研究人员在7个城市调查了32所学校和32所高校。",
+        "研究人员在7个城市调查了32%的学校。",
+        "研究人员在7个城市调查了[32]所学校。",
+        "研究人员在7个城市调查了32所学校。A7",
+        "研究人员在7个城市调查了32B所学校。",
+        "研究人员在7个城市调查了[[V2]]所学校。",
+        "研究人员在7个城市调查了学校。32。",
+    ],
+)
+def test_missing_prose_count_uses_the_last_attempt_with_exact_numbers(monkeypatch, reply):
+    from scisvc.translation.sentence_repair import translate_piece
+
+    requests = []
+
+    def complete(messages, **opts):
+        assert opts["request_kind"] == "paragraph_sentence_repair"
+        data = json.loads(messages[-1]["content"])
+        requests.append(data)
+        if len(requests) == 1:
+            return json.dumps({"translation": "研究人员在城市中调查了[[V2]]所学校。"})
+        assert "32" not in messages[0]["content"]
+        return json.dumps({"translation": reply})
+
+    session = _translator_with_completion(monkeypatch, complete)
+    source = "Researchers visited [[V3]] cities and surveyed [[V2]] schools."
+    # The input dictionary can have a different order from the printed sentence.
+    text = translate_piece(
+        session,
+        source,
+        {"[[V2]]": "32", "[[V3]]": "7"},
+        neighbours={"before": "Surveys ran locally."},
+        opening="",
+        closing="",
+        layout_label="plain text",
+        piece_index=1,
+        piece_count=2,
+    )
+    assert len(requests) == 2
+    assert requests[0]["protected_source"] == source
+    assert (
+        requests[1]["protected_source"] == "Researchers visited 7 cities and surveyed 32 schools."
+    )
+    assert requests[1]["expected_markers"] == []
+    assert requests[1]["paragraph_context"] == requests[0]["paragraph_context"]
+    assert text == (reply if reply == "研究人员在7个城市调查了32所学校。" else None)
+
+
+def test_count_retry_never_opens_opaque_or_mixed_content():
+    from scisvc.translation.markers import Prose
+    from scisvc.translation.sentence_repair import _printable_counts
+
+    for text, markers in (
+        ("Test [[V2]] examples.", {"[[V2]]": "2023"}),
+        ("Test [[V2]] examples.", {"[[V2]]": "7%"}),
+        ("Test [[source_V2]] examples.", {"[[source_V2]]": "7"}),
+        ("Test [[V2]] examples with [[V3]].", {"[[V2]]": "7", "[[V3]]": "{v1}"}),
+        ("Test [[V2]] examples from part 2.", {"[[V2]]": "7"}),
+        ("Test [[V2]] examples [[V3]].", {"[[V2]]": "7", "[[V3]]": "[3]"}),
+    ):
+        assert not _printable_counts(Prose(text, markers))
+
+
 def test_piece_retry_reports_the_slots_missing_from_the_first_translation(monkeypatch):
     from scisvc.translation.sentence_repair import translate_piece
 

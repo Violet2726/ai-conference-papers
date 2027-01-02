@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -11,9 +12,10 @@ from scisvc.errors import ServiceError
 from scisvc.paragraph_validation import validate_paragraph
 from scisvc.protection import restore
 from scisvc.quality.claims import assignment_evidence
+from scisvc.quality.numbers import prose_counts
 from scisvc.quality.rich_text import fit_formula_styles
-from scisvc.text_shape import MARKER_PATTERN, source_sentences
-from scisvc.translation.markers import model_prose
+from scisvc.text_shape import MARKER_PATTERN, NUMBER_PATTERN, source_sentences
+from scisvc.translation.markers import Prose, model_prose
 from scisvc.translation.pieces import (
     _MAX_DECOMPOSITION_PIECES,
     _piece_failure_feedback,
@@ -112,6 +114,34 @@ def repair_short_line(
     return translated
 
 
+def _printable_counts(prose: Prose) -> dict[str, str]:
+    # A mixed row can contain role-bearing values, style tags, citations or
+    # formulas. Keep those opaque. Never reveal a marker in the instructions.
+    counts = prose_counts(prose.text, prose.markers)
+    if (
+        counts != prose.markers
+        or not all(re.fullmatch(r"\[\[V\d+\]\]", token) for token in counts)
+        or re.search(r"\d", MARKER_PATTERN.sub("", prose.text))
+    ):
+        return {}
+    return counts
+
+
+def _rebind_counts(candidate: str, counts: dict[str, str]) -> str:
+    # Reinsert nothing. Only an exact copy of every printed number, in
+    # order, can be returned to the ordinary marker and paragraph checks.
+    expected = list(counts.values())
+    if (
+        MARKER_PATTERN.search(candidate)
+        or NUMBER_PATTERN.findall(candidate) != expected
+        or re.findall(r"\d+", candidate) != expected
+        or re.search(r"[\[@/]\d|\d[\]A-Za-z_/]", candidate)
+    ):
+        raise ServiceError("PROTECTED_CONTENT_MISMATCH", "The printed quantities changed.", 422)
+    tokens = iter(counts)
+    return NUMBER_PATTERN.sub(lambda _: next(tokens), candidate)
+
+
 def translate_piece(
     session: BoundedOpenAITranslator,
     piece: str,
@@ -165,6 +195,8 @@ def translate_piece(
     if tried:
         return None
     feedback = ""
+    request = prose
+    counts: dict[str, str] = {}
     for attempt in range(2):
         response = session._completion(
             [
@@ -176,8 +208,7 @@ def translate_piece(
                         "Translate only the part in protected_source, one part of a longer "
                         "paragraph given in paragraph_context for terminology and "
                         "reference only; do not translate the context. "
-                        + _MARKER_CONTRACT
-                        + marker_guidance([prose.markers])
+                        + ("" if counts else _MARKER_CONTRACT + marker_guidance([prose.markers]))
                         + feedback
                         + " Return a JSON "
                         'object with one string field named "translation".'
@@ -187,9 +218,9 @@ def translate_piece(
                     "role": "user",
                     "content": json.dumps(
                         {
-                            "protected_source": prose.text,
+                            "protected_source": request.text,
                             "paragraph_context": neighbours,
-                            "expected_markers": list(prose.markers),
+                            "expected_markers": list(request.markers),
                             **context,
                         },
                         ensure_ascii=False,
@@ -212,7 +243,8 @@ def translate_piece(
             )
             return None
         try:
-            piece_translation = checked(prose.wrap(result))
+            candidate = _rebind_counts(result, counts) if counts else result
+            piece_translation = checked(prose.wrap(candidate))
             session.translations.remember_piece(key, piece_translation)
             return piece_translation
         except ServiceError as piece_error:
@@ -235,6 +267,18 @@ def translate_piece(
                 # Transport errors and malformed replies never reach here.
                 session.translations.remember_piece(key, None)
                 return None
+            if (piece_error.details or {}).get("detached_quantity") and (
+                counts := _printable_counts(prose)
+            ):
+                # The same opaque request can lose the quantity twice. Use the
+                # existing final attempt to translate the intact noun phrase.
+                request = Prose(restore(prose.text, counts), {})
+                context = session.terminology.context(request.text)
+                feedback = (
+                    "Keep every printed count as digits with the noun it modifies. "
+                    "Preserve the scope of each quantity, including subsets and exceptions."
+                )
+                continue
             feedback = _piece_failure_feedback(piece_error)
             extras = Counter(MARKER_PATTERN.findall(result)) - Counter(prose.markers.keys())
             if extras:
