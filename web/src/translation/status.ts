@@ -291,8 +291,8 @@ export function reasonText(x: Reason) {
       'Check wording near emphasis, links or ellipses against the source',
     ),
     claim_direction: t(
-      '检查否定、增减、限定词和因果方向',
-      'Check negation, comparison and causal claims',
+      '核对否定、比较、限定词、数值范围和因果方向',
+      'Check negation, comparisons, qualifiers, numeric ranges and causal claims',
     ),
     possible_untranslated: t('部分原文可能未翻译', 'Some text may not have been translated'),
     alignment_unverified: t(

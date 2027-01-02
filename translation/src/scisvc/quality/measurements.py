@@ -3,8 +3,15 @@
 import re
 from collections import Counter
 from decimal import Decimal
+from itertools import pairwise
 
-from scisvc.text_shape import MARKER_PATTERN, RICH_TAG_PATTERN
+from scisvc.text_normalization import normalize_rate_units
+from scisvc.text_shape import (
+    ENGINE_PLACEHOLDER_PATTERN,
+    MARKER_PATTERN,
+    NUMBER_PATTERN,
+    RICH_TAG_PATTERN,
+)
 
 NUMBER = r"([-+−]?\d+(?:\.\d+)?)(?!\d)"
 # A denominator can be a word, not just the abbreviation of a unit.
@@ -286,10 +293,62 @@ def _crossed_measurements(source: str, target: str) -> bool:
     return False
 
 
+def added_interval(source: str, target: str, readings: dict[str, str] | None = None) -> bool:
+    """Two distinct readings sharing one unit may have become one range.
+
+    Only compare adjacent, uniquely anchored values. This is a reason to
+    inspect the source, never evidence of which entity owns either value.
+    """
+    if not re.search(r"[至到–—]", target):
+        return False
+    if readings is not None:
+        # Only accept a complete row with an exact, unambiguous set of
+        # glyphs. IDs restart on the next fragment. A formula boundary
+        # can supply both word boundaries in the original typesetting.
+        if any(
+            set(ENGINE_PLACEHOLDER_PATTERN.findall(t)) != readings.keys() for t in (source, target)
+        ):
+            return False
+
+        def reading(match: re.Match) -> str:
+            value = readings[match[0]].strip()
+            if NUMBER_PATTERN.fullmatch(value.lstrip("~∼≈").strip()):
+                return f" {value} "
+            return "□"
+
+        source = ENGINE_PLACEHOLDER_PATTERN.sub(reading, source)
+        target = ENGINE_PLACEHOLDER_PATTERN.sub(reading, target)
+    source = normalize_rate_units(RICH_TAG_PATTERN.sub("", source).casefold())
+    if "and" not in source:
+        return False
+    target = normalize_rate_units(RICH_TAG_PATTERN.sub("", target))
+    original = list(NUMBER_PATTERN.finditer(source))
+    translated = list(NUMBER_PATTERN.finditer(target))
+    counts = Counter(m[0] for m in original)
+    copies = Counter(m[0] for m in translated)
+    intervals = {
+        (a[0], b[0])
+        for a, b in pairwise(translated)
+        if re.fullmatch(r"\s*[至到–—]\s*[~∼≈]?\s*", target[a.end() : b.start()])
+    }
+    for a, b in pairwise(original):
+        if (a[0], b[0]) not in intervals:
+            continue
+        if not all(counts[v] == copies[v] == 1 for v in (a[0], b[0])):
+            continue
+        if not re.fullmatch(r"\s+and\s+[~∼≈]?\s*", source[a.end() : b.start()]):
+            continue
+        if re.search(r"\bbetween\b", source[: a.start()].rsplit(".", 1)[-1]):
+            continue
+        if b[0].endswith(("%", "‰")) or _MEASUREMENT.match(source, b.start()):
+            return True
+    return False
+
+
 def measurement_changed(source: str, target: str) -> bool:
     if not any(c.isdecimal() for c in source):
         return False
-    if _crossed_measurements(source, target):
+    if _crossed_measurements(source, target) or added_interval(source, target):
         return True
     source_units = _units(source)
     if source_units:

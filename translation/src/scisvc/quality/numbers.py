@@ -6,6 +6,7 @@ from collections import Counter
 from scisvc.errors import ServiceError
 from scisvc.protection import localized_counts, separate_model_name
 from scisvc.quality.rich_text import flatten_rich_text
+from scisvc.text_normalization import normalize_rate_units
 from scisvc.text_shape import (
     DOTTED_LEADERS_PATTERN,
     IDENTIFIER_WITH_DIGIT_PATTERN,
@@ -53,9 +54,8 @@ _MONTH_NUMBERS = {
 
 def numeric_tokens(text: str) -> list[str]:
     """Numeric values in rich-tagged text, by rendered value."""
-    return NUMBER_PATTERN.findall(
-        localized_counts(DOTTED_LEADERS_PATTERN.sub(" ", flatten_rich_text(text)))
-    )
+    visible = DOTTED_LEADERS_PATTERN.sub(" ", flatten_rich_text(text))
+    return NUMBER_PATTERN.findall(localized_counts(normalize_rate_units(visible)))
 
 
 _PART_WHOLE = re.compile(r"(?<!\d)(\d[\d,]*)\s+out of\s+(?:the\s+)?(\d[\d,]*)(?!\d)")
@@ -141,14 +141,6 @@ _TIMES = re.compile(r"\s+times\b", re.IGNORECASE)
 
 
 _FREQUENCY = re.compile(r"\s*次")
-
-
-# 百分之59.2 is the same claim as 59.2%: normalize the prefix form
-# onto the suffix the numeric token already carries, both sides.
-_PERCENT_OF = re.compile(r"百分之\s*([-+−]?\d[\d,]*(?:\.\d+)?)")
-
-
-_PERMILLE_OF = re.compile(r"千分之\s*([-+−]?\d[\d,]*(?:\.\d+)?)")
 
 
 _NUMBER_TAIL = re.compile(
@@ -386,8 +378,8 @@ def _validate_preserved_numbers(source: str, translated: str) -> None:
                 "unexpected_identifier_count": (actual_metrics - expected_metrics).total(),
             },
         )
-    source_text = _PERMILLE_OF.sub(r"\1‰", _PERCENT_OF.sub(r"\1%", source_text))
-    translated_text = _PERMILLE_OF.sub(r"\1‰", _PERCENT_OF.sub(r"\1%", translated_text))
+    source_text = normalize_rate_units(source_text)
+    translated_text = normalize_rate_units(translated_text)
     # A footnote marker glued to the first word ("3Analogously") is
     # layout, not a value: exclude it from both sides symmetrically.
     # A glued quantity ("3tasks") stays a value that must be preserved.

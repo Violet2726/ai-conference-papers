@@ -281,6 +281,12 @@ A separate AI inspection compared the publisher text with the translated text an
 
 All five pages had zero differing pixels in each comparison at 144 dpi. Six in-range graph links matched on each side. Sixteen source links were outside the selection. The glacier pages had no link annotations. Per-page multisets of unsigned numeric strings, allowing whitespace before %, matched in both samples. That check cannot verify signs, exponents, regional assignments or whether any prose was translated. Reuse these cases for regression once they guide changes.
 
+### Glacier follow-up with frozen responses
+
+After the first reading, normalizing detached rate units on both sides of the comparison let the renderer finish with 11 exact request matches from run 408, leaving 43 responses unused. There was no model endpoint. The three missing paragraphs now render in Chinese and coverage reads 25/25. This replay cannot establish savings on new inference or model stability.
+
+The weighted ratio, the plastic model's thickness, the 11.96 m difference and the direction of the 1.69 ratio survive. The western 9% is phrased ambiguously. Most importantly, two distinct differences on p. 6 became one interval, “高出∼76 至∼195米”. Both numbers survived as formula glyphs. An automated review cue now locates that discrepancy on source p. 6 (output p. 1) without changing the translation, inferring an owner, or requesting another completion. The 4800–5400 m interval in the same paragraph is legitimate. With and without the cue, the two PDFs have identical text and pixels at 144 dpi. This translation still fails the altitude comparison on that page.
+
 ### Offline replay of public responses
 
 Download a trusted `public-model-evaluation` artifact and verify its archive digest against the Actions record. Obtain the corresponding publisher PDF separately. Use a fresh output path.

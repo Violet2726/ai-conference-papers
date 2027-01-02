@@ -507,3 +507,34 @@ def test_identical_digits_cannot_mask_a_change_to_the_measured_quantity():
             _validate_preserved_numbers(source, changed)
         assert error.value.code == "PROTECTED_CONTENT_MISMATCH"
         assert "Hits" not in str(error.value.details)
+
+
+@pytest.mark.parametrize("gap", [" ", "\u202f", "\u00a0", "\t", "\n"])
+def test_rate_unit_stays_with_its_number_across_layout_spacing(gap):
+    source = f"Of 360 trials, <style id='1'>12.5</style>{gap}% failed and 3{gap}‰ timed out."
+    text = "在360次试验中，12.5％失败，3‰超时。"
+    assert numeric_tokens(source) == numeric_tokens(text) == ["360", "12.5%", "3‰"]
+    _validate_preserved_numbers(source, text)
+    _validate_preserved_numbers(
+        "Of 360 trials, 12.5% failed and 3‰ timed out.",
+        f"在360次试验中，12.5{gap}％失败，3{gap}‰超时。",
+    )
+    _validate_preserved_numbers(source, "360次试验中，百分之12.5失败，千分之3超时。")
+    for other in ("12.5", "12.5 ‰", "12.6%", "13.5 %"):
+        with pytest.raises(ServiceError):
+            _validate_preserved_numbers(source, text.replace("12.5％", other))
+    with pytest.raises(ServiceError):
+        _validate_preserved_numbers(source, "在360次试验中，12.5‰失败，3 %超时。")
+    with pytest.raises(ServiceError):
+        _validate_preserved_numbers("We counted 12 cases.", "记录了12 %的病例。")
+
+
+def test_final_page_must_show_the_rate_even_if_the_prose_number_is_present():
+    from scisvc.inspection.quantities import final_pdf_preserves_numbers as preserved
+
+    source = "In the held-out set 17 % did not converge."
+    rendered = "独立验证集中，17\n% 未收敛。"
+    docs = {"monolingual": [rendered], "bilingual": [rendered]}
+    assert preserved(source, [source], docs)
+    docs["bilingual"] = ["独立验证集中，17 项未收敛。"]
+    assert not preserved(source, [source], docs)

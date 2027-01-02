@@ -413,3 +413,40 @@ def test_split_quoted_input_needs_both_rendered_halves_and_an_adjacent_unit():
         {"output": rows[1]["output"].replace("{v1}", "")},
     ):
         assert not split_sequence_values([rows[0], rows[1] | change], None)
+
+
+def test_separate_measurements_rendered_as_a_range_need_review_even_in_formula_slots(tmp_path):
+    row = {
+        "pdf_unicode": "The measured delays of the two systems differ by ∼ 18 and ∼ 25 ms.",
+        "input": "The measured delays of the two systems differ by {v2} and {v3} ms.",
+        "output": "两个系统的实测延迟相差{v2}至{v3}毫秒。",
+        "placeholders": [
+            {"type": "formula", "placeholder": "{v2}", "formula_chars": "∼ 18"},
+            {"type": "formula", "placeholder": "{v3}", "formula_chars": "∼ 25"},
+        ],
+    }
+
+    def review_pages(**overrides):
+        tracking = {"page": [{"paragraph": [row | overrides]}]}
+        (tmp_path / "translate_tracking.json").write_text(json.dumps(tracking))
+        stats, _, error = inspect_translation_tracking(tmp_path, required=True, expected_pages=1)
+        assert error is None
+        assert stats["verified_rows"] == stats["required_rows"] == 1
+        return stats["claim_direction_pages"]
+
+    assert review_pages() == [1]
+    assert review_pages(output="两个系统的实测延迟分别相差{v2}和{v3}毫秒。") == []
+    assert review_pages(
+        multi_paragraph_id=7,
+        multi_paragraph_index=0,
+        input="The measured delays of two systems differ by{v2}and{v3}ms.",
+    ) == [1]
+    # A third slot from an adjacent fragment invalidates row ownership.
+    assert (
+        review_pages(
+            output="两个系统的实测延迟相差{v2}至{v3}毫秒。{v4}",
+            multi_paragraph_id=7,
+            multi_paragraph_index=0,
+        )
+        == []
+    )

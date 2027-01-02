@@ -501,3 +501,22 @@ def test_parenthetical_pairing_requires_distinct_unambiguous_anchors():
     assert not needs_claim_review(
         source, "A 使用 8 kg（少 12%，95% 置信区间），B 使用 9 kg（少 2%）。"
     )
+
+
+@pytest.mark.parametrize(
+    "source, translation, review",
+    [
+        ("The delays were ∼ 12 and ∼ 28 ms.", "延迟为∼12 至 ∼28毫秒。", True),
+        ("The delays were ∼ 12 and ∼ 28 ms.", "延迟分别为∼12 和 ∼28毫秒。", False),
+        ("At 3.5 and 8.9 % loading.", "负荷为3.5–8.9%。", True),
+        ("For 55 and\n60 kg.", "重量从55到60千克。", True),
+        ("Between ∼ 12 and ∼ 28 ms.", "约为∼12至∼28毫秒。", False),
+        ("Figs. 2 and 5.", "图2至5。", False),
+        ("We used 52 and 70 ms, also 52 s.", "我们使用52至70毫秒，另有52秒。", False),
+        ("The delays were 12 and 28 ms.", "延迟为112至28毫秒。", False),
+        ("The delays were 12 and 28 ms.", "延迟为12至28.5毫秒。", False),
+        ("Use 12 and 28 ms to cover all delays.", "采用12和28毫秒以覆盖所有延迟。", False),
+    ],
+)
+def test_separate_readings_with_one_shared_unit_are_not_a_range(source, translation, review):
+    assert needs_claim_review(source, translation) is review

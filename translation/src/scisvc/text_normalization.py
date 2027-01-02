@@ -211,3 +211,16 @@ def without_engine_apparatus(text: str) -> str:
         cursor = match.end()
     pieces.append(text[cursor:])
     return "".join(pieces)
+
+
+_PERCENT_OF = re.compile(r"百分之\s*([-+−]?\d[\d,]*(?:\.\d+)?)")
+_PERMILLE_OF = re.compile(r"千分之\s*([-+−]?\d[\d,]*(?:\.\d+)?)")
+
+
+def normalize_rate_units(text: str) -> str:
+    """Read 59.2 %, 百分之59.2 and 59.2% as the same quantity."""
+    # Publisher spacing and a line break in the PDF text layer may detach
+    # the unit. Count it with the value on both sides. Do not change the
+    # text sent to the model or the spelling rendered in the document.
+    text = re.sub(r"(?<=\d)\s+([%‰])", r"\1", text.replace("％", "%"))
+    return _PERMILLE_OF.sub(r"\1‰", _PERCENT_OF.sub(r"\1%", text))

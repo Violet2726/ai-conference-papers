@@ -88,7 +88,7 @@ extension CloudError {
 func reviewLabel(_ code: String) -> String {
     switch code {
     case "incomplete_clause": "核对强调内容或链接、省略号附近的文字"
-    case "claim_direction": "核对否定、比较、替换与因果方向"
+    case "claim_direction": "核对否定、比较、限定词、数值范围和因果方向"
     case "possible_untranslated": "可能有未翻译段落"
     case "alignment_unverified": "部分段落未能与原文自动对齐"
     case "identifier_fidelity": "核对标识符和数值"

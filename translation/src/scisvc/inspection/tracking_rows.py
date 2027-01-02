@@ -35,6 +35,7 @@ from scisvc.literals import literal_source_values, serialized_input
 from scisvc.paragraph_validation import validate_paragraph
 from scisvc.quality.claims import needs_claim_review, reversed_condition
 from scisvc.quality.language import incomplete_clause
+from scisvc.quality.measurements import added_interval
 from scisvc.text_normalization import without_engine_apparatus
 
 
@@ -80,6 +81,7 @@ def inspect_row(
     validation_source = source
     validation_output = checked_output
     minimum_han_source = None
+    formula_interval = False
     structured_source = paragraph.get("input")
     formula_placeholders = [
         item
@@ -110,6 +112,13 @@ def inspect_row(
             for item in formula_placeholders
         ):
             minimum_han_source = terminal_formula_prose_source(structured_source)
+            readings = {
+                item["placeholder"]: item["formula_chars"]
+                for item in formula_placeholders
+                if isinstance(item.get("formula_chars"), str)
+            }
+            if len(readings) == len(formula_placeholders):
+                formula_interval = added_interval(structured_source, output, readings)
     duplicate = False
     if page is None:
         page, duplicate = counts.coverage.locate(source)
@@ -258,10 +267,14 @@ def inspect_row(
                 counts.coverage.locations["terminology"].add(page)
             # Slots are still addressable in the engine row. Flattening it
             # before comparing conditional roles would erase both variables.
-            if needs_claim_review(validation_source, validation_output) or (
-                isinstance(structured_source, str)
-                and isinstance(output, str)
-                and reversed_condition(structured_source, output)
+            if (
+                formula_interval
+                or needs_claim_review(validation_source, validation_output)
+                or (
+                    isinstance(structured_source, str)
+                    and isinstance(output, str)
+                    and reversed_condition(structured_source, output)
+                )
             ):
                 counts.claim_direction_pages.add(page)
     if (
