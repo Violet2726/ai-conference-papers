@@ -1411,3 +1411,65 @@ def test_localized_coauthors_keep_the_detached_mark_and_year_across_different_wr
         (boxes,) = answer.matches
         assert len(boxes) == 2 and boxes[0][1] > 120
         assert _wrapped_author(a, (b[0], {**target, "page": 0}), printed, search) is None
+
+
+def test_clipped_internal_links_require_unchanged_print_inside_the_click_area(tmp_path):
+    """A narrow publisher rectangle can miss the centres of both adjacent glyphs."""
+    source = tmp_path / "original.pdf"
+    outputs = {mode: tmp_path / f"{mode}.pdf" for mode in ("monolingual", "bilingual")}
+    width = 282
+    landing = pymupdf.Point(36, 196)
+    areas = []
+    for mode, path in {"source": source, **outputs}.items():
+        spread = mode == "bilingual"
+        with pymupdf.open() as doc:
+            page = doc.new_page(width=width * (2 if spread else 1), height=218)
+            for row in range(6):
+                y = 28 + 29 * row
+                original = mode == "source"
+                if row != 5:
+                    # In the translation, keep only row zero intact. Row one
+                    # has new context, two moved, three changed ink. Four
+                    # is an external label, not a visible address.
+                    page.insert_text(
+                        (35 + width * spread + (row == 2 and not original), y),
+                        "Beta*" if row == 1 and not original else "Data*",
+                        fontname="cour",
+                        fontsize=12,
+                        color=(0, 0, 0.25 if row == 3 and not original else 0.5),
+                    )
+                if not original:
+                    continue
+                x = 35 + 4 * 12 * 0.6
+                box = pymupdf.Rect(x - 2, y - 10, x + 2, y + 2)
+                areas.append(box)
+                action = (
+                    {"kind": pymupdf.LINK_URI, "uri": "https://example.org/paper"}
+                    if row == 4
+                    else {"kind": pymupdf.LINK_GOTO, "page": 0, "to": landing}
+                )
+                page.insert_link({**action, "from": box})
+            doc.save(path)
+    report = restore_source_links(source, outputs, first_source_page=0)
+    for mode, file in outputs.items():
+        with pymupdf.open(file) as pdf:
+            dx = width if mode == "bilingual" else 0
+            links = [link for link in pdf[0].get_links() if link["from"].x0 >= dx]
+            (jump,) = links
+            assert jump["page"] == 0
+            assert abs(jump["to"] - landing - pymupdf.Point(dx, 0)) < 0.01
+            assert abs(jump["from"] - areas[0] - (dx, 0, dx, 0)) < 0.01
+    assert report["monolingual"]["internal_links_not_restored"] == 4
+    assert report["monolingual"]["unmatched_links"] == 1
+
+
+def test_internal_jump_comparison_survives_pdf_coordinate_round_trip():
+    from scisvc.translation.anchors import same_link
+
+    # Named destinations pass through a single-precision page transform.
+    # A stored direct link can lie on the other side of a rounding boundary.
+    stored = {"page": 2, "to": pymupdf.Point(62.5, 145.065)}
+    transformed = pymupdf.Point(62.5, 145.065) * pymupdf.Matrix(1, 1)
+    assert same_link(stored, {"page": 2, "to": transformed})
+    assert not same_link(stored, {"page": 3, "to": transformed})
+    assert not same_link(stored, {"page": 2, "to": pymupdf.Point(62.504, 145.065)})

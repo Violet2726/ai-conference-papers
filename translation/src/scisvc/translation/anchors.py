@@ -246,8 +246,10 @@ def _anchor_is_weak(anchor: str, *, reduced: bool) -> bool:
     return not any(char.isdigit() for char in anchor) and len(anchor.strip()) < 8
 
 
-def key(rect) -> tuple:
-    return tuple(round(value, 2) for value in rect)
+def _same_position(left, right) -> bool:
+    # A named destination can pass through a float32 transform before
+    # serialization as a direct link. Compare distances, not rounded bins.
+    return all(abs(a - b) <= 0.001 for a, b in zip(left, right, strict=True))
 
 
 def same_link(existing: dict, target: dict) -> bool:
@@ -256,7 +258,7 @@ def same_link(existing: dict, target: dict) -> bool:
     return (
         existing.get("page") == target["page"]
         and existing.get("to") is not None
-        and key(existing["to"]) == key(target["to"])
+        and _same_position(existing["to"], target["to"])
     )
 
 
@@ -541,6 +543,33 @@ class PageSearch:
                 label = raw[positions[first][0] : positions[end - 1][0] + 1]
                 best = (label, colors, self._edges(index, first, end))
         return best
+
+    def _imprint(self, rect):
+        """Identify all intersected glyphs, including partial ones, in their original lines."""
+        return [
+            ((raw, index, color), (x - self.clip.x0, y, right - self.clip.x0, bottom))
+            for _, raw, positions, line in self.lines
+            if line.intersects(rect)
+            for index, (x, y, right, bottom), color in positions
+            if x < rect.x1 and right > rect.x0 and y < rect.y1 and bottom > rect.y0
+        ]
+
+    def retained_jump(self, target, rect, original: "PageSearch") -> Anchor | None:
+        """Preserve a clipped or symbol-only internal annotation on unchanged print."""
+        dx = self.clip.x0 - original.clip.x0
+        area = rect + (dx, 0, dx, 0)
+        if rect not in original.clip or area not in self.clip:
+            return None
+        before = original._imprint(rect)
+        if not any(color for (_, _, color), _ in before):
+            return None
+        after = self._imprint(area)
+        if len(after) != len(before):
+            return None
+        for (glyph, box), (other, moved) in zip(before, after, strict=True):
+            if glyph != other or not _same_position(box, moved):
+                return None
+        return Anchor(target, rect, {(tuple(area),)}, False, 0)
 
     def label_at(self, rect, label: str):
         """Prove one whole coloured row inside the original click area."""

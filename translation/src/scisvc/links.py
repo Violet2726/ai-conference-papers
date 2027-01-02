@@ -312,6 +312,13 @@ def _restore_page(
             entries.append(internal)
             continue
         visible, colors, context = printed.source_anchor(rect)
+        if (
+            "uri" not in destination
+            and not any(char.isalnum() for char in visible)
+            and (jump := search.retained_jump(destination, rect, printed))
+        ):
+            entries.append(jump)
+            continue
         if "uri" in destination:
             if stamp := search.identifier_link(destination, rect, printed):
                 entries.append(stamp)
