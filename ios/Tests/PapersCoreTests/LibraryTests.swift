@@ -130,6 +130,41 @@ func lostReplyMustNotUndoTheReadersLaterEdits(anotherWriter: Bool) async throws 
     #expect(try disk.get("local/sent/papers/" + paper.id) == nil)
 }
 
+@Test func resumingAFullPDFDoesNotRestoreExcerptsClearedByAnotherDevice() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let (catalog, paper, db) = try await stores(directory)
+    let hash = String(repeating: "a", count: 64)
+    let excerpt = PDFPosition(sha256: hash, page: 3, at: 33, first: 2, last: 4)
+    let full = PDFPosition(sha256: hash, page: 10, at: 31)
+    let initial = try await db.change(card: paper, snapshot: catalog.info.snapshot) {
+        $0.saved = 1; $0.opened = 33; $0.note = "笔记"; $0.version = 1
+        $0.pdfPosition = full.merged(with: excerpt)
+    }
+    let batch = try await db.batch()
+    try await db.apply(receipt(batch, revision: 1), sent: batch, owner: owner)
+    let resumed = PDFPosition(sha256: hash, page: 11, at: 37)
+    try await db.change(card: paper, snapshot: catalog.info.snapshot) {
+        $0.opened = 37
+        $0.pdfPosition = $0.pdfPosition?.merged(with: resumed)
+    }
+    var cleared = initial
+    cleared.opened = 0
+    cleared.pdfPosition = nil
+    let change = remote(cleared, 2)
+    let sent = try await db.batch()
+    try await db.apply(.init(cursor: 2, more: false, changes: [change], conflicts: [change], accepted: []),
+                       sent: sent, owner: owner)
+    let reopened = try LibraryStore(directory: directory, owner: owner)
+    let snapshot = try await reopened.snapshot()
+    let entry = try #require(snapshot.entries[paper.id])
+    #expect(entry.pdfPosition == resumed)
+    #expect(entry.note == "笔记" && entry.saved == 1)
+    let retry = try await reopened.batch()
+    #expect(retry.edits.first?.base == 2)
+    #expect(retry.edits.first?.value == .paper(entry))
+}
+
 @Test func twoWritersPreserveTagsProgressAndConflictingNotes() async throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }

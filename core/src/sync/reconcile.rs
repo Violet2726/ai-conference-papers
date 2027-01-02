@@ -154,39 +154,65 @@ fn tags(base: &Record, local: &Record, result: &mut Record) {
     }
 }
 
-fn positions(remote: Option<&Value>, local: &Value) -> Result<Value> {
-    let mut newest = BTreeMap::new();
-    for head in remote.into_iter().chain([local]) {
-        let others = head.get("others").and_then(Value::as_array);
-        for row in std::iter::once(head).chain(others.into_iter().flatten()) {
-            let obj = row.as_object().ok_or_else(invalid)?;
-            let hash = obj
-                .get("sha256")
-                .and_then(Value::as_str)
-                .ok_or_else(invalid)?;
-            let key = format!("{hash}/{}-{}", number(obj, "first"), number(obj, "last"));
-            let at = number(obj, "at");
-            let entry = newest.entry(key).or_insert((at, obj));
-            if entry.0 < at {
-                *entry = (at, obj);
-            }
+fn visits(position: Option<&Value>) -> Result<BTreeMap<String, Record>> {
+    let mut rows = BTreeMap::new();
+    let Some(position) = position else {
+        return Ok(rows);
+    };
+    let Value::Object(mut head) = position.clone() else {
+        return Err(invalid());
+    };
+    let others = match head.remove("others") {
+        Some(Value::Array(rows)) => rows,
+        None => Vec::new(),
+        _ => return Err(invalid()),
+    };
+    for row in std::iter::once(Value::Object(head)).chain(others) {
+        let Value::Object(obj) = row else {
+            return Err(invalid());
+        };
+        let hash = obj
+            .get("sha256")
+            .and_then(Value::as_str)
+            .ok_or_else(invalid)?;
+        let key = format!("{hash}/{}-{}", number(&obj, "first"), number(&obj, "last"));
+        if obj.contains_key("others") || rows.insert(key, obj).is_some() {
+            return Err(invalid());
+        }
+    }
+    Ok(rows)
+}
+
+fn positions(base: Option<&Value>, local: &Value, remote: Option<&Value>) -> Result<Option<Value>> {
+    // Moving one bookmark to the front also moves the previous head into
+    // others. Neither that reordering nor untouched scopes are edits. An
+    // older device must not restore them after a remote history clear.
+    let before = visits(base)?;
+    let mut newest = visits(remote)?;
+    for (key, row) in visits(Some(local))? {
+        if before.get(&key) != Some(&row)
+            && newest
+                .get(&key)
+                .is_none_or(|other| number(&row, "at") > number(other, "at"))
+        {
+            newest.insert(key, row);
         }
     }
     let mut rows: Vec<_> = newest.into_iter().collect();
     // Latest timestamp, then descending ASCII scope key, server wins a tie
     // within one scope. Device insertion order never picks a different PDF.
-    rows.sort_unstable_by(|(a, (ta, _)), (b, (tb, _))| (tb, b).cmp(&(ta, a)));
-    let mut ordered = rows.into_iter().map(|(_, (_, object))| {
-        let mut row = object.clone();
-        row.remove("others");
-        row
+    rows.sort_unstable_by(|(a, left), (b, right)| {
+        (number(right, "at"), b).cmp(&(number(left, "at"), a))
     });
-    let mut head = ordered.next().ok_or_else(invalid)?;
+    let mut ordered = rows.into_iter().map(|(_, row)| row);
+    let Some(mut head) = ordered.next() else {
+        return Ok(None);
+    };
     let others: Vec<_> = ordered.map(Value::Object).collect();
     if !others.is_empty() {
         head.insert("others".into(), Value::Array(others));
     }
-    Ok(Value::Object(head))
+    Ok(Some(Value::Object(head)))
 }
 
 fn paper(base: &Record, local: &Record, next: &mut Record, unconfirmed: bool) -> Result<bool> {
@@ -243,11 +269,9 @@ fn paper(base: &Record, local: &Record, next: &mut Record, unconfirmed: bool) ->
         }
         if let Some(pdf) = local.get("pdfPosition")
             && Some(pdf) != base.get("pdfPosition")
+            && let Some(merged) = positions(base.get("pdfPosition"), pdf, next.get("pdfPosition"))?
         {
-            next.insert(
-                "pdfPosition".into(),
-                positions(next.get("pdfPosition"), pdf)?,
-            );
+            next.insert("pdfPosition".into(), merged);
         }
     }
     Ok(conflict)

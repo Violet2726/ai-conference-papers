@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Keep cleared PDF history private when a second device resumes reading offline. Core 2.13.1 syncs only the locations that changed on that device.
 - Explore a sparse search from Web or iPhone, or request `Query.topic_alternative()` in Python. Core 2.13.0 offers partial matching for plain questions while preserving filters and leaving the original search intact.
 - Protect pending edits when a sync response only covers part of a batch. Core 2.12.1 checks that a change in the download feed matches the submitted record and content before iPhone or Web can clear the edit.
 - Find a name in long author lists on iPhone and the Web. Core 2.12.0 matches a single fragment or several name prefixes in any order, ignores common Latin accents and keeps duplicate credits in their printed positions.

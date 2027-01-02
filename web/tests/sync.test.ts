@@ -66,6 +66,23 @@ test('PDF reading positions merge independently of text scroll and notes, and cl
   )
 })
 
+test('resuming the whole document after another device clears history leaves old excerpts cleared', () => {
+  const sha256 = hash('paper')
+  const other = { sha256: hash('prior source'), page: 5, at: 30 }
+  const excerpt = { sha256, page: 3, at: 33, first: 2, last: 4 }
+  const whole = { sha256, page: 10, at: 31 }
+  const pdfPosition = mergePdfPositions(mergePdfPositions(whole, other), excerpt)
+  const base = { opened: 33, version: 1, note: 'keep', pdfPosition }
+  const next = { ...whole, page: 11, at: 37 }
+  const offline = { ...base, opened: 37, pdfPosition: mergePdfPositions(pdfPosition, next) }
+  const cleared = { opened: 0, version: 1, note: 'keep' }
+  assert.deepEqual(reconcile(core, 'papers', base, offline, cleared), {
+    value: { ...cleared, opened: 37, pdfPosition: next },
+    changed: true,
+    conflict: false,
+  })
+})
+
 test('the full copy and excerpts settle on the same scope after simultaneous edits', () => {
   const base = { opened: 12 }
   const whole = { sha256: hash('source'), page: 12, at: 41 }

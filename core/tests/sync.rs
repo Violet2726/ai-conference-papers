@@ -258,3 +258,44 @@ fn an_implicit_receipt_after_the_upload_cut_is_bound_to_the_original_edit() {
         assert_eq!(run(&changed, &second), invalid);
     }
 }
+
+#[test]
+fn a_new_visit_cannot_resurrect_other_scopes_after_a_history_reset() {
+    let mut full = json!({"sha256":"a","page":9,"at":12});
+    let range = json!({"sha256":"a","first":2,"last":5,"page":4,"at":15});
+    let other = json!({"sha256":"b","page":10,"at":14});
+    let mut initial = range.clone();
+    initial["others"] = json!([other, full]);
+    let base = json!({"opened":15,"pdfPosition":initial,"note":"notes"});
+    let cleared = json!({"opened":0,"note":"notes"});
+    let check = |local: Value, remote: &Value| {
+        merge(json!({
+            "table":"papers","base":base,
+            "local":{"opened":20,"note":"notes","pdfPosition":local},
+            "remote":remote
+        }))["result"]["value"]
+            .clone()
+    };
+    // Reordering only does not count, even when the old head gained siblings.
+    let mut reordered = full.clone();
+    reordered["others"] = json!([range, other]);
+    assert_eq!(
+        check(reordered, &cleared),
+        json!({"opened":20,"note":"notes"})
+    );
+    full["page"] = json!(11);
+    full["at"] = json!(20);
+    let mut current = full.clone();
+    current["others"] = json!([range, other]);
+    assert_eq!(
+        check(current.clone(), &cleared),
+        json!({
+            "opened":20,"note":"notes","pdfPosition":full
+        })
+    );
+    let later = json!({"sha256":"a","first":2,"last":5,"page":5,"at":21});
+    let remote = json!({"opened":21,"note":"edited","pdfPosition":later});
+    let mut expected = remote.clone();
+    expected["pdfPosition"]["others"] = json!([full]);
+    assert_eq!(check(current, &remote), expected);
+}
