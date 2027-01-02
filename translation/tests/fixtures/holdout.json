@@ -179,5 +179,30 @@
     "source_pages": 37,
     "sha256": "79c13649ffbf53a70182676c2859f0359872c057fc1fe373d492f892bffbb6b8",
     "pages": {"first": 18, "last": 19}
+  },
+  "graph": {
+    "paper": "10.18653/v1/2023.findings-emnlp.181",
+    "title": "Grenade: Graph-Centric Language Model for Self-Supervised Representation Learning on Text-Attributed Graphs",
+    "authors": "Yichuan Li, Kaize Ding and Kyumin Lee",
+    "copyright": "© 2023 Association for Computational Linguistics",
+    "url": "https://aclanthology.org/2023.findings-emnlp.181/",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "source_bytes": 893635,
+    "source_pages": 13,
+    "sha256": "ba92a3e2d1b63639399c0120451752a89949ad0b074fcd92dfead6b666e2e080",
+    "pages": {"first": 6, "last": 7}
+  },
+  "glaciers": {
+    "paper": "10.5194/tc-18-1-2024",
+    "title": "Assessment of rock glaciers and their water storage in Guokalariju, Tibetan Plateau",
+    "authors": "Mengzhen Li, Yanmin Yang, Zhaoyu Peng and Gengnian Liu",
+    "copyright": "© 2024 Mengzhen Li, Yanmin Yang, Zhaoyu Peng and Gengnian Liu",
+    "url": "https://tc.copernicus.org/articles/18/1/2024/",
+    "pdf_url": "https://tc.copernicus.org/articles/18/1/2024/tc-18-1-2024.pdf",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "source_bytes": 9112561,
+    "source_pages": 16,
+    "sha256": "fc46bcffaa1453c2fe72176c9ccfa5e96895de11d18855a1d852d0083987c947",
+    "pages": {"first": 6, "last": 8}
   }
 }

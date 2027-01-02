@@ -176,6 +176,8 @@ The [public evaluation set](../tests/fixtures/holdout.json) is separate from rea
 * MEC (`mec`) exposed a reversal at a page break under two decoding settings on the same model. Treat it as a regression sample for item boundaries and method attribution. Preserve the PMLR citation, link and notice.
 * The JMLR tree height study (`canopy`) was first evaluated with two decoding settings. It now tests whether a quoted label in a Chinese gloss can cause an entire caption to remain in English. Check the statistical terminology and the accuracy of the next page independently.
 
+* Two further samples were selected at `18856084` before translating either. The Findings of EMNLP 2023 paper (`graph`) has publication number one plus that hexadecimal ID modulo 1,000. The first research article in volume 18 of The Cryosphere (`glaciers`) tests an unfamiliar layout and scientific domain. Freeze a single candidate for both first runs. Record findings against the questions below before using either output for development.
+
 Keep the original credits and file hashes. Never send these review questions to the model. Once a result informs a change, retain the case for regression and select new material for independent evaluation.
 
 With the Linux engine assets available, run each model into a fresh directory. Each run uses one local model process and a separate service session for each PDF. The scripts download pinned test binaries and weights.
@@ -218,6 +220,10 @@ Before seeing translations, record the evidence to inspect in both files. Keep t
 | MEC | 7–8 | Read Figure 4's discussion across the page turn. Compare the printed bullets, CPU speedups and their baselines. Identify which GPU method has the least overhead and which incurs a large overhead. Confirm the scope of the percentage in (f), the count of layers in (c) and the exact code identifiers. Inspect both PDFs for missing prose and broken item boundaries. |
 | Tree canopy height | 18 | Read the full table caption. Locate the initialization labels, ten training runs, standard deviations across runs and two standard errors for ties. Check which layers were tuned. |
 | Tree canopy height | 19 | Bind each improvement in metres to the correct metric, percentage and comparison group. Separate the comparison against the best global product from the one against the best locally fine-tuned model. |
+| Grenade | 6 | Check the legend, symbols and exceptions for Table 3. How does the gap to GIANT and GLEM change with the number of labels? Distinguish node classification from clustering. |
+| Grenade | 7 | Trace the cluster label assignment across pages. Which method is excluded and why? Verify Table 4's scores, one or two positives against 1,000 negatives per query, and what MRR measures. |
+| Rock glaciers | 6 | Identify the eastern exception, then match the two altitude differences to the correct activity classes. Inspect the figure labels, comparison group and approximation signs. |
+| Rock glaciers | 7–8 | Match each region's share to its volume range and unit. Read both estimates across the page turn. Verify which method gives a ratio of 1.1 to 1, and which type of glacier has 1.69 times as much water in the other comparison. Check the uncertainty and the table notes. |
 
 The worker typesets one translation and restores its font maps and layout before assembly. The left side of a spread uses the original selected pages, including their own fonts. The right side uses the same corrected vector pages as the standalone edition. Link regions, destinations, bookmarks and colour profiles are restored on the finished sheets. A bilingual-only request discards the working translation before delivery. If the engine cannot merge a long document, recovery requires one translation per consecutive part and the ordinary output checks.
 
