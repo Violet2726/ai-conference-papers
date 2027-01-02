@@ -371,26 +371,33 @@ export async function artifact(owner: string, id: string, kind: string) {
   return database().begin(async (tx) => {
     // Another device can advance between foreground syncs. Read its
     // bookmark in the same query that authorizes this specific copy.
-    const translated = kind === 'monolingual' || kind === 'bilingual'
+    const pdf = kind === 'monolingual' || kind === 'bilingual' || kind === 'original' ? kind : undefined
     const [row] = await tx<
       { task: Task; paper: string | null; position: PdfPosition | null }[]
     >`select j.task,j.paper,l.value->'pdfPosition' as position
-      from jobs j left join library l on l.owner=j.owner and l.collection='papers' and l.key=j.paper and ${translated}
+      from jobs j left join library l on l.owner=j.owner and l.collection='papers' and l.key=j.paper and ${!!pdf}
       where j.owner=${owner} and j.id=${id}`
     requireThat(row, 'NOT_FOUND', 404)
     const { task } = row
-    if (kind === 'original' && task.source.upload_id)
-      return signedFile(await findUpload(tx, owner, task.source.upload_id))
-    requireThat(
-      task.status === 'succeeded' && activeTask(task).artifact_state === 'available',
-      'ARTIFACT_UNAVAILABLE',
-      410,
-    )
-    const file = (await filesFor(tx, owner, id)).find((f) => f.kind === kind && f.kind !== 'checkpoint')
-    requireThat(file, 'ARTIFACT_UNAVAILABLE', 410)
-    if (file.kind === 'text') return textResponse(tx, owner, file)
+    let file
+    if (kind === 'original' && task.source.type === 'upload' && task.source.upload_id) {
+      file = await findUpload(tx, owner, task.source.upload_id)
+    } else {
+      requireThat(
+        task.status === 'succeeded' && activeTask(task).artifact_state === 'available',
+        'ARTIFACT_UNAVAILABLE',
+        410,
+      )
+      file = (await filesFor(tx, owner, id)).find((f) => f.kind === kind && f.kind !== 'checkpoint')
+      requireThat(file, 'ARTIFACT_UNAVAILABLE', 410)
+      if (file.kind === 'text') return textResponse(tx, owner, file)
+    }
+    if (kind === 'original') requireThat(file.sha256 === task.source_sha256, 'ARTIFACT_UNAVAILABLE', 410)
+    const found =
+      row.position && paperOf(task) === row.paper ? readingPlace(task, row.position, pdf) : undefined
+    // Coordinates and job IDs belong to a particular translated rendering.
     const position =
-      row.position && paperOf(task) === row.paper ? readingPlace(task, row.position) : undefined
+      found && kind === 'original' ? { sha256: found.sha256, page: found.page, at: found.at } : found
     return { ...(await signedFile(file)), position }
   })
 }

@@ -46,6 +46,8 @@ import {
   forgetPdf,
 } from './activity.ts'
 import { catalog } from '../data/client.ts'
+import { hasOriginal } from '../../../contracts/editions.ts'
+import type { PdfKind } from '../../../contracts/position.ts'
 import type { Task, TextArtifact, Output } from '../../../contracts/translation.ts'
 import {
   statusOf,
@@ -97,8 +99,11 @@ const paused = computed(() => tracking.value && interrupted.value)
 watch(activity, (item) => {
   if (item?.id === id) task.value = item
 })
-type PdfKind = Exclude<Output, 'text'>
 const inApp = !!connection.value?.cloud
+const canReadSource = computed(() => inApp && hasOriginal(task.value, uploads.value))
+const files = computed<(Output | 'original')[]>(() =>
+  canReadSource.value ? [...task.value.available_outputs, 'original'] : task.value.available_outputs,
+)
 const canOpen = inApp || navigator.pdfViewerEnabled
 // A file keeps its own identity. A reading association is only navigation.
 const related = computed(() => {
@@ -227,7 +232,10 @@ watch(
     }
     if (
       ready.value &&
-      (item.artifact_state !== 'available' || !item.available_outputs.includes(ready.value.kind))
+      (item.artifact_state !== 'available' ||
+        (ready.value.kind === 'original'
+          ? !canReadSource.value
+          : !item.available_outputs.includes(ready.value.kind)))
     )
       release()
     if (ongoing(item)) {
@@ -266,9 +274,9 @@ function act() {
     ask.value = ''
   })
 }
-const reviewKind = computed<PdfKind>(
+const reviewKind = computed(
   () =>
-    ready.value?.kind ??
+    (ready.value?.kind === 'original' ? undefined : ready.value?.kind) ??
     (small.value && task.value.available_outputs.includes('monolingual')
       ? 'monolingual'
       : task.value.available_outputs.includes('bilingual')
@@ -354,13 +362,6 @@ function read() {
   showTranslation.value = paper.id
   sheet.value = ''
   void returnToPaper(paper.id)
-}
-function downloadSource() {
-  void command(async () => {
-    const { file } = await getPDF(task.value, 'original', life.signal)
-    if (life.signal.aborted) return
-    download(file, 'original-' + task.value.source_sha256.slice(0, 12) + '.pdf')
-  })
 }
 function downloadText() {
   if (text.value)
@@ -596,7 +597,7 @@ function downloadText() {
       >
         {{ t('重新保存译文', 'Retry saving') }}
       </button>
-      <template v-for="kind in task.available_outputs" :key="kind">
+      <template v-for="kind in files" :key="kind">
         <button
           v-if="kind === 'text'"
           class="button"
@@ -652,26 +653,8 @@ function downloadText() {
         </div>
       </template>
       <button
-        v-if="
-          connection?.cloud &&
-          task.kind === 'pdf' &&
-          (task.source.type === 'paper' || uploads.some((u) => u.upload_id === task.source.upload_id))
-        "
-        class="text"
-        :disabled="working"
-        @click="downloadSource"
-      >
-        <Download />
-        {{ t('下载原文 PDF', 'Download original PDF') }}
-      </button>
-      <button
         class="button"
-        v-if="
-          connection?.cloud &&
-          task.kind === 'pdf' &&
-          task.source_pages &&
-          (task.source.type === 'paper' || uploads.some((u) => u.upload_id === task.source.upload_id))
-        "
+        v-if="canReadSource && task.source_pages"
         :disabled="working"
         @click="again('repair')"
       >

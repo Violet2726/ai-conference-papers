@@ -1,10 +1,11 @@
-import { isTaskId, paperOf, type Task, type Output } from './translation.ts'
-import { readablePdf } from './editions.ts'
+import { isTaskId, paperOf, type Task, type Output, type Upload } from './translation.ts'
+import { readablePdf, hasOriginal } from './editions.ts'
 import { fail, isObject, isPin } from './catalog.ts'
 
 // The latest location is directly readable. Other source copies and
 // excerpts are independent bookmarks in the same paper record.
 type Format = Exclude<Output, 'text'>
+export type PdfKind = Format | 'original'
 export type PdfPoint = { x: number; y: number }
 type Place = {
   sha256: string
@@ -19,9 +20,10 @@ type Selection = Pick<Task, 'source_sha256' | 'pages' | 'source_pages' | 'repair
 function key(p: Pick<Place, 'sha256' | 'first' | 'last'>) {
   return p.first ? p.sha256 + '/' + p.first + '-' + p.last : p.sha256
 }
-function scope(task: Selection) {
+export function pdfScope(task: Selection, kind?: PdfKind) {
   const { pages, source_sha256: sha256 } = task
-  return pages &&
+  return kind !== 'original' &&
+    pages &&
     pages !== 'all' &&
     (task.repair_from || pages.first !== 1 || pages.last !== task.source_pages)
     ? { sha256, first: pages.first, last: pages.last }
@@ -54,8 +56,8 @@ export function mergePdfPositions(left: PdfPosition | undefined, right: PdfPosit
 }
 // One scoped location is sufficient to open this file. Never include a
 // paper's other sources or its notes in the artifact response.
-export function readingPlace(task: Selection, position?: PdfPosition) {
-  const target = scope(task)
+export function readingPlace(task: Selection, position?: PdfPosition, kind?: PdfKind) {
+  const target = pdfScope(task, kind)
   const saved = places(position)
   const found =
     saved.find((p) => key(p) === key(target)) ?? saved.find((p) => key(p) === task.source_sha256)
@@ -66,14 +68,15 @@ export function readingPlace(task: Selection, position?: PdfPosition) {
   )
     return found
 }
-export function pdfStart(task: Selection, position?: PdfPosition) {
-  const found = readingPlace(task, position)
-  return found ? found.page - (scope(task).first ?? 1) + 1 : 1
+export function pdfStart(task: Selection, position?: PdfPosition, kind?: PdfKind) {
+  const found = readingPlace(task, position, kind)
+  return found ? found.page - (pdfScope(task, kind).first ?? 1) + 1 : 1
 }
 // Page numbers apply across editions of the same source. Coordinates are
 // meaningful only inside the specific rendering that produced them.
-export function pdfPoint(task: Selection & Pick<Task, 'id'>, kind: Format, position?: PdfPosition) {
-  const copy = places(position).find((p) => key(p) === key(scope(task)))?.copy
+export function pdfPoint(task: Selection & Pick<Task, 'id'>, kind: PdfKind, position?: PdfPosition) {
+  if (kind === 'original') return
+  const copy = places(position).find((p) => key(p) === key(pdfScope(task)))?.copy
   if (!copy?.point || copy.id !== task.id) return
   if (copy.kind === kind) return copy.point
   return mirrorPoint(copy.point, copy.kind === 'bilingual')
@@ -84,18 +87,32 @@ export function mirrorPoint(p: PdfPoint, fromSpread: boolean): PdfPoint {
 }
 // A more recent visit on the phone can refer to a local original or
 // an expired artifact. Each shortcut still needs its own recorded visit.
-export function lastCopy(jobs: Task[], paper: string, position?: PdfPosition) {
+export function lastCopy(jobs: Task[], paper: string, position?: PdfPosition, uploads: Upload[] = []) {
   if (!position || !jobs.length) return
   for (const place of places(position).sort(newestFirst)) {
     const { copy, page } = place
-    if (!copy) continue
+    if (!copy) {
+      // An original belongs to source bytes, not to a translation task.
+      // A grant can come from another confirmed job for the same file.
+      if (!place.first) {
+        const task = jobs.find(
+          (j) =>
+            j.source_sha256 === place.sha256 &&
+            paperOf(j) === paper &&
+            page <= (j.source_pages ?? 0) &&
+            hasOriginal(j, uploads),
+        )
+        if (task) return { task, kind: 'original' as const, page }
+      }
+      continue
+    }
     const task = jobs.find((j) => j.id === copy.id)
     if (
       task &&
       readablePdf(task) &&
       task.available_outputs.includes(copy.kind) &&
       paperOf(task) === paper &&
-      key(scope(task)) === key(place) &&
+      key(pdfScope(task)) === key(place) &&
       page <= (task.source_pages ?? Infinity)
     )
       return { task, kind: copy.kind, page }
@@ -103,13 +120,13 @@ export function lastCopy(jobs: Task[], paper: string, position?: PdfPosition) {
 }
 export function savePdfPage(
   task: Selection & Pick<Task, 'id'>,
-  kind: Format,
+  kind: PdfKind,
   index: number,
   at: number,
   position?: PdfPosition,
   point?: PdfPoint,
 ) {
-  const target = scope(task)
+  const target = pdfScope(task, kind)
   const page = index + (target.first ?? 1) - 1
   if (!Number.isSafeInteger(index) || index < 1 || page > (target.last ?? task.source_pages ?? Infinity))
     return position
@@ -123,17 +140,19 @@ export function savePdfPage(
     position &&
     key(position) === key(target) &&
     position.page === page &&
-    position.copy?.id === task.id &&
-    position.copy.kind === kind &&
-    position.copy.point?.x === point?.x &&
-    position.copy.point?.y === point?.y
+    (kind === 'original'
+      ? !position.copy
+      : position.copy?.id === task.id &&
+        position.copy.kind === kind &&
+        position.copy.point?.x === point?.x &&
+        position.copy.point?.y === point?.y)
   )
     return position
   return mergePdfPositions(position, {
     ...target,
     page,
     at,
-    copy: { id: task.id, kind, ...(point ? { point } : {}) },
+    ...(kind === 'original' ? {} : { copy: { id: task.id, kind, ...(point ? { point } : {}) } }),
   })
 }
 

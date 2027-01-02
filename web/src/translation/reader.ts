@@ -10,6 +10,7 @@ import {
   mergePdfPositions,
   type PdfPosition,
   type PdfPoint,
+  type PdfKind,
 } from '../../../contracts/position.ts'
 import type { Card } from '../../../contracts/catalog.ts'
 import { info } from '../workspace.ts'
@@ -18,7 +19,7 @@ import { outputName } from './status.ts'
 
 export type DocumentView = {
   file: Blob
-  kind: 'monolingual' | 'bilingual'
+  kind: PdfKind
   task: Task
   start: number
   point?: PdfPoint | undefined
@@ -55,7 +56,7 @@ export function openDocument(
     file,
     kind,
     task,
-    start: page ?? pdfStart(task, position),
+    start: page ?? pdfStart(task, position, kind),
     point: page === undefined ? pdfPoint(task, kind, position) : undefined,
     name: outputName(task, undefined, kind),
     trigger,

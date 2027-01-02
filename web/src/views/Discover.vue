@@ -2,7 +2,7 @@
 import PaperText from '../ui/PaperText.vue'
 import PdfLinks from '../translation/PdfLinks.vue'
 import { lastCopy } from '../../../contracts/position.ts'
-import { cloudJobs, connection } from '../translation/client.ts'
+import { cloudJobs, connection, uploads } from '../translation/client.ts'
 import { computed, ref, watch, nextTick } from 'vue'
 import {
   ChevronRight,
@@ -69,7 +69,7 @@ const lastPapers = computed(() =>
         .map((paper) => ({
           paper,
           copy: connection.value?.cloud
-            ? lastCopy(cloudJobs.value, paper.card.id, paper.pdfPosition)
+            ? lastCopy(cloudJobs.value, paper.card.id, paper.pdfPosition, uploads.value)
             : undefined,
         }))
     : [],

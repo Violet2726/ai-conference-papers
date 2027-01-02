@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { BookOpen, Columns2, LoaderCircle } from '@lucide/vue'
+import { BookOpen, Columns2, FileText, LoaderCircle } from '@lucide/vue'
 import type { Card } from '../../../contracts/catalog.ts'
 import type { Task } from '../../../contracts/translation.ts'
 import { t, notify } from '../ui/preferences.ts'
-import { connection, getPDF, serviceIssue } from './client.ts'
+import type { PdfKind as Kind } from '../../../contracts/position.ts'
+import { pdfKinds } from '../../../contracts/editions.ts'
+import { connection, getPDF, serviceIssue, uploads } from './client.ts'
 import { openDocument, prepareReader } from './reader.ts'
 import { pdfName, editionLabel, editionRange, modelLabel } from './status.ts'
 
@@ -15,11 +17,8 @@ const props = defineProps<{
   resume?: { kind: Kind; page: number }
 }>()
 const emit = defineEmits<{ pending: [busy: boolean] }>()
-type Kind = 'monolingual' | 'bilingual'
 const choices = computed(() =>
-  (['monolingual', 'bilingual'] as const).filter(
-    (k) => (!props.resume || k === props.resume.kind) && props.task.available_outputs.includes(k),
-  ),
+  pdfKinds(props.task, uploads.value).filter((k) => !props.resume || k === props.resume.kind),
 )
 const opening = ref<Kind>()
 const progress = ref(0)
@@ -49,7 +48,7 @@ async function read(kind: Kind, trigger: EventTarget | null) {
       !controller.signal.aborted &&
       session === connection.value &&
       task.id === props.task.id &&
-      props.task.available_outputs.includes(kind)
+      choices.value.includes(kind)
     )
       openDocument(pdf, task, kind, undefined, props.card, trigger)
   } catch (e) {
@@ -65,13 +64,16 @@ async function read(kind: Kind, trigger: EventTarget | null) {
     :key="kind"
     class="link pdf-link"
     :aria-label="resume ? undefined : pdfName(kind)"
-    :title="resume ? [editionRange(task), modelLabel(task)].join(' · ') : undefined"
+    :title="
+      resume && kind !== 'original' ? [editionRange(task), modelLabel(task)].join(' · ') : undefined
+    "
     :disabled="!!opening || disabled"
     @click="read(kind, $event.currentTarget)"
   >
     <LoaderCircle v-if="opening === kind" class="activity-indicator" />
     <BookOpen v-else-if="kind === 'monolingual'" />
-    <Columns2 v-else />
+    <Columns2 v-else-if="kind === 'bilingual'" />
+    <FileText v-else />
     <span v-if="resume">
       {{ pdfName(kind) }} · {{ editionLabel(task) }} ·
       {{ t('原文第 ' + resume.page + ' 页', 'Source p. ' + resume.page) }}

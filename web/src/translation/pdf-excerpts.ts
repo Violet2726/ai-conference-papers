@@ -1,5 +1,6 @@
 import type { Point, PageLayout } from './page-layout.ts'
-import type { Output, Task } from '../../../contracts/translation.ts'
+import type { PdfKind } from '../../../contracts/position.ts'
+import type { Task } from '../../../contracts/translation.ts'
 import { localCore } from '../data/local.ts'
 
 export type Quote = {
@@ -20,7 +21,7 @@ function run<T>(op: string, data: object) {
 }
 
 export function excerptFile(
-  view: { task: Pick<Task, 'id' | 'source_sha256'>; kind: Exclude<Output, 'text'> },
+  view: { task: Pick<Task, 'id' | 'source_sha256'>; kind: PdfKind },
   first: number,
   pages: number,
 ) {
@@ -29,7 +30,7 @@ export function excerptFile(
     first,
     last: first + pages - 1,
     sha256: view.task.source_sha256,
-    task: view.task.id,
+    task: view.kind === 'original' ? undefined : view.task.id,
   }
 }
 
@@ -55,7 +56,7 @@ export function printedLocation(
   ranges: Range[],
   surface: HTMLElement,
   layout: PageLayout,
-  spread: boolean,
+  kind: PdfKind,
 ): Location | undefined {
   const box = surface.getBoundingClientRect()
   let left = 1,
@@ -74,8 +75,9 @@ export function printedLocation(
     }
   }
   if (left >= right || top >= bottom) return
+  const spread = kind === 'bilingual'
   if (spread && left < 0.5 && right > 0.5) return { side: 'both', point: null }
-  const side = spread && right <= 0.5 ? 'source' : 'translation'
+  const side = kind === 'original' || (spread && right <= 0.5) ? 'source' : 'translation'
   return {
     side,
     point: {

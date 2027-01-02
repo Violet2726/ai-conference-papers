@@ -36,7 +36,7 @@ import AuthorNames from './AuthorNames.vue'
 import PaperText from '../ui/PaperText.vue'
 import PdfEditions from '../translation/PdfEditions.vue'
 import PdfLinks from '../translation/PdfLinks.vue'
-import { connection, cloudJobs, jobFor } from '../translation/client.ts'
+import { connection, cloudJobs, uploads, jobFor } from '../translation/client.ts'
 import { lastCopy } from '../../../contracts/position.ts'
 import AbstractSource from './AbstractSource.vue'
 const props = defineProps<{
@@ -56,7 +56,7 @@ const showCopies = computed(() => connection.value?.cloud && !readerId.value && 
 const ready = computed(() => (showCopies.value && props.sole ? jobFor(card.value.id, 'pdf') : undefined))
 const last = computed(() =>
   showCopies.value && !props.sole && entry.value?.pdfPosition
-    ? lastCopy(cloudJobs.value, card.value.id, entry.value.pdfPosition)
+    ? lastCopy(cloudJobs.value, card.value.id, entry.value.pdfPosition, uploads.value)
     : undefined,
 )
 const checked = computed(() => comparing.value.includes(card.value.id))

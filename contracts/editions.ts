@@ -47,6 +47,27 @@ export function readablePdf(j: Task, now = Date.now()) {
     j.available_outputs.some((k) => k === 'bilingual' || k === 'monolingual')
   )
 }
+// The publisher file shares its job's lifetime. An uploaded source
+// has its own receipt and may have been removed independently.
+export function hasOriginal(job: Task, uploads: Upload[], now = Date.now()) {
+  if (!readablePdf(job, now) || job.source_sha256 === '0'.repeat(64)) return false
+  if (job.source.type === 'paper') return true
+  return (
+    job.source.type === 'upload' &&
+    uploads.some(
+      (u) =>
+        u.upload_id === job.source.upload_id &&
+        u.sha256 === job.source_sha256 &&
+        (!job.source_pages || u.pages === job.source_pages) &&
+        (!u.expires_at || Date.parse(u.expires_at) > now),
+    )
+  )
+}
+export function pdfKinds(job: Task, uploads: Upload[]) {
+  return (['monolingual', 'bilingual', 'original'] as const).filter((k) =>
+    k === 'original' ? hasOriginal(job, uploads) : job.available_outputs.includes(k),
+  )
+}
 export function availablePdfs(jobs: Task[], paper: string, now = Date.now()) {
   return jobs
     .filter((j) => paperOf(j) === paper && readablePdf(j, now))

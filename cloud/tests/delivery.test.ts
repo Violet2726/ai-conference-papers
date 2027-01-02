@@ -466,15 +466,29 @@ test(
         const pdfPosition = { sha256: hash(original), page: 3, at: 12345 }
         await sql`insert into library(owner,collection,key,value,revision,mutation)
           values(${owner},'papers',${paper},${sql.json({ pdfPosition })},1,${randomUUID()})`
-        async function grantPosition() {
-          const result = await artifact(owner, parent.id, 'monolingual')
+        async function grantPosition(kind: 'monolingual' | 'original' = 'monolingual') {
+          const result = await artifact(owner, parent.id, kind)
           assert('url' in result && 'sha256' in result)
-          assert.equal(result.sha256, parent.record.files.monolingual!.sha256)
+          assert.equal(
+            result.sha256,
+            kind === 'original' ? hash(original) : parent.record.files[kind]!.sha256,
+          )
           return 'position' in result ? result.position : undefined
         }
         assert.deepEqual(await grantPosition(), pdfPosition)
+        assert.deepEqual(await grantPosition('original'), pdfPosition)
+        const copy = { id: parent.id, kind: 'monolingual', point: { x: 0.5, y: 0.23 } }
+        const otherPosition = { sha256: hash('other'), page: 8, at: 42 }
+        await sql`update library set value=${sql.json({ pdfPosition: { ...pdfPosition, copy, others: [otherPosition] } })} where owner=${owner} and key=${paper}`
+        assert.deepEqual(await grantPosition(), { ...pdfPosition, copy })
+        assert.deepEqual(await grantPosition('original'), pdfPosition)
+        await assert.rejects(artifact(other, parent.id, 'original'), /NOT_FOUND/)
+        await sql`update jobs set task=jsonb_set(task,'{source_sha256}',to_jsonb(${hash('other')}::text)) where id=${parent.id}`
+        await assert.rejects(artifact(owner, parent.id, 'original'), /ARTIFACT_UNAVAILABLE/)
+        await sql`update jobs set task=jsonb_set(task,'{source_sha256}',to_jsonb(${hash(original)}::text)) where id=${parent.id}`
         await sql`update jobs set task=jsonb_set(task,'{source,paper_id}','"icml-2025-other"') where id=${parent.id}`
         assert.equal(await grantPosition(), undefined)
+        assert.equal(await grantPosition('original'), undefined)
         const prior = {
           ...(await taskFor(owner, parent.id)),
           source: parent.record.task.source,
@@ -482,6 +496,7 @@ test(
         }
         await sql`update jobs set task=${sql.json(prior)} where id=${parent.id}`
         assert.equal(await grantPosition(), undefined)
+        assert.equal(await grantPosition('original'), undefined)
         const { updateModel } = await import('../models.ts')
         await updateModel(owner, {
           action: 'save',

@@ -26,14 +26,21 @@ const test = base.extend<{ person: Reader }, { sql: ReturnType<typeof database> 
     },
     { scope: 'worker' },
   ],
-  person: async ({ sql }, use) => {
+  person: async ({ sql, context }, use) => {
     const [person] = await sql<
       Reader[]
     >`insert into accounts(subject,email) values(${randomUUID()},'reader@example.org') returning id,email,name`
     try {
       await use(person!)
     } finally {
-      await sql`delete from accounts where id=${person!.id}`
+      // A last reading/sync request can outlive the last browser assertion.
+      // Drain handlers while their account still exists and surface any errors.
+      try {
+        for (const page of context.pages()) await page.unrouteAll({ behavior: 'wait' })
+        await context.unrouteAll({ behavior: 'wait' })
+      } finally {
+        await sql`delete from accounts where id=${person!.id}`
+      }
     }
   },
 })
@@ -836,7 +843,7 @@ test('a completed shortcut reads the newest file retention after another device 
 })
 
 // A two-page public fixture with a named jump, a chapter and a web link.
-function paperPdf(prose = false) {
+function paperPdf(prose = false, whole = false) {
   const lines = prose
     ? Array.from(
         { length: 8 },
@@ -859,6 +866,15 @@ function paperPdf(prose = false) {
     '<< /Title (Results) /Parent 9 0 R /Dest [4 0 R /Fit] >>',
     'BT /F1 13 Tf 30 400 Td (Figure 1) Tj 0 -100 Td (Table 2: Timing) Tj 80 -70 Td (x = b) Tj 150 0 Td (\\(3\\)) Tj ET',
   ]
+  if (whole) {
+    objects[1] = objects[1]!.replace('[3 0 R 4 0 R] /Count 2', '[12 0 R 3 0 R 4 0 R 13 0 R] /Count 4')
+    objects.push(
+      '<< /Type /Page /Parent 2 0 R /Contents 14 0 R >>',
+      '<< /Type /Page /Parent 2 0 R /Contents 15 0 R >>',
+      'BT /F1 13 Tf 30 400 Td (Title page) Tj ET',
+      'BT /F1 13 Tf 30 400 Td (Source appendix) Tj ET',
+    )
+  }
   let s = '%PDF-1.7\n'
   let xref = 'xref\n0 ' + (objects.length + 1) + '\n0000000000 65535 f \n'
   for (const [i, entry] of objects.entries()) {
@@ -1444,6 +1460,182 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
   await expect(page.getByLabel('PDF 页码')).toBeEnabled()
   expect(fetched).toHaveLength(reopened)
   expect(fetched.at(-1)).toBe(preprint.id)
+})
+
+test('a whole original and a translated range keep independent places and link source passages', async ({
+  page,
+  person,
+  sql,
+}) => {
+  const source = paperPdf(false, true),
+    part = paperPdf()
+  const checksum = (data: Buffer) => createHash('sha256').update(data).digest('hex')
+  const id = randomUUID()
+  const job = {
+    ...initial(
+      id,
+      {
+        kind: 'pdf',
+        source: { type: 'paper', paper_id: 'icml-2025-x5RQnF7Vw9', snapshot: features.snapshot },
+        pages: { first: 2, last: 3 },
+        model: 'sample',
+        provider_id: 'personal',
+        outputs: ['monolingual', 'bilingual'],
+        limits: features.limits,
+        rights_confirmed: true,
+        target_language: 'zh-CN',
+      },
+      100,
+    ),
+    source_sha256: checksum(source),
+    source_pages: 4,
+    source_version: 'proceedings',
+    status: 'succeeded',
+    artifact_state: 'available',
+    available_outputs: ['monolingual', 'bilingual'],
+  }
+  let mismatch = false
+  let wrongRange = true
+  const calls: string[] = []
+  await page.addInitScript((id) => localStorage.setItem('papers.account-id', id), person.id)
+  await page.route(privateStore + '**', (r) =>
+    r.fulfill({
+      contentType: 'application/pdf',
+      headers: { 'Access-Control-Allow-Origin': '*' },
+      body: wrongRange || new URL(r.request().url()).pathname.endsWith('/original.pdf') ? source : part,
+    }),
+  )
+  await page.route('**/api/**', async (r) => {
+    const req = r.request(),
+      url = new URL(req.url()),
+      path = url.searchParams.get('path')!
+    if (url.pathname === '/api/account')
+      return r.fulfill({ json: path === 'library' ? await sync(person.id, req.postDataJSON()) : person })
+    if (path === 'session')
+      return r.fulfill({
+        json: { features, client_id: person.id, models: [], active: [], recent: [job], uploads: [] },
+      })
+    const kind = path.split('/').at(-1)
+    if (
+      path.startsWith('translations/' + id + '/artifacts/') &&
+      (kind === 'original' || kind === 'monolingual' || kind === 'bilingual')
+    ) {
+      calls.push(kind)
+      const file = wrongRange || kind === 'original' ? source : part
+      return r.fulfill({
+        json: {
+          url: grantUrl(person.id, id, kind),
+          bytes: file.length,
+          sha256: mismatch ? checksum(part) : checksum(file),
+          position: kind === 'original' ? { sha256: job.source_sha256, page: 3, at: 500 } : undefined,
+        },
+      })
+    }
+    return r.fulfill({ status: 404, json: { code: 'NOT_FOUND' } })
+  })
+  await openPaper(page)
+  const reader = page.locator('.pdf-reader')
+  const visible = (label: string) =>
+    expect(reader.locator('canvas')).toHaveAttribute('aria-label', label)
+  await page.locator('.ready-translations').getByRole('button', { name: '原文 PDF' }).click()
+  await visible('原文 PDF · 3')
+  await expect(page.getByLabel('PDF 页码')).toHaveAttribute('max', '4')
+  await expect(reader.locator('.pdf-context')).not.toContainText('sample')
+  await reader
+    .locator('.pdf-selection span')
+    .filter({ hasText: 'Figure 1' })
+    .first()
+    .evaluate((el) => {
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      const selection = window.getSelection()!
+      selection.removeAllRanges()
+      selection.addRange(range)
+    })
+  await button(page, '摘录到笔记').click()
+  const notes = page.getByRole('dialog', { name: '论文笔记' })
+  await notes.getByRole('button', { name: '编辑笔记', exact: true }).click()
+  await expect(notes.getByRole('textbox')).toHaveValue(
+    /#S[0-9a-f]{24}(?:\/[0-9]+)? · 原文第 3 页】\s*“Figure 1”/,
+  )
+  await expect(notes.getByText('已同步', { exact: true })).toBeVisible()
+  await notes.getByRole('button', { name: '关闭', exact: true }).click()
+  // Valid bytes and checksum still cannot prove the page mapping.
+  await button(page, '切换到双语 PDF').click()
+  await expect(reader.getByRole('alert')).toContainText('仍在阅读当前版本')
+  await visible('原文 PDF · 3')
+  wrongRange = false
+  await page.setViewportSize({ width: 320, height: 740 })
+  await button(page, '切换到双语 PDF').click()
+  await visible('双语 PDF · 2')
+  await expect(button(page, '原文')).toHaveAttribute('aria-pressed', 'true')
+  await button(page, '上一页').click()
+  await visible('双语 PDF · 1')
+  await button(page, '论文笔记').click()
+  await notes.locator('summary').filter({ hasText: '回到摘录原页' }).click()
+  await notes.getByRole('button', { name: /原文第 3 页.*Figure 1/ }).click()
+  await visible('双语 PDF · 2')
+  await button(page, '切换到译文 PDF').click()
+  await visible('译文 PDF · 2')
+  await button(page, '论文笔记').click()
+  await expect(notes.locator('summary').filter({ hasText: '回到摘录原页' })).toHaveCount(0)
+  await notes.getByRole('button', { name: '关闭', exact: true }).click()
+  mismatch = true
+  await button(page, '切换到原文 PDF').click()
+  await expect(reader.getByRole('alert')).toBeVisible()
+  await visible('译文 PDF · 2')
+  mismatch = false
+  await button(page, '切换到原文 PDF').click()
+  await visible('原文 PDF · 3')
+  await button(page, '下一页').click()
+  await visible('原文 PDF · 4')
+  const outside = reader.locator('.pdf-context span')
+  await expect(outside).toContainText('此页无译稿，切换至原文第 3 页')
+  expect(
+    await outside.evaluate(
+      (el) => el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth,
+    ),
+  ).toBe(true)
+  const change = button(page, '切换到译文 PDF · 原文第 3 页')
+  await change.focus()
+  await page.keyboard.press('Enter')
+  await visible('译文 PDF · 2')
+  await expect(button(page, '切换到原文 PDF')).toBeFocused()
+  await expect(page.getByLabel('PDF 页码')).toHaveAttribute('max', '2')
+  await button(page, '返回跳转前的位置').click()
+  await visible('译文 PDF · 1')
+  await button(page, '切换到原文 PDF').click()
+  await visible('原文 PDF · 2')
+  await button(page, '返回跳转前的位置').click()
+  await visible('原文 PDF · 4')
+  await button(page, '关闭原文').click()
+  const history = async () =>
+    (
+      await sql`select value->'pdfPosition' as place from library
+    where owner=${person.id} and collection='papers' and key='icml-2025-x5RQnF7Vw9'`
+    )[0]?.place
+  await expect.poll(history).toMatchObject({
+    sha256: job.source_sha256,
+    page: 4,
+    others: [{ first: 2, last: 3, page: 2, copy: { kind: 'monolingual', id } }],
+  })
+  expect(await history()).not.toHaveProperty('copy')
+  await page.goto('/#/')
+  const resume = page.locator('.resume-file button').first()
+  await expect(resume).toContainText('原文 PDF')
+  await resume.click()
+  await visible('原文 PDF · 4')
+  expect(calls).toEqual([
+    'original',
+    'bilingual',
+    'bilingual',
+    'monolingual',
+    'original',
+    'original',
+    'monolingual',
+    'original',
+    'original',
+  ])
 })
 
 test('the PDF library reads across the recent window, requires a fresh grant, and drops removed files', async ({

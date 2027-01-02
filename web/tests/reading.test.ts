@@ -18,7 +18,7 @@ import { reconcile } from '../src/library/exchange.ts'
 import { Core } from '../../paperdata/reader/core.ts'
 import { prepareLocal } from '../src/data/local.ts'
 import { notePreview } from '../src/library/notebook.ts'
-import { excerpts, passage, uniqueHit } from '../src/translation/pdf-excerpts.ts'
+import { excerptFile, excerpts, passage, uniqueHit } from '../src/translation/pdf-excerpts.ts'
 import { pdfSearch } from '../src/translation/pdf-find.ts'
 import { externalLink, resolveDestination } from '../src/translation/navigation.ts'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
@@ -55,6 +55,28 @@ test('a synced PDF quotation is local to the matching file, side and task across
     '【Preprint arXiv 2401.12345v2 · Source p. 12】\n“typi-\ncally”\n\n【机器译文 · 原文第 12 页】\n“表格检索 𝛼”',
   )
   assert.deepEqual(excerpts(pair, notePreview(note)), [])
+  const source = excerptFile(
+    { task: { id: 'another', source_sha256: pair.sha256 }, kind: 'original' },
+    1,
+    24,
+  )
+  assert.deepEqual(
+    excerpts(source, note).map((x) => x.side),
+    ['source'],
+  )
+  assert.equal(
+    passage(
+      source,
+      12,
+      { side: 'source', point, text: 'typi-\ncally' },
+      'Preprint arXiv 2401.12345v2',
+      true,
+    ),
+    original,
+  )
+  assert.throws(() =>
+    passage(source, 12, { side: 'translation', point, text: 'typi-\ncally' }, 'Preprint', true),
+  )
   const results = excerpts(pair, note)
   assert.deepEqual(
     results.map((x) => x.text),
@@ -223,6 +245,48 @@ test('a page revision never displaces the full copy, even across concurrent offl
   assert.throws(() => checkedPdfPosition({ ...progress, others: [progress] }, Number.isSafeInteger))
   assert.throws(() => checkedPdfPosition({ ...progress, first: 8, last: 11 }, Number.isSafeInteger))
 })
+test('a whole original shares the native source bookmark and never inherits a translated excerpt', () => {
+  const selection = { ...translated(), pages: { first: 4, last: 7 } }
+  const point = { x: 0.75, y: 0.16 }
+  const excerpt = savePdfPage(selection, 'monolingual', 3, 10, undefined, point)!
+  assert.equal(pdfStart(selection, excerpt, 'original'), 1)
+  const current = savePdfPage(selection, 'original', 21, 11, excerpt, point)!
+  assert.deepEqual(current, { sha256: digest, page: 21, at: 11, others: [excerpt] })
+  assert.equal(pdfStart(selection, current, 'original'), 21)
+  assert.equal(pdfStart(selection, current, 'monolingual'), 3)
+  assert.deepEqual(pdfPoint(selection, 'monolingual', current), point)
+  assert.equal(pdfPoint(selection, 'original', current), undefined)
+  assert.equal(savePdfPage(selection, 'original', 21, 12, current, point), current)
+  assert.equal(savePdfPage(selection, 'original', 23, 12, current), current)
+  assert.deepEqual(lastCopy([selection], id, current), { task: selection, kind: 'original', page: 21 })
+  const isolated = savePdfPage(selection, 'original', 21, 11)!
+  for (const change of [
+    { source_sha256: 'e'.repeat(64) },
+    { source_match: 'unconfirmed' as const },
+    { artifact_state: 'expired' as const },
+    { source_pages: 20 },
+  ])
+    assert.equal(lastCopy([{ ...selection, ...change }], id, isolated), undefined)
+  const receipt = { upload_id: randomUUID(), sha256: digest, pages: 22, bytes: 4096, expires_at: null }
+  const uploaded: Task = {
+    ...selection,
+    source: { type: 'upload', upload_id: receipt.upload_id, reader_paper_id: id },
+    source_match: 'title',
+  }
+  assert.equal(lastCopy([uploaded], id, isolated), undefined)
+  assert.equal(lastCopy([uploaded], id, isolated, [{ ...receipt, sha256: 'e'.repeat(64) }]), undefined)
+  assert.equal(
+    lastCopy([uploaded], id, isolated, [{ ...receipt, expires_at: '2000-01-01T00:00:00Z' }]),
+    undefined,
+  )
+  assert.equal(lastCopy([uploaded], id, isolated, [receipt])?.kind, 'original')
+  const full = { ...selection, pages: 'all' as const }
+  const complete = savePdfPage(full, 'monolingual', 5, 15, current, point)!
+  assert.equal(pdfPoint(full, 'original', complete), undefined)
+  assert.equal(pdfStart(full, complete, 'original'), 5)
+  assert.equal(savePdfPage(full, 'original', 5, 16, complete)?.copy, undefined)
+})
+
 test('continue reading finds the latest available exact edition across saved ranges', () => {
   const original = translated()
   const selection = { ...translated(), pages: { first: 4, last: 7 } }

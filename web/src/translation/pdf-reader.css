@@ -97,14 +97,19 @@
 }
 .pdf-context {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 0 12px;
   color: var(--dim);
   font-size: 0.8rem;
   line-height: 1.4;
   padding-inline: 10px;
   flex: 1;
   min-width: 0;
+}
+.pdf-context span.outside {
+  display: block;
+  overflow: visible;
 }
 .pdf-context time {
   white-space: nowrap;
@@ -125,7 +130,7 @@
   .pdf-context {
     order: 1;
     flex-basis: 100%;
-    gap: 9px;
+    gap: 0 9px;
   }
 }
 .pdf-context .link {
@@ -148,17 +153,6 @@
   }
   .pdf-context:has(.change-copy) span {
     flex: 1;
-  }
-  .pdf-context:has(.change-copy):has(.return-link) {
-    flex-wrap: wrap;
-    row-gap: 0;
-  }
-  .pdf-context span {
-    font-size: 0.8rem;
-  }
-  .pdf-context:has(.change-copy):has(.return-link) span {
-    order: 3;
-    flex: 1 0 100%;
   }
 }
 .pdf-context .quality-open {
@@ -196,12 +190,9 @@
   .pdf-context .quality-open {
     order: 2;
   }
-  .pdf-context:has(time),
-  .pdf-context:has(.quality-open):has(.pdf-outline) {
-    flex-wrap: wrap;
-    row-gap: 0;
-  }
   .pdf-context:has(time) span,
+  .pdf-context:has(.change-copy):has(.return-link) span,
+  .pdf-context:has(.change-copy) span.outside,
   .pdf-context:has(.quality-open):has(.pdf-outline) span {
     order: 3;
     flex: 1 0 100%;
@@ -371,7 +362,7 @@
   .pdf-reader .pdf-context {
     order: 0;
     flex: 1 1 auto;
-    gap: 8px;
+    gap: 0 8px;
   }
   .pdf-reader .pdf-context span {
     font-size: 12px;

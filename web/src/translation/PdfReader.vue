@@ -34,6 +34,7 @@ import {
   serviceIssue,
   serviceMessage,
   cloudJobs,
+  uploads,
 } from './client.ts'
 import { expired } from '../account/session.ts'
 import { loadModule } from '../ui/assets.ts'
@@ -42,15 +43,16 @@ import { recordPage, documentView, type DocumentView } from './reader.ts'
 import {
   processingOnly,
   pdfName,
+  editionLabel,
   editionParts,
   editionRange,
   modelLabel,
   copyTime,
   outputName,
 } from './status.ts'
-import { availablePdfs, locatedReasons } from '../../../contracts/editions.ts'
+import { availablePdfs, pdfKinds, locatedReasons } from '../../../contracts/editions.ts'
 import { linkLayer, resolveDestination, type Chapter, type Destination } from './navigation.ts'
-import { mirrorPoint } from '../../../contracts/position.ts'
+import { mirrorPoint, pdfScope, type PdfKind } from '../../../contracts/position.ts'
 import { paintPage } from './pdf-page.ts'
 import type { Point, PageLayout } from './page-layout.ts'
 
@@ -73,7 +75,8 @@ const editions = computed(() =>
 )
 const selectedTime = computed(() => copyTime(task, editions.value))
 const url = ref(URL.createObjectURL(view.value.file))
-const alternate = computed<DocumentView['kind']>(() => (spread.value ? 'monolingual' : 'bilingual'))
+const alternatives = computed(() => pdfKinds(task, uploads.value).filter((k) => k !== kind.value))
+const pendingKind = ref<PdfKind>()
 const switching = shallowRef<AbortController>()
 const readerIssue = ref('')
 const dialog = ref<HTMLDialogElement>(),
@@ -85,17 +88,48 @@ const pages = ref(0),
   page = ref(start),
   busy = ref(true),
   error = ref(false)
-const firstPage = task.pages && task.pages !== 'all' ? task.pages.first : 1
-const sourcePage = computed(() => page.value + firstPage - 1)
+const excerpt = pdfScope(task)
+const firstOf = (k: PdfKind) => (k === 'original' ? 1 : (excerpt.first ?? 1))
+function checkPages(doc: PDFDocumentProxy, k: PdfKind) {
+  // Older tasks may have no total count. A source must still contain
+  // the whole published range. Two full editions must have equal length.
+  const expected =
+    k !== 'original' && excerpt.first
+      ? excerpt.last - excerpt.first + 1
+      : (task.source_pages ?? (!excerpt.first ? pages.value : 0))
+  if (
+    (expected && doc.numPages !== expected) ||
+    (k === 'original' && excerpt.last && doc.numPages < excerpt.last)
+  )
+    throw Error('PDF_RENDER_FAILED')
+}
+const firstPage = computed(() => firstOf(kind.value))
+const sourcePage = computed(() => page.value + firstPage.value - 1)
+function covered(source: number) {
+  return excerpt.first ? Math.max(excerpt.first, Math.min(excerpt.last, source)) : source
+}
+const boundary = computed(() => {
+  const target = covered(sourcePage.value)
+  if (target !== sourcePage.value) return t('原文第 ' + target + ' 页', 'Source p. ' + target)
+})
+function switchName(next: PdfKind) {
+  const name = t('切换到', 'Switch to ') + pdfName(next)
+  return boundary.value ? name + ' · ' + boundary.value : name
+}
 const contextLabel = computed(() => {
-  if (!small.value || firstPage === 1 || pages.value <= 1) return editionRange(task)
+  if (kind.value === 'original') {
+    if (boundary.value)
+      return t('此页无译稿，切换至', 'No translation here. Switch to ') + boundary.value
+    return (small.value ? t('原文 · ', 'Original · ') : '') + editionLabel(task)
+  }
+  if (!small.value || firstPage.value === 1 || pages.value <= 1) return editionRange(task)
   const parts = editionParts(task)
   const at = t('原文第 ', 'Source p. ') + sourcePage.value + t(' 页', '')
   // The footer already shows the PDF number. Keep the source position
   // visible even if a long upload name takes up the rest of the row.
   parts.pop()
-  const last = firstPage + pages.value - 1
-  parts.splice(1, 0, at + ' (' + firstPage + '–' + last + ')')
+  const last = firstPage.value + pages.value - 1
+  parts.splice(1, 0, at + ' (' + firstPage.value + '–' + last + ')')
   return parts.join(' · ')
 })
 const indexDocument = shallowRef<PDFDocumentProxy>()
@@ -251,10 +285,10 @@ function checkPage(target: number) {
 }
 
 function locate(ranges: Range[]) {
-  if (layout && surface.value) return printedLocation(ranges, surface.value, layout, spread.value)
+  if (layout && surface.value) return printedLocation(ranges, surface.value, layout, kind.value)
 }
 function openQuote(quote: Quote) {
-  const target = quote.page - firstPage + 1
+  const target = quote.page - firstPage.value + 1
   if (!current || busy.value || switching.value || target < 1 || target > pages.value) return
   if (finding.value) toggleSearch()
   back.value.push(comparisonSpot())
@@ -318,16 +352,23 @@ watch(expired, (v) => {
   if (v) close()
 })
 
-function matchingSpot(before: Spot, fromSpread: boolean): Spot {
-  const { x } = mirrorPoint(before, fromSpread)
-  const ratio = fromSpread ? 0.5 : 2
+function matchingSpot(before: Spot, from: PdfKind, to: PdfKind): Spot {
+  if (from === to) return before
+  const source = firstOf(from) + before.page - 1
+  const dest = to === 'original' ? source : covered(source)
+  const page = dest - firstOf(to) + 1
+  // The source occupies the left half of a bilingual sheet. Outside a
+  // translated range, announce the boundary and start at the top of it.
+  const wide = to === 'bilingual'
+  const anchor = dest === source ? before : { x: 0.5, y: 0, zoom: before.zoom }
+  const single = from === 'bilingual' ? mirrorPoint(anchor, true).x : anchor.x
+  const x = wide ? ((from === 'original' ? 0 : 1) + single) / 2 : single
+  const ratio = from === 'bilingual' ? 0.5 : wide ? 2 : 1
   // On desktop keep an overview an overview. A manual zoom is physical
   // magnification of a source page, independent of the width of a spread.
   const z =
-    before.zoom <= 1
-      ? before.zoom
-      : Math.max(1, Math.min(scales(!fromSpread).at(-1)!, before.zoom * ratio))
-  return { ...before, x, zoom: z }
+    before.zoom <= 1 ? before.zoom : Math.max(1, Math.min(scales(wide).at(-1)!, before.zoom * ratio))
+  return { ...anchor, page, x, zoom: z }
 }
 
 type Replacement = { view: DocumentView; doc: PDFDocumentProxy; load: PDFDocumentLoadingTask }
@@ -377,9 +418,19 @@ function park(root: HTMLElement, canvas: HTMLCanvasElement | null, width: number
   }
   if (current) void current.load.destroy().catch(() => {})
 }
+// Full-source links may land outside a translation. Keep the two
+// histories independent, including after the rendered page is evicted.
+let otherHistory: { kind: PdfKind; spots: Spot[] } | undefined
 function activate(copy: Replacement) {
   if (finding.value) toggleSearch()
-  back.value = back.value.map((item) => matchingSpot(item, spread.value))
+  const next = copy.view.kind
+  if (excerpt.first && (kind.value === 'original' || next === 'original')) {
+    const incoming = otherHistory
+    if (boundary.value) back.value.push(comparisonSpot())
+    otherHistory = { kind: kind.value, spots: back.value }
+    back.value = incoming ? incoming.spots.map((s) => matchingSpot(s, incoming.kind, next)) : []
+  } else back.value = back.value.map((s) => matchingSpot(s, kind.value, next))
+  pages.value = copy.doc.numPages
   URL.revokeObjectURL(url.value)
   url.value = URL.createObjectURL(copy.view.file)
   view.value = documentView.value = copy.view
@@ -422,7 +473,7 @@ async function draw(spot: Spot, copy?: Replacement, quote?: Quote) {
             spot.zoom,
             wide,
             signal,
-            firstPage === 1 && spot.page === 1,
+            firstOf(nextKind) === 1 && spot.page === 1,
           ),
           interrupted,
         ])
@@ -436,7 +487,7 @@ async function draw(spot: Spot, copy?: Replacement, quote?: Quote) {
     // The file, page, annotation layer and download target change together,
     // after the first successful paint of the requested edition.
     if (copy) {
-      spot = matchingSpot(comparisonSpot(), spread.value)
+      spot = matchingSpot(comparisonSpot(), kind.value, nextKind)
       clearTimeout(releaseTimer)
       opposite = undefined
       park(root, oldCanvas, v.clientWidth, copy.view.file)
@@ -787,17 +838,19 @@ async function prepare(file: Blob, signal?: AbortSignal) {
     worker.onerror = worker.onmessageerror = null
   }
 }
-async function swap() {
+async function swap(next: PdfKind, event: MouseEvent) {
   const session = connection.value
-  const next = alternate.value
-  if (switching.value || busy.value || !session?.cloud || !task.available_outputs.includes(next)) return
+  if (switching.value || busy.value || !session?.cloud || !alternatives.value.includes(next)) return
+  const before = kind.value
+  const restoreFocus = event.detail === 0
+  pendingKind.value = next
   const controller = (switching.value = new AbortController())
   readerIssue.value = ''
   let pending: PDFDocumentLoadingTask | undefined
   try {
     const { file } = await getPDF(task, next, controller.signal)
     if (closed || controller.signal.aborted || connection.value !== session) return
-    const target = matchingSpot(comparisonSpot(), spread.value)
+    const target = matchingSpot(comparisonSpot(), kind.value, next)
     if (
       opposite &&
       opposite.view.file === file &&
@@ -813,9 +866,9 @@ async function swap() {
     const opened = await prepare(file, controller.signal)
     pending = opened.load
     if (closed || controller.signal.aborted || connection.value !== session) return
-    if (opened.doc.numPages !== pages.value) throw Error('PDF_RENDER_FAILED')
+    checkPages(opened.doc, next)
     const copy = { ...view.value, file, kind: next, name: outputName(task, undefined, next) }
-    await draw(matchingSpot(comparisonSpot(), spread.value), { ...opened, view: copy })
+    await draw(matchingSpot(comparisonSpot(), kind.value, next), { ...opened, view: copy })
   } catch (e) {
     forget()
     if (!closed && !controller.signal.aborted)
@@ -829,6 +882,18 @@ async function swap() {
   } finally {
     if (pending && pending !== current?.load) void pending.destroy().catch(() => {})
     switching.value = undefined
+    pendingKind.value = undefined
+    if (restoreFocus && !closed) {
+      await nextTick()
+      // The previous switch is replaced when the new rendering is ready.
+      // Let a keyboard reader compare again without tabbing from the top.
+      if (document.activeElement === document.body || document.activeElement === dialog.value)
+        dialog.value
+          ?.querySelector<HTMLButtonElement>(
+            '[data-switch="' + (kind.value === next ? before : next) + '"]',
+          )
+          ?.focus({ preventScroll: true })
+    }
   }
 }
 async function load(restarted = false): Promise<void> {
@@ -840,6 +905,7 @@ async function load(restarted = false): Promise<void> {
       release()
       return
     }
+    checkPages(current.doc, kind.value)
     pages.value = current.doc.numPages
     page.value = retrySpot?.page ?? (start <= pages.value ? start : 1)
     let width = viewport.value!.clientWidth
@@ -883,6 +949,8 @@ function remember() {
   clearTimeout(scrollTimer)
   if (!dirty || !layout || !view.value.card || !previous || closed) return
   dirty = false
+  // Originals sync by page. Scrolling within one needs no additional write.
+  if (kind.value === 'original') return
   const { x, y } = lastAnchor ?? currentView()
   // Keep the original point when the entire page fits on a larger display.
   // Quantize tiny subpixel differences between rendering engines.
@@ -940,7 +1008,13 @@ onBeforeUnmount(() => {
     >
       <div class="pdf-top">
         <header>
-          <button class="icon" :aria-label="t('关闭译稿', 'Close PDF')" @click="close"><X /></button>
+          <button
+            class="icon"
+            :aria-label="t(kind === 'original' ? '关闭原文' : '关闭译稿', 'Close PDF')"
+            @click="close"
+          >
+            <X />
+          </button>
           <div v-if="small" class="pdf-crop" role="group" :aria-label="t('阅读区域', 'View area')">
             <button :aria-pressed="zoom === 1" @click="magnify('full')">{{ t('整页', 'Full') }}</button>
             <button v-if="!spread" :aria-pressed="zoom === reading" @click="focusSide('right')">
@@ -986,18 +1060,27 @@ onBeforeUnmount(() => {
             </button>
             <button
               class="link change-copy"
-              v-if="task.available_outputs.includes(alternate)"
-              :aria-label="t('切换到', 'Switch to ') + pdfName(alternate)"
+              v-for="alternate in alternatives"
+              :key="alternate"
+              :data-switch="alternate"
+              :aria-label="switchName(alternate)"
+              :title="switchName(alternate)"
               :disabled="!!switching || !pages || busy || error"
-              @click="swap"
+              @click="swap(alternate, $event)"
             >
-              <LoaderCircle v-if="switching" class="activity-indicator" />
-              <ArrowLeftRight v-else />
-              {{ alternate === 'monolingual' ? t('译文版', 'Translation') : t('双语版', 'Bilingual') }}
+              <LoaderCircle v-if="pendingKind === alternate" class="activity-indicator" />
+              <ArrowLeftRight v-else-if="alternatives.length === 1" />
+              {{
+                alternate === 'original'
+                  ? t('原文版', 'Original')
+                  : alternate === 'monolingual'
+                    ? t('译文版', 'Translation')
+                    : t('双语版', 'Bilingual')
+              }}
             </button>
             <button
               class="link quality-open"
-              v-if="task.quality?.reasons.length && pages"
+              v-if="kind !== 'original' && task.quality?.reasons.length && pages"
               aria-haspopup="dialog"
               :title="t('译稿核对', 'Translation review')"
               :aria-label="t('译稿核对', 'Translation review')"
@@ -1014,7 +1097,8 @@ onBeforeUnmount(() => {
               <ListChecks />
               {{ t('核对', 'Review') }}
             </button>
-            <span :title="editionRange(task) + ' · ' + modelLabel(task)">
+            <span v-if="kind === 'original'" :class="{ outside: boundary }">{{ contextLabel }}</span>
+            <span v-else :title="editionRange(task) + ' · ' + modelLabel(task)">
               {{ contextLabel }}
               <template v-if="!small">· {{ modelLabel(task) }}</template>
               <template v-else-if="task.profile_version && editions.length > 1">
@@ -1172,7 +1256,11 @@ onBeforeUnmount(() => {
     @close="indexDocument = undefined"
     @select="chooseEntry"
   />
-  <Modal v-if="reviewing" :title="t('译稿核对', 'Translation review')" @close="reviewing = false">
+  <Modal
+    v-if="reviewing && kind !== 'original'"
+    :title="t('译稿核对', 'Translation review')"
+    @close="reviewing = false"
+  >
     <div class="pdf-review">
       <p class="hint">
         {{ editionRange(task) }} ·

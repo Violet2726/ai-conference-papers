@@ -1,4 +1,5 @@
 import { connection, paperOf } from './client.ts'
+import type { PdfKind } from '../../../contracts/position.ts'
 import { editionOf } from '../../../contracts/editions.ts'
 
 import { t, language } from '../ui/preferences.ts'
@@ -30,7 +31,7 @@ export function documentName(task: Task, file: ReceiptFile, paper?: Card) {
     .filter(Boolean)
     .join(' · ')
 }
-export function outputName(task: Task, file: ReceiptFile, kind: Output) {
+export function outputName(task: Task, file: ReceiptFile, kind: Output | 'original') {
   const base = sourceName(task, file)
     ?.replace(/\.pdf$/i, '')
     .trim()
@@ -50,6 +51,10 @@ export function outputName(task: Task, file: ReceiptFile, kind: Output) {
       : task.source_version === 'review'
         ? 'OpenReview'
         : task.source_version
+  if (kind === 'original')
+    return (
+      [stem, edition, 'original', task.source_sha256.slice(0, 12)].filter(Boolean).join('-') + '.pdf'
+    )
   // A retranslation can have exactly the same source, page range and profile.
   // Keep the creation time stable across devices, without exposing the account or service URL.
   const created = new Date(task.created_at)
@@ -63,7 +68,8 @@ export function outputName(task: Task, file: ReceiptFile, kind: Output) {
   )
 }
 
-export function pdfName(kind: Exclude<Output, 'text'>) {
+export function pdfName(kind: PdfKind) {
+  if (kind === 'original') return t('原文 PDF', 'Original PDF')
   return kind === 'bilingual' ? t('双语 PDF', 'Bilingual PDF') : t('译文 PDF', 'Translated PDF')
 }
 export function briefStatus(item: Task) {
