@@ -254,7 +254,9 @@ def test_delivery_requires_real_reader_checkpoints_and_no_skipped_cases(tmp_path
     reviews.write_text(json.dumps(reports))
     with pytest.raises(ValueError, match="Full offline review_current"):
         verify(tmp_path, True)
-    manifest.write_text(json.dumps(rows).replace("Full offline review_other", "Full offline review_current"))
+    manifest.write_text(
+        json.dumps(rows).replace("Full offline review_other", "Full offline review_current")
+    )
     verify(tmp_path, True)
     manifest.write_text(json.dumps(rows))
     reports["Full"]["reasons"] = [{"code": "pdf_math_symbols", "source_pages": [1]}]
