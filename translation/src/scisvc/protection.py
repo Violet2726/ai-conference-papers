@@ -9,6 +9,7 @@ from decimal import Decimal
 from scisvc.errors import ServiceError
 from scisvc.literals import _literal_spans, _visible_stream
 from scisvc.quality.results import score_bindings
+from scisvc.references import EN_NOUN
 from scisvc.text_shape import (
     AUTHOR_CITATIONS,
     CODE_PATTERN,
@@ -45,7 +46,6 @@ from scisvc.text_shape import (
 from scisvc.vocabulary import (
     FUNCTION_WORDS,
     REFERENCE_LABEL_WORDS,
-    REFERENCE_NAMES,
     RESIDUAL_ENGLISH_WORDS,
 )
 
@@ -348,10 +348,9 @@ def introduced_name(title: str, body: str, *, monospace: Iterable[str] = ()) -> 
     return name if introduction else ""
 
 
-_REF_NOUN = "|".join(sorted(REFERENCE_NAMES, key=len, reverse=True))
 _LOCATOR = r"(?:\d+(?:\.\d+)*|\(\d+(?:\.\d+)*\))"
 _REFERENCE_LIST = re.compile(
-    rf"""(?<![/"“'])\b(?i:{_REF_NOUN})(?P<plural>[sS]?)\.?\s*"""
+    rf"""(?<![/"“'])\b(?i:{EN_NOUN})(?P<plural>[sS]?)\.?\s*"""
     rf"(?P<series>{_LOCATOR}(?:,\s*{_LOCATOR}){{1,7}}"
     rf"(?P<join>,?\s+(?P<word>and|or)\s+){_LOCATOR})(?![\w%‰/-]|[.,]\d)"
 )

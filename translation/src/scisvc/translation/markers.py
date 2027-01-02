@@ -11,6 +11,7 @@ from scisvc.literals import specimen
 from scisvc.protection import named_slot
 from scisvc.quality.results import misplaced_results
 from scisvc.quality.rich_text import enclosed_phrases
+from scisvc.references import DISPLAY_KIND, display_label
 from scisvc.text_shape import (
     CAPTION_LAYOUTS,
     CAPTION_PREFIX,
@@ -52,7 +53,7 @@ class Prose:
 
 _STYLE_EDGE = re.compile(r"""(?:</style>|<style id=['"]\d+['"]>)+""")
 _NUMBERED_RUN = re.compile(rf"\(({MARKER_PATTERN.pattern})\)\s*({MARKER_PATTERN.pattern})")
-_REFERENCE_EN = re.compile(rf"\b(Table|Fig(?:ure)?\.?)\s*({MARKER_PATTERN.pattern})")
+_REFERENCE_EN = re.compile(rf"{DISPLAY_KIND}\s*({MARKER_PATTERN.pattern})")
 
 
 def _caption_start(body: str, markers: dict[str, str]) -> tuple[str, str] | None:
@@ -64,7 +65,7 @@ def _caption_start(body: str, markers: dict[str, str]) -> tuple[str, str] | None
     kind, token = head.groups()
     if not CAPTION_PREFIX.fullmatch(f"{kind} {markers.get(token, '')}{stop[1]}"):
         return None
-    label = "表" if kind == "Table" else "图"
+    label = display_label(kind)
     separator = "：" if stop[1] == ":" else ". "
     return label + " " + token + separator, body[head.end() + stop.end() :]
 
@@ -391,7 +392,7 @@ def _restore_reference_kind(candidate: str, source: str, markers: dict[str, str]
     for kind, token in _REFERENCE_EN.findall(source):
         number = RICH_TAG_PATTERN.sub("", markers.get(token, "")).strip()
         if re.fullmatch(r"[1-9][0-9]{0,3}", number):
-            label = "表" if kind == "Table" else "图"
+            label = display_label(kind)
             labels[token] = label, number
             kinds.setdefault(number, set()).add(label)
 

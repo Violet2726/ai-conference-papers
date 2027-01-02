@@ -581,3 +581,43 @@ def test_parenthetical_material_cannot_turn_a_score_or_identifier_into_a_count()
         "We compared 3 (large) out of 8.5 points.",
     ):
         _validate_part_whole_relations(source, "另外 3 组中的 8 项数据另行比较。")
+
+
+@pytest.mark.parametrize(
+    ("source", "faithful", "wrong"),
+    [
+        (
+            "The split (see Table <style id='2'>6</style>) has 15 scenes.",
+            "这 15 个场景的划分见表格 <style id='2'>6</style>。",
+            "这 15 个场景的划分为 <style id='2'>6</style>。",
+        ),
+        (
+            "Table 5 and Ta- ble 5 use separate panels.",
+            "表 5 和表 5 使用不同面板。",
+            "图 5 和表 5 使用不同面板。",
+        ),
+        (
+            "See Fig. 7 and Table 3 for ablations.",
+            "消融实验见表 3 和图 7。",
+            "消融实验见表 7 和图 3。",
+        ),
+        (
+            "The measurements in Figure 6 agree with Figure 8.",
+            "测量结果见图 8 和 6，两者一致。",
+            "测量结果见图 8，6 次实验结果一致。",
+        ),
+    ],
+)
+def test_figures_and_tables_keep_their_own_locators(source, faithful, wrong):
+    _validate_preserved_numbers(source, faithful)
+    with pytest.raises(ServiceError) as problem:
+        _validate_preserved_numbers(source, wrong)
+    assert problem.value.code == "PROTECTED_CONTENT_MISMATCH"
+    assert problem.value.details["missing_reference_count"] > 0
+
+
+def test_numbered_callouts_exclude_other_quantities_and_keep_retained_captions():
+    _validate_preserved_numbers("Table 4: Metrics", "Table 4: Metrics")
+    _validate_preserved_numbers("Figure 2: Metrics", "图 2：指标")
+    _validate_preserved_numbers("In Figure 4, 5 rows match.", "有 5 行符合条件（见图 4）。")
+    _validate_preserved_numbers("The table 3.5% wider than before.", "该表比先前宽 3.5%。")

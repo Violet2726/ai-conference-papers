@@ -278,6 +278,11 @@ def value_feedback(details: dict) -> tuple[list[str], int, int]:
 
 
 def quantity_feedback(details: dict) -> str:
+    if details.get("missing_reference_count"):
+        return (
+            " Keep each figure or table label with its own numbered marker. "
+            "Do not turn a cross-reference into a count."
+        )
     if details.get("part") and details.get("whole"):
         return (
             " A part and its whole were reversed. For a subset out of a total, name the "

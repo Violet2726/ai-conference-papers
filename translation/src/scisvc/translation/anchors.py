@@ -10,6 +10,7 @@ from os.path import commonprefix
 
 import pymupdf
 
+from scisvc.references import REFERENCE_ID, REFERENCE_NOUNS, compact_label, reference_noun
 from scisvc.text_normalization import comparison_surface
 from scisvc.text_shape import CITATION_YEAR, LIST_GLYPHS, NUMERIC_CITATION
 from scisvc.translation.contents import contents_rows
@@ -28,26 +29,6 @@ def _rect_overlap_fraction(
         return 0.0
     area = max(1.0, (rect[2] - rect[0]) * (rect[3] - rect[1]))
     return width * height / area
-
-
-def _compact(label: str) -> str:
-    return "".join(unicodedata.normalize("NFKC", label).replace("。", ".").split())
-
-
-_NOUNS = {noun for aliases in REFERENCE_NAMES.values() for noun in aliases}
-_IDENTIFIER = r"(?:[A-Z]|\d+)(?:\.\d+)*[a-z]?"
-
-
-# References can enumerate several links under one noun. Resolve
-# the elided noun in both languages using the same vocabulary as a
-# standalone reference. A change of noun or sentence ends the list.
-_EN_NOUN = "|".join(sorted(REFERENCE_NAMES, key=len, reverse=True))
-_ZH_NOUN = "|".join(sorted(_NOUNS, key=len, reverse=True))
-_LIST_HEAD = re.compile(
-    rf"(?P<noun>(?<![A-Za-z])(?i:{_EN_NOUN})[sS]?\.?|{_ZH_NOUN})"
-    rf"(?:\s*+(?:\(\s*+{_IDENTIFIER}\s*+\)|{_IDENTIFIER})\s*+"
-    r"(?:(?:,\s*+)?\b(?i:and|or)\b|[、,和与及或])){1,8}\s*+\(?\s*$"
-)
 
 
 _YEAR = re.compile(CITATION_YEAR + r"(?![0-9A-Za-z])")
@@ -82,7 +63,7 @@ def wrapped_citation(left: str, right: str, after: str) -> str:
 
 def _referrer(label: str, before: str, after: str, *, colored: bool = False) -> str:
     """Identity printed outside an internal link, such as Section 3 vs Theorem 3."""
-    if not re.fullmatch(_IDENTIFIER, label):
+    if not re.fullmatch(REFERENCE_ID, label):
         return ""
     if _YEAR.fullmatch(label):
         # A PDF can split the final surname at a discretionary hyphen.
@@ -101,38 +82,7 @@ def _referrer(label: str, before: str, after: str, *, colored: bool = False) -> 
         subject := re.search(r"(?<![A-Za-z0-9_])([A-Z]+)\s*\(\s*$", before)
     ):
         return "(" + subject[1] + ")"
-    # A line can wrap in the middle of the reference noun.
-    before = re.sub(r"(?<=[A-Za-z])-\s+(?=[a-z])", "", before)
-    if series := _LIST_HEAD.search(before):
-        before = before[: series.end("noun")]
-    prefix = before.rstrip(" .(")
-    if (
-        after.lstrip().startswith("节")
-        or prefix.endswith("§")
-        or (prefix.endswith("第") and re.match(r"\s*[A-Z][A-Z0-9-]+\s*节", after))
-    ):
-        return "节"
-    if match := re.search(r"[A-Za-z]+$", prefix):
-        if not match.start() and after.startswith(":"):
-            return ""
-        names = REFERENCE_NAMES.get(match[0].casefold().removesuffix("s"))
-        return names[0] if names else ""
-    prefix = _compact(prefix)
-    suffix = _compact(after)
-    for names in REFERENCE_NAMES.values():
-        if prefix.endswith(names):
-            # A Chinese caption usually starts with a label and stop, but a
-            # sentence can wrap immediately before a colored cross-reference.
-            if prefix in names and (
-                after.startswith(":") or (not colored and after.startswith(("。", ".")))
-            ):
-                return ""
-            return names[0]
-    # A proof heading may put its numbered statement before the noun.
-    for names in REFERENCE_NAMES.values():
-        if any(suffix.startswith((noun + "的证明", noun + "的重述")) for noun in names):
-            return names[0]
-    return ""
+    return reference_noun(before, after, anchor=True, colored=colored)
 
 
 def identified_reference(word: str, context: tuple[str, str, str]) -> bool:
@@ -140,7 +90,7 @@ def identified_reference(word: str, context: tuple[str, str, str]) -> bool:
     before, after, _ = context
     owner = _referrer(word, before, after)
     if owner:
-        return owner in _NOUNS or bool(_YEAR.fullmatch(word) and len(owner) >= 3)
+        return owner in REFERENCE_NOUNS or bool(_YEAR.fullmatch(word) and len(owner) >= 3)
     return bool(
         _following_year(after)
         and re.fullmatch(r"[A-ZÀ-ÖØ-Þ][\w’'.-]+(?:\s+et\s+al\.?)?", word)
@@ -166,7 +116,7 @@ def _translated_refs(original: str, label: str) -> tuple[str, ...]:
         re.fullmatch(r"[A-Z][^\W\d_]+", comparison_surface(name)) for name in pair
     ):
         return tuple(pair[0] + c + pair[1] for c in (" 和 ", " 与 "))
-    match = re.fullmatch(rf"([A-Za-z]+)\.?({_IDENTIFIER})", label)
+    match = re.fullmatch(rf"([A-Za-z]+)\.?({REFERENCE_ID})", label)
     if not match:
         return ()
     name, number = match.groups()
@@ -487,7 +437,7 @@ class PageSearch:
             and len(before) < 24
             and adjacent(self.lines[index - 1][3], bounds)
             and (
-                before.strip() not in _NOUNS
+                before.strip() not in REFERENCE_NOUNS
                 or self.lines[index - 1][1].rstrip().endswith(("见", "参阅"))
             )
         ):
@@ -600,7 +550,7 @@ class PageSearch:
 
     def _occurrences(self, label: str):
         """One clickable area per printed line, with the original word boundary at a wrap."""
-        words = [_compact(word) for word in label.split()]
+        words = [compact_label(word) for word in label.split()]
         needle = "".join(words)
         breaks = list(accumulate(map(len, words[:-1])))
         # PDF extraction may insert a space immediately before a
@@ -625,7 +575,7 @@ class PageSearch:
                         yield ((index, len(text) - i, len(text)), (index + 1, 0, len(needle) - i))
 
     def _matches(self, label: str, *, group: str = "", reference: bool = False):
-        needle = _compact(label)
+        needle = compact_label(label)
         if not needle or not any(c.isalnum() for c in needle):
             return {}
         cache_key = (label, group, reference)
@@ -641,7 +591,7 @@ class PageSearch:
                 reference
                 and at == 0
                 and last_text[end : end + 1] in {"", ":", "."}
-                and not re.fullmatch(_IDENTIFIER, needle)
+                and not re.fullmatch(REFERENCE_ID, needle)
             ):
                 continue
             first, last = pos[at][0], last_pos[end - 1][0] + 1
@@ -737,7 +687,7 @@ class PageSearch:
         self, target: dict, rect, label: str, colors: set[int], context: tuple[str, str, str]
     ) -> Anchor:
         original = label.strip()
-        label = _compact(original)
+        label = compact_label(original)
         reduced = label.strip(".,;:)]}([{")
         weak = False
         matches = set()
@@ -808,7 +758,7 @@ class PageSearch:
                 weak = (
                     internal
                     and not matched_group
-                    and _anchor_is_weak(label, reduced=label != _compact(spelling))
+                    and _anchor_is_weak(label, reduced=label != compact_label(spelling))
                 )
                 matches = {box for box, score in ranked.items() if score == best}
                 break

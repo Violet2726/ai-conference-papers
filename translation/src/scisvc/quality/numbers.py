@@ -6,6 +6,7 @@ from collections import Counter
 from scisvc.errors import ServiceError
 from scisvc.protection import localized_counts, separate_model_name
 from scisvc.quality.rich_text import flatten_rich_text
+from scisvc.references import missing_callouts
 from scisvc.text_normalization import normalize_rate_units
 from scisvc.text_shape import (
     DOTTED_LEADERS_PATTERN,
@@ -526,6 +527,13 @@ def _validate_preserved_numbers(source: str, translated: str) -> None:
         )
     _validate_numeric_attachments(source_text, translated_text, excused_month_numbers)
     _validate_part_whole_relations(source_text, translated_text)
+    if missing := missing_callouts(source_text, translated_text):
+        raise ServiceError(
+            "PROTECTED_CONTENT_MISMATCH",
+            "The translation lost a numbered table or figure reference.",
+            422,
+            details={"missing_reference_count": missing},
+        )
     source_urls = Counter(URL_PATTERN.findall(source))
     translated_urls = Counter(URL_PATTERN.findall(translated))
     if source_urls != translated_urls:
