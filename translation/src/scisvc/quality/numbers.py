@@ -59,7 +59,17 @@ def numeric_tokens(text: str) -> list[str]:
     return NUMBER_PATTERN.findall(localized_counts(normalize_rate_units(visible)))
 
 
-_PART_WHOLE = re.compile(r"(?<!\d)(\d[\d,]*)\s+out of\s+(?:the\s+)?(\d[\d,]*)(?!\d)")
+# Match a complete integer, excluding the tail of a score, a model version
+# or a grouped count. A sentence comma does not belong to its last number.
+_COUNT = r"(?<![A-Za-z0-9_@./+-])(?<!\d,)\d+(?:,\d{3})*(?![\dA-Za-z_/%‰]|[.,]\d)"
+# An attached enumeration can itself include numbers in identifiers. Keep
+# its contents available to every other check and never cross a clause.
+_ITEMS = r"(?:\([^()（）;；。!！?？\n]{1,192}\)|（[^()（）;；。!！?？\n]{1,192}）)"
+_PART_WHOLE = re.compile(rf"({_COUNT})(?:\s*{_ITEMS})?\s+out of\s+(?:the\s+)?({_COUNT})")
+_PHRASE = r"[^\d，。；：,;()（）\n]{0,8}"
+_WHOLE_PART = re.compile(
+    rf"({_COUNT})(?:{_PHRASE}{_ITEMS})?{_PHRASE}中的[^\d，。；：,;()（）\n]{{0,4}}({_COUNT})"
+)
 
 
 # A value and the attachment glued to it are one claim: "8k celebrity
@@ -282,30 +292,16 @@ def _validate_numeric_attachments(
 
 
 def _validate_part_whole_relations(source_text: str, translated_text: str) -> None:
-    # "21 out of 27 datasets" rendered as 「21 个数据集中的 27 个」
-    # keeps every number and marker in order, so value fidelity
-    # passes while the relation inverts -- the part becomes the
-    # whole. The construction has one faithful Chinese shape, whole
-    # first (「27 个中的 21 个」) or a bare ratio, so the flipped
-    # shape is decidable without judging the rest of the sentence.
-    # Only the tight idiom counts: the part, a short measure phrase,
-    # 中的， then the whole. A correct rendering of the same pair
-    # anywhere in the row discharges the check, since a paragraph
-    # may state several part-whole relations.
-    for part, whole in _PART_WHOLE.findall(source_text):
-        if part == whole:
-            continue
-        flipped = re.search(
-            rf"(?<!\d){re.escape(part)}(?!\d)[^\d，。；：]{{0,8}}中的[^\d，。；：]{{0,4}}"
-            rf"(?<!\d){re.escape(whole)}(?!\d)",
-            translated_text,
-        )
-        correct = re.search(
-            rf"(?<!\d){re.escape(whole)}(?!\d)[^\d，。；：]{{0,8}}中的[^\d，。；：]{{0,4}}"
-            rf"(?<!\d){re.escape(part)}(?!\d)",
-            translated_text,
-        )
-        if flipped and not correct:
+    # "21 out of 27" and "27 个中的 21 个" express the same relation
+    # in opposite orders. Judge only explicit pairings. A bare fraction
+    # or an alternative phrasing cannot establish an inversion.
+    pairs = Counter(_PART_WHOLE.findall(source_text))
+    if not pairs:
+        return
+    claims = Counter(_WHOLE_PART.findall(translated_text))
+    for (part, whole), count in pairs.items():
+        # A matching mention cannot discharge two independent claims.
+        if claims[part, whole] > pairs[whole, part] and claims[whole, part] < count:
             raise ServiceError(
                 "PROTECTED_CONTENT_MISMATCH",
                 "The translation inverted a part-whole numeric relation.",

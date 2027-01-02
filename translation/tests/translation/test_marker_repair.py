@@ -477,6 +477,27 @@ def test_count_needs_its_clause_and_classifier_with_one_correction(monkeypatch, 
     assert len(calls) == 1, issue
 
 
+def test_inverted_subset_names_the_relationship_without_printing_hidden_values(monkeypatch):
+    from scisvc.translation.paragraphs import validate_candidate
+
+    source = "We retained 41 out of the 73 experimental sites."
+    protected, markers = protect(source)
+    calls = []
+
+    def completion(messages, **options):
+        calls.append(options["request_kind"])
+        assert "subset" in messages[0]["content"] and "total" in messages[0]["content"]
+        assert "41" not in str(messages) and "73" not in str(messages)
+        return json.dumps({"translation": "我们保留了 [[V2]] 个实验站点中的 [[V1]] 个。"})
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    draft = "我们保留了 [[V1]] 个实验站点中的 [[V2]] 个。"
+    assert validate_candidate(translator, source, protected, draft, markers) == (
+        "我们保留了 73 个实验站点中的 41 个。"
+    )
+    assert calls == ["paragraph_repair"]
+
+
 @pytest.mark.parametrize(
     ("source", "draft"),
     [

@@ -538,3 +538,46 @@ def test_final_page_must_show_the_rate_even_if_the_prose_number_is_present():
     assert preserved(source, [source], docs)
     docs["bilingual"] = ["独立验证集中，17 项未收敛。"]
     assert not preserved(source, [source], docs)
+
+
+@pytest.mark.parametrize(
+    ("source", "inverted", "faithful"),
+    [
+        (
+            "We retained 2 (North, East) out of the 7 sites.",
+            "我们保留了 2（North、East）中的 7 个站点。",
+            "我们保留了 7 个站点中的 2 个（North、East）。",
+        ),
+        (
+            "The gain holds in 3 (A7, B2, C4) out of 12 trials.",
+            "在 3 (A7, B2, C4) 个试验中的 12 个出现了增益。",
+            "在 12 次试验中的 3 次（A7、B2、C4）出现了增益。",
+        ),
+        (
+            "We selected 21 out of 27, using the original ranking.",
+            "按照原始排名，我们选择了 21 个中的 27 个。",
+            "按照原始排名，我们选择了 27 个中的 21 个。",
+        ),
+        (
+            "Both runs kept 3 out of 4 seeds in May and 3 out of 4 seeds in June.",
+            "两次运行都在五月保留了 4 个种子中的 3 个，在六月保留了 3 个种子中的 4 个。",
+            "两次运行都在五月保留了 4 个种子中的 3 个，在六月保留了 4 个种子中的 3 个。",
+        ),
+    ],
+)
+def test_count_relation_survives_attached_examples_and_repeated_claims(source, inverted, faithful):
+    _validate_preserved_numbers(source, faithful)
+    with pytest.raises(ServiceError, match="part-whole"):
+        _validate_preserved_numbers(source, inverted)
+
+
+def test_parenthetical_material_cannot_turn_a_score_or_identifier_into_a_count():
+    from scisvc.quality.numbers import _validate_part_whole_relations
+
+    for source in (
+        "A score of 7.3 (maximum) out of 8.",
+        "A3 (large) out of 8 variants.",
+        "We held 3 (nominal). We sampled a subset out of 8.",
+        "We compared 3 (large) out of 8.5 points.",
+    ):
+        _validate_part_whole_relations(source, "另外 3 组中的 8 项数据另行比较。")

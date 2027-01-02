@@ -25,7 +25,7 @@ from scisvc.translation.markers import (
     restore_spelled_identifiers,
     unwrap_marker_echoes,
 )
-from scisvc.translation.pieces import QUANTITY_FEEDBACK, value_feedback
+from scisvc.translation.pieces import quantity_feedback, value_feedback
 from scisvc.translation.prompts import (
     _MARKER_CONTRACT,
     ACADEMIC_TRANSLATION_PROMPT,
@@ -277,7 +277,7 @@ def repair_translation(
         "protected source from scratch; never return an empty string or skip "
         "content. "
         + _MARKER_CONTRACT
-        + (QUANTITY_FEEDBACK if details.get("detached_quantity") else "")
+        + quantity_feedback(details)
         + (
             " The candidate omits whole sentences: the source has "
             f"{validation_details['source_sentences']} prose sentences but the "

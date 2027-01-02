@@ -277,11 +277,19 @@ def value_feedback(details: dict) -> tuple[list[str], int, int]:
     return added, missing, details.get("unexpected_identifier_count", 0)
 
 
-QUANTITY_FEEDBACK = (
-    " Keep the quantity marker in the clause with the noun it modifies. "
-    "Use an appropriate Chinese measure word where necessary. "
-    "Never leave a value after the final sentence or infer a count from a list."
-)
+def quantity_feedback(details: dict) -> str:
+    if details.get("part") and details.get("whole"):
+        return (
+            " A part and its whole were reversed. For a subset out of a total, name the "
+            "total first in Chinese, then the subset. Keep any listed members with the subset."
+        )
+    if details.get("detached_quantity"):
+        return (
+            " Keep the quantity marker in the clause with the noun it modifies. "
+            "Use an appropriate Chinese measure word where necessary. "
+            "Never leave a value after the final sentence or infer a count from a list."
+        )
+    return ""
 
 
 def _piece_failure_feedback(error: ServiceError) -> str:
@@ -301,8 +309,7 @@ def _piece_failure_feedback(error: ServiceError) -> str:
         "completeness check. Translate the part again from scratch; "
         "never return it empty or unchanged."
     ]
-    if details.get("detached_quantity"):
-        parts.append(QUANTITY_FEEDBACK)
+    parts.append(quantity_feedback(details))
     if added:
         parts.append(
             " It added values that are not in the source: "
