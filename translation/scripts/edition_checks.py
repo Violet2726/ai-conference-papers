@@ -40,7 +40,7 @@ def _bookmarks(doc):
 def _links(page, start, count, *, right=None):
     """Group click rectangles by destination, normalizing each half independently."""
     links = defaultdict(list)
-    excluded = 0
+    excluded = outside = 0
     for entry in page.get_links():
         rect = pymupdf.Rect(entry["from"])
         if right is not None:
@@ -68,14 +68,21 @@ def _links(page, start, count, *, right=None):
             links[dest - start].append((*rect, *point))
         else:
             excluded += 1
-    return links, excluded
+            if (
+                kind in (pymupdf.LINK_GOTO, pymupdf.LINK_NAMED)
+                and type(dest) is int
+                and 0 <= dest < len(page.parent)
+                and not start <= dest < start + count
+            ):
+                outside += 1
+    return links, excluded, outside
 
 
 def _navigation(page, spread, start, bookmarks, paired_bookmarks, *, right):
     """Compare actual annotations. Identical pixels cannot attest a working link."""
     count = len(spread.parent)
-    expected, excluded = _links(page, start, count)
-    actual, invalid = _links(spread, 0, count, right=right)
+    expected, excluded, outside = _links(page, start, count)
+    actual, invalid, _ = _links(spread, 0, count, right=right)
     # A reflowed label may be clickable only in the standalone edition.
     # A visible address must still work. Never accept a new mirror target.
     text = "".join(page.get_text().split()) if right else ""
@@ -116,10 +123,66 @@ def _navigation(page, spread, start, bookmarks, paired_bookmarks, *, right):
         "missing": missing,
         "unexpected": invalid + sum(map(len, actual.values())) + (excluded if right else 0),
         "excluded_source": 0 if right else excluded,
+        "outside_selection": outside,
         "unmirrored_labels": label_only,
         "bookmarks": len(entries),
         "bookmarks_equal": outline,
-    }
+    }, _targets(expected, page.rect.height)
+
+
+def _targets(links, height):
+    # Reflow can split or join the lines of a linked citation. Compare distinct
+    # destinations per page, independently of how many rectangles reach them.
+    targets = defaultdict(list)
+    for key, boxes in links.items():
+        for box in boxes:
+            targets[key, box[4:]].append(box[1] / height)
+    return targets
+
+
+def _matching(target, page):
+    if target in page:
+        return [target]
+    key, point = target
+    if isinstance(key, str):
+        return []
+    # Only a PDF landing point may need a float32 tolerance.
+    return [other for other in page if key == other[0] and _near(point, other[1])]
+
+
+def _destinations(published, translated):
+    """Match each translated destination to publisher evidence."""
+    stats = [dict(source=len(page), moved=0, missing=0) for page in published]
+    pending = []
+    for i, page in enumerate(published):
+        for target in page:
+            hits = _matching(target, translated[i])
+            if len(hits) == 1:
+                del translated[i][hits[0]]
+            else:
+                pending.append((i, target))
+
+    # Only a citation carried across a page break can move. A same-page
+    # reference always has priority. Never let one target cover two pages.
+    for i, target in pending:
+        matches = []
+        if isinstance(target[0], int):
+            for j in (i - 1, i + 1):
+                if not 0 <= j < len(translated):
+                    continue
+                for hit in _matching(target, translated[j]):
+                    positions = translated[j][hit]
+                    if (j < i and min(positions) >= 0.75) or (j > i and max(positions) <= 0.25):
+                        matches.append((j, hit))
+        if len(matches) == 1:
+            j, hit = matches[0]
+            del translated[j][hit]
+            stats[i]["moved"] += 1
+        else:
+            stats[i]["missing"] += 1
+    for row, remaining in zip(stats, translated, strict=True):
+        row["unexpected"] = len(remaining)
+    return stats
 
 
 def _render(page, area):
@@ -168,10 +231,26 @@ def _compare(standalone, spread, area) -> dict:
     }
 
 
-def editions_match(checks: list[dict], requested: range) -> bool:
-    """Reject partial page sets, text damage or a visible change on either side."""
+def editions_match(checks: list[dict], requested: range, quality: dict | None = None) -> bool:
+    """Reject damaged editions, changed destinations and unreported link loss."""
     if not requested or [page["source_page"] for page in checks] != list(requested):
         return False
+    disclosed = set()
+    if quality and quality.get("level") == "review":
+        for reason in quality.get("reasons", []):
+            if reason.get("code") != "pdf_links_not_fully_preserved":
+                continue
+            source = reason.get("source_pages") or []
+            output = reason.get("output_pages") or []
+            if len(source) == len(output):
+                disclosed.update(zip(source, output, strict=True))
+    for number, page in enumerate(checks, 1):
+        targets = page["destinations"]
+        if targets["unexpected"] or (
+            targets["missing"] and (page["source_page"], number) not in disclosed
+        ):
+            return False
+
     # Allow subpixel rounding only. No pixel may shift by more than
     # 1/16 of the channel range, and the entire difference must amount
     # to less than a single full-contrast pixel on the half-page.
@@ -200,6 +279,7 @@ def compare_editions(original: Path, mono: Path, bilingual: Path, first: int) ->
         ):
             raise ValueError("Inconsistent edition lengths or source range")
         result = []
+        published_targets, translated_targets = [], []
         original_toc, mono_toc, paired_toc = map(_bookmarks, (source, translation, spreads))
         for index, page in enumerate(spreads):
             left, right = page.rect, page.rect
@@ -207,9 +287,17 @@ def compare_editions(original: Path, mono: Path, bilingual: Path, first: int) ->
             published, translated = source[first + index - 1], translation[index]
             before = _compare(published, page, left)
             after = _compare(translated, page, right)
-            before["navigation"] = _navigation(
+            before["navigation"], source_links = _navigation(
                 published, page, first - 1, original_toc, paired_toc, right=False
             )
-            after["navigation"] = _navigation(translated, page, 0, mono_toc, paired_toc, right=True)
+            after["navigation"], translated_links = _navigation(
+                translated, page, 0, mono_toc, paired_toc, right=True
+            )
+            published_targets.append(source_links)
+            translated_targets.append(translated_links)
             result.append({"source_page": first + index, "original": before, "translation": after})
+        for row, audit in zip(
+            result, _destinations(published_targets, translated_targets), strict=True
+        ):
+            row["destinations"] = audit
         return result

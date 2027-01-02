@@ -98,6 +98,11 @@ def navigation(folder, mutation=None):
                 change = mutation if role == "both" else None
                 if change == "missing" and not x:
                     continue
+                translated = role == "mono" or bool(x)
+                if mutation == "lost_in_both" and translated:
+                    continue
+                if mutation == "changed_in_both" and translated:
+                    change = "jump"
                 dest = 0 if change == "cross" else x
                 page.insert_link(
                     {
@@ -117,7 +122,7 @@ def navigation(folder, mutation=None):
                     )
                 # A hyperlink behind a label stays clickable in the source
                 # half and the standalone document. It has no printed URL.
-                if not x:
+                if not x and not (mutation == "lost_url" and role == "mono"):
                     altered = change == "target" or (role == "mono" and mutation == "mono_target")
                     page.insert_link(
                         {
@@ -149,3 +154,69 @@ def test_visually_identical_pages_cannot_hide_broken_navigation(tmp_path, change
         assert checks[0][side]["different_pixels"] == 0
         assert checks[0][side]["text_equal"]
     assert not editions_match(checks, range(2, 3))
+
+
+@pytest.mark.parametrize("mutation", ["lost_in_both", "lost_url", "changed_in_both"])
+def test_matching_translations_must_account_for_publisher_destinations(tmp_path, mutation):
+    checks = compare_editions(*navigation(tmp_path, mutation), first=2)
+    assert not editions_match(checks, range(2, 3))
+    assert "example.org" not in str(checks)
+    audit = checks[0]["destinations"]
+    expected = 2 if mutation == "lost_in_both" else 1
+    assert audit["missing"] == expected
+    assert audit["unexpected"] == (mutation == "changed_in_both")
+
+    reason = dict(code="pdf_links_not_fully_preserved", source_pages=[2], output_pages=[1])
+    flagged = dict(level="review", reasons=[reason])
+    assert editions_match(checks, range(2, 3), quality=flagged) == (mutation != "changed_in_both")
+    for wrong in [
+        {**flagged, "level": "checked"},
+        {**flagged, "reasons": [{**reason, "code": "claim_direction"}]},
+        {**flagged, "reasons": [{**reason, "source_pages": [1]}]},
+        {**flagged, "reasons": [{**reason, "output_pages": [2]}]},
+    ]:
+        assert not editions_match(checks, range(2, 3), quality=wrong)
+
+
+@pytest.mark.parametrize("y, repeated", [(15, False), (100, False), (15, True)])
+def test_a_citation_can_cross_the_page_break_but_not_replace_a_neighbour(tmp_path, y, repeated):
+    paths = [tmp_path / f"{name}.pdf" for name in ("source", "mono", "both")]
+
+    def jump(doc, index, dest, x, top):
+        doc[index].insert_link(
+            {
+                "kind": pymupdf.LINK_GOTO,
+                "page": dest,
+                "to": pymupdf.Point(x + 22, 120),
+                "from": pymupdf.Rect(x + 15, top, x + 39, top + 10),
+            }
+        )
+
+    with pymupdf.open() as source, pymupdf.open() as mono, pymupdf.open() as spread:
+        source.new_page(width=200, height=200)
+        for i in range(2):
+            source.new_page(width=200, height=200).insert_text((20, 40), f"Source {i}")
+            mono.new_page(width=200, height=200).insert_text((20, 40), f"Text {i}")
+        for i in range(2):
+            page = spread.new_page(width=400, height=200)
+            page.show_pdf_page(pymupdf.Rect(0, 0, 200, 200), source, i + 1)
+            page.show_pdf_page(pymupdf.Rect(200, 0, 400, 200), mono, i)
+
+        jump(source, 1, 0, 0, 60)  # The unselected cover has no counterpart.
+        for index in range(1 + int(repeated)):
+            jump(source, index + 1, 2, 0, 170)
+            jump(spread, index, 1, 0, 170)
+        jump(mono, 1, 1, 0, y)
+        jump(spread, 1, 1, 200, y)
+        for pdf, path in zip((source, mono, spread), paths, strict=True):
+            pdf.save(path)
+
+    checks = compare_editions(*paths, first=2)
+    first, second = checks
+    assert first["original"]["navigation"]["outside_selection"] == 1
+    assert first["destinations"]["source"] == 1
+    moved = y == 15 and not repeated
+    assert first["destinations"]["moved"] == int(moved)
+    assert first["destinations"]["missing"] == int(not moved)
+    assert second["destinations"]["unexpected"] == int(y == 100)
+    assert editions_match(checks, range(2, 4)) == moved

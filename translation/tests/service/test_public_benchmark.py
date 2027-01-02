@@ -150,6 +150,7 @@ def test_group_inference_preserves_attribution_and_never_retries_a_task(
                     "source_sha256": sample["sha256"],
                     "source_pages": sample["source_pages"],
                     "pages": pages,
+                    "quality": {"level": "review", "reasons": []},
                     "status": "succeeded" if ok else "failed",
                     "usage": dict(
                         model_requests=1,
@@ -178,7 +179,13 @@ def test_group_inference_preserves_attribution_and_never_retries_a_task(
             sum_pixel_delta=0,
         )
         return [
-            dict(source_page=i, original=side, translation=side) for i in range(first, last + 1)
+            dict(
+                source_page=i,
+                original=side,
+                translation=side,
+                destinations=dict(missing=0, unexpected=0),
+            )
+            for i in range(first, last + 1)
         ]
 
     monkeypatch.setattr(study, "compare_editions", compare)
@@ -222,6 +229,7 @@ def test_dispatch_count_includes_summaries_once_and_excludes_checkpoint_hits(
                     source_pages=sample["source_pages"],
                     pages=sample["pages"],
                     status="succeeded",
+                    quality={"level": "review", "reasons": []},
                     usage=dict(
                         model_requests=0 if resumed else 1,
                         unreported_requests=0,

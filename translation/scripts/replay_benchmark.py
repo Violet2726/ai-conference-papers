@@ -105,7 +105,7 @@ async def replay(args):
         shutil.copyfile(args.artifact / "SOURCES.txt", args.output / "SOURCES.txt")
         (args.output / "replay.json").write_text(json.dumps(report, ensure_ascii=False, indent=2))
         print(json.dumps(report, ensure_ascii=False))
-        if not editions_match(report["page_checks"], requested):
+        if not editions_match(report["page_checks"], requested, quality):
             raise SystemExit("Edition parity check failed. Inspect replay.json and both PDFs.")
 
 

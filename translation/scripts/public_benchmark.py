@@ -159,7 +159,7 @@ def evaluate(args, pdfs, *, frozen=None, model_key=None, profile=None, previous=
             first,
         )
         (out / "page-checks.json").write_text(json.dumps(checks, indent=2))
-        if not editions_match(checks, range(first, last + 1)):
+        if not editions_match(checks, range(first, last + 1), review["quality"]):
             failed.append(name)
     if failed:
         raise SystemExit(f"Failed public cases: {', '.join(failed)}")
