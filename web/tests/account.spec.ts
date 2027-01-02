@@ -778,6 +778,12 @@ test('a phone verifies the inline summary and syncs excerpts with their translat
         status: 'succeeded',
         artifact_state: 'available',
         available_outputs: ['text'],
+        quality: {
+          level: 'review',
+          reasons: [{ code: 'result_assignment', fields: ['abstract'] }],
+          page_mapping: [],
+          semantic_review: 'not_performed',
+        },
         progress: { percent: 100, stage: 'done' },
       }
       return r.fulfill({ status: 202, json: published })
@@ -802,7 +808,21 @@ test('a phone verifies the inline summary and syncs excerpts with their translat
   await button(page, '获取译文').click()
   await button(page, '对照阅读').click()
   const paragraph = page.locator('.translation-block p.abstract')
+  await expect(
+    page
+      .locator('.translation-block')
+      .getByText('请对照原文，核对各项得分对应的方法或实验条件 · 摘要', { exact: true }),
+  ).toBeVisible()
   await expect(paragraph).toContainText('核验摘要字节并保留数学记号')
+  await expect
+    .poll(
+      async () =>
+        (
+          await sql`select value->'signals' signals from library
+      where owner=${person.id} and collection='translations'`
+        )[0]?.signals,
+    )
+    .toEqual([{ code: 'result_assignment', fields: ['abstract'] }])
   await expect(paragraph.locator('.tex')).toHaveAttribute('title', formula)
   expect(reads).toBe(2)
   await button(page, '浏览摘要公式').click()

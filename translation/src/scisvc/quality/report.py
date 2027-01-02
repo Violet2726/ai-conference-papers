@@ -98,8 +98,10 @@ def quality_review_from_metrics(metrics: dict) -> QualityReview:
     unlocated = set(metrics.get("unlocated_reasons") or [])
     if metrics.get("incomplete_clause_pages"):
         reasons.append(reason("incomplete_clause", metrics["incomplete_clause_pages"]))
-    if metrics.get("claim_direction_pages") or "claim_direction" in unlocated:
-        reasons.append(reason("claim_direction", metrics.get("claim_direction_pages") or []))
+    for code in ("claim_direction", "result_assignment"):
+        pages = metrics.get(f"{code}_pages")
+        if pages or code in unlocated:
+            reasons.append(reason(code, pages or []))
     if metrics.get("possible_untranslated_pages") or metrics.get("unlocated_warning"):
         reasons.append(
             reason("possible_untranslated", metrics.get("possible_untranslated_pages") or [])

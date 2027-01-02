@@ -66,6 +66,24 @@ def test_public_permissions(local):
     assert not model.requests
 
 
+def test_summary_surfaces_unverified_result_owners_without_a_second_request(local):
+    client, user, _, model = local
+    request = summary()
+    source = "We obtain 44.7 AP and 51.6 AP with the smaller and larger backbones, respectively."
+    request["source"]["abstract"] = source
+    model._register_reference(source, "采用较小和较大的骨干网络时，分别得到 44.7 AP 和 51.6 AP。")
+    result = client.post("/v1/translations", json=request, headers=headers(user))
+    state = wait(client, user, result.json()["id"])
+    assert state["status"] == "succeeded"
+    report = state["quality"]
+    assert report["level"] == "review" and report["semantic_review"] == "not_performed"
+    assert [(r["code"], r["fields"]) for r in report["reasons"]] == [
+        ("result_assignment", ["abstract"])
+    ]
+    assert "51.6" not in json.dumps(report)
+    assert len(model.requests) == 1
+
+
 def test_summary_names_the_field_without_copying_its_contents(local):
     client, user, _, model = local
     request = summary()

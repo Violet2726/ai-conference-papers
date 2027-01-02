@@ -294,6 +294,12 @@ These were source-based AI readings with prior exposure. Six pairs covered 22 qu
 
 Two additional fresh runs on IndicIRSuite used Qwen3-4B (405, 103 requests, 120,502 tokens, 47/54) and Gemma 4 E4B (414, 67 requests, 80,654 tokens, 51/54). Both reproduce the scaled passage, query and triplet counts. The second translates both contribution bullets on p. 2. Both leave the p. 5 ranking and correlations in English. The engine revision also changed between these runs, so the difference cannot be attributed to the model alone.
 
+### Checking who owns a score
+
+For a coordinated list of scores on a shared metric, record which method, setting and split each score belongs to. Check the preceding sentence, any explicit table entry and the translated pronouns. A `result_assignment` finding means that the source did not give each score its own identifiable setting. It locates uncertainty even when the printed values are intact. The field or page stays in coverage, and this check issues no inference requests.
+
+The second strategy on p. 5 of the article regression scores 40.91 EM on NQ-TABLES. The ablation using only answer generator confidence scores 42.19 EM, consistent with the preceding comparison. A Qwen3.5-4B CPU probe with the preceding score linked as context kept both numbers, their order and the dataset. Its translation used “后者” to attach both to the ablation. Check for that failure separately from the earlier substitution of a score for a dataset in run 353. Neither source context nor a successful check of metric order establishes method ownership.
+
 ### First readings of the graph and rock glacier samples
 
 Both runs generated new replies with Qwen3.5-4B-Q4_K_M, llama.cpp b13852, four threads and two 16,384-token slots. The study SHA-256 was `ea3a00d54edba8dbc86659647089002c6035253e5fe49d3f6f3b314acecdbd28` in both receipts. Neither run reused replies, truncated context or stopped at the output limit. Each sample has one observation on a hosted runner. The times include the study, the memory figure is maximum child RSS, and no monetary rate was supplied.

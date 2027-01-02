@@ -51,7 +51,6 @@ class RowCounts:
     any_row_needs_translation: bool = False
     coverage: DocumentCoverage = field(default_factory=DocumentCoverage)
     incomplete_clause_pages: set[int] = field(default_factory=set)
-    claim_direction_pages: set[int] = field(default_factory=set)
     preserved_document_label_count: int = 0
     retained_source_rows: dict[str, int] = field(default_factory=dict)
     numeric_checks_deferred_to_final_pdf: int = 0

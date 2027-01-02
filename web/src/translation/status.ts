@@ -300,6 +300,10 @@ export function reasonText(x: Reason) {
       '核对否定、比较、限定词、数值范围和因果方向',
       'Check negation, comparisons, qualifiers, numeric ranges and causal claims',
     ),
+    result_assignment: t(
+      '请对照原文，核对各项得分对应的方法或实验条件',
+      'Check which method or condition each score belongs to in the source',
+    ),
     possible_untranslated: t('部分原文可能未翻译', 'Some text may not have been translated'),
     alignment_unverified: t(
       '部分段落未能与原文自动匹配，需对照阅读确认是否完整',

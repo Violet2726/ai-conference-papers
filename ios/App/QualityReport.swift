@@ -85,10 +85,15 @@ extension CloudError {
     }
 }
 
+func reviewFields(_ fields: [String]) -> String {
+    fields.map { $0 == "title" ? "题名" : $0 == "abstract" ? "摘要" : $0 }.joined(separator: "、")
+}
+
 func reviewLabel(_ code: String) -> String {
     switch code {
     case "incomplete_clause": "核对强调内容或链接、省略号附近的文字"
     case "claim_direction": "核对否定、比较、限定词、数值范围和因果方向"
+    case "result_assignment": "请对照原文，核对各项得分对应的方法或实验条件"
     case "possible_untranslated": "可能有未翻译段落"
     case "alignment_unverified": "部分段落未能与原文自动对齐"
     case "identifier_fidelity": "核对标识符和数值"
@@ -194,7 +199,7 @@ struct QualityReport: View {
                         .font(.headline).accessibilityAddTraits(.isHeader)
                         .accessibilityIdentifier("reviewReason")
                     if let fields = reason.fields, !fields.isEmpty {
-                        Text(fields.map { $0 == "title" ? "题名" : $0 == "abstract" ? "摘要" : $0 }.joined(separator: "、"))
+                        Text(reviewFields(fields))
                     }
                     if let n = reason.unverified_block_count { Text("\(n) 个文本块未对齐") }
                     if let share = reason.unverified_source_char_share {

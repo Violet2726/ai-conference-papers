@@ -19,7 +19,7 @@ from scisvc.quality.measurements import (
     timing_alignment,
 )
 from scisvc.quality.numbers import FACTOR_OF
-from scisvc.quality.results import misplaced_results, result_alignment
+from scisvc.quality.results import misplaced_results, result_alignment, unresolved_result_owners
 from scisvc.text_shape import (
     AUTHOR_CITATIONS,
     ENGINE_PLACEHOLDER_PATTERN,
@@ -381,3 +381,13 @@ def needs_claim_review(
         return _suspicious(source, target)
     # Explicit values sometimes remain alignable even after sentence splits.
     return measurement_changed(source, target)
+
+
+def claim_findings(source: str, translated: str) -> list[str]:
+    """Final reader guidance. Uncertainty alone never requests another inference."""
+    reasons = []
+    if needs_claim_review(source, translated):
+        reasons.append("claim_direction")
+    if unresolved_result_owners(source):
+        reasons.append("result_assignment")
+    return reasons

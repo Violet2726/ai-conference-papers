@@ -254,9 +254,8 @@ def reconcile_pages(ctx: InspectionContext, counts: RowCounts) -> Verdict:
             "identifier_fidelity_pages": sorted(evidence.locations["identifier_fidelity"]),
             "terminology_pages": sorted(evidence.locations["terminology"]),
             "incomplete_clause_pages": sorted(counts.incomplete_clause_pages),
-            "claim_direction_pages": sorted(
-                counts.claim_direction_pages | evidence.locations["claim_direction"]
-            ),
+            "claim_direction_pages": sorted(evidence.locations["claim_direction"]),
+            "result_assignment_pages": sorted(evidence.locations["result_assignment"]),
             "bibliography_region_rows": ctx.regions.count,
             "reference_evidence_outside_bibliography_region": (
                 counts.reference_evidence_outside_region

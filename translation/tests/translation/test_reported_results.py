@@ -5,7 +5,7 @@ import pytest
 from scisvc.protection import protect, restore
 from scisvc.quality.changes import change_roles
 from scisvc.quality.claims import needs_claim_review
-from scisvc.quality.results import result_alignment, results_by_setting
+from scisvc.quality.results import result_alignment, results_by_setting, unresolved_result_owners
 from scisvc.translation.paragraphs import validate_candidate
 from scisvc.translation.recovery import restore_model_text
 from scisvc.translation.roles import label_expressions
@@ -194,6 +194,25 @@ def test_unscoped_repeated_measure_is_still_a_score():
     )
     assert not results_by_setting(prompt, typed)
     assert restore(prompt, typed) == source
+
+
+def test_implicit_owners_are_distinct_from_score_order_and_setting_alignment():
+    source = "The alternatives obtain 71.4 mAP on DATA-X and 75.2 mAP, respectively."
+    aligned = "在 DATA-X 上，两种方案分别得到 71.4 mAP 和 75.2 mAP。"
+    assert result_alignment(source, aligned) is True
+    assert unresolved_result_owners(source)
+    assert unresolved_result_owners(source.replace("mAP", "<style id='5'>mAP</style>"))
+    assert unresolved_result_owners(
+        "The test yields 11.8 WER on ABC and 12.3 WER on ABC, respectively."
+    )
+    for separate in (
+        "We obtain 71.4 mAP on DATA-X and 75.2 mAP on DATA-Y, respectively.",
+        "We obtain 71.4 mAP and 75.2 F1, respectively.",
+        "We obtain 71.4 mAP. Scores and ranks are 75.2 mAP and third, respectively.",
+        "We recorded 71.4 MS and 75.2 MS, respectively.",
+        "We obtain 71.4 mAP and 71.4 mAP, respectively.",
+    ):
+        assert not unresolved_result_owners(separate)
 
 
 def test_a_measured_score_cannot_join_the_list_of_benchmarks():

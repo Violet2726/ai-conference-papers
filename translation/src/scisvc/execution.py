@@ -15,7 +15,7 @@ from scisvc.provider.budget import RequestBudget
 from scisvc.provider.gateway import ModelGateway
 from scisvc.provider.profile import ProviderInput
 from scisvc.provider.summary import translate_summary
-from scisvc.quality.claims import needs_claim_review
+from scisvc.quality.claims import claim_findings
 from scisvc.renderer import PageSelection, SavedCompletions, render
 from scisvc.sandbox import Sandbox, failure
 
@@ -26,14 +26,15 @@ async def _summary(
     async with ModelGateway(provider, budget) as gateway:
         title, abstract, _ = await translate_summary(gateway, source.title, source.abstract)
     values = {"title": title, "abstract": abstract}
-    flagged = [
-        name for name, item in values.items() if needs_claim_review(getattr(source, name), item)
-    ]
+    flagged: dict[str, list[str]] = {}
+    for name, item in values.items():
+        for code in claim_findings(getattr(source, name), item):
+            flagged.setdefault(code, []).append(name)
     count = 1 + int(bool(source.abstract))
     quality = QualityReview(
         level="review" if flagged else "checked",
         coverage={"required": count, "verified": count, "retained": 0},
-        reasons=[QualityReviewReason(code="claim_direction", fields=flagged)] if flagged else [],
+        reasons=[QualityReviewReason(code=code, fields=fields) for code, fields in flagged.items()],
     )
     data = encode(dict(**values, source_language="en", target_language="zh-CN")).encode()
     return data, quality.model_dump()

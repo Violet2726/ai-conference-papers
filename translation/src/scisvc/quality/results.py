@@ -288,6 +288,38 @@ def _parallel_alignment(pairs: dict[str, str], target: str) -> bool | None:
     return [pairs[name] for name in ordered[0]] == ordered[1]
 
 
+def _coordinated_scores(source: str):
+    if "respectively" not in source:
+        return
+    for sentence in source_sentences(RICH_TAG_PATTERN.sub("", source)):
+        if "respectively" not in sentence:
+            continue
+        series: dict[str, list[str]] = {}
+        for score in _SCORE.finditer(sentence):
+            if score[2].lower() not in _UNITS:
+                series.setdefault(score[2], []).append(score[1])
+        repeated = [(unit, values) for unit, values in series.items() if len(set(values)) >= 2]
+        if repeated:
+            reports = list(_reports(sentence, {}))
+            for unit, values in repeated:
+                yield unit, values, reports
+
+
+def unresolved_result_owners(source: str) -> bool:
+    """A repeated metric can refer to methods, conditions or datasets.
+
+    Without a separate named setting per score, even matching score order
+    cannot verify those subjects. Ask the reader to compare the source.
+    """
+    for unit, values, reports in _coordinated_scores(source):
+        named = [m for m in reports if m["unit"] == unit]
+        if len({m["name"] for m in named}) != len(values) or Counter(
+            m["value"] for m in named
+        ) != Counter(values):
+            return True
+    return False
+
+
 def _score_series(source: str, target: str):
     """Check the types of coordinated arguments when only one setting is given.
 
@@ -295,22 +327,12 @@ def _score_series(source: str, target: str):
     both the benchmark and one of its measured quantities is evidence of a
     role error. Reordered scores alone say nothing about reordered subjects.
     """
-    if "respectively" not in source or "在" not in target:
+    if "在" not in target:
         return
-    for sentence in source_sentences(source):
-        if "respectively" not in sentence:
+    for unit, values, reports in _coordinated_scores(source):
+        if len(reports) != 1 or reports[0]["unit"] != unit or len(set(values)) != len(values):
             continue
-        reports = list(_reports(sentence, {}))
-        if len(reports) != 1:
-            continue
-        report = reports[0]
-        unit = report["unit"]
-        if not unit or unit.lower() in _UNITS:
-            continue
-        values = [m[1] for m in _SCORE.finditer(sentence) if m[2] == unit]
-        if len(values) < 2 or len(set(values)) != len(values):
-            continue
-        name = report["name"]
+        name = reports[0]["name"]
         scores = [value + unit for value in values]
         ordered = _LIST_JOIN.pattern.join(map(re.escape, scores))
         setting = _whole(name)

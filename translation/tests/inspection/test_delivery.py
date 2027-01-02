@@ -87,6 +87,30 @@ def test_both_requested_artifacts_need_a_translated_majority(tmp_path, missing):
     assert error == "OUTPUT_TRANSLATION_MISSING"
 
 
+def test_score_order_does_not_certify_the_owners_of_the_scores(tmp_path):
+    # The location and every score survived, but the translation attributes
+    # both scores to a single subject. Keep coverage and attribution distinct.
+    source = (
+        "The new encoder trails the reference, which uses the first layer, "
+        "obtaining 25.81 BLEU on TED and 27.52 BLEU, respectively."
+    )
+    target = (
+        "新编码器落后于参考系统，后者仅使用第一层，在 TED 上分别取得 25.81 BLEU 和 27.52 BLEU。"
+    )
+    metrics, _, error = inspect(
+        tmp_path, [(SOURCE, ZH), (source, target)], {"monolingual": [ZH, target]}
+    )
+    assert error is None
+    metrics["page_mapping"] = [dict(output_page=i, source_page=i) for i in [1, 2]]
+    report = quality(metrics, 5, 2)
+    assert report.coverage["verified"] == report.coverage["required"] == 2
+    assert report.level == "review" and report.semantic_review == "not_performed"
+    assert [reason.code for reason in report.reasons] == ["result_assignment"]
+    assert report.reasons[0].source_pages == [7]
+    assert report.reasons[0].output_pages == [2]
+    assert "25.81" not in report.model_dump_json()
+
+
 def test_a_local_number_mismatch_is_reviewable_only_in_a_translated_majority(tmp_path):
     src = "Precision improved by 3.6 percent."
     out = "精确率提高了 9.6%。"

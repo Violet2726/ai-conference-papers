@@ -33,7 +33,7 @@ from scisvc.inspection.rows import (
 from scisvc.inspection.tracking_state import InspectionContext, RowCounts, Verdict
 from scisvc.literals import literal_source_values, serialized_input
 from scisvc.paragraph_validation import validate_paragraph
-from scisvc.quality.claims import needs_claim_review, reversed_condition
+from scisvc.quality.claims import claim_findings, reversed_condition
 from scisvc.quality.language import incomplete_clause
 from scisvc.quality.measurements import added_interval
 from scisvc.text_normalization import without_engine_apparatus
@@ -257,6 +257,13 @@ def inspect_row(
     integrity_check = needs_translation or (bool(checked_output.strip()) and not unchanged)
     if needs_translation:
         counts.any_row_needs_translation = True
+        # These findings concern meaning. They do not remove a covered
+        # row or consume part of the allowance for missing source material.
+        for code in claim_findings(validation_source, validation_output):
+            if page is None:
+                counts.coverage.unlocated.add(code)
+            else:
+                counts.coverage.locations[code].add(page)
         if page is not None:
             counts.coverage.record(page, source, checked_output)
             if (
@@ -267,16 +274,12 @@ def inspect_row(
                 counts.coverage.locations["terminology"].add(page)
             # Slots are still addressable in the engine row. Flattening it
             # before comparing conditional roles would erase both variables.
-            if (
-                formula_interval
-                or needs_claim_review(validation_source, validation_output)
-                or (
-                    isinstance(structured_source, str)
-                    and isinstance(output, str)
-                    and reversed_condition(structured_source, output)
-                )
+            if formula_interval or (
+                isinstance(structured_source, str)
+                and isinstance(output, str)
+                and reversed_condition(structured_source, output)
             ):
-                counts.claim_direction_pages.add(page)
+                counts.coverage.locations["claim_direction"].add(page)
     if (
         page is not None
         and not unchanged

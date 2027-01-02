@@ -61,6 +61,7 @@ class QualityReviewReason(ApiModel):
     code: Literal[
         "incomplete_clause",
         "claim_direction",
+        "result_assignment",
         "possible_untranslated",
         "alignment_unverified",
         "identifier_fidelity",

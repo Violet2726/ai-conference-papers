@@ -110,7 +110,9 @@ private struct TranslatedAbstract: View {
                 ResearchText(text: item.abstract, translated: true, annotate: annotate)
             }
             ForEach(Array(item.signals.enumerated()), id: \.offset) { _, reason in
-                Label(reviewLabel(reason.code), systemImage: "info.circle").font(.callout)
+                let hint = [reviewLabel(reason.code), reviewFields(reason.fields)]
+                    .filter { !$0.isEmpty }.joined(separator: " · ")
+                Label(hint, systemImage: "info.circle").font(.callout)
             }
             Text(verbatim: item.model + " · " + Date(timeIntervalSince1970: Double(item.created) / 1000)
                 .formatted(date: .abbreviated, time: .omitted)).font(.footnote).foregroundStyle(.secondary)
