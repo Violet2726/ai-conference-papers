@@ -10,7 +10,12 @@ Scripts/build-core.sh host
   uv run --no-sync maturin develop --locked --release
   uv run --no-sync python -m ios.Scripts.oracle "$@"
 )
-flags=(-c release -Xlinker "-L$PWD/.builds/native/host")
+# The external archive is not a SwiftPM input. A distinct link search path
+# prevents an incremental host run from testing an older embedded core.
+native=$(mktemp -d "$PWD/.builds/native/link.XXXXXXXX")
+trap 'rm -f "$native/libconfpapers_core.a"; rmdir "$native"' EXIT
+cp .builds/native/host/libconfpapers_core.a "$native/"
+flags=(-c release -Xlinker "-L$native")
 if [[ $(uname) == Linux && -e "$HOME/.local/include/sqlite3.h" ]]; then
   flags+=(-Xcc "-I$HOME/.local/include" -Xlinker "-L$HOME/.local/lib")
 fi
