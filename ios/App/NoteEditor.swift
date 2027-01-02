@@ -72,6 +72,9 @@ struct NoteEditor: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
+            // Reserve scroll space for the actions, including while the
+            // keyboard moves between a multiline note and a single-line tag.
+            .safeAreaBar(edge: .bottom, alignment: .trailing, spacing: 0) { inputActions }
             .navigationTitle("笔记与标签").navigationBarTitleDisplayMode(.inline)
             .interactiveDismissDisabled(dirty || writing || tagging || !label.isEmpty)
             .toolbar {
@@ -91,18 +94,6 @@ struct NoteEditor: View {
                             }
                         }
                     }
-                }
-                ToolbarItemGroup(placement: .keyboard) {
-                    if focus == .note {
-                        Button("添加标签", systemImage: "tag") { focus = .tag }
-                    } else if focus == .tag {
-                        Button("编辑笔记", systemImage: "square.and.pencil") {
-                            editingSource = true
-                            focus = .note
-                        }
-                    }
-                    Spacer()
-                    Button("收起键盘", systemImage: "keyboard.chevron.compact.down") { focus = nil }
                 }
             }
         }
@@ -126,6 +117,30 @@ struct NoteEditor: View {
             await flush()
         }
         .onChange(of: phase) { _, value in if value != .active { Task { await flush() } } }
+    }
+
+    @ViewBuilder private var inputActions: some View {
+        if let field = focus {
+            GlassEffectContainer {
+                HStack(spacing: 12) {
+                    if field == .note {
+                        Button("添加标签", systemImage: "tag") { focus = .tag }
+                            .accessibilityIdentifier("focusTag")
+                    } else {
+                        Button("编辑笔记", systemImage: "square.and.pencil") {
+                            editingSource = true
+                            focus = .note
+                        }
+                        .accessibilityIdentifier("focusNote")
+                    }
+                    Button("收起键盘", systemImage: "keyboard.chevron.compact.down") { focus = nil }
+                        .accessibilityIdentifier("dismissKeyboard")
+                }
+                .labelStyle(.iconOnly).controlSize(.large)
+                .buttonStyle(.glass).buttonBorderShape(.circle)
+            }
+            .padding(.horizontal).padding(.vertical, 4)
+        }
     }
 
     private func tags(_ names: [LibraryText]) -> some View {

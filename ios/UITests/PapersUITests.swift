@@ -206,7 +206,13 @@ final class PapersUITests: XCTestCase {
         app.buttons["编辑笔记"].tap()
         let excerpt = app.textViews.matching(NSPredicate(format: "identifier == 'note' AND value == %@", expected)).firstMatch
         XCTAssertTrue(excerpt.waitForExistence(timeout: 12))
+        let hide = app.buttons["dismissKeyboard"]
+        XCTAssertTrue(hide.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 8))
         capture("Formula excerpt")
+        hide.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(excerpt.exists)
         app.buttons["finishNote"].tap()
         XCTAssertTrue(excerpt.waitForNonExistence(timeout: 10))
         toggle()
@@ -383,11 +389,22 @@ final class PapersUITests: XCTestCase {
         let tag = app.textFields["tagField"]
         XCTAssertTrue(tag.waitForExistence(timeout: 8))
         type("Agents", in: tag, app: app)
-        app.buttons["addTag"].tap()
-        XCTAssertTrue(app.buttons["tag-Agents"].waitForExistence(timeout: 8))
-        type("Ad hoc teamwork", in: note, app: app)
+        let focusNote = app.buttons["focusNote"]
+        let focusTag = app.buttons["focusTag"]
+        XCTAssertTrue(focusNote.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        focusNote.tap()
+        XCTAssertTrue(focusTag.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        app.typeText("Ad hoc teamwork")
         XCTAssertTrue(app.textViews.matching(NSPredicate(format: "identifier == 'note' AND value == 'Ad hoc teamwork'")).firstMatch.waitForExistence(timeout: 12))
         capture("Note")
+        focusTag.tap()
+        XCTAssertTrue(focusNote.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertEqual(tag.value as? String, "Agents")
+        XCTAssertTrue(tag.isHittable)
+        XCTAssertLessThanOrEqual(tag.frame.maxY, focusNote.frame.minY)
+        capture("Tag input")
+        app.buttons["addTag"].tap()
+        XCTAssertTrue(app.buttons["tag-Agents"].waitForExistence(timeout: 8))
         let done = app.buttons["finishNote"]
         XCTAssertTrue(done.waitForExistence(timeout: 10))
         XCTAssertTrue(done.wait(for: \.isEnabled, toEqual: true, timeout: 12))
