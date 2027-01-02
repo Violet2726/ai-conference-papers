@@ -91,8 +91,7 @@ jobs:
         working-directory: web
         run: |
           python3 -I -B tools/serve.py --check
-          ../node_modules/.bin/playwright install --with-deps chromium firefox webkit
-          ../node_modules/.bin/playwright test --workers 2 --forbid-only
+          tools/ci-browsers.sh
       - name: Preserve screenshots and assertion context from public catalog tests
         if: failure() && steps.browsers.outcome == 'failure'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -153,9 +152,7 @@ jobs:
           ../node_modules/.bin/vite build
       - name: Exercise login, private library and cloud tasks
         working-directory: web
-        run: |
-          ../node_modules/.bin/playwright install --with-deps chromium firefox webkit
-          ../node_modules/.bin/playwright test tests/account.spec.ts --workers 2 --forbid-only
+        run: tools/ci-browsers.sh tests/account.spec.ts
       - name: Round-trip Swift and Web data, citations, models, queries and translated pages
         if: inputs.interop
         run: |

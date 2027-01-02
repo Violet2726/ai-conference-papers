@@ -144,7 +144,7 @@ python3 -B web/tools/serve.py --check
 npm run preview -w web
 ```
 
-- 用 `npx playwright install --with-deps chromium firefox webkit` 安装浏览器。执行 `npm run test:e2e -- --workers 1` 检查已构建站点。CI 对正式和演示目录分别测试离线安装、阅读与检索。共用测试材料从同一源码树生成。
+- 用 `npx playwright install --with-deps chromium firefox webkit` 安装浏览器。执行 `npm run test:e2e -- --workers 1` 检查已构建站点。CI 对正式和演示目录分别测试离线安装、阅读与检索。共用测试材料从同一源码树生成。三浏览器作业通过 [ci-browsers.sh](tools/ci-browsers.sh) 使用固定摘要的 Microsoft Playwright 镜像，沿用宿主的 Node 24 和当前安装的依赖。升级 Playwright 时同步核对同版本 Noble 镜像的版本和摘要。
 - 复现升级验收时，先用 `npm run cases` 生成快照，在 `web/` 下执行 `ACP_DATA=../.checks/previous ACP_PIN=../.checks/previous.json ../node_modules/.bin/vite build --outDir .playwright/previous`，再用 `ACP_OFFLINE_ALL=1 npm run test:e2e -- --workers 1`。正式目录验证增量复用、损坏恢复和旧标签页。演示目录验证更换全部论文后离线编辑、导出笔记和切回原目录。
 - 旧标签页在注册丢失后仍可能正常工作。正式目录验收先走浏览器原生恢复流程，再单独模拟作用域查询落后于激活事件。两次都要断网新开页面，确认仍可启动原版并保留更新进度。CI 中公开目录的阅读、离线或更新测试失败时，可在 `browser-diagnostics-<构建模式>` 查阅截图和断言上下文，保留 3 天。
 - 账号与同步在隔离数据库中验收。[翻译联合验收](../.github/workflows/system.yml) 将 `ACP_DATA` 指向 `paperdata/release`，将 `ACP_TEST_SERVICE` 指向配置好独立 Python 环境的 `translation` 目录。PDF 渲染还需 `ACP_TEST_ASSETS` 和 `ACP_TEST_BWRAP`。固定应答只检查业务流程，译文质量另用真实论文和模型评估。
