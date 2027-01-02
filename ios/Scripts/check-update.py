@@ -175,12 +175,22 @@ capture = Path(".builds/Previous.png" if previous else ".builds/Updated.png")
 simulator("io", "screenshot", str(capture.resolve()))
 if snapshot() != before:
     raise ValueError("library or document state changed during the upgrade")
-if previous:
-    proof = {
-        "baseline": baseline,
-        "commit": os.environ["GITHUB_SHA"],
-        "from": prior,
-        "to": candidate,
-    }
-    capture.with_suffix(".json").write_text(json.dumps(proof, indent=2) + "\n")
+# Emit only public build identities and aggregate evidence, never the
+# serialized library, notes, credentials or simulator paths.
+rows, files, receipt = before
+catalog = receipt["current"]
+proof = {
+    "baseline": baseline,
+    "commit": os.environ["GITHUB_SHA"],
+    "from": prior,
+    "to": candidate,
+    "preserved": {
+        "catalog": catalog["snapshot"],
+        "blocks": len(catalog["hashes"]),
+        "bytes": catalog["bytes"],
+        "records": len(rows),
+        "pdfs": len(files),
+    },
+}
+capture.with_suffix(".json").write_text(json.dumps(proof, indent=2) + "\n")
 print(f"Simulator update {build} → {destination}: offline catalog, library, notes, all PDF digests and positions preserved.")

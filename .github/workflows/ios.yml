@@ -19,7 +19,7 @@ defaults:
 
 jobs:
   iphone:
-    name: ${{ inputs.reader != '' && 'iPhone, translated editions and upgrade' || inputs.deliver && 'iPhone, original PDF and upgrade' || 'Native tests' }}
+    name: ${{ inputs.reader != '' && 'iPhone, translated editions and historical upgrade' || inputs.deliver && 'iPhone, original PDF and in-place update' || 'Native tests' }}
     permissions:
       contents: read
       actions: read
@@ -85,6 +85,7 @@ jobs:
           xcrun xcresulttool get test-results tests --path .builds/Tests.xcresult > .builds/captures/Tests.json
           if [[ -s .builds/reader/reviews.json ]]; then cp .builds/reader/reviews.json .builds/captures/; fi
           if [[ -s .builds/Updated.png ]]; then mv .builds/Updated.png .builds/captures/; fi
+          if [[ -s .builds/Updated.json ]]; then mv .builds/Updated.json .builds/captures/Upgrade.json; fi
           if [[ -e .builds/Previous.xcresult/Info.plist ]]; then
             target=.builds/captures/previous
             xcrun xcresulttool export attachments --path .builds/Previous.xcresult --output-path "$target"

@@ -22,6 +22,16 @@ from ios.Scripts.verify_captures import (
     verify_upgrade,
 )
 
+HEAD = "a" * 40
+BUILD = BASELINE["build"] + 9
+IMAGE = dict(build=BUILD, uuid="e5592872-7767-4983-899e-e50c75c41f71", version="0.1.0")
+
+
+@pytest.fixture(autouse=True)
+def candidate(monkeypatch):
+    monkeypatch.setenv("GITHUB_SHA", HEAD)
+    monkeypatch.setenv("GITHUB_RUN_NUMBER", str(BUILD))
+
 
 def _capture_run(tmp_path, required):
     device = dict(modelName="iPhone 17", osVersion="26.5", platform="iOS Simulator")
@@ -43,6 +53,20 @@ def _capture_run(tmp_path, required):
         }
         (tmp_path / "reviews.json").write_text(json.dumps(reports))
     (tmp_path / "Updated.png").write_bytes(b"updated")
+    proof = dict(
+        baseline=None,
+        commit=HEAD,
+        to=dict(IMAGE, build=BUILD + 1),
+        preserved=dict(
+            catalog="d" * 64,
+            blocks=17,
+            bytes=500,
+            records=6,
+            pdfs=7 if TRANSLATED.keys() <= required.keys() else 1,
+        ),
+    )
+    proof["from"] = IMAGE
+    (tmp_path / "Upgrade.json").write_text(json.dumps(proof))
     rows = []
     for test, final in required.items():
         captures = []
@@ -211,20 +235,19 @@ def _upgrade_proof(folder):
     _capture_run(folder, HISTORICAL)
     proof = {
         "baseline": BASELINE,
-        "commit": "a" * 40,
-        "from": {"build": BASELINE["build"], "uuid": "680a2c58-3408-406b-a30e-d5cd0a57b611"},
-        "to": {"build": BASELINE["build"] + 9, "uuid": "e5592872-7767-4983-899e-e50c75c41f71"},
+        "commit": HEAD,
+        "from": dict(IMAGE, build=BASELINE["build"], uuid="680a2c58-3408-406b-a30e-d5cd0a57b611"),
+        "to": IMAGE,
+        "preserved": dict(catalog=BASELINE["snapshot"], blocks=19, bytes=490, records=5, pdfs=1),
     }
     (folder / "Upgrade.json").write_text(json.dumps(proof))
     return proof
 
 
-def test_delivery_requires_real_reader_checkpoints_and_no_skipped_cases(tmp_path, monkeypatch):
+def test_delivery_requires_real_reader_checkpoints_and_no_skipped_cases(tmp_path):
     summary, rows = _capture_run(tmp_path, REQUIRED | TRANSLATED)
     previous = tmp_path / "previous"
-    proof = _upgrade_proof(previous)
-    monkeypatch.setenv("GITHUB_SHA", proof["commit"])
-    monkeypatch.setenv("GITHUB_RUN_NUMBER", str(proof["to"]["build"]))
+    _upgrade_proof(previous)
     report = tmp_path / "Summary.json"
     manifest = tmp_path / "manifest.json"
     verify(tmp_path, True)
@@ -265,7 +288,13 @@ def test_delivery_requires_real_reader_checkpoints_and_no_skipped_cases(tmp_path
         verify(tmp_path, True)
     reports["Full"]["reasons"] = []
     reviews.write_text(json.dumps(reports))
-    (previous / "Upgrade.json").unlink()
+    path = previous / "Upgrade.json"
+    proof = json.loads(path.read_bytes())
+    proof["to"]["uuid"] = "11111111-1111-1111-1111-111111111111"
+    path.write_text(json.dumps(proof))
+    with pytest.raises(ValueError, match="Different simulator candidates"):
+        verify(tmp_path, True)
+    path.unlink()
     with pytest.raises(FileNotFoundError, match="Upgrade.json"):
         verify(tmp_path, True)
 
@@ -291,10 +320,10 @@ def test_upgrade_must_use_the_candidate_and_a_different_accepted_executable(tmp_
     proof = _upgrade_proof(folder)
     head = proof["commit"]
     build = proof["to"]["build"]
-    verify_upgrade(folder, head, build)
+    verify_upgrade(folder, head, build, historical=True, pdfs=1)
     for commit, number in [("b" * 40, build), (head, build + 1)]:
         with pytest.raises(ValueError, match="baseline or candidate"):
-            verify_upgrade(folder, commit, number)
+            verify_upgrade(folder, commit, number, historical=True, pdfs=1)
     for changed in [
         {**proof, "baseline": {**BASELINE, "commit": "c" * 40}},
         {**proof, "to": {**proof["to"], "uuid": proof["from"]["uuid"].upper()}},
@@ -302,4 +331,24 @@ def test_upgrade_must_use_the_candidate_and_a_different_accepted_executable(tmp_
     ]:
         (folder / "Upgrade.json").write_text(json.dumps(changed))
         with pytest.raises(ValueError, match="baseline or candidate"):
-            verify_upgrade(folder, head, build)
+            verify_upgrade(folder, head, build, historical=True, pdfs=1)
+
+
+def test_update_capture_requires_a_verified_in_place_receipt_for_this_run(tmp_path):
+    _capture_run(tmp_path, REQUIRED)
+    path = tmp_path / "Upgrade.json"
+    proof = json.loads(path.read_bytes())
+    for bad in (
+        dict(proof, commit="b" * 40),
+        dict(proof, baseline=BASELINE),
+        dict(proof, to=IMAGE),
+        dict(proof, to=dict(IMAGE, build=BUILD + 1, version="0.0.1")),
+        dict(proof, preserved=dict(proof["preserved"], pdfs=7)),
+        dict(proof, preserved=dict(proof["preserved"], records=0)),
+    ):
+        path.write_text(json.dumps(bad))
+        with pytest.raises(ValueError, match="baseline or candidate|preserved offline data"):
+            verify(tmp_path, False)
+    path.unlink()
+    with pytest.raises(FileNotFoundError, match="Upgrade.json"):
+        verify(tmp_path, False)

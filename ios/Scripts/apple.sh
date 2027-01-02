@@ -5,6 +5,7 @@ cd "$(dirname "$0")/.."
 source Scripts/acceptance.sh
 : "${GITHUB_RUN_NUMBER:=1}"
 : "${GITHUB_SHA:=$(git rev-parse HEAD)}"
+export GITHUB_SHA
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode_26.6.app/Contents/Developer}"
 xcodebuild -version
 xcrun --sdk iphoneos --show-sdk-version

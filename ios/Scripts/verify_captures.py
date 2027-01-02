@@ -242,36 +242,49 @@ def _run(folder: Path, required: dict[str, str]) -> None:
         raise ValueError("Missing update capture")
 
 
-def verify_upgrade(folder: Path, commit: str, build: int) -> None:
-    _run(folder, HISTORICAL)
+def verify_upgrade(folder: Path, commit: str, build: int, *, historical: bool, pdfs: int) -> dict:
     proof = json.loads((folder / "Upgrade.json").read_bytes())
     prior, candidate = proof["from"], proof["to"]
+    kept = proof["preserved"]
     if (
-        proof["baseline"] != BASELINE
+        proof["baseline"] != (BASELINE if historical else None)
         or proof["commit"] != commit
-        or prior["build"] != BASELINE["build"]
-        or candidate["build"] != build
-        or build <= prior["build"]
-        or prior["uuid"].lower() == candidate["uuid"].lower()
+        or prior["build"] != (BASELINE["build"] if historical else build)
+        or candidate["build"] != (build if historical else build + 1)
+        or candidate["build"] <= prior["build"]
         or any(
             not re.fullmatch(r"[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}", identity["uuid"], re.I)
+            or not identity["version"]
             for identity in (prior, candidate)
         )
+        or (historical and prior["uuid"].lower() == candidate["uuid"].lower())
+        or (not historical and prior["version"] != candidate["version"])
     ):
         raise ValueError("Unexpected upgrade baseline or candidate")
-    print(f"Verified historical simulator build {prior['build']} → {build}.")
+    if (
+        not re.fullmatch("[a-f0-9]{64}", kept["catalog"])
+        or (historical and kept["catalog"] != BASELINE["snapshot"])
+        or kept["pdfs"] != pdfs
+        or any(type(kept[k]) is not int or kept[k] <= 0 for k in ("blocks", "bytes", "records", "pdfs"))
+    ):
+        raise ValueError("Incomplete evidence of preserved offline data")
+    # Rebuilding the same source with a new bundle number can reuse the
+    # linked image. Only the historical upgrade needs two distinct images.
+    return candidate if historical else prior
 
 
 def verify(folder: Path, translated: bool) -> None:
     required = REQUIRED | TRANSLATED if translated else REQUIRED
     _run(folder, required)
+    commit, build = os.environ["GITHUB_SHA"], int(os.environ["GITHUB_RUN_NUMBER"])
+    installed = verify_upgrade(folder, commit, build, historical=False, pdfs=7 if translated else 1)
     if translated:
-        verify_upgrade(
-            folder / "previous", os.environ["GITHUB_SHA"], int(os.environ["GITHUB_RUN_NUMBER"])
-        )
-    print(
-        f"Verified {len(required)} required iPhone tests and upgrade. Translated editions: {translated}."
-    )
+        previous = folder / "previous"
+        _run(previous, HISTORICAL)
+        if installed != verify_upgrade(previous, commit, build, historical=True, pdfs=1):
+            raise ValueError("Different simulator candidates in the two upgrade checks")
+        print(f"Verified historical simulator build {BASELINE['build']} → {build}.")
+    print(f"Verified {len(required)} iPhone tests and in-place update {build} → {build + 1}.")
 
 
 if __name__ == "__main__":
