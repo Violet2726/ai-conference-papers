@@ -1,4 +1,7 @@
 import { prepareLocal } from '../src/data/local.ts'
+import { transferUrl } from '../src/translation/transfer.ts'
+import { jobPath, uploadPath } from '../../cloud/storage.ts'
+import { randomUUID } from 'node:crypto'
 import { minimal } from '../../contracts/catalog.ts'
 import { reviewSignals } from '../../contracts/translation.ts'
 import { locatedReasons } from '../../contracts/editions.ts'
@@ -33,6 +36,42 @@ const entry = {
   version: 1,
   modified: 2,
 }
+
+test('private PDF grants bind the actual storage key before transfer or cache lookup', async () => {
+  const owner = randomUUID(),
+    id = randomUUID(),
+    attempt = randomUUID()
+  const auth = 'vercel-blob-delegation=test&vercel-blob-signature=test'
+  const host = 'https://store.private.blob.vercel-storage.com/'
+  const upload = uploadPath(owner, id)
+  const send = 'https://vercel.com/api/blob/?pathname=' + encodeURIComponent(upload) + '&' + auth
+  const file = { kind: 'upload', id, sha256: 'a'.repeat(64) } as const
+  assert.equal((await transferUrl(send, owner, file, 'PUT')).href, send)
+  await assert.rejects(transferUrl(send, owner, { ...file, id: attempt }, 'PUT'))
+  await assert.rejects(transferUrl(send + '&pathname=other', owner, file, 'PUT'))
+  await assert.rejects(transferUrl(send.replace('/api/blob/', '/'), owner, file, 'PUT'))
+  const receive = new URL(upload + '?' + auth, host).href
+  assert.equal((await transferUrl(receive, owner, file, 'GET')).href, receive)
+  for (const address of [
+    receive + '#extra',
+    receive + '&' + auth,
+    receive.replace('private.', 'public.'),
+    receive.replace('papers/', 'other/../papers/'),
+    receive.replace('papers/', 'other/%2e%2e/papers/'),
+    receive.replace('uploads/', 'uploads%2F'),
+    receive.replace(auth, 'cache=0'),
+  ])
+    await assert.rejects(transferUrl(address, owner, file, 'GET'))
+  const copy = (kind: 'original' | 'bilingual') => host + jobPath(owner, id, attempt, kind) + '?' + auth
+  const target = { kind: 'bilingual', id } as const
+  assert.equal((await transferUrl(copy('bilingual'), owner, target, 'GET')).href, copy('bilingual'))
+  await assert.rejects(transferUrl(copy('bilingual'), randomUUID(), target, 'GET'))
+  await assert.rejects(transferUrl(copy('bilingual'), owner, { ...target, id: attempt }, 'GET'))
+  await assert.rejects(transferUrl(copy('bilingual'), owner, { ...target, kind: 'monolingual' }, 'GET'))
+  const original = { kind: 'original', sha256: file.sha256 } as const
+  assert.equal((await transferUrl(copy('original'), owner, original, 'GET')).href, copy('original'))
+  await assert.rejects(transferUrl(copy('original'), owner, target, 'GET'))
+})
 
 test('a packed read combines adjacent members only and delivers exact byte slices', async () => {
   const calls: number[][] = []

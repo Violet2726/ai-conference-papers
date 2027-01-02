@@ -311,7 +311,7 @@ function pdf(kind: PdfKind, action: 'read' | 'download', page?: number, trigger?
     fetching.value = kind
     try {
       if (inApp || ready.value?.kind !== kind) {
-        const result = await getPDF(id, kind, life.signal, (n) => {
+        const result = await getPDF(task.value, kind, life.signal, (n) => {
           received.value = n
         })
         if (life.signal.aborted) return
@@ -357,7 +357,7 @@ function read() {
 }
 function downloadSource() {
   void command(async () => {
-    const { file } = await getPDF(id, 'original', life.signal)
+    const { file } = await getPDF(task.value, 'original', life.signal)
     if (life.signal.aborted) return
     download(file, 'original-' + task.value.source_sha256.slice(0, 12) + '.pdf')
   })

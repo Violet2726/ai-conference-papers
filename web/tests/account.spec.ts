@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { gunzipSync } from 'node:zlib'
 import type { Card } from '../../contracts/catalog.ts'
 import { database } from '../../cloud/db.ts'
+import { jobPath } from '../../cloud/storage.ts'
 import { eraseRecords } from '../../cloud/account-data.ts'
 import { sync } from '../../cloud/library.ts'
 import { listModels, updateModel } from '../../cloud/models.ts'
@@ -877,6 +878,15 @@ function paperPdf(prose = false) {
       '\n%%EOF\n',
   )
 }
+const privateStore = 'https://sample.private.blob.vercel-storage.com/'
+function grantUrl(owner: string, task: string, kind: 'monolingual' | 'bilingual' | 'original') {
+  return (
+    privateStore +
+    jobPath(owner, task, randomUUID(), kind) +
+    '?cache=0&vercel-blob-delegation=fixture&vercel-blob-signature=fixture'
+  )
+}
+
 test('a phone opens the right PDF edition, follows a citation and returns without losing its position', async ({
   page,
   browserName,
@@ -992,7 +1002,7 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
       }
     }
   })
-  const blob = 'https://sample.private.blob.vercel-storage.com/reader.pdf'
+  const blob = privateStore + '**'
   let corrupt = true,
     deny = false,
     listFull = true,
@@ -1037,7 +1047,15 @@ test('a phone opens the right PDF edition, follows a citation and returns withou
         return r.fulfill({ status: 410, json: { code: 'ARTIFACT_UNAVAILABLE' } })
       }
       return r.fulfill({
-        json: { url: blob, bytes: file.length, sha256: corrupt ? '0'.repeat(64) : digest },
+        json: {
+          url: grantUrl(
+            identity.id,
+            path.split('/')[1]!,
+            path.endsWith('/bilingual') ? 'bilingual' : 'monolingual',
+          ),
+          bytes: file.length,
+          sha256: corrupt ? '0'.repeat(64) : digest,
+        },
       })
     }
     return r.fulfill({ status: 404, json: { code: 'NOT_FOUND' } })
@@ -1471,7 +1489,6 @@ test('the PDF library reads across the recent window, requires a fresh grant, an
     artifact_state: 'expired',
     available_outputs: [],
   }))
-  const url = 'https://sample.private.blob.vercel-storage.com/from-library.pdf'
   let histories = 0
   let reads = 0,
     grants = 0,
@@ -1479,7 +1496,7 @@ test('the PDF library reads across the recent window, requires a fresh grant, an
     removed = false,
     filtered = false
   await page.addInitScript((id) => localStorage.setItem('papers.account-id', id), person.id)
-  await page.route(url, (r) => {
+  await page.route(privateStore + '**', (r) => {
     reads++
     return r.fulfill({
       contentType: 'application/pdf',
@@ -1516,7 +1533,7 @@ test('the PDF library reads across the recent window, requires a fresh grant, an
     if (path === 'translations/' + separate.id + '/artifacts/monolingual')
       return r.fulfill({
         json: {
-          url,
+          url: grantUrl(person.id, separate.id, 'monolingual'),
           bytes: file.length,
           sha256: hash,
           position: {
@@ -1533,7 +1550,7 @@ test('the PDF library reads across the recent window, requires a fresh grant, an
         ? r.fulfill({ status: 410, json: { code: 'ARTIFACT_UNAVAILABLE' } })
         : r.fulfill({
             json: {
-              url,
+              url: grantUrl(person.id, grants === 3 ? newer.id : old.id, 'monolingual'),
               bytes: file.length,
               sha256: hash,
               // The other device turned a page since our last foreground sync.
@@ -1598,10 +1615,15 @@ test('the PDF library reads across the recent window, requires a fresh grant, an
   }
   expect(grants).toBe(2)
   expect(reads).toBe(1)
+  // Same account and the same cached bytes, but a different job's grant.
+  await open.click()
+  await expect(page.locator('.toast')).toContainText('未通过完整性校验')
+  await expect(page.locator('.pdf-reader')).toHaveCount(0)
+  expect(grants).toBe(3)
+  expect(reads).toBe(1)
   denied = true
   await open.click()
-  await expect(page.locator('.toast')).toBeVisible()
-  expect(grants).toBe(3)
+  await expect.poll(() => grants).toBe(4)
   expect(reads).toBe(1)
   await expect(page.locator('.pdf-reader')).toHaveCount(0)
   removed = true

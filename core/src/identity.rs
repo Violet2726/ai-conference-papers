@@ -20,6 +20,44 @@ pub fn paper_id(value: &str) -> bool {
     rx!(r"^[A-Za-z][A-Za-z0-9]{1,15}-[0-9]{4}-[A-Za-z0-9_-][A-Za-z0-9_.-]*\z").is_match(value)
 }
 
+/// Check a private object name, never a signed URL. The adapters validate
+/// the transport and check the actual bytes. A publisher original may be
+/// leased from another job by the same owner, using the exact source hash.
+/// Translated editions belong to the one job that generated them.
+pub fn pdf_object(owner: &str, path: &str, kind: &str, id: Option<&str>) -> bool {
+    let uuid = |s: &str| {
+        rx!(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z").is_match(s)
+    };
+    let Some((account, tail)) = path.strip_prefix("papers/").and_then(|s| s.split_once('/')) else {
+        return false;
+    };
+    if account != owner || !uuid(account) {
+        return false;
+    }
+    if kind == "upload" {
+        return id.is_some_and(|key| {
+            uuid(key)
+                && tail
+                    .strip_prefix("uploads/")
+                    .and_then(|s| s.strip_suffix(".pdf"))
+                    == Some(key)
+        });
+    }
+    let Some((job, rest)) = tail.split_once('/') else {
+        return false;
+    };
+    let Some((attempt, file)) = rest.split_once('/') else {
+        return false;
+    };
+    uuid(job)
+        && uuid(attempt)
+        && match (kind, file) {
+            ("original", "original.pdf") => id.is_none(),
+            ("monolingual", "monolingual.pdf") | ("bilingual", "bilingual.pdf") => id == Some(job),
+            _ => false,
+        }
+}
+
 /// Only the venue is case-insensitive. The publication can use a
 /// case-sensitive external identifier after the year.
 fn canonical_id(mut value: String) -> Option<String> {
@@ -214,6 +252,38 @@ fn link(text: &str) -> Result<Option<Route>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn private_copies_have_distinct_owners_purposes_and_lease_rules() {
+        let owner = "6aa85292-1df9-4a49-a237-3d33410967be";
+        let job = "c2890202-56f2-4fc2-8009-1b910c630349";
+        let attempt = "cbd7277f-74ce-41de-bb84-90cb9b3478e1";
+        let root = format!("papers/{owner}/{job}/{attempt}");
+        let check = |key: &str, kind, id| pdf_object(owner, key, kind, id);
+        let upload = format!("papers/{owner}/uploads/{job}.pdf");
+        assert!(check(&upload, "upload", Some(job)));
+        assert!(!check(&upload, "upload", Some(attempt)));
+        assert!(!check(&upload, "original", None));
+        let original = format!("{root}/original.pdf");
+        assert!(check(&original, "original", None));
+        assert!(!check(&original, "original", Some(job)));
+        for kind in ["monolingual", "bilingual"] {
+            let file = format!("{root}/{kind}.pdf");
+            assert!(check(&file, kind, Some(job)));
+            assert!(!check(&file, kind, Some(attempt)));
+            assert!(!check(&file, "original", None));
+            assert!(!pdf_object(attempt, &file, kind, Some(job)));
+            assert!(!check(&original, kind, Some(job)));
+            for bad in [
+                file.replace(attempt, "unknown"),
+                format!("{file}/other.pdf"),
+                format!("{file}?query"),
+                file.replace(job, ".."),
+            ] {
+                assert!(!check(&bad, kind, Some(job)));
+            }
+        }
+    }
 
     #[test]
     fn public_selection_has_strict_ids_even_when_query_input_accepts_links() {

@@ -42,7 +42,7 @@ async function read(kind: Kind, trigger: EventTarget | null) {
   emit('pending', true)
   prepareReader()
   try {
-    const pdf = await getPDF(task.id, kind, controller.signal, (n) => {
+    const pdf = await getPDF(task, kind, controller.signal, (n) => {
       progress.value = n
     })
     if (

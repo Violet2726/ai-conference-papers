@@ -121,9 +121,10 @@ actor PDFLibrary {
         return try await save(temp, origin: .init(title: paper.title, paper: paper.id), grant: nil)
     }
 
-    func download(_ grant: FileGrant, origin: PDFFile.Origin,
+    func download(_ grant: FileGrant, origin: PDFFile.Origin, upload: String? = nil,
                   matches: @Sendable (PDFFile) -> Bool) async throws -> PDFFile {
-        guard let url = PDFGrant.download(grant.url, owner: owner),
+        let id = origin.kind == .original ? upload : origin.task
+        guard let url = PDFGrant.download(grant.url, owner: owner, kind: origin.kind, id: id),
               grant.sha256.isDigest, (1...Self.maxBytes).contains(grant.bytes) else { throw CloudError.invalidFile }
         let delegate = FileTransfer(publisher: nil, limit: grant.bytes)
         let (temp, response) = try await session.download(for: URLRequest(url: url), delegate: delegate)

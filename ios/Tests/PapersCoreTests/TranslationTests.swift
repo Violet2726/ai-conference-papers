@@ -102,14 +102,23 @@ import Testing
     let query = "vercel-blob-delegation=a&vercel-blob-signature=b"
     let receive = "https://store.private.blob.vercel-storage.com/\(directory)?\(query)"
     let send = "https://vercel.com/api/blob/?pathname=" + directory.replacingOccurrences(of: "/", with: "%2F") + "&" + query
-    #expect(PDFGrant.download(receive, owner: owner)?.absoluteString == receive)
+    #expect(PDFGrant.download(receive, owner: owner, kind: .original, id: id)?.absoluteString == receive)
     #expect(PDFGrant.upload(send, owner: owner, reservation: id)?.absoluteString == send)
     #expect(PDFGrant.upload(send, owner: owner, reservation: UUID().uuidString) == nil)
     #expect(PDFGrant.upload(send + "&pathname=other", owner: owner, reservation: id) == nil)
-    #expect(PDFGrant.download(receive, owner: UUID().uuidString) == nil)
+    #expect(PDFGrant.download(receive, owner: UUID().uuidString.lowercased(), kind: .original, id: id) == nil)
+    #expect(PDFGrant.download(receive, owner: owner, kind: .original, id: nil) == nil)
+    let attempt = UUID().uuidString.lowercased()
+    let job = "papers/\(owner)/\(id)/\(attempt)/"
+    let edition = receive.replacingOccurrences(of: directory, with: job + "monolingual.pdf")
+    #expect(PDFGrant.download(edition, owner: owner, kind: .monolingual, id: id)?.absoluteString == edition)
+    #expect(PDFGrant.download(edition, owner: owner, kind: .bilingual, id: id) == nil)
+    #expect(PDFGrant.download(edition, owner: owner, kind: .monolingual, id: attempt) == nil)
+    let original = receive.replacingOccurrences(of: directory, with: job + "original.pdf")
+    #expect(PDFGrant.download(original, owner: owner, kind: .original, id: nil)?.absoluteString == original)
     for (a, b) in [("https:", "http:"), (".private.", ".public."), (".com/", ".com.example/"),
                    ("uploads/", "../"), ("uploads/", "%2e%2e/"), (query, "key="), (".pdf", ".json")] {
-        #expect(PDFGrant.download(receive.replacingOccurrences(of: a, with: b), owner: owner) == nil)
+        #expect(PDFGrant.download(receive.replacingOccurrences(of: a, with: b), owner: owner, kind: .original, id: id) == nil)
     }
 }
 

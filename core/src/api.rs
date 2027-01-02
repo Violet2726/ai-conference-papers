@@ -43,6 +43,12 @@ enum Command {
     PdfExcerpts,
     PdfNotePreview,
     PdfExcerptHit,
+    PdfObject {
+        owner: String,
+        path: String,
+        kind: String,
+        id: Option<String>,
+    },
     Landmarks {
         page: usize,
         page_height: f64,
@@ -234,6 +240,12 @@ impl Session {
             Command::PdfExcerpts => response(crate::reading::excerpts::read(body)?),
             Command::PdfNotePreview => response(crate::reading::excerpts::preview(body)?),
             Command::PdfExcerptHit => response(crate::reading::excerpts::choose(body)?),
+            Command::PdfObject {
+                owner,
+                path,
+                kind,
+                id,
+            } => response(identity::pdf_object(&owner, &path, &kind, id.as_deref())),
             Command::PaperId { text } => response(identity::paper_id(&text)),
             Command::ReviewIds { ids } => response(identity::review_ids(ids)?),
             Command::CiteKey { text } => response(crate::citation::key(&text)),

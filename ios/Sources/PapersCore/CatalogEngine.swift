@@ -15,6 +15,9 @@ final class CatalogEngine {
         var ids: [String]?
         var input: String?
         var path: String?
+        var owner: String?
+        var kind: String?
+        var id: String?
         var role: String?
         var pages: [Int]?
         var page: Int?

@@ -76,7 +76,9 @@ extension TranslationCenter {
         let spec: FileGrant = try await cloud.request(.translation, "uploads/" + upload.id)
         guard spec.sha256 == upload.sha256, spec.bytes == upload.bytes else { throw TranslationError.source }
         let name = upload.label ?? upload.origin ?? "PDF · \(upload.sha256.prefix(12))"
-        let result = try await workspace.pdfs.download(spec, origin: .init(title: name)) { $0.pages == upload.pages }
+        let result = try await workspace.pdfs.download(spec, origin: .init(title: name), upload: upload.id) {
+            $0.pages == upload.pages
+        }
         try await workspace.refreshFiles()
         return result
     }
@@ -98,7 +100,9 @@ extension TranslationCenter {
         let origin = PDFFile.Origin(title: name, paper: link, kind: kind, task: original ? nil : job.id,
                                     hash: job.source_sha256, first: ranged ? job.start : nil, last: ranged ? job.end : nil,
                                     review: original ? nil : job.quality)
-        let result = try await workspace.pdfs.download(spec, origin: origin) { job.matchesPDF($0) }
+        let result = try await workspace.pdfs.download(spec, origin: origin, upload: job.source.upload_id) {
+            job.matchesPDF($0)
+        }
         try await workspace.refreshFiles()
         let local = workspace.documents.first(where: { $0.id == result.id }) ?? result
         // A grant is a hint for this opening, never a new local visit.

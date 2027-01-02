@@ -9,6 +9,7 @@ import {
 import { shallowRef, shallowReactive, ref, watch } from 'vue'
 import { isObject, fail, isPin, CatalogFailure } from '../../../contracts/catalog.ts'
 import { digest, readLimited } from '../../../contracts/bytes.ts'
+import { transferUrl, pdfRequest, type PdfRequest } from './transfer.ts'
 import { change, storageMode, getAll } from '../library/database.ts'
 import { checkedPdfPosition } from '../../../contracts/position.ts'
 import { availablePdfs } from '../../../contracts/editions.ts'
@@ -538,7 +539,7 @@ type Options = {
   key?: string
   modelKey?: string
   file?: boolean
-  pdf?: boolean
+  pdf?: PdfRequest
   progress?: ((percent: number) => void) | undefined
   signal?: AbortSignal
 }
@@ -594,7 +595,7 @@ async function request(
     if (!res.body) fail('INVALID_SERVICE_RESPONSE')
     if (cloud && res.ok && options.pdf) {
       const grant: unknown = JSON.parse(new TextDecoder().decode(await readLimited(res.body, 32 * 1024)))
-      const file = await signedPdf(grant, timer.signal, options.progress)
+      const file = await signedPdf(grant, options.pdf, timer.signal, options.progress)
       return { file, position: isObject(grant) ? grant.position : undefined }
     }
     if (res.ok && options.pdf) {
@@ -602,6 +603,7 @@ async function request(
       const checksum = res.headers.get('X-Content-SHA256')
       if (
         !isPin(checksum) ||
+        ('sha256' in options.pdf && options.pdf.sha256 !== checksum) ||
         (await digest(bytes)) !== checksum ||
         new TextDecoder().decode(bytes.slice(0, 5)) !== '%PDF-'
       )
@@ -961,7 +963,11 @@ export async function cancelJob(id: string) {
 }
 export async function getUpload(item: Upload, signal: AbortSignal) {
   if (!connection.value?.cloud) return fail('CLOUD_SIGN_IN')
-  const downloaded = await call('uploads/' + uuidOf(item.upload_id), { pdf: true, signal })
+  const id = uuidOf(item.upload_id)
+  const downloaded = await call('uploads/' + id, {
+    pdf: { kind: 'upload', id, sha256: item.sha256, bytes: item.bytes },
+    signal,
+  })
   if (!isObject(downloaded) || !(downloaded.file instanceof Blob) || downloaded.file.size !== item.bytes)
     return fail('INTEGRITY_FAILED')
   return downloaded.file
@@ -970,13 +976,13 @@ export async function getText(id: string, signal: AbortSignal) {
   return translated(await call('translations/' + uuidOf(id) + '/artifacts/text', { signal }))
 }
 export async function getPDF(
-  id: string,
+  job: Task,
   kind: Exclude<Output, 'text'> | 'original',
   signal: AbortSignal,
   progress?: (percent: number) => void,
 ) {
-  const read = await call('translations/' + uuidOf(id) + '/artifacts/' + kind, {
-    pdf: true,
+  const read = await call('translations/' + uuidOf(job.id) + '/artifacts/' + kind, {
+    pdf: pdfRequest(job, kind),
     signal,
     progress,
   })
@@ -990,21 +996,6 @@ export async function getPDF(
 const cloudOrigin = '/api/translation'
 export const uploads = shallowRef<Upload[]>([])
 
-function transferUrl(value: unknown, uploading = false) {
-  if (typeof value !== 'string') return fail('INVALID_SERVICE_RESPONSE')
-  const u = new URL(value)
-  if (
-    u.protocol !== 'https:' ||
-    u.username ||
-    u.password ||
-    u.port ||
-    (uploading
-      ? u.hostname !== 'vercel.com'
-      : !/^[a-z0-9]+\.private\.blob\.vercel-storage\.com$/.test(u.hostname))
-  )
-    fail('INVALID_SERVICE_RESPONSE')
-  return u
-}
 const transfer = {
   redirect: 'error',
   cache: 'no-store',
@@ -1052,7 +1043,12 @@ function rememberPdf(sha: string, file: Blob, owner: string) {
   }
   verified.set(sha, { file, owner, timer: expirePdf(sha) })
 }
-async function signedPdf(spec: unknown, signal: AbortSignal, progress?: Options['progress']) {
+async function signedPdf(
+  spec: unknown,
+  request: PdfRequest,
+  signal: AbortSignal,
+  progress?: Options['progress'],
+) {
   const limit = 256 * 1024 * 1024
   if (
     !isObject(spec) ||
@@ -1063,7 +1059,12 @@ async function signedPdf(spec: unknown, signal: AbortSignal, progress?: Options[
     spec.bytes > limit
   )
     return fail('INVALID_SERVICE_RESPONSE')
-  const url = transferUrl(spec.url)
+  if (
+    ('sha256' in request && request.sha256 !== spec.sha256) ||
+    ('bytes' in request && request.bytes !== spec.bytes)
+  )
+    fail('INTEGRITY_FAILED')
+  const url = await transferUrl(spec.url, accountId, request, 'GET')
   const owner = connection.value?.cloud && connection.value.owner
   signal.throwIfAborted()
   const hit = verified.get(spec.sha256)
@@ -1297,7 +1298,8 @@ async function cloudUpload(file: File, sha256: string, key: string) {
   if (!isObject(reservation)) return fail('INVALID_SERVICE_RESPONSE')
   if (reservation.upload) return rememberUpload(upload(reservation.upload))
   const id = uuidOf(reservation.id)
-  const response = await fetch(transferUrl(reservation.url, true), {
+  const url = await transferUrl(reservation.url, accountId, { kind: 'upload', id, sha256 }, 'PUT')
+  const response = await fetch(url, {
     ...transfer,
     method: 'PUT',
     body: file,

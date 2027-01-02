@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Web and iPhone now check the owner and purpose of private PDF transfers in core 2.14.0. Opening a previously verified file still requires a matching grant.
+- On iPhone, clearing reading history also removes the local zoom and page of each affected PDF. Upgrades move the old file index into the protected library without copying PDF bytes.
+
 - Keep cleared PDF history private when a second device resumes reading offline. Core 2.13.1 syncs only the locations that changed on that device.
 - Explore a sparse search from Web or iPhone, or request `Query.topic_alternative()` in Python. Core 2.13.0 offers partial matching for plain questions while preserving filters and leaving the original search intact.
 - Protect pending edits when a sync response only covers part of a batch. Core 2.12.1 checks that a change in the download feed matches the submitted record and content before iPhone or Web can clear the edit.

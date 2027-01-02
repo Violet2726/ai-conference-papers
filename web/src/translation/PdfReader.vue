@@ -795,7 +795,7 @@ async function swap() {
   readerIssue.value = ''
   let pending: PDFDocumentLoadingTask | undefined
   try {
-    const { file } = await getPDF(task.id, next, controller.signal)
+    const { file } = await getPDF(task, next, controller.signal)
     if (closed || controller.signal.aborted || connection.value !== session) return
     const target = matchingSpot(comparisonSpot(), spread.value)
     if (
