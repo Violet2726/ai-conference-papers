@@ -523,3 +523,22 @@ def test_narrative_citation_keeps_its_author_and_year_across_a_tight_style_bound
         assert restore(masked, markers) == source
     masked, markers = protect("The function evaluates At(2019) as an input.")
     assert "At(" in masked and "2019" in markers.values()
+
+
+def test_mathematical_group_needs_both_operator_edges_and_a_printed_operand():
+    source = "For {v1}({v2}){v3} we compute the slope."
+    values = {"{v1}": "f(x) ≈", "{v2}": "b − a", "{v3}": "/h"}
+    text, markers = protect(source, formulas=values)
+    assert list(markers.values()) == ["{v1}({v2}){v3}"]
+    assert restore(text, markers) == source
+
+    for changed in (
+        {},
+        {**values, "{v2}": ""},
+        {**values, "{v1}": "Smith"},
+        {**values, "{v3}": "(2022)"},
+        {"{v1}": "a", "{v2}": "1", "{v3}": "b"},
+    ):
+        text, markers = protect(source, formulas=changed)
+        assert "(" in text and ")" in text
+        assert restore(text, markers) == source

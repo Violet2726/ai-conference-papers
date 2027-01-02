@@ -204,7 +204,7 @@ _APPLICATION = re.compile(
 
 
 def formula_calls(text: str, formulas: dict[str, str] | None = None):
-    """Preserve the written name and arguments of an inline function together."""
+    """Keep inline calls and operator-bound parenthesized expressions intact."""
     if "(" not in text:
         return
     for match in INTEGER_CALL.finditer(text):
@@ -213,8 +213,20 @@ def formula_calls(text: str, formulas: dict[str, str] | None = None):
     for match in _APPLICATION.finditer(text):
         name, args = match.groups()
         if name.startswith("{"):
-            # One opaque token beside another might be a citation.
+            # A single opaque parenthetical might be a citation. Only
+            # bind it into an equation when the glyphs on *both* edges
+            # provide the operators and the operand is known.
             if "," not in args:
+                tail = ENGINE_PLACEHOLDER_PATTERN.match(text, match.end())
+                if (
+                    tail
+                    and readings.get(name, "").rstrip().endswith(("=", "≈", "≡", "≤", "≥"))
+                    and readings.get(args, "").strip()
+                    and readings.get(tail[0], "")
+                    .lstrip()
+                    .startswith(("/", "÷", "×", "∗", "⋅", "^"))
+                ):
+                    yield match.start(), tail.end()
                 continue
         else:
             # The parentheses of an ordinary word can enclose a year or

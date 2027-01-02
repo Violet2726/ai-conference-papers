@@ -207,11 +207,13 @@ _ATTACHED_ITEM = re.compile(r"(?<=[a-z]{3})([:.])(\d{1,3})\.(?=\s+[A-Z][a-z])")
 _ROW_APPARATUS = re.compile(
     rf"{ENGINE_PLACEHOLDER_PATTERN.pattern}|{MARKER_PATTERN.pattern}|(?i:{URL_PATTERN.pattern})"
 )
+# Leave the second slot available as the first operand of the next pair.
 _EXPRESSION_PAIR = re.compile(
-    rf"({ENGINE_PLACEHOLDER_PATTERN.pattern}),({ENGINE_PLACEHOLDER_PATTERN.pattern})"
+    rf"({ENGINE_PLACEHOLDER_PATTERN.pattern}),(?=({ENGINE_PLACEHOLDER_PATTERN.pattern}))"
 )
 _LEFT_PROSE = re.compile(r"(?:\b[A-Za-z]{1,24} ){2,3}$")
-_RIGHT_PROSE = re.compile(r"(?P<aside> ?\([^()\n]{1,64}\))?(?P<words>(?: [A-Za-z]{1,24}\b){2,3})")
+_RIGHT_PROSE = re.compile(r"(?: [A-Za-z]{1,24}\b){2,3}")
+_ANCHOR_WORD = re.compile(r"\b[A-Za-z]{2,}\b")
 
 
 class DocumentVocabulary:
@@ -417,41 +419,47 @@ class DocumentVocabulary:
             return unicodedata.normalize("NFKC", printed).lower()
 
         def split(pair):
-            separated = pair[1] + ", " + pair[2]
-            if readings and not (readings.get(pair[1]) and readings.get(pair[2])):
-                return pair[0]
-            witness = expand(separated) if readings else ""
-            if witness and witness not in self._spaced_text:
-                return pair[0]
-            if readings and "," in readings[pair[1]] + readings[pair[2]]:
-                if expand(pair[0]) not in self._spaced_text and re.search(
-                    r"(?<!\w)" + re.escape(witness) + r"(?!\w)", self._spaced_text
-                ):
-                    return separated
-                return pair[0]
+            separated = pair[0] + " "
+            if readings:
+                if not (readings.get(pair[1]) and readings.get(pair[2])):
+                    return pair[0]
+                if "," in readings[pair[1]] + readings[pair[2]]:
+                    witness = expand(separated + pair[2])
+                    if expand(pair[0] + pair[2]) not in self._spaced_text and re.search(
+                        r"(?<!\w)" + re.escape(witness) + r"(?!\w)", self._spaced_text
+                    ):
+                        return separated
+                    return pair[0]
 
-            # At most three 24-letter words and their spaces precede a pair.
+                # Locate the whole printed neighbourhood, including other list
+                # members, operators and parentheses. Ignore internal glyph
+                # spacing for lookup only. Use the paper's own comma spacing.
+                before = RICH_TAG_PATTERN.sub("", text[max(0, pair.start() - 128) : pair.start()])
+                after = RICH_TAG_PATTERN.sub("", text[pair.end(2) : pair.end(2) + 128])
+                left = list(_ANCHOR_WORD.finditer(before))
+                right = list(_ANCHOR_WORD.finditer(after))
+                if len(left) < 2 or len(right) < 2:
+                    return pair[0]
+                prefix = expand(before[left[-2].start() :] + pair[1])
+                suffix = expand(pair[2] + after[: right[1].end()])
+                key = "".join((prefix + "," + suffix).split())
+                if ENGINE_PLACEHOLDER_PATTERN.search(key):
+                    return pair[0]
+                printed = attested_spacing(key, self._spaced_text, self._compact, self._offsets)
+                gap = printed.split(",")[prefix.count(",") + 1]
+                return separated if gap.startswith(" ") else pair[0]
+
+            # Without readings only immediate prose on both sides can
+            # establish a pair. All matching passages must agree.
             left = _LEFT_PROSE.search(text, max(0, pair.start() - 75), pair.start())
-            right = _RIGHT_PROSE.match(text, pair.end())
+            right = _RIGHT_PROSE.match(text, pair.end(2))
             if not left or not right:
                 return pair[0]
-            suffix = re.escape(right["words"].lower())
-            if aside := right["aside"]:
-                if not readings or any(
-                    not readings.get(m[0]) for m in ENGINE_PLACEHOLDER_PATTERN.finditer(aside)
-                ):
-                    return pair[0]
-                suffix = " ?" + re.escape(expand(aside.lstrip())) + suffix
             spans = re.findall(
-                re.escape(left[0].lower()) + r"(.{1,40}?)" + suffix, self._spaced_text
+                re.escape(left[0].lower()) + r"(.{1,40}?)" + re.escape(right[0].lower()),
+                self._spaced_text,
             )
-            # Parallel clauses can have the same prose but different
-            # operands. Require the exact known pair and consistent spacing.
-            if (
-                spans
-                and (not witness or witness in spans)
-                and all(re.fullmatch(r"[^,\s]+, [^,\s]+", span) for span in spans)
-            ):
+            if spans and all(re.fullmatch(r"[^,\s]+, [^,\s]+", span) for span in spans):
                 return separated
             return pair[0]
 

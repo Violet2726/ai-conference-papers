@@ -413,3 +413,46 @@ def test_numbered_items_are_separate_from_prose_but_not_from_identifiers():
         "We test v1.2. Nothing else changes.",
     ):
         assert read(text) == text
+
+
+def test_adjacent_slots_follow_printed_lists_and_surrounding_equations():
+    from scisvc.protection import restore
+
+    row = (
+        "For each feature {v1},{v2},{v3}, and {v4}, we compute the norm. "
+        "For the ratio {v5}({v6}){v7},{v8} denotes the offset."
+    )
+    readings = dict(
+        zip(
+            (f"{{v{i}}}" for i in range(1, 9)),
+            ("u", "v", "w", "z", "q(t) =", "a − b", "/(c + d)", "x"),
+            strict=True,
+        )
+    )
+    raw = (
+        "For each feature u, v, w, and z, we compute the norm. "
+        "For the ratio q(t) = (a −b)/(c +d), x denotes the offset."
+    )
+    translator = BoundedOpenAITranslator("test", "en", "zh-CN", None)
+    words = translator.document_vocabulary = DocumentVocabulary.from_document_text(raw)
+    spaced = words.restore_glued_spaces(row, readings)
+    assert spaced == row.replace("},{", "}, {")
+    masked, names = translator._protect_engine_input(row, formulas=readings)
+    assert list(names.values()) == ["{v1}", "{v2}", "{v3}", "{v4}", "{v5}({v6}){v7}", "{v8}"]
+    assert restore(masked, names) == spaced
+
+    for document in (
+        raw.replace("u, v", "u,v"),
+        raw + " " + raw.replace("v, w", "v,w"),
+        raw.replace("w, and z", "w, and t"),
+        raw.replace("feature", "example"),
+    ):
+        layout = DocumentVocabulary.from_document_text(document)
+        assert "{v1},{v2}" in layout.restore_glued_spaces(row, readings)
+    for document in (
+        raw.replace("d), x", "d),x"),
+        raw.replace("−b", "−r"),
+        raw.replace("denotes", "indicates"),
+    ):
+        layout = DocumentVocabulary.from_document_text(document)
+        assert "{v7},{v8}" in layout.restore_glued_spaces(row, readings)
