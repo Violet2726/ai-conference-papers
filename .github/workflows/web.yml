@@ -93,12 +93,14 @@ jobs:
           python3 -I -B tools/serve.py --check
           ../node_modules/.bin/playwright install --with-deps chromium firefox webkit
           ../node_modules/.bin/playwright test --workers 2 --forbid-only
-      - name: Preserve the offline dialog and failure context from the public catalog tests
+      - name: Preserve screenshots and assertion context from public catalog tests
         if: failure() && steps.browsers.outcome == 'failure'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: offline-diagnostics-${{ matrix.mode }}
+          name: browser-diagnostics-${{ matrix.mode }}
           path: |
+            web/test-results/product-*/test-failed-*.png
+            web/test-results/product-*/error-context.md
             web/test-results/offline-*/test-failed-*.png
             web/test-results/offline-*/error-context.md
             web/test-results/update-*/test-failed-*.png

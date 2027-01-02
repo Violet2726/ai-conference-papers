@@ -252,7 +252,11 @@ const matchPos = ref(-1),
 const translated = ref<HTMLElement>()
 type Passage = { text: string; machine: boolean }
 const selection = ref<Passage>()
-const formulas = ref<{ items: Passage[]; start: number }>()
+const formulas = ref<{
+  items: Passage[]
+  start: number
+  anchor: { frame: HTMLElement; top: number } | undefined
+}>()
 // Count rendered passages. Overlapping terms and one intact formula each
 // have a single destination, regardless of how many words matched.
 watch(
@@ -308,7 +312,22 @@ function browseFormulas(event?: MouseEvent | KeyboardEvent) {
   // its first enabled button and change the expression before it is read.
   if (event instanceof KeyboardEvent) event.preventDefault()
   const items = frames.map((el) => ({ text: el.title, machine: !!translated.value?.contains(el) }))
-  formulas.value = { items, start }
+  const anchor = frame ? { frame, top: frame.getBoundingClientRect().top } : undefined
+  formulas.value = { items, start, anchor }
+}
+async function closeFormulas() {
+  const anchor = formulas.value?.anchor
+  formulas.value = undefined
+  if (!anchor) return
+  // A font swap or window resize may have wrapped the preceding lines.
+  // Restore the actual occurrence after the dialog gives focus back.
+  await nextTick()
+  const box = pane.value
+  if (!box?.contains(anchor.frame) || !anchor.frame.getClientRects().length) return
+  const rect = anchor.frame.getBoundingClientRect()
+  const view = box.getBoundingClientRect()
+  const top = Math.max(view.top, Math.min(anchor.top, view.bottom - rect.height))
+  box.scrollTop += rect.top - top
 }
 function excerpt({ text, machine }: Passage) {
   formulas.value = undefined
@@ -863,8 +882,9 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
       </article>
       <FormulaReader
         v-if="formulas"
-        v-bind="formulas"
-        @close="formulas = undefined"
+        :items="formulas.items"
+        :start="formulas.start"
+        @close="closeFormulas"
         @excerpt="excerpt"
       />
       <button

@@ -1739,6 +1739,13 @@ test('a formula opens at its occurrence, copies the original and returns to the 
   expect(Math.abs((await wide.boundingBox())!.y - y)).toBeLessThan(2)
   await wide.press('Enter')
   await expect(code).toHaveText(tex)
+  // Late math fonts can wrap an earlier line while the dialog is open.
+  // Exercise the same reflow without relying on a slow network or a particular font.
+  await page.setViewportSize({ width: 340, height: 844 })
+  await page.keyboard.press('Escape')
+  await expect(wide).toBeFocused()
+  expect(Math.abs((await wide.boundingBox())!.y - y)).toBeLessThan(2)
+  await wide.press('Enter')
   await btn(dialog, '摘录到笔记').click()
   const editor = page.locator('#paper-notes')
   await expect(editor).toBeFocused()
