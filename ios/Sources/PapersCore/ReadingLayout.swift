@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 /// Top-down fractions of the displayed crop box. These are camera targets, never crops.
 public struct ReadingRegion: Sendable, Equatable {
@@ -27,14 +30,14 @@ public struct ReadingRegion: Sendable, Equatable {
         guard page.width > 0, viewport.width > 0, viewport.height > 0,
               !match.isEmpty, page.intersects(match), lineHeight.isFinite, lineHeight > 0,
               preferred.isFinite, preferred > 0 else { return self }
-        let leftEdge = (match.minX - page.minX) / page.width
-        let rightEdge = (match.maxX - page.minX) / page.width
+        let leftEdge = Double((match.minX - page.minX) / page.width)
+        let rightEdge = Double((match.maxX - page.minX) / page.width)
         // A selection may cross the fold of a bilingual spread.
         let bounds = leftEdge >= x && rightEdge <= right ? self : .full
         let target = viewport.width * (lineHeight / preferred)
         // Leave breathing room for a wrapped excerpt in either orientation.
         let minimum = max(match.width / 0.9, match.height * viewport.width / (0.85 * viewport.height))
-        let width = max(1 / ReadingViewport.maximumWidthRatio, max(target, minimum) / page.width)
+        let width = max(1 / ReadingViewport.maximumWidthRatio, Double(max(target, minimum) / page.width))
         guard width < bounds.right - bounds.x else { return bounds }
         let origin = min(bounds.right - width, max(bounds.x, (leftEdge + rightEdge - width) / 2))
         return Self(part: bounds.part, x: origin, y: bounds.y, right: origin + width, bottom: bounds.bottom)
