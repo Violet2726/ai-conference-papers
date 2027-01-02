@@ -9,6 +9,7 @@ from scisvc.quality.rich_text import flatten_rich_text
 from scisvc.text_normalization import normalize_rate_units
 from scisvc.text_shape import (
     DOTTED_LEADERS_PATTERN,
+    DOTTED_NAME,
     IDENTIFIER_WITH_DIGIT_PATTERN,
     INTEGER_CALL,
     MARKER_PATTERN,
@@ -487,6 +488,7 @@ def _validate_preserved_numbers(source: str, translated: str) -> None:
             identifier.replace("-", "")
             for identifier in IDENTIFIER_WITH_DIGIT_PATTERN.findall(joined)
         )
+        result.update(DOTTED_NAME.findall(joined))
         if numbered:
 
             def attached(match):

@@ -14,6 +14,7 @@ from scisvc.text_shape import (
     CODE_PATTERN,
     CURRENCY_PREFIX,
     DOTTED_LEADERS_PATTERN,
+    DOTTED_NAME,
     EMAIL_PATTERN,
     ENGINE_PLACEHOLDER_PATTERN,
     ENUMERATED_ROW,
@@ -97,7 +98,9 @@ _COMPOUND_ID = re.compile(
 
 def named_slot(value: str) -> bool:
     """Classify an already protected name without freezing ordinary modifiers."""
-    return bool(ACRONYM.fullmatch(value) or _COMPOUND_ID.fullmatch(value))
+    return bool(
+        ACRONYM.fullmatch(value) or _COMPOUND_ID.fullmatch(value) or DOTTED_NAME.fullmatch(value)
+    )
 
 
 # Fractions and their named approximation guarantees (for example,
@@ -266,6 +269,7 @@ _VALUES = (
     NUMERIC_CITATION,
     ACRONYM,
     _COMPOUND_ID,
+    DOTTED_NAME,
     URL_PATTERN,
     EMAIL_PATTERN,
     SPLIT_IDENTIFIER,

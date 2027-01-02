@@ -478,3 +478,26 @@ def test_adjacent_styled_fields_are_separate_when_slots_contain_delimiters():
     assert not _untranslated_english_fragments(source, translated, values)
     assert _untranslated_english_fragments(source, translated.replace("coast", "peak"), values)
     assert _untranslated_english_fragments(source, translated + " blue ridge village", values)
+
+
+def test_dotted_technical_names_retain_the_qualifier_and_its_punctuation():
+    from scisvc.quality.fields import validate_text_integrity
+
+    source = "We compared Pixel.cpu with FFT.fast and Pixel.cpu again."
+    request, slots = protect(source)
+    assert list(slots.values()) == ["Pixel.cpu", "FFT.fast", "Pixel.cpu"]
+    assert restore(request, slots) == source
+    target = "我们先比较了 Pixel.cpu 和 FFT.fast，随后再次测量了 Pixel.cpu。"
+    validate_text_integrity(source, target)
+    for invalid in ("Pixel", "Pixel。cpu", "Pixel.gpu", "Pixel.cpuX", "Pixel.cpu Pixel.cpu"):
+        with pytest.raises(ServiceError) as mismatch:
+            validate_text_integrity(source, target.replace("Pixel.cpu", invalid, 1))
+        assert mismatch.value.code == "PROTECTED_CONTENT_MISMATCH"
+
+    styled = "See Mini<style id='2'>.</style>cpp for details."
+    masked, names = protect(styled)
+    assert list(names.values()) == ["Mini<style id='2'>.</style>cpp"]
+    assert restore(masked, names) == styled
+    plain = "E.g. training. We review Fig. 2 and A.B. See below."
+    visible, _ = protect(plain)
+    assert "E.g." in visible and "training. We review Fig." in visible

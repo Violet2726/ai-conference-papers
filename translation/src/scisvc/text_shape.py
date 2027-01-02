@@ -444,6 +444,14 @@ SPLIT_IDENTIFIER = re.compile(
 )
 
 
+# Dotted implementation and file names without digits are otherwise
+# invisible to the identifier check. Require a complete stem and qualifier
+# so "A.B.", sentence boundaries and decimal points stay independent.
+DOTTED_NAME = re.compile(
+    r"(?<![A-Za-z0-9_.])[A-Z][A-Za-z_]+(?:\.[a-z][a-z_]+)+(?![A-Za-z0-9_]|\.[A-Za-z0-9_])"
+)
+
+
 # A ranking measure and its cutoff are one quantity. Do not read the
 # numeric part as a score or the slash between cutoffs as a fraction.
 _CUTOFF = r"\d{1,6}(?:\.\d{1,5})?"
