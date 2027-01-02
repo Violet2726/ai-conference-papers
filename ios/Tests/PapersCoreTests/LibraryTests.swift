@@ -216,6 +216,18 @@ func lostReplyMustNotUndoTheReadersLaterEdits(anotherWriter: Bool) async throws 
     let sent = try await db.batch()
     #expect(sent.edits.map(\.key) == [paper.id, other.id])
     let first = remote(a, 1)
+    // A truncated response can still contain the second upload in its
+    // feed. A tombstone using its UUID cannot acknowledge that saved paper.
+    let pending = try #require(sent.edits.last)
+    let wrong = SyncResult.Remote(table: pending.table, key: pending.key, mutation: pending.mutation,
+                                  value: nil, revision: 2)
+    await #expect(throws: LibraryError.invalid) {
+        try await db.apply(.init(cursor: 2, more: false, changes: [first, wrong], conflicts: [first],
+                                 accepted: []), sent: sent, owner: owner)
+    }
+    let untouched = try await LibraryStore(directory: directory, owner: owner).batch()
+    #expect(untouched.cursor == 0 && untouched.edits.map(\.mutation) == sent.edits.map(\.mutation))
+    #expect(try await db.snapshot().entries[other.id] == b)
     // Simulate the Web response stopping at its byte budget. The conflict
     // resolves to the same content. The next edit has not been evaluated.
     try await db.apply(.init(cursor: 1, more: false, changes: [first], conflicts: [first], accepted: []),

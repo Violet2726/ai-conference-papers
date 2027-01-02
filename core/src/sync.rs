@@ -74,6 +74,18 @@ pub struct Row<'a> {
     value: &'a RawValue,
 }
 
+impl<'a> Edit<'a> {
+    fn at(&self, revision: u64) -> Row<'a> {
+        Row {
+            key: self.key,
+            table: self.table,
+            value: self.value,
+            mutation: self.mutation,
+            revision,
+        }
+    }
+}
+
 impl Row<'_> {
     fn same_event(&self, other: &Self) -> Result<bool> {
         if (self.table, self.key, self.mutation) != (other.table, other.key, other.mutation) {
@@ -90,7 +102,7 @@ impl Row<'_> {
         Ok(decode(self.value)? == decode(other.value)?)
     }
 
-    fn valid(&self) -> bool {
+    fn valid_record(&self) -> bool {
         let key = self.key;
         let valid_id = match self.table {
             Table::Papers => {
@@ -111,7 +123,6 @@ impl Row<'_> {
             }
         };
         valid_id
-            && (1..=SAFE).contains(&self.revision)
             && rx!(r"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\z")
                 .is_match(self.mutation)
             && (self.value.get() == "null" || self.value.get().starts_with('{'))
@@ -131,31 +142,28 @@ pub fn page(input: &[u8]) -> Result<Vec<Row<'_>>> {
     {
         return Err(invalid());
     }
+    let mut submitted = BTreeMap::new();
+    let mut keys = BTreeMap::new();
+    for edit in &sent.edits {
+        if edit.base > SAFE
+            || !edit.at(edit.base).valid_record()
+            || submitted.insert(edit.mutation, edit).is_some()
+            || keys.insert((edit.table, edit.key), edit).is_some()
+        {
+            return Err(invalid());
+        }
+    }
     let mut answered = BTreeSet::new();
     let mut rows = Vec::new();
     for ack in reply.accepted {
-        let edit = sent
-            .edits
-            .iter()
-            .find(|e| e.mutation == ack.mutation)
-            .ok_or_else(invalid)?;
+        let edit = submitted.get(ack.mutation).ok_or_else(invalid)?;
         if !answered.insert(edit.mutation) || ack.revision <= edit.base {
             return Err(invalid());
         }
-        rows.push(Row {
-            key: edit.key,
-            table: edit.table,
-            value: edit.value,
-            mutation: edit.mutation,
-            revision: ack.revision,
-        });
+        rows.push(edit.at(ack.revision));
     }
     for row in &reply.conflicts {
-        let edit = sent
-            .edits
-            .iter()
-            .find(|e| e.table == row.table && e.key == row.key)
-            .ok_or_else(invalid)?;
+        let edit = keys.get(&(row.table, row.key)).ok_or_else(invalid)?;
         if !answered.insert(edit.mutation)
             || row.revision <= edit.base
             || row.mutation == edit.mutation
@@ -188,7 +196,8 @@ pub fn page(input: &[u8]) -> Result<Vec<Row<'_>>> {
     let mut newest = BTreeMap::new();
     for row in rows.into_iter().chain(reply.conflicts).chain(reply.changes) {
         let id = (row.table, row.key);
-        if !row.valid()
+        if !(1..=SAFE).contains(&row.revision)
+            || !row.valid_record()
             || mutations
                 .insert(row.mutation, row.revision)
                 .is_some_and(|previous| previous != row.revision)
@@ -200,6 +209,13 @@ pub fn page(input: &[u8]) -> Result<Vec<Row<'_>>> {
                 return Err(invalid());
             }
             continue;
+        }
+        // The upload prefix can end before an earlier, unconfirmed write
+        // reappears in the feed. Both clients treat its UUID as a receipt.
+        if let Some(edit) = submitted.get(row.mutation)
+            && (row.revision <= edit.base || !row.same_event(&edit.at(row.revision))?)
+        {
+            return Err(invalid());
         }
         let prior = newest.entry(id).or_insert(row);
         if row.revision >= prior.revision {

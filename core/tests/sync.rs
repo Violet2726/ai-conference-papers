@@ -212,3 +212,49 @@ fn the_same_event_cannot_change_its_note_or_move_to_a_new_revision() {
         assert_eq!(page(2, reordered.clone(), conflict), invalid);
     }
 }
+
+#[test]
+fn an_implicit_receipt_after_the_upload_cut_is_bound_to_the_original_edit() {
+    let a = json!({
+        "table":"papers","key":"acl-2023-short.44","base":0,
+        "mutation":"53d24530-df0f-4b31-893b-10129c474c21","value":null
+    });
+    let b = json!({
+        "table":"papers","key":"acl-2023-short.133","base":1,
+        "mutation":"ab9a9f88-05da-408e-bec9-28b046d9fdc2","value":{"note":"draft"}
+    });
+    let conflict = json!({
+        "table":a["table"],"key":a["key"],"revision":2,
+        "mutation":"60194a8a-8c30-49f6-8fae-69766e208207","value":null
+    });
+    let second = json!({
+        "table":b["table"],"key":b["key"],"mutation":b["mutation"],
+        "revision":3,"value":b["value"]
+    });
+    let run = |edit: &Value, row: &Value| {
+        let data = serde_json::to_vec(&json!({
+            "sent":{"cursor":1,"edits":[a,edit]},
+            "reply":{"cursor":3,"more":false,"accepted":[],
+                "conflicts":[conflict],"changes":[conflict,row]}
+        }))
+        .unwrap();
+        let output = Session::default().run(br#"{"op":"sync_page"}"#, &data);
+        serde_json::from_slice::<Value>(&output).unwrap()
+    };
+    assert_eq!(run(&b, &second)["result"][0], second);
+    let invalid = json!({"code":"INVALID_SYNC","details":{}});
+    for (field, value) in [("key", json!("acl-2024-other.3")), ("value", Value::Null)] {
+        let mut changed = second.clone();
+        changed[field] = value;
+        assert_eq!(run(&b, &changed), invalid);
+    }
+    for (field, value) in [
+        ("base", json!(3)),
+        ("key", a["key"].clone()),
+        ("mutation", a["mutation"].clone()),
+    ] {
+        let mut changed = b.clone();
+        changed[field] = value;
+        assert_eq!(run(&changed, &second), invalid);
+    }
+}

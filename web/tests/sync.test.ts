@@ -183,6 +183,16 @@ test('a repeated event can reorder fields but cannot change a note or its revisi
     prepare(sent, { ...reply, cursor: 4, changes: [{ ...change, revision: 4 }] }),
     /INVALID_SYNC/,
   )
+  // The server ran out of room for conflicts before reaching the
+  // second edit. Its earlier upload can still appear in the change feed.
+  const other = { ...edit, key: 'acl-2023-short.44', mutation: randomUUID(), value: null }
+  const first = { ...other, revision: 1, mutation: randomUUID() }
+  const partial = { ...reply, accepted: [], conflicts: [first], changes: [first, change] }
+  const attempt = { cursor: 0, edits: [other, edit] }
+  assert.equal((await prepare(attempt, partial))?.rows[0]?.value?.note, row.note)
+  for (const damaged of [altered, { ...change, value: null }]) {
+    await assert.rejects(prepare(attempt, { ...partial, changes: [first, damaged] }), /INVALID_SYNC/)
+  }
   const newer = { ...altered, mutation: randomUUID(), revision: 4 }
   assert.equal(
     (await prepare(sent, { ...reply, cursor: 4, changes: [newer] }))?.rows[0]?.value?.note,
