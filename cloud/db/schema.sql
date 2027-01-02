@@ -33,7 +33,6 @@ CREATE TABLE IF NOT EXISTS models (
   PRIMARY KEY (owner, id),
   CHECK (profile->>'id' = id)
 );
-CREATE UNIQUE INDEX IF NOT EXISTS default_model ON models (owner) WHERE is_default;
 
 -- The task is the public projection. No execution or credential fields are
 -- copied into it. One execution attempt is current at a time.
@@ -61,10 +60,6 @@ CREATE TABLE IF NOT EXISTS jobs (
   CHECK (status IN ('queued','running','succeeded','failed','cancelling','cancelled')),
   CHECK (one_time_key IS NULL OR (model_version IS NULL AND status IN ('queued','running','cancelling')))
 );
-CREATE UNIQUE INDEX IF NOT EXISTS active_submission ON jobs(owner,signature)
-  WHERE status IN ('queued','running','cancelling');
-CREATE INDEX IF NOT EXISTS timeline ON jobs(owner,created_at DESC,id DESC);
-CREATE INDEX IF NOT EXISTS paper_timeline ON jobs(owner,paper,created_at DESC,id DESC);
 
 CREATE TABLE IF NOT EXISTS files (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -83,45 +78,6 @@ CREATE TABLE IF NOT EXISTS files (
   UNIQUE(owner,job,kind),
   CHECK ((kind = 'upload') = (job IS NULL))
 );
-CREATE INDEX IF NOT EXISTS uploads ON files(owner,sha256) WHERE kind='upload';
-CREATE INDEX IF NOT EXISTS expiring_files ON files(expires_at) WHERE expires_at IS NOT NULL;
-
--- The current tick doubles as a transactional outbox. A non-null wake_at is
--- the deadline for this generation to run, even if the producer disappeared.
-ALTER TABLE jobs ADD COLUMN IF NOT EXISTS wake_at timestamptz;
-ALTER TABLE jobs ADD COLUMN IF NOT EXISTS image text;
--- A bounded inbox for the current attempt only. Settlement consumes it in the
--- same transaction as publishing the verified files or advancing the segment.
-ALTER TABLE jobs ADD COLUMN IF NOT EXISTS result bytea CHECK (
-  result IS NULL OR (attempt IS NOT NULL AND command IS NOT NULL AND
-      status IN ('running','cancelling') AND octet_length(result) BETWEEN 2 AND 2097152)
-);
-CREATE INDEX IF NOT EXISTS pending_ticks ON jobs(wake_at) WHERE wake_at IS NOT NULL;
-ALTER TABLE accounts ADD COLUMN IF NOT EXISTS revoked_at timestamptz;
-ALTER TABLE accounts ADD COLUMN IF NOT EXISTS preferences jsonb NOT NULL DEFAULT '{}';
-ALTER TABLE accounts ADD COLUMN IF NOT EXISTS preference_revision integer NOT NULL DEFAULT 0;
-ALTER TABLE files ADD COLUMN IF NOT EXISTS origin text;
--- A file is backed by exactly one private object or bounded database value.
-ALTER TABLE files ADD COLUMN IF NOT EXISTS checkpoint_data bytea;
-ALTER TABLE files ADD COLUMN IF NOT EXISTS text_data bytea;
-ALTER TABLE files ALTER COLUMN path DROP NOT NULL;
-ALTER TABLE files DROP CONSTRAINT IF EXISTS files_check1;
-ALTER TABLE files DROP CONSTRAINT IF EXISTS file_storage;
-ALTER TABLE files ADD CONSTRAINT file_storage CHECK (
-  num_nonnulls(path,checkpoint_data,text_data)=1 AND
-  (checkpoint_data IS NULL OR (kind='checkpoint' AND responses IS NOT NULL AND responses>0
-    AND expires_at IS NOT NULL AND bytes=octet_length(checkpoint_data) AND bytes<=524288)) AND
-  (text_data IS NULL OR (kind='text' AND expires_at IS NULL AND responses IS NULL
-    AND bytes=octet_length(text_data) AND bytes<=1048576)) AND
-  (kind<>'original' OR (starts_with(path,'papers/' || owner::text || '/')
-    AND right(path,13)='/original.pdf'))
-);
--- Each job owns an independent retention lease. Only immutable, verified
--- originals can have several leases on the same account-scoped object.
-ALTER TABLE files DROP CONSTRAINT IF EXISTS files_path_key;
-CREATE UNIQUE INDEX IF NOT EXISTS private_file_path ON files(path) WHERE kind<>'original';
-CREATE INDEX IF NOT EXISTS original_content ON files(owner,sha256,bytes) WHERE kind='original';
-CREATE INDEX IF NOT EXISTS original_leases ON files(owner,path) WHERE kind='original';
 
 -- Different submissions can refer to the same active job or verified upload.
 -- Keeping a receipt across deletion prevents a late retry from charging twice.
@@ -133,8 +89,99 @@ CREATE TABLE IF NOT EXISTS operations (
   resource uuid,
   PRIMARY KEY(owner,key)
 );
--- A resolved negative receipt prevents late arrival of the same POST.
-ALTER TABLE operations ALTER COLUMN resource DROP NOT NULL;
+-- PostgreSQL locks a relation before checking IF NOT EXISTS on ALTER
+-- and CREATE INDEX. Guard even the legacy steps so that reapplying the
+-- current schema does not block unrelated traffic during a library rewrite.
+DO $upgrade$
+DECLARE
+  -- Match PostgreSQL 17's pg_get_expr(..., true). The very same predicate
+  -- installs or replaces an older check. Never trust the constraint name alone.
+  storage constant text := trim(regexp_replace($check$
+    num_nonnulls(path, checkpoint_data, text_data) = 1
+    AND (checkpoint_data IS NULL OR kind = 'checkpoint'::text AND responses IS NOT NULL
+      AND responses > 0 AND expires_at IS NOT NULL AND bytes = octet_length(checkpoint_data)
+      AND bytes <= 524288)
+    AND (text_data IS NULL OR kind = 'text'::text AND expires_at IS NULL AND responses IS NULL
+      AND bytes = octet_length(text_data) AND bytes <= 1048576)
+    AND (kind <> 'original'::text OR starts_with(path, ('papers/'::text || owner::text) || '/'::text)
+      AND "right"(path, 13) = '/original.pdf'::text)
+  $check$, '[[:space:]]+', ' ', 'g'));
+BEGIN
+  IF (SELECT count(*) FROM pg_attribute WHERE attrelid = 'accounts'::regclass
+      AND attname IN ('revoked_at','preferences','preference_revision') AND NOT attisdropped) <> 3 THEN
+    LOCK TABLE accounts IN ACCESS EXCLUSIVE MODE NOWAIT;
+    ALTER TABLE accounts ADD COLUMN IF NOT EXISTS revoked_at timestamptz;
+    ALTER TABLE accounts ADD COLUMN IF NOT EXISTS preferences jsonb NOT NULL DEFAULT '{}';
+    ALTER TABLE accounts ADD COLUMN IF NOT EXISTS preference_revision integer NOT NULL DEFAULT 0;
+  END IF;
+  IF (SELECT count(*) FROM pg_attribute WHERE attrelid = 'jobs'::regclass
+      AND attname IN ('wake_at','image','result') AND NOT attisdropped) <> 3 THEN
+    LOCK TABLE jobs IN ACCESS EXCLUSIVE MODE NOWAIT;
+    -- The current tick doubles as a transactional outbox. A non-null wake_at is
+    -- the deadline for this generation to run, even if the producer disappeared.
+    ALTER TABLE jobs ADD COLUMN IF NOT EXISTS wake_at timestamptz;
+    ALTER TABLE jobs ADD COLUMN IF NOT EXISTS image text;
+    -- A bounded inbox for the current attempt only. Settlement consumes it in the
+    -- same transaction as publishing the verified files or advancing the segment.
+    ALTER TABLE jobs ADD COLUMN IF NOT EXISTS result bytea CHECK (
+      result IS NULL OR (attempt IS NOT NULL AND command IS NOT NULL AND
+          status IN ('running','cancelling') AND octet_length(result) BETWEEN 2 AND 2097152)
+    );
+  END IF;
+  IF (SELECT count(*) FROM pg_attribute WHERE attrelid = 'files'::regclass
+        AND attname IN ('origin','checkpoint_data','text_data') AND NOT attisdropped) <> 3
+    OR NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid = 'files'::regclass
+        AND attname = 'path' AND NOT attisdropped AND NOT attnotnull)
+    OR EXISTS (SELECT FROM pg_constraint WHERE conrelid = 'files'::regclass
+        AND conname IN ('files_check1','files_path_key'))
+    OR NOT EXISTS (SELECT FROM pg_constraint WHERE conrelid = 'files'::regclass
+        AND conname = 'file_storage' AND contype = 'c' AND convalidated
+        AND pg_get_expr(conbin, conrelid, true) = storage)
+  THEN
+    LOCK TABLE files IN ACCESS EXCLUSIVE MODE NOWAIT;
+    ALTER TABLE files ADD COLUMN IF NOT EXISTS origin text;
+    -- A file is backed by exactly one private object or bounded database value.
+    ALTER TABLE files ADD COLUMN IF NOT EXISTS checkpoint_data bytea;
+    ALTER TABLE files ADD COLUMN IF NOT EXISTS text_data bytea;
+    ALTER TABLE files ALTER COLUMN path DROP NOT NULL;
+    ALTER TABLE files DROP CONSTRAINT IF EXISTS files_check1;
+    ALTER TABLE files DROP CONSTRAINT IF EXISTS file_storage;
+    EXECUTE 'ALTER TABLE files ADD CONSTRAINT file_storage CHECK (' || storage || ')';
+    ALTER TABLE files DROP CONSTRAINT IF EXISTS files_path_key;
+  END IF;
+  -- A resolved negative receipt prevents late arrival of the same POST.
+  IF NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid = 'operations'::regclass
+      AND attname = 'resource' AND NOT attisdropped AND NOT attnotnull) THEN
+    LOCK TABLE operations IN ACCESS EXCLUSIVE MODE NOWAIT;
+    ALTER TABLE operations ALTER COLUMN resource DROP NOT NULL;
+  END IF;
+
+  IF to_regclass('default_model') IS NULL THEN
+    LOCK TABLE models IN SHARE MODE NOWAIT;
+    CREATE UNIQUE INDEX IF NOT EXISTS default_model ON models (owner) WHERE is_default;
+  END IF;
+  IF to_regclass('pending_ticks') IS NULL OR to_regclass('active_submission') IS NULL
+     OR to_regclass('timeline') IS NULL OR to_regclass('paper_timeline') IS NULL THEN
+    LOCK TABLE jobs IN SHARE MODE NOWAIT;
+    CREATE UNIQUE INDEX IF NOT EXISTS active_submission ON jobs(owner,signature)
+      WHERE status IN ('queued','running','cancelling');
+    CREATE INDEX IF NOT EXISTS timeline ON jobs(owner,created_at DESC,id DESC);
+    CREATE INDEX IF NOT EXISTS paper_timeline ON jobs(owner,paper,created_at DESC,id DESC);
+    CREATE INDEX IF NOT EXISTS pending_ticks ON jobs(wake_at) WHERE wake_at IS NOT NULL;
+  END IF;
+  IF to_regclass('uploads') IS NULL OR to_regclass('expiring_files') IS NULL
+     OR to_regclass('private_file_path') IS NULL OR to_regclass('original_content') IS NULL
+     OR to_regclass('original_leases') IS NULL THEN
+    LOCK TABLE files IN SHARE MODE NOWAIT;
+    CREATE INDEX IF NOT EXISTS uploads ON files(owner,sha256) WHERE kind='upload';
+    CREATE INDEX IF NOT EXISTS expiring_files ON files(expires_at) WHERE expires_at IS NOT NULL;
+    -- Only verified originals can have several leases on one private object.
+    CREATE UNIQUE INDEX IF NOT EXISTS private_file_path ON files(path) WHERE kind<>'original';
+    CREATE INDEX IF NOT EXISTS original_content ON files(owner,sha256,bytes) WHERE kind='original';
+    CREATE INDEX IF NOT EXISTS original_leases ON files(owner,path) WHERE kind='original';
+  END IF;
+END
+$upgrade$;
 
 -- Even ADD COLUMN IF NOT EXISTS requests ACCESS EXCLUSIVE on a current
 -- table. Check first. A legacy rewrite must never queue behind a reader
@@ -148,7 +195,7 @@ BEGIN
     IF NOT EXISTS (
       SELECT FROM pg_attribute a JOIN pg_attrdef d ON a.attrelid=d.adrelid AND a.attnum=d.adnum
       WHERE a.attrelid = 'library'::regclass AND a.attname = 'payload_bytes'
-        AND a.attgenerated = 's' AND a.atttypid = 'integer'::regtype
+        AND a.attgenerated = 's' AND NOT a.attnotnull AND a.atttypid = 'integer'::regtype
         AND pg_get_expr(d.adbin, d.adrelid) = 'octet_length((value)::text)'
     ) THEN
       RAISE EXCEPTION 'Unexpected library.payload_bytes definition';
@@ -173,7 +220,7 @@ BEGIN
     WHERE indexrelid = 'library_owner_mutation'::regclass
       AND indrelid = 'library'::regclass
       AND indisunique AND indisvalid AND indimmediate AND indpred IS NULL
-      AND indnkeyatts = 2
+      AND indnkeyatts = 2 AND indnatts = 2
       AND pg_get_indexdef(indexrelid, 1, true) = 'owner'
       AND pg_get_indexdef(indexrelid, 2, true) = 'mutation'
   ) THEN

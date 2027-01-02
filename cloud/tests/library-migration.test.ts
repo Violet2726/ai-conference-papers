@@ -75,6 +75,35 @@ test(
         // Re-applying the current schema must succeed under the same reader.
         await isolated(upgrade)
       })
+      // A sync holds the account row while it writes the library. Even
+      // no-op ALTER and CREATE INDEX IF NOT EXISTS can queue behind it.
+      const current = async () =>
+        isolated(async (writer) => {
+          await writer`lock table accounts, library, models, jobs, files, operations in row exclusive mode`
+          await isolated(upgrade)
+        })
+      await current()
+      await isolated(async (sql) => {
+        await sql`alter table files drop constraint file_storage`
+        await sql`alter table files add constraint file_storage check (true)`
+        await sql`alter table operations alter column resource set not null`
+        await sql`drop index pending_ticks`
+      })
+      await isolated(async (reader) => {
+        await reader`select bytes from files limit 1`
+        await assert.rejects(isolated(upgrade), { code: '55P03' })
+      })
+      await isolated(async (sql) => {
+        await upgrade(sql)
+        const [check] = await sql`select pg_get_expr(conbin,conrelid) expr from pg_constraint
+          where conrelid='files'::regclass and conname='file_storage' and convalidated`
+        assert.match(check!.expr, /octet_length\(checkpoint_data\)/)
+        const [fixed] = await sql`select not attnotnull as optional,
+          to_regclass('pending_ticks') is not null as indexed from pg_attribute
+          where attrelid='operations'::regclass and attname='resource'`
+        assert.ok(fixed!.optional && fixed!.indexed)
+      })
+      await current()
       await isolated(async (sql) => {
         await sql`drop index library_owner_mutation`
       })
@@ -87,12 +116,27 @@ test(
       })
       // A previous duplicate needs explicit reconciliation, never a silent rewrite.
       await assert.rejects(isolated(upgrade), { code: '23505' })
+      // A failed concurrent prebuild leaves an invalid index of the
+      // expected name. It must never be mistaken for the uniqueness guarantee.
+      await assert.rejects(
+        db`create unique index concurrently library_owner_mutation on ${db(name)}.library(owner,mutation)`,
+        { code: '23505' },
+      )
+      await assert.rejects(isolated(upgrade), /Unexpected library_owner_mutation/)
       await isolated(async (sql) => {
         const [duplicate] =
           await sql`select count(*) as n from library group by owner,mutation having count(*)>1`
         assert.equal(Number(duplicate!.n), 2)
+        await sql`drop index library_owner_mutation`
         await sql`update library set mutation=gen_random_uuid() where revision=2`
         await sql`create index library_owner_mutation on library(owner,mutation)`
+      })
+      await assert.rejects(isolated(upgrade), /Unexpected library_owner_mutation/)
+      await isolated(async (sql) => {
+        await sql`drop index library_owner_mutation`
+        // An included payload would index the entire note and could
+        // reject an otherwise valid large record on a later write.
+        await sql`create unique index library_owner_mutation on library(owner,mutation) include (value)`
       })
       await assert.rejects(isolated(upgrade), /Unexpected library_owner_mutation/)
       await isolated(async (sql) => {
@@ -105,6 +149,12 @@ test(
         await writer`update library set value=null where revision=4`
         await isolated(upgrade)
       })
+      await isolated(async (sql) => {
+        await sql`update library set value='{}'::jsonb where value is null`
+        await sql`alter table library alter column payload_bytes set not null`
+      })
+      // This otherwise correct expression would block every tombstone.
+      await assert.rejects(isolated(upgrade), /Unexpected library.payload_bytes/)
       await isolated(async (sql) => {
         await sql`alter table library drop column payload_bytes`
         await sql`alter table library add column payload_bytes integer generated always as (0) stored`
