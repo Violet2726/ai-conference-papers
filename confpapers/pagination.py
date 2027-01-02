@@ -35,6 +35,8 @@ class Record(dict[str, Any]):
 
 
 class Page:
+    """Read absent search collections as empty. Keep the wire projection sparse."""
+
     ok: bool
     contract: int
     snapshot: str
@@ -50,10 +52,18 @@ class Page:
     terms: list[str]
     unmatched: list[str]
     expansions: dict[str, str]
-    error: dict
+    error: dict | None = None
 
     def __init__(self, **values: Any) -> None:
         self.__dict__.update(values)
+
+    def __getattr__(self, name: str) -> Any:
+        # Defaults must neither leak into the byte budget nor be shared by pages.
+        if name in ("terms", "unmatched"):
+            return []
+        if name in ("expansions", "facets", "query", "scope"):
+            return {}
+        raise AttributeError(name)
 
     def as_dict(self) -> dict:
         return self.__dict__.copy()

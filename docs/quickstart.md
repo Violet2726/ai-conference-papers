@@ -51,12 +51,14 @@ from confpapers import Catalog, Query
 with Catalog.open() as db:
     q = Query("How can retrieval help question answering?", explore=True, venues=["acl"])
     page = db.search(q, fields=["title", "match"], limit=5)
-    print(page.terms, page.as_dict().get("unmatched", []))
+    print(page.terms, page.unmatched)
     for hit in page.items:
         print(hit.title, [(m["field"], m["text"]) for m in hit.match])
 ~~~
 
-主题探索接受英文问句或关键词，允许部分匹配。`terms` 是能在目录里检索的词，`unmatched` 在有未收录词时出现。逐条核对命中语境和原文，避免从排序推断论文结论。需要限定署名可加 `author="Bernhard Scholkopf"`，输入 `Schölkopf` 则只匹配带该重音的拼写。同名仍需核对。
+主题探索接受英文问句或关键词，允许部分匹配。`terms` 是能在目录里检索的词，`unmatched` 列出未收录的词。没有相应信息时，Python 属性返回空集合，JSON 仍省略相应字段。逐条核对命中语境和原文，避免从排序推断论文结论。需要限定署名可加 `author="Bernhard Scholkopf"`，输入 `Schölkopf` 则只匹配带该重音的拼写。同名仍需核对。
+
+严格检索命中很少且你愿意接受部分匹配时，可以调用 `q.topic_alternative()`。它为普通多词查询保留原始筛选与排序，返回一个开启主题探索的新查询。含有引号、字段、排除项或 `OR` 的查询返回 `None`。新查询须从第一页开始。
 
 ### 从完整题名找回一篇论文
 

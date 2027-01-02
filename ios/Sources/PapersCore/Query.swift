@@ -46,6 +46,15 @@ public struct Query: Codable, Hashable, Sendable {
         return copy
     }
 
+    /// Offer a separate search without changing the current results or filters.
+    public var topicAlternative: Query? {
+        guard let allowed: Bool = try? CatalogEngine().call(.init(op: "can_explore", query: self)),
+              allowed else { return nil }
+        var copy = self
+        copy.explore = true
+        return copy
+    }
+
     func normalized() throws -> Query {
         try CatalogEngine().call(.init(op: "query", query: self))
     }

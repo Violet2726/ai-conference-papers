@@ -19,6 +19,7 @@ struct SearchView: View {
     @State private var review: ReviewInput?
     @State private var year: Int?
     private var title: String {
+        if query.explore { return "主题探索" }
         if linked, !query.author.isEmpty { return "作者检索" }
         if linked, !query.topics.isEmpty { return "主题检索" }
         return "论文检索"
@@ -221,7 +222,7 @@ struct SearchView: View {
         if rows.isEmpty {
             ContentUnavailableView(page.outsideScope ? "论文在所选范围之外" : "没有匹配的论文",
                                    systemImage: "doc.text.magnifyingglass",
-                                   description: Text("可移除筛选，或在筛选中开启探索模式。"))
+                                   description: Text(hasFilters ? "可尝试调整筛选范围。" : "可尝试修改检索词。"))
                 .accessibilityIdentifier("noResults")
         } else {
             Section {
@@ -253,12 +254,19 @@ struct SearchView: View {
                         page.evidence.values.first?.matches.first?.field != "identifier" {
                         Text("范围内有 \((page.scope - page.abstracts).formatted()) 篇未收录摘要")
                     }
+                    if page.query.explore { Text("主题探索 · 允许部分关键词匹配") }
                     if !query.author.isEmpty {
                         Text("按署名匹配，可能包含同名作者。")
                     }
                     if !page.unmatched.isEmpty { Text("未匹配 " + page.unmatched.joined(separator: "、")) }
                 }
             }
+        }
+        if page.total <= 1, !page.outsideScope, let alternative = page.query.topicAlternative {
+            NavigationLink { LinkedSearch(query: alternative) } label: {
+                Label("按主题探索 · 允许部分关键词匹配", systemImage: "safari")
+                    .font(.subheadline)
+            }.accessibilityIdentifier("exploreTopic")
         }
     }
 }

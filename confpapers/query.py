@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from typing import Any
 
 from paperdata.errors import InvalidQuery
@@ -69,6 +69,12 @@ class Query:
         for key, value in scalar("query", query=output).items():
             if key in output:
                 object.__setattr__(self, key, tuple(value) if key in MULTI else value)
+
+    def topic_alternative(self) -> Query | None:
+        """Offer partial matching for plain questions, preserving all filters."""
+        if not scalar("can_explore", query=self.json()):
+            return None
+        return replace(self, explore=True)
 
     @classmethod
     def for_title(cls, title: str, **options: Any) -> Query:

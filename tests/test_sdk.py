@@ -539,6 +539,23 @@ def test_conference_names_canonicalize_before_deduplication():
     assert Query(tracks=["Main"]).tracks == ("Main",)
 
 
+def test_page_accessors_keep_sparse_json_and_exact_size_for_both_operations(db):
+    strict = db.search(Query("retrieval"), limit=1)
+    lookup = db.get_many([A])
+    for page in (strict, lookup):
+        original = encode(page.as_dict())
+        assert page.error is None
+        assert page.terms == page.unmatched == []
+        assert page.facets == page.expansions == {}
+        assert not {"error", "terms", "unmatched", "facets", "expansions"} & page.as_dict().keys()
+        with pytest.raises(AttributeError):
+            _ = page.term
+        assert encode(page.as_dict()) == original
+    assert lookup.query == lookup.scope == {}
+    assert "query" not in lookup.as_dict() and "scope" not in lookup.as_dict()
+    assert strict.query["q"] == "retrieval" and strict.scope["records"] > 0
+
+
 def test_exploration_matches_content_and_reports_what_can_be_searched(db):
     q = Query("How can retrieval help an author named Wei?", explore=True)
     first = db.search(q, limit=1, fields=["match", "title", "abstract"])

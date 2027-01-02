@@ -2259,6 +2259,32 @@ test('exploring a question keeps its scope, evidence and mode through history an
   await expect(page.locator('.recent-query')).toContainText('主题探索')
 })
 
+test('one strict match can be broadened explicitly and restored without reinterpreting edits', async ({
+  page,
+}) => {
+  const text = full ? 'long document summarization factual consistency' : 'retrieval agents'
+  await lookup(page, text)
+  await expect(title(page)).toHaveCount(1)
+  const first = await title(page).getAttribute('data-open')
+  const strict = page.url()
+  const explore = btn(page, '按主题探索')
+  await explore.click()
+  await expect(page).toHaveURL(/explore=1/)
+  await expect(title(page).nth(1)).toBeVisible()
+  await expect(explore).toHaveCount(0)
+  await page.goBack()
+  await expect(page).toHaveURL(strict)
+  await expect(title(page)).toHaveAttribute('data-open', first!)
+  await expect(explore).toBeVisible()
+  const input = page.locator('#query')
+  await input.fill('retrieval -unknownexampleterm')
+  await expect(explore).toHaveCount(0)
+  await input.fill('retrieval "unknownexampleterm"')
+  await input.press('Enter')
+  await expect(btn(page, '修改检索词')).toBeVisible()
+  await expect(explore).toHaveCount(0)
+})
+
 test('zero results can broaden explicitly without losing filters, and a name search keeps accents', async ({
   page,
 }) => {

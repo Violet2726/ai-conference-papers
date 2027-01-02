@@ -9,6 +9,44 @@ from confpapers import Catalog, CatalogError, Query
 from paperdata.codec import SHARDS, digest
 
 
+def test_topic_alternative_requires_an_explicit_search_and_keeps_scope():
+    query = Query(
+        "long document summarization factual consistency",
+        venues=["ACL"],
+        years=[2023],
+        sort="year",
+        with_abstract=True,
+    )
+    alternative = query.topic_alternative()
+    assert alternative is not None
+    assert alternative.json() == {**query.json(), "explore": True}
+    assert not query.explore and alternative.topic_alternative() is None
+    with Catalog.open() as db:
+        page = db.search(alternative)
+        assert page.total and page.terms
+        assert db.search(query).total < page.total
+
+
+def test_topic_alternative_never_reinterprets_search_operators_or_identifiers():
+    for text in (
+        "",
+        "graph",
+        "Graph graph",
+        "2023 2024",
+        "the and",
+        "title:graph model",
+        '"graph models"',
+        "graph OR network",
+        "graph -models",
+        "graph model*",
+        "10.5555/example title",
+        "acl-2023-short.44 paper",
+        " ".join(f"topic{i}" for i in range(49)),
+    ):
+        assert Query(text).topic_alternative() is None, text
+    assert Query("graph networks", author="name " * 25).topic_alternative() is None
+
+
 def test_transport_covers_every_original_block_exactly_once():
     with Catalog.open() as db:
         for role in SHARDS:

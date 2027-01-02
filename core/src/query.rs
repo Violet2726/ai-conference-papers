@@ -90,6 +90,28 @@ impl Query {
         Ok(self)
     }
 
+    /// Only suggest partial matching for plain multiword input. The client
+    /// decides when to offer it and must wait for an explicit choice.
+    pub fn can_explore(mut self) -> bool {
+        if self.explore
+            || self.q.contains(['"', ':', '*'])
+            || !self.q.contains(char::is_alphabetic)
+            || !self.q.contains(char::is_whitespace)
+            || self
+                .q
+                .split_whitespace()
+                .any(|part| part == "OR" || part.starts_with('-'))
+            || !matches!(crate::identity::identify(&self.q), Ok(None))
+        {
+            return false;
+        }
+        // Ask the actual parser to check the topic and author limits. No
+        // snapshot lexicon is needed for tokenization or stop-word removal.
+        self.explore = true;
+        Expression::parse(&self, &Lexicon::default(), false, None)
+            .is_ok_and(|expr| unique(expr.exploration).len() > 1)
+    }
+
     pub fn title_candidate(&self, paste: bool) -> Option<&str> {
         if self.q.is_empty() || self.explore {
             return None;

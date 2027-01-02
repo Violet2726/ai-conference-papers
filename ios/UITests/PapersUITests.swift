@@ -306,6 +306,32 @@ final class PapersUITests: XCTestCase {
         capture("Filtered byline")
     }
 
+    func testTopicSearchAndReturn() throws {
+        let app = launch()
+        let query = "long document summarization factual consistency"
+        type(query + "\n", in: app.searchFields.firstMatch, app: app)
+        let elements = app.descendants(matching: .any)
+        let exact = elements.matching(identifier: "hit-acl-2026-long.1472").firstMatch
+        let other = elements.matching(identifier: "hit-acl-2023-long.844").firstMatch
+        let explore = elements.matching(identifier: "exploreTopic").firstMatch
+        XCTAssertTrue(exact.waitForExistence(timeout: 25))
+        XCTAssertTrue(explore.wait(for: \.isHittable, toEqual: true, timeout: 12))
+        XCTAssertFalse(other.exists)
+        capture("Strict question")
+        explore.tap()
+        let bar = app.navigationBars["主题探索"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 12))
+        XCTAssertTrue(other.waitForExistence(timeout: 25))
+        XCTAssertFalse(explore.exists)
+        capture("Partial matches")
+        bar.buttons.firstMatch.tap()
+        XCTAssertTrue(explore.waitForExistence(timeout: 12))
+        XCTAssertTrue(exact.exists)
+        XCTAssertFalse(other.exists)
+        XCTAssertEqual(app.searchFields.firstMatch.value as? String, query)
+        capture("Restored question")
+    }
+
     func testSearchAndEvidence() throws {
         let app = launch()
         let field = app.searchFields.firstMatch

@@ -9,6 +9,7 @@ import {
   Link2,
   Download,
   SearchCheck,
+  Compass,
   BookmarkPlus,
   ChevronRight,
   ChevronLeft,
@@ -46,6 +47,7 @@ import { density, issue, t, papers, count, wide, small } from '../ui/preferences
 import { rememberQuery } from '../library/library.ts'
 import { filterLabel, sortLabels, editionCount } from '../ui/criteria.ts'
 import { searchInput } from '../ui/search.ts'
+import { localCore } from '../data/local.ts'
 import SearchField from '../ui/SearchField.vue'
 import HeaderActions from '../ui/HeaderActions.vue'
 import PaperRow from './PaperRow.vue'
@@ -147,16 +149,20 @@ const editing = computed(
 // A broader search is an explicit choice. Never reinterpret filters or operators.
 const canExplore = computed(() => {
   const { field, text } = queryDraft.value
-  return (
-    !field &&
-    (!editing.value || inputError.value?.code === 'INVALID_QUERY') &&
-    /[a-z]/i.test(text) &&
-    /\S+\s+\S+/.test(text.trim()) &&
-    !/(?:^|\s)(?:OR(?=\s|$)|-\S)|[":*]/.test(text)
-  )
+  const invalid = inputError.value?.code === 'INVALID_QUERY'
+  if (field || (!invalid && (editing.value || text.trim() !== q.value.q))) return false
+  try {
+    return localCore()?.scalar<boolean>({
+      op: 'can_explore',
+      query: { ...q.value, q: text.trim() },
+    })
+  } catch {
+    // Invalid input (e.g. over the query length limit) stays editable.
+    return false
+  }
 })
 function explore() {
-  apply({ q: queryDraft.value.text.trim(), explore: true })
+  if (canExplore.value) apply({ q: queryDraft.value.text.trim(), explore: true })
 }
 const titleAlternative = computed(() =>
   !q.value.explore &&
@@ -414,6 +420,16 @@ function save() {
                 <bdi>{{ result.unmatched.join(' · ') }}</bdi>
               </p>
             </details>
+            <p
+              v-if="result?.total === 1 && !split && !busy && !problem && !onlyUnread && canExplore"
+              class="hint"
+            >
+              <button class="text link" @click="explore">
+                <Compass aria-hidden="true" />
+                {{ t('按主题探索', 'Explore this topic') }}
+              </button>
+              {{ t('允许部分关键词匹配', 'Allow partial keyword matches') }}
+            </p>
             <p v-if="onlyUnread && result && !inputError" class="hint">
               {{
                 t('本机未读筛选 · 公开检索 ', 'Unread on this device · Public result ') +

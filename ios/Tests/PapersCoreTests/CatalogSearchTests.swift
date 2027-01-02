@@ -9,6 +9,19 @@ private func resolved(_ search: CatalogSearch) async throws -> Query {
     return try #require(search.page?.query)
 }
 
+@Test func partialMatchingPreservesOfflineScopeAndNeverDropsOperators() throws {
+    var query = Query("long document summarization factual consistency")
+    query.editions = ["acl-2023"]
+    query.years = [2023]
+    query.sort = .year
+    let alternative = try #require(query.topicAlternative)
+    #expect(!query.explore)
+    query.explore = true
+    #expect(alternative == query)
+    #expect(alternative.topicAlternative == nil)
+    #expect(Query("title:\"document summarization\"").topicAlternative == nil)
+}
+
 @Test @MainActor func rapidInputAndResumingAfterInterruptionKeepOnlyTheCurrentResult() async throws {
     let catalog = try testCatalog()
     let search = CatalogSearch()

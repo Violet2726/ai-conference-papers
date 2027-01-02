@@ -5,18 +5,22 @@ import PapersCore
 struct LinkedSearch: View {
     @State private var search: CatalogSearch
 
+    init(query: Query) {
+        _search = State(initialValue: CatalogSearch(query))
+    }
+
     init(author: String) {
         var value = Query()
         value.author = author
         value.sort = .year
-        _search = State(initialValue: CatalogSearch(value))
+        self.init(query: value)
     }
 
     init(topic: String) {
         var value = Query()
         value.topics = [topic]
         value.sort = .year
-        _search = State(initialValue: CatalogSearch(value))
+        self.init(query: value)
     }
 
     var body: some View {

@@ -95,6 +95,9 @@ enum Command {
     Query {
         query: Value,
     },
+    CanExplore {
+        query: Value,
+    },
     Parse {
         query: Value,
     },
@@ -246,6 +249,7 @@ impl Session {
             Command::Identify { text } => response(identity::identify(&text)?),
             Command::Title { text } => response(title_query(&text)?),
             Command::Query { query: q } => response(query(q)?),
+            Command::CanExplore { query: q } => response(query(q)?.can_explore()),
             Command::Parse { query: q } => response(Expression::parse(
                 &query(q)?,
                 &Lexicon::default(),

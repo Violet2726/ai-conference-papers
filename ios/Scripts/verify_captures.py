@@ -18,6 +18,7 @@ REQUIRED = {
     "PapersUITests/testSearchAndEvidence()": "Author evidence",
     "PapersUITests/testSharedSearchLink()": "Reopened search",
     "PapersUITests/testStyledAbstract()": "Wrapped method name",
+    "PapersUITests/testTopicSearchAndReturn()": "Restored question",
     "PapersUITests/testVerifyLocalInstallation()": "Fixed query timings",
     "PublisherLayoutTests/testPrintedDestinations()": "Publisher layout",
 }
@@ -41,6 +42,7 @@ EXTRA = {
     "PapersUITests/testVerifyLocalInstallation()": ("Offline verification", "Upgrade comparison"),
     "PapersUITests/testCatalogTabs()": ("Translation tab",),
     "PapersUITests/testSharedSearchLink()": ("Verified link",),
+    "PapersUITests/testTopicSearchAndReturn()": ("Strict question", "Partial matches"),
     "PapersUITests/testFullTranslation()": (
         "Full downloaded editions",
         "Full downloads",

@@ -248,6 +248,10 @@
   color: var(--dim);
   line-height: 1.7;
 }
+.hint .text.link {
+  margin-inline-start: -0.55rem;
+  min-height: var(--button);
+}
 .draft .choice {
   min-height: 40px;
 }
