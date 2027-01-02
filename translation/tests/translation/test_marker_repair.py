@@ -1193,3 +1193,29 @@ def test_unique_printed_identifier_can_recover_its_pdf_slot_without_guessing(mon
             )
             is None
         )
+
+
+@pytest.mark.parametrize("metric", ["MAP@7", "Hit@5/10", "R@1:5"])
+def test_spelled_metrics_require_a_complete_matching_cutoff_and_each_name(monkeypatch, metric):
+    from scisvc.translation.markers import restore_spelled_identifiers as bind
+
+    session = _translator_with_completion(monkeypatch, lambda *a, **kw: pytest.fail("model call"))
+    original = f"We report {metric} for River-NET and LAB3."
+    source, slots = protect(original)
+    assert slots == {"[[V1]]": metric, "[[V2]]": "NET", "[[V3]]": "LAB3"}
+    answer = f"我们报告了 River-NET 和 LAB3 的 {metric}。"
+    text, rebound = restore_model_text(session, answer, source, slots)
+    assert text == answer and rebound == "我们报告了 River-[[V2]] 和 [[V3]] 的 [[V1]]。"
+    for other in (
+        metric.lower(),
+        metric + "2",
+        metric + "/20",
+        metric + ":3",
+        metric + ".5",
+        "/" + metric,
+        "e" + metric,
+        "[[" + metric + "]]",
+        metric + " 和 " + metric,
+    ):
+        assert bind(answer.replace(metric, other), source, slots, slots) is None
+    assert bind(answer.replace("River-NET", "NET"), source, slots, slots) is None

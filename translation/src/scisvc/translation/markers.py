@@ -20,6 +20,7 @@ from scisvc.text_shape import (
     LAYOUT_TOKEN_PATTERN,
     LIST_GLYPHS,
     MARKER_PATTERN,
+    METRIC_AT,
     RICH_TAG_PATTERN,
     UNCLOSED_MARKER,
 )
@@ -549,6 +550,7 @@ def _plain_identifier(word: str) -> bool:
         named_slot(word)
         and not word.endswith("-")
         or IDENTIFIER_WITH_DIGIT_PATTERN.fullmatch(word)
+        or METRIC_AT.fullmatch(word)
         or INTEGER_CALL.fullmatch(word)
     )
 
@@ -650,6 +652,13 @@ def restore_spelled_identifiers(
         pattern = rf"(?<![A-Za-z0-9_\[]){re.escape(word)}(?![A-Za-z0-9_\]])"
         found = list(re.finditer(pattern, candidate))
         if len(found) != len(tokens):
+            return None
+        # A cutoff can itself contain several numbers. The whole
+        # measurement must occupy this exact span, including its prefix.
+        if METRIC_AT.fullmatch(word) and any(
+            not (metric := METRIC_AT.match(candidate, hit.start())) or metric.span() != hit.span()
+            for hit in found
+        ):
             return None
         # The same stem may occur alone and in several compounds. Bind by
         # the complete spelling, even if translation reversed their order.
