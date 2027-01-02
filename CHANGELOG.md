@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Web and iPhone preserve an undo when a sync reply is lost and another device has already edited the record. Core 2.15.0 tracks affected tags, saved and read status, cleared history and pinned searches locally. Independent remote changes still merge.
+
 - Web and iPhone now check the owner and purpose of private PDF transfers in core 2.14.0. Opening a previously verified file still requires a matching grant.
 - On iPhone, clearing reading history also removes the local zoom and page of each affected PDF. Upgrades move the old file index into the protected library without copying PDF bytes.
 

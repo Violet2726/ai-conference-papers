@@ -200,15 +200,22 @@ struct Reconciliation: Decodable {
     let value: LibraryValue?
     let conflict, changed: Bool
 
+    private struct Edit: Encodable {
+        let table: String
+        let base, local, remote: LibraryValue?
+        let unconfirmed: Bool
+        let attempted: [String]
+    }
+
+    static func fields(_ edit: SyncBatch.Edit, base: LibraryValue?, prior: [String]) throws -> [String] {
+        try checkSync("sync_fields", Edit(table: edit.table, base: base, local: edit.value,
+                                         remote: nil, unconfirmed: false, attempted: prior))
+    }
+
     static func resolve(table: String, base: LibraryValue?, local: LibraryValue?,
-                        remote: LibraryValue?, unconfirmed: Bool = false) throws -> Self {
-        struct Edit: Encodable {
-            let table: String
-            let base, local, remote: LibraryValue?
-            let unconfirmed: Bool
-        }
-        return try checkSync("reconcile", Edit(table: table, base: base, local: local,
-                                               remote: remote, unconfirmed: unconfirmed))
+                        remote: LibraryValue?, unconfirmed: Bool = false, attempted: [String] = []) throws -> Self {
+        try checkSync("reconcile", Edit(table: table, base: base, local: local, remote: remote,
+                                       unconfirmed: unconfirmed, attempted: attempted))
     }
 }
 

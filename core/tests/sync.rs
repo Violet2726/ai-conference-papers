@@ -299,3 +299,62 @@ fn a_new_visit_cannot_resurrect_other_scopes_after_a_history_reset() {
     expected["pdfPosition"]["others"] = json!([full]);
     assert_eq!(check(current, &remote), expected);
 }
+
+#[test]
+fn pending_field_changes_survive_lost_replies_without_replaying_a_draft() {
+    fn submitted(input: Value) -> Value {
+        let data = serde_json::to_vec(&input).unwrap();
+        let result = Session::default().run(br#"{"op":"sync_fields"}"#, &data);
+        serde_json::from_slice::<Value>(&result).unwrap()["result"].clone()
+    }
+    let base = json!({"tags":["kept","restored"],"read":false,"saved":0,"opened":0});
+    let transient = json!({"tags":["kept","temporary"],"read":true,"saved":12,
+                           "opened":13,"note":"discarded local contents"});
+    let fields = submitted(json!({"table":"papers","base":base,"local":transient}));
+    assert!(fields.is_array());
+    assert!(!fields.to_string().contains("temporary"));
+    assert!(!fields.to_string().contains("discarded"));
+    // An intermediate upload failed before reaching the server.
+    let union = submitted(json!({"table":"papers","base":base,
+        "local":{"tags":["kept","restored","trial"]},"attempted":fields}));
+    assert_eq!(
+        submitted(json!({"table":"papers","base":base,"local":base,"attempted":union})),
+        union
+    );
+    let remote = json!({"tags":["temporary","elsewhere"],"read":true,"saved":12,"opened":13,
+                        "position":{"at":14},"note":"a different device"});
+    let mut edit = json!({"table":"papers","base":base,"local":base,"remote":remote,
+                          "unconfirmed":true,"attempted":union});
+    assert_eq!(
+        merge(edit.clone())["result"],
+        json!({
+            "value":{"tags":["elsewhere","restored"],"read":false,"saved":0,"opened":0,
+                     "note":"a different device"},"conflict":false,"changed":true
+        })
+    );
+    // Old clients only recorded mutation IDs. Never infer a field edit from
+    // an unknown receipt, or reapply a footprint after the base advanced.
+    edit["unconfirmed"] = json!(false);
+    assert_eq!(merge(edit.clone())["result"]["value"], remote);
+    edit["unconfirmed"] = json!(true);
+    edit.as_object_mut().unwrap().remove("attempted");
+    assert_eq!(merge(edit)["result"]["value"], remote);
+    // After undoing our own deletion, an intervening tombstone should
+    // give the reader a choice. A genuine remote delete still wins when
+    // the local value was untouched.
+    let deleted = submitted(json!({"table":"papers","base":base,"local":null}));
+    for (uncertain, conflict) in [(true, true), (false, false)] {
+        assert_eq!(
+            merge(json!({"table":"papers","base":base,"local":base,
+                "remote":null,"attempted":deleted,"unconfirmed":uncertain}))["result"],
+            json!({"value":null,"conflict":conflict,"changed":false})
+        );
+    }
+    let query = json!({"pinned":false,"at":1});
+    let sent = submitted(json!({"table":"queries","base":query,"local":{"pinned":true,"at":1}}));
+    assert_eq!(
+        merge(json!({"table":"queries","base":query,"local":query,
+        "remote":{"pinned":true,"at":3},"attempted":sent,"unconfirmed":true}))["result"]["value"],
+        json!({"pinned":false,"at":3})
+    );
+}

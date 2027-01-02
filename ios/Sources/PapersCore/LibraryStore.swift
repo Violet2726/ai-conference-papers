@@ -320,12 +320,13 @@ public actor LibraryStore {
         return try decoder.decode(Int.self, from: data)
     }
 
-    // Only one write based on a given revision can commit. Keep the IDs
-    // we may have sent until that revision advances, even across a relaunch.
-    // Never persist or resubmit a second copy of a superseded draft.
+    // Keep mutation IDs and the fields they could have changed until
+    // this base advances. Older receipts saved only IDs. Neither type
+    // of receipt contains a second copy of a superseded draft.
     private struct Submissions: Codable {
         let base: Int
         var ids = Set<String>()
+        var attempted: [String]?
     }
 
     private func submissions(_ slot: String, base: Int) throws -> Submissions {
@@ -340,19 +341,20 @@ public actor LibraryStore {
         guard owner != nil else { throw LibraryError.wrongAccount }
         return try db.transaction {
             let batch = try queuedBatch()
-            for edit in batch.edits {
+            for (edit, base) in batch {
                 let slot = "local/sent/" + edit.table + "/" + edit.key
                 var sent = try submissions(slot, base: edit.base)
                 if sent.ids.insert(edit.mutation).inserted {
+                    sent.attempted = try Reconciliation.fields(edit, base: base, prior: sent.attempted ?? [])
                     try db.put(slot, encoder.encode(sent))
                 }
             }
-            return batch
+            return SyncBatch(cursor: try cursor(), edits: batch.map(\.edit))
         }
     }
 
-    private func queuedBatch() throws -> SyncBatch {
-        var edits = [SyncBatch.Edit]()
+    private func queuedBatch() throws -> [(edit: SyncBatch.Edit, base: LibraryValue?)] {
+        var edits = [(SyncBatch.Edit, LibraryValue?)]()
         var total = 0
         try db.scan("WHERE pending=1 ORDER BY rowid LIMIT 100") { slot, data, pending in
             let current = try decodeRow(data, slot: slot, pending: pending)
@@ -365,10 +367,10 @@ public actor LibraryStore {
                 return false
             }
             total += size + 1
-            edits.append(edit)
+            edits.append((edit, current.shadow))
             return true
         }
-        return SyncBatch(cursor: try cursor(), edits: edits)
+        return edits
     }
 
     /// Apply one page, including receipts and cursor, in a single durable transaction.
@@ -388,11 +390,12 @@ public actor LibraryStore {
                 let prior = current
                 let slot = "local/sent/" + current.slot
                 if let mutation = current.mutation, mutation != remote.mutation {
-                    let ids = try submissions(slot, base: current.revision).ids
-                    if !ids.contains(remote.mutation) {
+                    let sent = try submissions(slot, base: current.revision)
+                    if !sent.ids.contains(remote.mutation) {
                         let merged = try Reconciliation.resolve(table: current.table, base: current.shadow,
                                                                  local: current.value, remote: remote.value,
-                                                                 unconfirmed: ids.contains { $0 != mutation })
+                                                                 unconfirmed: sent.ids.contains { $0 != mutation },
+                                                                 attempted: sent.attempted ?? [])
                         if merged.conflict {
                             let item = LibraryConflict(id: mutation, table: current.table, key: current.key,
                                                        local: current.value, remote: remote.value)

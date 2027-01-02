@@ -3,7 +3,7 @@ import { accountCall, account, expired, owner, restoreAccount } from '../account
 import { announce, connect, queueEdit, restore, subscribe, type PendingEdit } from './database.ts'
 import { type Batch, type Restorable } from '../../../contracts/library.ts'
 import type { Edit, Remote, RecordValue, SyncBatch, SyncResult } from '../../../contracts/library.ts'
-import { prepare, resolve, type Resolution } from './exchange.ts'
+import { prepare, resolve, submittedFields, type Resolution } from './exchange.ts'
 import { Core } from '../../../paperdata/reader/core.ts'
 import { validateRecord } from '../../../contracts/backup.ts'
 export const syncing = ref(false),
@@ -59,20 +59,25 @@ export async function confirmedRevision() {
     throw new Error('LIBRARY_BUSY')
   return revision as number
 }
-// One write at most can win a given base revision. Remember only IDs,
-// never old note bodies, when a reply may be lost between edits.
-type Submissions = { base: number; ids: Set<string> }
-async function input(db: IDBDatabase, reviewed: boolean) {
+// Only one upload can win a base revision. An older server receipt may
+// already be superseded. Keep the touched fields locally, without drafts.
+type Submissions = { base: number; ids: Set<string>; attempted?: string[] }
+async function input(db: IDBDatabase, reviewed: boolean, core?: Core) {
   const tx = db.transaction([...statusTables, 'remote'], 'readwrite', { durability: 'strict' })
   const review = readStatus(tx)
   const sync = tx.objectStore('sync')
   const cursor = sync.get('cursor')
   const edits: Edit[] = []
+  let needsCore = false
   let size = 0
   const req = tx.objectStore('outbox').openCursor()
   req.onsuccess = () => {
     const c = req.result
     if (!c || edits.length === 100 || (review.result === true && !reviewed)) return
+    if (!core) {
+      needsCore = true
+      return
+    }
     const row: PendingEdit = c.value
     size += new TextEncoder().encode(JSON.stringify(row)).length + 40
     if (size > 1400000 && edits.length) return
@@ -81,16 +86,25 @@ async function input(db: IDBDatabase, reviewed: boolean) {
     shadow.onsuccess = () => {
       const base: number = shadow.result?.revision ?? 0
       const prior: Submissions | undefined = submitted.result
-      const ids = prior?.base === base ? prior.ids : new Set<string>()
+      const active = prior?.base === base ? prior : undefined
+      const ids = active?.ids ?? new Set<string>()
       if (!ids.has(row.mutation)) {
         ids.add(row.mutation)
-        sync.put({ base, ids }, c.key)
+        const attempted = submittedFields(
+          core,
+          row.table,
+          shadow.result?.value ?? null,
+          row.value,
+          active?.attempted,
+        )
+        sync.put({ base, ids, attempted }, c.key)
       }
       edits.push({ ...row, base })
       c.continue()
     }
   }
   await done(tx)
+  if (needsCore) return
   // Match the server's canonical wire record before a change can appear
   // again in the same response. Old drafts may still carry empty tag lists.
   for (const edit of edits) {
@@ -102,8 +116,8 @@ async function input(db: IDBDatabase, reviewed: boolean) {
   return { edits, cursor: Number(cursor.result ?? 0) }
 }
 
-async function apply(db: IDBDatabase, sent: SyncBatch, result: SyncResult) {
-  const page = await prepare(sent, result)
+async function apply(db: IDBDatabase, sent: SyncBatch, result: SyncResult, core?: Core) {
+  const page = await prepare(sent, result, core)
   if (!page) return
   const tx = db.transaction(stores, 'readwrite', { durability: 'strict' })
   const out = tx.objectStore('outbox'),
@@ -136,7 +150,14 @@ async function apply(db: IDBDatabase, sent: SyncBatch, result: SyncResult) {
         const ids = attempts?.base === (prior?.revision ?? 0) ? attempts.ids : undefined
         if (ids?.has(row.mutation)) return
         ids?.delete(edit.mutation)
-        const merged = page.reconcile(table, prior?.value ?? null, edit.value, row.value, !!ids?.size)
+        const merged = page.reconcile(
+          table,
+          prior?.value ?? null,
+          edit.value,
+          row.value,
+          !!ids?.size,
+          attempts?.attempted,
+        )
         value = merged.value
         if (merged.conflict)
           tx.objectStore('disputes').put({ ...edit, remote: row.value }, edit.mutation)
@@ -178,10 +199,20 @@ async function run(reviewed: boolean) {
     await localStatus(db)
     await restoreAccount()
   }
+  // An idle poll needs no module or linear memory. If a new edit is
+  // discovered mid-poll, open Core outside the transaction, then read
+  // a fresh snapshot before recording any submission.
+  let core: Core | undefined
   let more = true
   do {
+    if (!core && pendingCount.value) core = await Core.open()
     dirty = false
-    const batch = await input(db, reviewed)
+    const batch = await input(db, reviewed, core)
+    if (!batch) {
+      core = await Core.open()
+      more = true
+      continue
+    }
     if (expired.value) await restoreAccount()
     if (syncReset.value && !reviewed) throw new Error('SYNC_RESET')
     const result = await accountCall<SyncResult>('library', batch).catch(async (error: unknown) => {
@@ -191,7 +222,7 @@ async function run(reviewed: boolean) {
       }
       throw error
     })
-    await apply(db, batch, result)
+    await apply(db, batch, result, core)
     more = result.more
     if (!more && !dirty && (batch.edits.length || result.changes.length)) {
       // The committed outbox includes unsent edits, concurrent drafts and

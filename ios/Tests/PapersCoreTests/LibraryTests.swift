@@ -113,10 +113,12 @@ func lostReplyMustNotUndoTheReadersLaterEdits(anotherWriter: Bool) async throws 
         let conflict = try #require(snapshot.conflicts.first)
         #expect(conflict.local == retry.edits.first?.value && conflict.remote == posted)
         #expect(entry.read && entry.opened == 40)
+        #expect(entry.tags == nil)
         try await reopened.resolve(conflict, choosing: .useLocal)
         let resolved = try await reopened.snapshot()
         #expect(resolved.entries[paper.id]?.note == "original")
         #expect(resolved.entries[paper.id]?.opened == 40)
+        #expect(resolved.entries[paper.id]?.tags == nil)
         return
     }
     #expect(entry.note == "original" && entry.version == 3)

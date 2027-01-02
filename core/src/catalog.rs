@@ -1,8 +1,8 @@
 use crate::error::{Failure, Result, damaged, fail, require};
+use crate::hash;
 use crate::query::Lexicon;
 use flate2::bufread::GzDecoder;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 
@@ -179,15 +179,6 @@ impl Facets {
 
 pub fn parse<T: DeserializeOwned>(bytes: &[u8], role: &str) -> Result<T> {
     serde_json::from_slice(bytes).map_err(|_| damaged(role))
-}
-
-fn hash(raw: &[u8]) -> String {
-    use std::fmt::Write;
-    let mut out = String::with_capacity(64);
-    for byte in Sha256::digest(raw) {
-        write!(&mut out, "{byte:02x}").unwrap();
-    }
-    out
 }
 
 const ROOTS: [&str; 7] = [

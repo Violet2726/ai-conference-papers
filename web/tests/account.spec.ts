@@ -340,6 +340,73 @@ test('independent devices sync notes, recover offline edits and share a masked m
   }
 })
 
+test('undo after a lost receipt keeps another device’s tag across a restart', async ({
+  page,
+  person,
+  sql,
+}) => {
+  await page.addInitScript((id) => localStorage.setItem('papers.account-id', id), person.id)
+  let written = false,
+    undone = false,
+    online = false
+  await page.route('**/api/**', async (route) => {
+    const request = route.request()
+    const url = new URL(request.url())
+    if (url.pathname === '/api/translation')
+      return route.fulfill({
+        json: { client_id: person.id, features, models: [], active: [], recent: [], uploads: [] },
+      })
+    if (url.searchParams.get('path') !== 'library') return route.fulfill({ json: person })
+    const batch = request.postDataJSON()
+    const edit = batch.edits.find((e: { table: string }) => e.table === 'papers')
+    if (!online && written) {
+      if (edit && !edit.value.tags?.includes('temporary')) undone = true
+      return route.abort()
+    }
+    const result = await sync(person.id, batch)
+    if (!online && edit?.value.tags?.includes('temporary')) {
+      expect(Object.keys(edit).sort()).toEqual(['base', 'key', 'mutation', 'table', 'value'])
+      const receipt = result.accepted.find((a) => a.mutation === edit.mutation)!
+      // A new writer supersedes the missing receipt before this tab reconnects.
+      const other = await sync(person.id, {
+        cursor: result.cursor,
+        edits: [
+          {
+            ...edit,
+            base: receipt.revision,
+            mutation: randomUUID(),
+            value: { ...edit.value, tags: [...edit.value.tags, 'elsewhere'], read: true },
+          },
+        ],
+      })
+      expect(other.accepted).toHaveLength(1)
+      written = true
+      return route.abort()
+    }
+    return route.fulfill({ json: result })
+  })
+  await openPaper(page)
+  await page.getByLabel('个人标签', { exact: true }).fill('temporary')
+  await button(page, '添加').click()
+  await expect.poll(() => written).toBe(true)
+  await expect(page.getByText('已存本机，同步失败')).toBeVisible()
+  await button(page, '移除标签 temporary').click()
+  await expect.poll(() => undone).toBe(true)
+  online = true
+  await page.reload()
+  await expect(button(page, '移除标签 elsewhere')).toBeAttached()
+  await expect(button(page, '移除标签 temporary')).not.toBeAttached()
+  await expect
+    .poll(
+      async () =>
+        (
+          await sql`select value->'tags' tags, value->'read' as read from library
+      where owner=${person.id} and collection='papers'`
+        )[0],
+    )
+    .toMatchObject({ tags: ['elsewhere'], read: true })
+})
+
 test('paged library sync reads only affected records and applies remote removals', async ({
   page,
   person,

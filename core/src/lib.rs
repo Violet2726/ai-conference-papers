@@ -8,6 +8,16 @@ macro_rules! rx {
     }};
 }
 
+fn hash(raw: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write;
+    let mut out = String::with_capacity(64);
+    for byte in Sha256::digest(raw) {
+        write!(&mut out, "{byte:02x}").unwrap();
+    }
+    out
+}
+
 mod catalog;
 mod citation;
 mod equation;

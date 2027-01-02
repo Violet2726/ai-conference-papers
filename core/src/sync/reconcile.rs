@@ -7,12 +7,15 @@ use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 type Record = Map<String, Value>;
+type Fields = BTreeSet<String>;
 
 #[derive(Deserialize)]
 struct Edit {
     table: Table,
     #[serde(default)]
     unconfirmed: bool,
+    #[serde(default)]
+    attempted: Fields,
     base: Option<Record>,
     local: Option<Record>,
     remote: Option<Record>,
@@ -134,16 +137,70 @@ fn labels(r: &Record) -> impl Iterator<Item = &str> {
         .filter_map(Value::as_str)
 }
 
-fn tags(base: &Record, local: &Record, result: &mut Record) {
+fn changed(field: &str, base: &Record, local: &Record) -> bool {
+    match field {
+        "read" | "pinned" => {
+            let flag = |r: &Record| r.get(field) == Some(&Value::Bool(true));
+            flag(base) != flag(local)
+        }
+        _ => number(base, field) != number(local, field),
+    }
+}
+
+fn tag_key(label: &str) -> String {
+    format!("tag:{}", crate::hash(label.as_bytes()))
+}
+
+/// A response can be lost and its mutation superseded by another device.
+/// Remember which independently mergeable fields could have reached that
+/// base. Never keep old notes or a second copy of a removed tag in this set.
+pub fn fields(input: &[u8]) -> Result<Fields> {
+    let Edit {
+        table,
+        base,
+        local,
+        mut attempted,
+        ..
+    } = serde_json::from_slice(input).map_err(|_| invalid())?;
+    let Some(local) = local else {
+        attempted.insert("delete".into());
+        return Ok(attempted);
+    };
+    let base = base.unwrap_or_default();
+    let keys: &[&str] = match table {
+        Table::Papers => &["saved", "read", "opened"],
+        Table::Queries => &["pinned"],
+        Table::Translations => &[],
+    };
+    for &field in keys {
+        if changed(field, &base, &local) {
+            attempted.insert(field.into());
+        }
+    }
+    if table == Table::Papers {
+        let initial: BTreeSet<_> = labels(&base).collect();
+        let here: BTreeSet<_> = labels(&local).collect();
+        attempted.extend(
+            initial
+                .symmetric_difference(&here)
+                .map(|label| tag_key(label)),
+        );
+    }
+    Ok(attempted)
+}
+
+fn tags(base: &Record, local: &Record, result: &mut Record, attempted: &Fields) {
     let initial: BTreeSet<_> = labels(base).collect();
     let here: BTreeSet<_> = labels(local).collect();
-    if initial == here {
+    let pending = attempted.iter().any(|key| key.starts_with("tag:"));
+    if initial == here && !pending {
         return;
     }
+    let touched = |label: &str| pending && attempted.contains(&tag_key(label));
     let mut seen = BTreeSet::new();
     let merged: Vec<Value> = labels(result)
-        .filter(|t| !initial.contains(t) || here.contains(t))
-        .chain(labels(local).filter(|t| !initial.contains(t)))
+        .filter(|t| here.contains(t) || (!initial.contains(t) && !touched(t)))
+        .chain(labels(local).filter(|t| !initial.contains(t) || touched(t)))
         .filter(|t| seen.insert(*t))
         .map(Value::from)
         .collect();
@@ -215,13 +272,18 @@ fn positions(base: Option<&Value>, local: &Value, remote: Option<&Value>) -> Res
     Ok(Some(Value::Object(head)))
 }
 
-fn paper(base: &Record, local: &Record, next: &mut Record, unconfirmed: bool) -> Result<bool> {
+fn paper(
+    base: &Record,
+    local: &Record,
+    next: &mut Record,
+    unconfirmed: bool,
+    attempted: &Fields,
+) -> Result<bool> {
     let mut conflict = false;
-    if number(local, "saved") != number(base, "saved") {
+    if changed("saved", base, local) || attempted.contains("saved") {
         copy(local, next, "saved");
     }
-    let read = |r: &Record| r.get("read") == Some(&Value::Bool(true));
-    if read(local) != read(base) {
+    if changed("read", base, local) || attempted.contains("read") {
         copy(local, next, "read");
     }
     let empty = Value::from("");
@@ -248,9 +310,11 @@ fn paper(base: &Record, local: &Record, next: &mut Record, unconfirmed: bool) ->
             copy(local, next, "modified");
         }
     }
-    tags(base, local, next);
+    tags(base, local, next, attempted);
     let opened = number(local, "opened");
-    if opened != number(base, "opened") && (opened == 0 || opened > number(next, "opened")) {
+    if (changed("opened", base, local) || attempted.contains("opened"))
+        && (opened == 0 || opened > number(next, "opened"))
+    {
         copy(local, next, "opened");
         copy(local, next, "searchId");
         if opened == 0 {
@@ -281,10 +345,14 @@ pub fn merge(input: &[u8]) -> Result<Decision> {
     let Edit {
         table,
         unconfirmed,
+        mut attempted,
         base,
         local,
         remote,
     } = serde_json::from_slice(input).map_err(|_| invalid())?;
+    if !unconfirmed {
+        attempted.clear();
+    }
     let mut value = remote.clone();
     let conflict = match (local.as_ref(), value.as_mut()) {
         (None, None) => false,
@@ -294,13 +362,14 @@ pub fn merge(input: &[u8]) -> Result<Decision> {
             value = None;
             false
         }
-        (None, Some(_)) | (Some(_), None) => base.as_ref() != remote.as_ref().or(local.as_ref()),
+        (Some(_), None) => base != local || attempted.contains("delete"),
+        (None, Some(_)) => true,
         (Some(here), Some(next)) => {
             let base = base.unwrap_or_default();
             match table {
-                Table::Papers => paper(&base, here, next, unconfirmed)?,
+                Table::Papers => paper(&base, here, next, unconfirmed, &attempted)?,
                 Table::Queries => {
-                    if here.get("pinned") != base.get("pinned").or(Some(&Value::Bool(false))) {
+                    if changed("pinned", &base, here) || attempted.contains("pinned") {
                         copy(here, next, "pinned");
                     }
                     next.insert(

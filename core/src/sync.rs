@@ -7,7 +7,7 @@ use serde_json::value::RawValue;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod reconcile;
-pub use reconcile::{merge, resolve};
+pub use reconcile::{fields, merge, resolve};
 
 const SAFE: u64 = (1 << 53) - 1;
 fn invalid() -> Failure {
