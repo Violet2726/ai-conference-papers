@@ -266,6 +266,55 @@ private actor Delivery {
     #expect(query.restricted(to: ["neurips/2024"]) == nil)
     #expect(Query().restricted(to: []) == nil)
 }
+
+private func eventually(_ condition: () async -> Bool) async -> Bool {
+    let deadline = ContinuousClock.now + .seconds(10)
+    while ContinuousClock.now < deadline {
+        if await condition() { return true }
+        await Task.yield()
+    }
+    return false
+}
+
+@Test func lateCancelledResponseCannotFailAnActiveCatalogRetry() async throws {
+    let host = try Delivery()
+    let root = TemporaryCatalog()
+    // This transport deliberately ignores cancellation. An old response
+    // must not claim the new request for the same path and byte range.
+    actor Replies {
+        var queued = [CheckedContinuation<Bool, Never>]()
+        func valid() async -> Bool {
+            await withCheckedContinuation { queued.append($0) }
+        }
+        func send() {
+            for (index, reply) in queued.enumerated() { reply.resume(returning: index == 1) }
+            queued.removeAll()
+        }
+    }
+    let replies = Replies()
+    let network = CatalogTransport(site: false) { path, _, _, _ in
+        if path.contains("/search/details/"), !(await replies.valid()) { return Data() }
+        let relative = path.split(separator: "/").dropFirst(2).joined(separator: "/")
+        return try Data(contentsOf: source.appending(path: relative))
+    }
+    let db = try Catalog(directory: root.url, manifest: host.manifest, transport: network)
+    let first = Task { try await db.paper(id: "acl-2023-short.133") }
+    try #require(await eventually { await replies.queued.count == 1 })
+    first.cancel()
+    guard await eventually({ await db.readers == 0 }) else {
+        await replies.send()
+        Issue.record("Cancellation waited for a network response")
+        return
+    }
+    await #expect(throws: CancellationError.self) { _ = try await first.value }
+    let retry = Task { try await db.paper(id: "acl-2023-short.133") }
+    let started = await eventually { await replies.queued.count == 2 }
+    await replies.send()
+    try #require(started)
+    #expect(try await retry.value.id == "acl-2023-short.133")
+    #expect(await db.waiting.downloads == 0)
+}
+
 @Test func switchingVersionsWaitsForTheOriginalPaperAndSupportsPausingAtCommit() async throws {
     let host = try Delivery()
     let root = TemporaryCatalog()
@@ -294,11 +343,17 @@ private actor Delivery {
         return try await db.paper(id: "acl-2023-short.133")
     }
     for await _ in started { break }
+
+    // Two readers of one block. Cancelling one must not wait for the
+    // other reader's network response, nor abort its shared request.
+    let peer = Task { try await db.paper(id: "acl-2023-short.133") }
+    try #require(await eventually { await db.waiting.downloads == 2 })
+    peer.cancel()
+    #expect(await eventually { await db.readers == 1 })
+
     func startUpdate() async throws -> Task<Catalog, Error> {
         let update = Task { try await db.install(plan, editions: []) }
-        let deadline = ContinuousClock.now + .seconds(10)
-        while await !db.updating, ContinuousClock.now < deadline { await Task.yield() }
-        try #require(await db.updating)
+        try #require(await eventually { await db.waiting.handoff == 0 })
         return update
     }
     let paused = try await startUpdate()
@@ -306,7 +361,15 @@ private actor Delivery {
     await #expect(throws: CancellationError.self) { _ = try await paused.value }
     #expect(try host.open(in: root.url, seed: prior).info.snapshot == prior.info.snapshot)
     let update = try await startUpdate()
+    // A new read queued behind activation has not acquired the old
+    // version. Dismissing it should release its continuation immediately.
+    let queued = Task { try await db.search(Query()) }
+    try #require(await eventually { await db.waiting.handoff == 1 })
+    queued.cancel()
+    #expect(await eventually { await db.waiting.handoff == 0 })
     resume.finish()
+    await #expect(throws: CancellationError.self) { _ = try await peer.value }
+    await #expect(throws: CancellationError.self) { _ = try await queued.value }
     let paper = try await reading.value
     let current = try await update.value
     #expect(paper.id == "acl-2023-short.133")

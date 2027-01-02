@@ -69,8 +69,9 @@ public actor Catalog {
     private(set) var readers = 0
     var pendingEviction = false
     private struct Transfer {
-        let task: Task<Data, Error>
-        var users = Set<UUID>()
+        let id: UUID
+        let task: Task<Void, Never>
+        var users: [UUID: CheckedContinuation<Void, Error>]
     }
     private var transfers = [String: Transfer]()
     private var published: CatalogManifest.Pin?
@@ -102,18 +103,31 @@ public actor Catalog {
     private struct Handoff {
         let id: UUID
         var ready: CheckedContinuation<Void, Never>?
-        var waiting = [CheckedContinuation<Void, Never>]()
+        var waiting = [UUID: CheckedContinuation<Void, Never>]()
     }
     private var handoff: Handoff?
+
+    var waiting: (downloads: Int, handoff: Int?) {
+        (transfers.values.reduce(0) { $0 + $1.users.count }, handoff?.waiting.count)
+    }
 
     func beginRead() async throws {
         while handoff != nil {
             try Task.checkCancellation()
-            await withCheckedContinuation { handoff?.waiting.append($0) }
+            let id = UUID()
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { handoff?.waiting[id] = $0 }
+            } onCancel: {
+                Task { await self.cancelRead(id) }
+            }
         }
-        guard !retired else { throw CatalogDeliveryError.outdated }
         try Task.checkCancellation()
+        guard !retired else { throw CatalogDeliveryError.outdated }
         readers += 1
+    }
+
+    private func cancelRead(_ id: UUID) {
+        handoff?.waiting.removeValue(forKey: id)?.resume()
     }
 
     func endRead() {
@@ -148,7 +162,7 @@ public actor Catalog {
         updating = false
         let waiting = handoff?.waiting
         handoff = nil
-        waiting?.forEach { $0.resume() }
+        waiting?.values.forEach { $0.resume() }
     }
 
     func ensureIdle() throws {
@@ -156,9 +170,12 @@ public actor Catalog {
         guard !updating, readers == 0 else { throw CatalogDeliveryError.busy }
     }
 
-    private func leave(_ hash: String, _ user: UUID) {
-        guard transfers[hash]?.users.remove(user) != nil, transfers[hash]?.users.isEmpty == true else { return }
-        transfers.removeValue(forKey: hash)?.task.cancel()
+    private func leave(_ key: String, _ user: UUID) {
+        guard let waiter = transfers[key]?.users.removeValue(forKey: user) else { return }
+        if transfers[key]?.users.isEmpty == true {
+            transfers.removeValue(forKey: key)?.task.cancel()
+        }
+        waiter.resume(throwing: CancellationError())
     }
 
     func publication(_ cellular: Bool) async throws -> CatalogManifest.Pin {
@@ -190,23 +207,38 @@ public actor Catalog {
         // An unmetered transfer never joins an unrestricted request.
         let path = "snapshots/" + snapshot + "/" + batch.path
         let key = "\(path)#\(batch.span)#\(cellular)"
-        let task: Task<Data, Error>
-        if let inFlight = transfers[key] { task = inFlight.task }
-        else {
-            let client = transport
-            task = Task {
-                try await client.send(path, batch.size, cellular, batch.range)
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { waiter in
+                if transfers[key] != nil {
+                    transfers[key]?.users[user] = waiter
+                    return
+                }
+                let task = Task {
+                    await download(batch, path: path, cellular: cellular, key: key, id: user)
+                }
+                transfers[key] = Transfer(id: user, task: task, users: [user: waiter])
             }
-            transfers[key] = Transfer(task: task)
-        }
-        transfers[key]?.users.insert(user)
-        defer { leave(key, user) }
-        let bytes = try await withTaskCancellationHandler {
-            try await task.value
         } onCancel: { Task { await self.leave(key, user) } }
         try Task.checkCancellation()
-        guard !retired else { throw CatalogDeliveryError.outdated }
-        try batch.store(bytes, on: disk)
+    }
+
+    // Commit shared bytes once. A cancelled reader leaves independently,
+    // even if the last network request takes time to acknowledge cancellation.
+    private func download(_ batch: CatalogBatch, path: String, cellular: Bool, key: String, id: UUID) async {
+        let response: Result<Data, Error>
+        do {
+            try Task.checkCancellation()
+            response = .success(try await transport.send(path, batch.size, cellular, batch.range))
+        } catch { response = .failure(error) }
+
+        // A retry can already own the same range. A superseded response
+        // must neither write to disk nor complete the new readers.
+        guard transfers[key]?.id == id, let transfer = transfers.removeValue(forKey: key) else { return }
+        let result = Result {
+            guard !retired else { throw CatalogDeliveryError.outdated }
+            try batch.store(response.get(), on: disk)
+        }
+        for waiter in transfer.users.values { waiter.resume(with: result) }
     }
 
     /// Apply back pressure before starting more transfers. A pause waits only
