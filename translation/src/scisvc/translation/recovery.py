@@ -47,28 +47,31 @@ def restore_model_text(
     # Initial replies, paragraph revisions and sentence repairs must
     # all preserve the direction of a conditional relationship. Never
     # infer a swap from a change in word order alone.
-    translated, candidate = _restore_markers(session, candidate, source_request, markers, formulas)
+    translated, candidate = restore_markers(session, candidate, source_request, markers, formulas)
     pair = reversed_condition(source_request, candidate)
     if pair:
         try:
             revised = _review_condition(session, source_request, candidate, markers, pair)
-            if revised != candidate and not reversed_condition(source_request, revised):
-                return restore(
-                    normalize_marker_context(revised, source_request, markers), markers
-                ), revised
+            if revised != candidate:
+                text, revision = restore_markers(
+                    session, revised, source_request, markers, formulas
+                )
+                if not reversed_condition(source_request, revision):
+                    return text, revision
         except ServiceError as error:
             session.check_repairable(error, {"MODEL_OUTPUT_INVALID", "PROTECTED_CONTENT_MISMATCH"})
             # The structurally valid draft still receives a quality warning.
     return translated, candidate
 
 
-def _restore_markers(
+def restore_markers(
     session: BoundedOpenAITranslator,
     candidate: str,
     source_request: str,
     markers: dict[str, str],
     formulas: dict[str, str] | None,
 ) -> tuple[str, str]:
+    """Apply the same literal and layout checks to each draft without new inference."""
     candidate = restore_marker_labels(candidate, markers)
     candidate = resolve_acronym_copies(candidate, source_request, markers)
     candidate = unwrap_marker_echoes(candidate, source_request, markers)

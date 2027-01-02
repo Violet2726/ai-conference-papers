@@ -5,12 +5,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from scisvc.classification.decision import classify_row
-from scisvc.classification.rows import (
-    terminal_formula_prose_source,
-)
+from scisvc.classification.rows import terminal_formula_prose_source
 from scisvc.errors import ServiceError
 from scisvc.paragraph_validation import validate_paragraph
-from scisvc.protection import restore
 from scisvc.quality.claims import (
     assignment_evidence,
     needs_claim_review,
@@ -20,23 +17,13 @@ from scisvc.quality.claims import (
 from scisvc.quality.language import incomplete_clause, unfinished_link
 from scisvc.quality.rich_text import fit_formula_styles, space_rich_boundaries
 from scisvc.translation.contents import _render_dotted_leaders
-from scisvc.translation.markers import (
-    normalize_marker_context,
-    restore_marker_labels,
-)
-from scisvc.translation.pieces import (
-    _split_pieces,
-)
+from scisvc.translation.pieces import _split_pieces
+from scisvc.translation.recovery import repair_translation, restore_markers, restore_model_text
+from scisvc.translation.sentence_repair import repair_short_line, translate_by_sentence
 from scisvc.translation.source import _restore_source_surface
 
 if TYPE_CHECKING:
     from scisvc.translation.translator import BoundedOpenAITranslator
-
-from scisvc.translation.recovery import (
-    repair_translation,
-    restore_model_text,
-)
-from scisvc.translation.sentence_repair import repair_short_line, translate_by_sentence
 
 
 def validate_candidate(
@@ -58,9 +45,10 @@ def validate_candidate(
     if classification.allows_unchanged:
         if candidate.strip() not in {"", protected_source.strip(), source.strip()}:
             try:
-                translated = restore(
-                    normalize_marker_context(candidate, protected_source, markers), markers
-                ).strip()
+                translated, _ = restore_markers(
+                    session, candidate, protected_source, markers, formulas
+                )
+                translated = translated.strip()
                 validate_paragraph(
                     source,
                     translated,
@@ -236,8 +224,7 @@ def validate_candidate(
                     layout_label=layout_label,
                     validation_details={"incomplete_clause": bool(unfinished), **conflicts},
                 )
-            revision = restore_marker_labels(revision, slots)
-            revised = restore(normalize_marker_context(revision, request, slots), slots)
+            revised, _ = restore_markers(session, revision, request, slots, formulas)
             if recovery and index is not None:
                 revised = recovery.replacing(index, revised, slots, layout_label)
             revised = checked(revised)
