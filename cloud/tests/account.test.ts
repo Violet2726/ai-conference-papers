@@ -231,6 +231,13 @@ test(
           assert.deepEqual((await sync(first, { cursor: 126, edits: [replay] })).accepted, [
             { mutation, revision: 126 },
           ])
+          // An acknowledgement must advance its base, including a retry.
+          const replace = { ...replay, base: 126, mutation: randomUUID() }
+          const reassign = { ...replay, key: 'c'.repeat(64) }
+          for (const batch of [[{ ...replay, base: 126 }], [replace, reassign], [reassign, replace]]) {
+            await assert.rejects(sync(first, { cursor: 126, edits: batch }), /IDEMPOTENCY_CONFLICT/)
+            assert.deepEqual(await sync(first, { cursor: 125, edits: [] }), page)
+          }
           const another = { ...item, key: 'c'.repeat(64), mutation: randomUUID() }
           await assert.rejects(
             sync(first, { cursor: 126, edits: [another, { ...edit, mutation, base: 3 }] }),

@@ -88,6 +88,10 @@ export async function sync(owner: string, body: Record<string, unknown>): Promis
           as req("table" text,key text,base bigint,mutation uuid,ord int)
         left join library l on l.owner=${owner} and req."table"=l.collection and req.key=l.key`,
       )
+      // ON CONFLICT can replace a row before inserting the next one, freeing
+      // its old UUID. Check the locked pre-write page as well as the unique
+      // index, so reversing a batch cannot transfer a receipt to another key.
+      const previous = new Set(records.map((row) => row.mutation))
       const updates: Remote[] = []
       let conflictBytes = 0
       for (const [index, row] of records.entries()) {
@@ -96,8 +100,13 @@ export async function sync(owner: string, body: Record<string, unknown>): Promis
         const prior = row.revision ? row : undefined
         requireThat(edit.base <= (prior?.revision ?? 0), 'SYNC_RESET', 409)
         if (prior?.mutation === mutation) {
-          requireThat(isDeepStrictEqual(prior.value, value), 'IDEMPOTENCY_CONFLICT', 409)
+          requireThat(
+            edit.base < prior.revision && isDeepStrictEqual(prior.value, value),
+            'IDEMPOTENCY_CONFLICT',
+            409,
+          )
         } else {
+          requireThat(!previous.has(mutation), 'IDEMPOTENCY_CONFLICT', 409)
           if (edit.base !== (prior?.revision ?? 0)) {
             requireThat(prior, 'SYNC_RESET', 409)
             conflictBytes += Buffer.byteLength(JSON.stringify(prior))
