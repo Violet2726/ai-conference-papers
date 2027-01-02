@@ -211,8 +211,12 @@ final class CatalogDisk {
         }
     }
 
-    func reusable() throws -> Set<String> {
-        try Set(inventory().map(\.hash)).subtracting(invalid)
+    func reusable() throws -> [String: Int] {
+        // The picker can reject a truncated object using the inventory
+        // alone. Every retained object still needs its digest at install.
+        try Dictionary(uniqueKeysWithValues: inventory().compactMap { item in
+            invalid.contains(item.hash) ? nil : (item.hash, item.bytes)
+        })
     }
 
     func status() throws -> CatalogStorage {

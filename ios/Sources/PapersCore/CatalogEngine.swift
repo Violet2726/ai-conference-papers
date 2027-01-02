@@ -128,7 +128,7 @@ extension Catalog {
             else { missing.append(block) }
         }
         guard !missing.isEmpty else { return }
-        try await fetch(missing, snapshot: snapshot, cellular: cellular)
+        try await fetchMissing(missing, snapshot: snapshot, cellular: cellular)
         for block in missing {
             try Task.checkCancellation()
             try target.feed(block, disk.read(block))

@@ -18,7 +18,7 @@ struct CatalogDataView: View {
                 LabeledContent("当前版本", value: info.release)
                 LabeledContent("可检索", value: "\(info.editions.count) 届 · \(info.records.formatted()) 篇")
                 if let local = data.status {
-                    LabeledContent(data.label, value: fileSize(local.offlineBytes))
+                    LabeledContent(data.progress == nil ? data.label : "已存离线数据", value: fileSize(local.offlineBytes))
                     if local.needsRepair {
                         Label(data.editions.isEmpty ? "下载记录不完整，请重新选择离线范围。" :
                               "部分离线文件缺失或损坏。已核验的文件会继续使用。", systemImage: "exclamationmark.triangle")
@@ -34,11 +34,14 @@ struct CatalogDataView: View {
             }
             if let progress = data.progress {
                 Section {
-                    let done = progress.done
-                    ProgressView(value: Double(done), total: Double(max(1, progress.total))) {
-                        Text(done == progress.total ? "正在校验" : "正在下载论文数据")
-                    } currentValueLabel: {
-                        Text("\(fileSize(done)) / \(fileSize(progress.total))").monospacedDigit()
+                    if case let .downloading(done, total) = progress {
+                        ProgressView(value: Double(done), total: Double(total)) {
+                            Text("正在下载论文数据")
+                        } currentValueLabel: {
+                            Text("\(fileSize(done)) / \(fileSize(total))").monospacedDigit()
+                        }
+                    } else {
+                        ProgressView(data.label)
                     }
                     Button("暂停", systemImage: "pause") { data.pause() }
                 }

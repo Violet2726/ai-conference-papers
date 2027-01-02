@@ -211,31 +211,28 @@ public actor Catalog {
 
     /// Apply back pressure before starting more transfers. A pause waits only
     /// for the requests currently in flight. Each accepted block survives a kill.
-    func fetch(_ blocks: [CatalogBlock], snapshot: String? = nil, cellular: Bool = true,
-               progress: (@Sendable (Int, Int) -> Void)? = nil) async throws {
+    func fetchMissing(_ blocks: [CatalogBlock], snapshot: String, cellular: Bool,
+                      progress: (@Sendable (Int, Int) async -> Void)? = nil) async throws {
         try Task.checkCancellation()
         guard !retired else { throw CatalogDeliveryError.outdated }
-        let pin = snapshot ?? info.snapshot
-        var seen = Set<String>(), missing = [CatalogBlock]()
-        var total = 0, completed = 0
-        for block in blocks where seen.insert(block.sha256).inserted {
-            try Task.checkCancellation()
-            total += block.bytes
-            if disk.has(block) { completed += block.bytes }
-            else { missing.append(block) }
-        }
-        progress?(completed, total)
+        // Both callers already checked the local bytes. A concurrent lookup
+        // can still fill a missing batch before acquire starts its request.
+        var seen = Set<String>()
+        let missing = blocks.filter { seen.insert($0.sha256).inserted }
+        let total = missing.reduce(0) { $0 + $1.bytes }
+        await progress?(0, total)
+        try Task.checkCancellation()
         if missing.isEmpty { return }
-        let packed = missing.contains(where: { $0.pack != nil }) ? try await isPacked(pin, cellular: cellular) : false
+        let packed = missing.contains(where: { $0.pack != nil }) ? try await isPacked(snapshot, cellular: cellular) : false
         let batches = try CatalogBatch.group(missing, packed: packed)
         try await withThrowingTaskGroup(of: Int.self) { group in
-            var next = 0, running = 0, notified = completed
+            var next = 0, running = 0, completed = 0, notified = 0
             while next < batches.count || running > 0 {
                 try Task.checkCancellation()
                 while running < 6 && next < batches.count {
                     let batch = batches[next]
                     group.addTask {
-                        try await self.acquire(batch, snapshot: pin, cellular: cellular)
+                        try await self.acquire(batch, snapshot: snapshot, cellular: cellular)
                         return batch.span.count
                     }
                     running += 1
@@ -245,7 +242,7 @@ public actor Catalog {
                     running -= 1
                     completed += bytes
                     if completed == total || completed - notified >= 256 << 10 {
-                        progress?(completed, total)
+                        await progress?(completed, total)
                         notified = completed
                     }
                 }

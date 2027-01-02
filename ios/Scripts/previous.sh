@@ -15,28 +15,32 @@ product="$out/Candidate/Papers.app"
 test -f "$product/Papers"
 
 cd "$old/ios"
-phase='Shared installation check in the previous UI test runner'
-# Both apps expose the same verification controls. Use one XCTest scenario
-# against both binaries. All other interactions belong to the old UI.
+phase='Shared catalog and installation checks in the previous UI test runner'
+# These two flows exercise identical controls. Keep the historical app,
+# core, PDF and library scenarios intact.
 python3 - "$out/../UITests/PapersUITests.swift" <<'PY'
 import sys
 from pathlib import Path
 
-def scenario(path):
-    header = "    func testVerifyLocalInstallation() throws {"
-    before, body = path.read_text().split(header)
+def scenario(text, name):
+    header = "    func " + name + "() throws {"
+    before, body = text.split(header)
     steps, after = body.split("\n    }", 1)
     return before + header, steps, "\n    }" + after
 
 driver = Path("UITests/PapersUITests.swift")
-before, _, after = scenario(driver)
-driver.write_text(before + scenario(Path(sys.argv[1]))[1] + after)
+current, previous = Path(sys.argv[1]).read_text(), driver.read_text()
+for name in ("testCatalogDownload", "testVerifyLocalInstallation"):
+    before, _, after = scenario(previous, name)
+    previous = before + scenario(current, name)[1] + after
+driver.write_text(previous)
 PY
 git diff --exit-code HEAD -- App Sources Papers.xcodeproj ../core
 phase='Previous core, simulator and application build'
 Scripts/build-core.sh simulator
 created=$(xcrun simctl create PapersUpgrade com.apple.CoreSimulator.SimDeviceType.iPhone-17 com.apple.CoreSimulator.SimRuntime.iOS-26-5)
 udid="$created"
+timings=true
 xcrun simctl boot "$udid"
 settings=(-project Papers.xcodeproj -scheme Papers -derivedDataPath "$out/PriorDerivedData"
           "LIBRARY_SEARCH_PATHS=\$(inherited) \"$PWD/.builds/native/simulator\""

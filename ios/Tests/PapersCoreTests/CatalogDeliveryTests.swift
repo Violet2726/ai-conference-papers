@@ -82,7 +82,7 @@ private actor Delivery {
     #expect(await host.requested.isEmpty)
 }
 
-@Test func selectableEditionsRetainGlobalScoresAndSurviveAnInterruptedUpgrade() async throws {
+@Test @MainActor func selectableEditionsRetainGlobalScoresAndSurviveAnInterruptedUpgrade() async throws {
     let host = try Delivery()
     let root = TemporaryCatalog()
     let directory = root.url.appending(path: "Directory")
@@ -107,8 +107,15 @@ private actor Delivery {
     let resumed = try host.open(in: directory)
     await host.interrupt(after: Int.max)
     let next = try await resumed.plan(.interrupted)
-    #expect(next.estimate(range).download == subset.bytes - paused.readyBytes)
-    let saved = try await resumed.install(next, editions: range)
+    let remaining = subset.bytes - paused.readyBytes
+    #expect(next.estimate(range).download == remaining)
+    var progress = [Int]()
+    let saved = try await resumed.install(next, editions: range) { @MainActor done, total in
+        #expect(total == remaining)
+        #expect(done > (progress.last ?? -1))
+        progress.append(done)
+    }
+    #expect(progress.first == 0 && progress.last == remaining)
     let after = try await saved.storage()
     #expect(after.editions == range && after.interrupted == nil && !after.needsRepair)
     #expect(after.offlineBytes == subset.bytes)
@@ -120,6 +127,13 @@ private actor Delivery {
     await host.interrupt(after: 0)
 
     let offline = try host.open(in: directory)
+    let cached = try await offline.plan()
+    progress.removeAll()
+    _ = try await offline.install(cached, editions: range) { @MainActor done, total in
+        #expect(total == 0)
+        progress.append(done)
+    }
+    #expect(progress == [0])
     try await offline.verify()
     var q = Query("retrieval augmented generation")
     q.editions = ["acl/2023"]
@@ -195,13 +209,20 @@ private actor Delivery {
     let repair = try await changed.plan()
     #expect(repair.estimate(scope).download == block.bytes)
     await host.interrupt(after: Int.max)
-    let repaired = try await changed.install(repair, editions: scope)
+    let repaired = try await changed.install(repair, editions: scope) { done, total in
+        #expect(total == block.bytes)
+        #expect(done == 0 || done == block.bytes)
+    }
     #expect(await host.requested.count == 1)
     try await repaired.verify()
     #expect(try await !repaired.storage().needsRepair)
 
-    // After a successful verification, a missing object must not be treated
-    // as cached solely because the process still knows its digest.
+    // A known hash on disk is insufficient for the size estimate. A
+    // truncated file should count as missing even before a full audit.
+    try bytes.dropLast().write(to: damage)
+    let truncated = try await repaired.plan()
+    #expect(truncated.estimate(scope).download == block.bytes)
+    #expect(await host.requested.count == 1)
     try FileManager.default.removeItem(at: damage)
     #expect(try await repaired.storage().needsRepair)
     let afterDeletion = try await repaired.plan()

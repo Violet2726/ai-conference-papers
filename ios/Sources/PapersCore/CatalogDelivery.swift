@@ -17,11 +17,11 @@ public struct CatalogPlan: Sendable {
     let base: String
     let version: CatalogManifest
     let layout: Layout
-    let stored: Set<String>
+    let stored: [String: Int]
     public var info: CatalogInfo { version.info }
     public var changesVersion: Bool { info.snapshot != base }
 
-    init(base: String, version: CatalogManifest, layout: Layout, stored: Set<String>) throws {
+    init(base: String, version: CatalogManifest, layout: Layout, stored: [String: Int]) throws {
         guard layout.pages.count == layout.editions.count,
               layout.editions.allSatisfy({ !$0.isEmpty && $0.allSatisfy(version.info.editions.indices.contains) })
         else { throw CatalogError.integrity }
@@ -47,7 +47,7 @@ public struct CatalogPlan: Sendable {
         var total = 0, missing = 0
         for block in blocks(editions) {
             total += block.bytes
-            if !stored.contains(block.sha256) { missing += block.bytes }
+            if stored[block.sha256] != block.bytes { missing += block.bytes }
         }
         return Estimate(bytes: total, download: missing,
                         shared: editions.isEmpty ? 0 : layout.shared.reduce(0) { $0 + $1.bytes })
@@ -99,8 +99,10 @@ extension Catalog {
 
     /// Publish the receipt only once every object is durable and verified.
     /// The pending receipt protects both newly downloaded and reused blocks.
+    /// Progress covers only bytes missing after the local check. A final
+    /// (total, total), including (0, 0), begins verification of the full set.
     public func install(_ plan: CatalogPlan, editions: Set<String>, cellular: Bool = false,
-                        progress: (@Sendable (Int, Int) -> Void)? = nil) async throws -> Catalog {
+                        progress: (@Sendable (Int, Int) async -> Void)? = nil) async throws -> Catalog {
         guard !updating else { throw CatalogDeliveryError.busy }
         guard !retired, plan.base == info.snapshot, !plan.info.synthetic || info.synthetic,
               editions.isSubset(of: plan.info.editions.map(\.key)) else { throw CatalogDeliveryError.outdated }
@@ -114,16 +116,24 @@ extension Catalog {
         let previous = disk.state.current
         try Task.checkCancellation()
         var required = 0
-        for block in blocks {
+        var missing = [CatalogBlock]()
+        // A warm installation can otherwise hold the actor through both
+        // scans of several thousand files without a single suspension.
+        for (index, block) in blocks.enumerated() {
+            if index.isMultiple(of: 64) { await Task.yield() }
             try Task.checkCancellation()
-            if !disk.has(block) { required += ((block.bytes + 4095) / 4096) * 4096 }
+            if !disk.has(block) {
+                missing.append(block)
+                required += ((block.bytes + 4095) / 4096) * 4096
+            }
         }
         let space = disk.available
         if required > 0, space >= 0, required > space { throw CatalogDeliveryError.space }
         if !blocks.isEmpty {
             try disk.publish(CatalogState(current: previous, pending: next))
-            try await fetch(blocks, snapshot: next.snapshot, cellular: cellular, progress: progress)
-            for block in blocks {
+            try await fetchMissing(missing, snapshot: next.snapshot, cellular: cellular, progress: progress)
+            for (index, block) in blocks.enumerated() {
+                if index.isMultiple(of: 64) { await Task.yield() }
                 try Task.checkCancellation()
                 try disk.audit(block)
             }
@@ -180,7 +190,7 @@ extension Catalog {
             }
             layout = try engine.call(.init(op: "plan"))
         }
-        let local = try CatalogPlan(base: info.snapshot, version: manifest, layout: layout, stored: [])
+        let local = try CatalogPlan(base: info.snapshot, version: manifest, layout: layout, stored: [:])
         let blocks = local.blocks(current.editions)
         guard current.hashes == Set(blocks.map(\.sha256)),
               current.bytes == blocks.reduce(0, { $0 + $1.bytes }) else { throw CatalogError.integrity }

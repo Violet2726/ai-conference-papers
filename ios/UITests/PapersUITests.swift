@@ -72,9 +72,13 @@ final class PapersUITests: XCTestCase {
         XCTAssertTrue(apply.wait(for: \.isEnabled, toEqual: true, timeout: 30))
         capture("Offline scope")
         apply.tap()
-        let status = app.descendants(matching: .any).matching(identifier: "catalogStatus").firstMatch
+        // The picker is leaving and progress rows can change with every
+        // batch. Ask only for the final status text, without enumerating
+        // every descendant of both lists during this transition.
+        capture("Offline request")
+        let status = app.staticTexts.matching(identifier: "catalogStatus").firstMatch
         XCTAssertTrue(status.waitForExistence(timeout: 300))
-        XCTAssertTrue(status.label.contains("已更新"))
+        XCTAssertEqual(status.label, "离线范围已更新。")
         capture("Offline catalog")
     }
 

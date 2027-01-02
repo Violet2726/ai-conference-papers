@@ -9,14 +9,18 @@ final class CatalogDownloads {
     private(set) var editions: Set<String>
     private(set) var status: CatalogStorage?
     private(set) var busy = false
-    private(set) var progress: (done: Int, total: Int)?
+    enum Progress {
+        case preparing
+        case downloading(done: Int, total: Int)
+        case verifying
+    }
+    private(set) var progress: Progress?
     private(set) var message: String?
     private(set) var problem: String?
     var cellular: Bool {
         didSet { UserDefaults.standard.set(cellular, forKey: "catalog.cellular") }
     }
     @ObservationIgnored private var transfer: Task<Void, Never>?
-    @ObservationIgnored private var operation = UUID()
 
     init(_ catalog: Catalog) async {
         self.catalog = catalog
@@ -25,7 +29,12 @@ final class CatalogDownloads {
     }
 
     var label: String {
-        if progress != nil { return "正在下载" }
+        switch progress {
+        case .preparing: return "正在检查本机数据"
+        case .downloading: return "正在下载"
+        case .verifying: return "正在校验"
+        case nil: break
+        }
         if status?.needsRepair == true { return "需要修复" }
         if status?.interrupted != nil { return "等待继续" }
         if editions.isEmpty { return "按需读取" }
@@ -46,39 +55,36 @@ final class CatalogDownloads {
         }
     }
 
-    private func perform(_ action: @escaping @MainActor () async throws -> String) {
+    private func perform(installing: Bool = false, _ action: @escaping @MainActor () async throws -> String) {
         guard !busy else { return }
         busy = true
+        if installing { progress = .preparing }
         message = nil
         problem = nil
-        let id = UUID()
-        operation = id
         transfer = Task {
+            var cancelled = false
             do { message = try await action() }
-            catch is CancellationError { message = "已暂停，校验通过的内容可继续使用。" }
-            catch { if !Task.isCancelled { problem = error.localizedDescription } }
-            self.operation = UUID()
+            catch {
+                cancelled = error is CancellationError || Task.isCancelled
+                if !cancelled { problem = error.localizedDescription }
+            }
             progress = nil
             await reload()
+            if cancelled {
+                message = status?.interrupted == nil ? "操作已取消。" : "已暂停，可继续下载。"
+            }
             busy = false
             transfer = nil
         }
     }
 
     func start(_ plan: CatalogPlan, selected: Set<String>) {
-        guard !busy else { return }
-        progress = (0, plan.estimate(selected).bytes)
-        perform { [self] in try await apply(plan, selected) }
+        perform(installing: true) { [self] in try await apply(plan, selected) }
     }
 
     private func apply(_ plan: CatalogPlan, _ selected: Set<String>) async throws -> String {
-        let id = operation
-        let allowsCellular = cellular
-        let updated = try await catalog.install(plan, editions: selected, cellular: allowsCellular) { [weak self] done, total in
-            Task { @MainActor in
-                guard let self, self.operation == id, done >= (self.progress?.done ?? 0) else { return }
-                self.progress = (done, total)
-            }
+        let updated = try await catalog.install(plan, editions: selected, cellular: cellular) { @MainActor [self] done, total in
+            progress = done == total ? .verifying : .downloading(done: done, total: total)
         }
         catalog = updated
         editions = selected
@@ -88,9 +94,8 @@ final class CatalogDownloads {
     func pause() { transfer?.cancel() }
 
     func resume() {
-        guard !busy, let status, let selected = status.interrupted else { return }
-        progress = (status.readyBytes, status.pendingBytes)
-        perform { [self] in
+        guard let selected = status?.interrupted else { return }
+        perform(installing: true) { [self] in
             let plan = try await catalog.plan(.interrupted, cellular: cellular)
             return try await apply(plan, selected)
         }
@@ -98,10 +103,9 @@ final class CatalogDownloads {
 
     func repair() {
         guard !editions.isEmpty, status?.interrupted == nil else { return }
-        perform { [self] in
+        perform(installing: true) { [self] in
             let selection = editions
             let plan = try await catalog.plan(.current, cellular: cellular)
-            progress = (0, plan.estimate(selection).bytes)
             _ = try await apply(plan, selection)
             return "已修复并核对离线数据。"
         }
