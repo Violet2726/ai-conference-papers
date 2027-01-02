@@ -49,6 +49,11 @@ fn word_count(value: &str) -> usize {
 }
 
 #[pyfunction]
+fn paper_key(value: String) -> Option<String> {
+    identity::paper_key(value)
+}
+
+#[pyfunction]
 fn identify(value: &str) -> PyResult<Option<(String, bool)>> {
     identity::identify(value)
         .map(|route| route.map(|r| (r.key, r.optional)))
@@ -102,6 +107,7 @@ fn _core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(words, module)?)?;
     module.add_function(wrap_pyfunction!(word_count, module)?)?;
     module.add_function(wrap_pyfunction!(identify, module)?)?;
+    module.add_function(wrap_pyfunction!(paper_key, module)?)?;
     module.add_function(wrap_pyfunction!(spans, module)?)?;
     module.add_class::<Check>()?;
     module.add_class::<Native>()

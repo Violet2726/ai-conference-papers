@@ -10,9 +10,9 @@ from typing import Self
 from urllib.parse import urlencode
 
 from paperdata.codec import CARD_FIELDS, CONTRACT, PAPER_FIELDS, digest, encode
-from paperdata.errors import CatalogError, NotFound
-from paperdata.index import identifier
-from paperdata.native import Reader, scalar
+from paperdata.errors import CatalogError, IntegrityError, NotFound
+from paperdata.index import identifier, paper_key
+from paperdata.native import Reader
 from paperdata.snapshot import Store, locate
 from paperdata.verify import verify
 
@@ -102,10 +102,17 @@ class Catalog:
             projected["abstract_missing"] = row["evidence"]["missing"].get("abstract", "unverified")
         return projected
 
-    def _project(self, n: int, names: tuple[str, ...]) -> Record:
+    def _project(
+        self, ordinals: list[int], names: tuple[str, ...], keys: list[str] | None = None
+    ) -> Iterator[Record]:
+        if not ordinals:
+            return
         role = "details" if any(k not in CARD_FIELDS for k in names) else "cards"
-        (row,) = self._reader.call("records", role=role, ordinals=[n])
-        return self._select(row, names)
+        rows = self._reader.call("records", role=role, ordinals=ordinals)
+        for i, row in enumerate(rows):
+            if keys and keys[i].startswith("id:") and keys[i] != "id:" + row["id"]:
+                raise IntegrityError("identifiers")
+            yield self._select(row, names)
 
     def _results(self, result: dict, names: tuple[str, ...], budget: int) -> Iterator[Record]:
         # Bound speculative reads when a small agent response cannot fit a
@@ -125,10 +132,9 @@ class Catalog:
                 for hit in hits:
                     yield self._select(hit["paper"], names, hit)
             else:
-                for row in self._reader.call("records", role=role, ordinals=ids):
-                    yield self._select(row, names)
+                yield from self._project(ids, names)
 
-    def _find(self, value: str, *, only_id: bool = False) -> int:
+    def _find(self, value: str, *, only_id: bool = False) -> tuple[int, str]:
         if (
             not isinstance(value, str)
             or not value
@@ -136,27 +142,33 @@ class Catalog:
             or re.search(r"[\x00-\x1f\ud800-\udfff]", value)
         ):
             raise CatalogError(field="identifier")
-        if only_id and not scalar("paper_id", text=value):
-            raise CatalogError(field="id")
-        route = identifier(value)
-        if route is None:
-            raise NotFound()
-        (ids,) = self._reader.call("lookup", keys=[route[0]])
+        if only_id:
+            key = paper_key(value)
+            if key is None:
+                raise CatalogError(field="id")
+        else:
+            route = identifier(value)
+            if route is None:
+                raise NotFound()
+            key = route[0]
+        (ids,) = self._reader.call("lookup", keys=[key])
         if not ids:
             raise NotFound()
         if len(ids) != 1:
             raise CatalogError("AMBIGUOUS_ID", candidates=[self._store.record(n)["id"] for n in ids])
-        return ids[0]
+        return ids[0], key
 
     def resolve(self, text: str) -> Record:
-        n = self._find(text)
-        row = self._project(n, (*DEFAULT, "status"))
+        n, key = self._find(text)
+        (row,) = self._project([n], (*DEFAULT, "status"), [key])
         if row["status"] not in ("withdrawn", "retracted"):
             del row["status"]
         return row
 
     def get(self, id: str, fields: Iterable[str] | None = None) -> Record:
-        return self._project(self._find(id, only_id=True), _names(fields, PAPER_FIELDS))
+        n, key = self._find(id, only_id=True)
+        (row,) = self._project([n], _names(fields, PAPER_FIELDS), [key])
+        return row
 
     def get_many(
         self,
@@ -184,14 +196,29 @@ class Catalog:
         start = page_start(cursor, binding, len(ids), key)
 
         def rows() -> Iterator[Record]:
-            for pos, pid in enumerate(ids[start:], start):
-                try:
-                    item = self._project(self._find(pid, only_id=True), names)
-                    yield Record(status="ok", index=pos, record=item)
-                except CatalogError as exc:
-                    if exc.code not in ("NOT_FOUND", "INVALID_ARGUMENT", "AMBIGUOUS_ID"):
-                        raise
-                    yield Record(status=exc.code.lower(), index=pos, id=pid)
+            # Bound speculative reads of full records, especially for small
+            # agent replies. Leave the exact cursor and byte count to fit_page.
+            details = any(k not in CARD_FIELDS for k in names)
+            step = min(4, max(1, max_bytes // 4096)) if details else min(50, max(1, max_bytes // 512))
+            for offset in range(start, len(ids), step):
+                batch = ids[offset : offset + step]
+                items = [
+                    Record(status="invalid_argument", index=offset + i, id=pid)
+                    for i, pid in enumerate(batch)
+                ]
+                keys = {i: k for i, pid in enumerate(batch) if (k := paper_key(pid))}
+                if keys:
+                    hits = self._reader.call("lookup", keys=list(keys.values()))
+                    found = {}
+                    for i, matches in zip(keys, hits, strict=True):
+                        if len(matches) == 1:
+                            found[i] = matches[0]
+                        else:
+                            items[i]["status"] = "ambiguous_id" if matches else "not_found"
+                    records = self._project(list(found.values()), names, [keys[i] for i in found])
+                    for i, record in zip(found, records, strict=True):
+                        items[i] = Record(status="ok", index=offset + i, record=record)
+                yield from items
 
         meta = dict(
             ok=True,
@@ -237,7 +264,7 @@ class Catalog:
         )
         results = []
         for match in matches:
-            item = self._project(match["ordinal"], (*DEFAULT, "authors", "status"))
+            (item,) = self._project([match["ordinal"]], (*DEFAULT, "authors", "status"))
             item["matched_by"] = "printed_title" if match["printed"] else "metadata_title"
             results.append(item)
         return results

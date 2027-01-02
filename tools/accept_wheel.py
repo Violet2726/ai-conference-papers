@@ -102,6 +102,25 @@ def check_install():
             if not cursor:
                 break
         assert set(hits) == expected and len(hits) == len(expected)
+        # Exercise mixed outcomes on the installed wheel and the production
+        # snapshot. A byte-limited page may end in the middle of a batch.
+        request = [*hits[:40], "", hits[0], " " + hits[-1]]
+        cursor = None
+        seen = []
+        while True:
+            batch = db.get_many(request, fields=["title"], cursor=cursor, max_bytes=4096)
+            assert len(encode(batch.as_dict())) <= 4096
+            for item in batch.items:
+                assert item.index == len(seen)
+                if item.status == "ok":
+                    seen.append(item.record.id)
+                else:
+                    assert item.status == "invalid_argument" and item.id in ("", request[-1])
+                    seen.append(item.id)
+            cursor = batch.next_cursor
+            if not cursor:
+                break
+        assert seen == request
         # Both labels occur in multiple editions. Each facet is counted with
         # its own filter removed and the other filter still applied.
         selected = db.search(
@@ -220,6 +239,7 @@ def benchmark(folder: Path, samples: int) -> dict:
     cold = []
     warm = []
     exact = []
+    batch = []
     with Catalog.open(pin, root) as db:
         for i in range(-10, samples):
             q = queries[i % len(tasks)]
@@ -240,12 +260,21 @@ def benchmark(folder: Path, samples: int) -> dict:
             )
             assert answer["complete"]
             cold.append(ms)
+        papers = db.search(Query("diffusion"), limit=50, fields=["title"]).items
+        ids = [paper.id for paper in papers]
+        assert len(ids) == 50
+        for _ in range(samples):
+            t = time.perf_counter_ns()
+            results = db.get_many(ids, fields=["title"])
+            batch.append((time.perf_counter_ns() - t) / 1e6)
+            assert results.ok and [x.record for x in results.items] == papers
     return dict(
         samples=samples,
         queries=tasks,
         scope="local CPython, files may be warm in the OS cache",
         warm_search_20=stats(warm),
         detail_id=stats(exact),
+        warm_titles_50=stats(batch),
         new_python_process=stats(cold),
     )
 

@@ -69,6 +69,11 @@ fn canonical_id(mut value: String) -> Option<String> {
     Some(value)
 }
 
+/// An exact catalog key never trims pasted text or accepts URL aliases.
+pub fn paper_key(value: String) -> Option<String> {
+    canonical_id(value).map(|id| format!("id:{id}"))
+}
+
 /// Parse a public review or link without opening a catalog. Preserve
 /// duplicates so the recipient can explain them in the original order.
 pub fn review_ids(ids: Vec<String>) -> Result<Vec<String>> {
@@ -154,8 +159,7 @@ fn decode(value: &str) -> Result<String> {
 pub fn identify(text: &str) -> Result<Option<Route>> {
     let text = text.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
     if rx!(r"^[a-zA-Z][a-zA-Z0-9]{1,15}-[0-9]{4}-").is_match(text) {
-        let id = canonical_id(text.to_owned()).ok_or_else(|| invalid("invalid_identifier"))?;
-        return direct(format!("id:{id}"));
+        return direct(paper_key(text.to_owned()).ok_or_else(|| invalid("invalid_identifier"))?);
     }
     let labeled = text.split_once(':');
     let doi_text = labeled.filter(|(label, _)| label.trim_end().eq_ignore_ascii_case("doi"));
@@ -291,6 +295,10 @@ mod tests {
         let selected = review_ids(vec![id.to_owned(), id.to_owned()]).unwrap();
         assert_eq!(selected, ["iclr-2025-Ab_cd7"; 2]);
         assert_eq!(
+            paper_key(id.to_owned()),
+            Some(format!("id:{}", selected[0]))
+        );
+        assert_eq!(
             identify(id).unwrap().unwrap().key,
             format!("id:{}", selected[0])
         );
@@ -301,6 +309,7 @@ mod tests {
             "https://openreview.net/forum?id=a5lAwubXro",
         ] {
             assert!(review_ids(vec![invalid.to_string()]).is_err());
+            assert!(paper_key(invalid.to_owned()).is_none());
         }
         assert!(review_ids(vec![]).is_err());
         assert!(review_ids(vec![id.to_owned(); 5001]).is_err());

@@ -6,6 +6,7 @@ import re
 from collections.abc import Iterator
 
 from . import _core
+from ._core import paper_key as paper_key
 from .errors import InvalidQuery
 from .native import scalar
 

@@ -159,6 +159,51 @@ def test_batch_projection_and_partial_failure(db):
     assert seen == [C, A, C, B]
 
 
+def test_batch_preserves_strict_ids_and_independent_records(db, monkeypatch):
+    reader = db._reader
+    call = reader.call
+    operations = []
+
+    def trace(op, **fields):
+        operations.append(op)
+        return call(op, **fields)
+
+    monkeypatch.setattr(reader, "call", trace)
+    ids = ["ICLR-2025-a", A, " " + A, "iclr-2025-A", "", "doi:10.1000/example"]
+    page = db.get_many(ids, fields=["authors"])
+    assert [x.status for x in page.items] == [
+        "ok",
+        "ok",
+        "invalid_argument",
+        "not_found",
+        "invalid_argument",
+        "invalid_argument",
+    ]
+    assert page.items[0].record.id == page.items[1].record.id == A
+    page.items[0].record.authors.append("edit")
+    assert "edit" not in page.items[1].record.authors
+    assert operations == ["lookup", "records"]
+    operations.clear()
+    assert all(x.status == "invalid_argument" for x in db.get_many(["", " " + A]).items)
+    assert not operations
+
+
+@pytest.mark.parametrize("method", ["get", "get_many", "resolve"])
+def test_misdirected_identifier_cannot_return_another_paper(db, monkeypatch, method):
+    wrong = db.get(B)
+    reader = db._reader
+    call = reader.call
+
+    def misdirect(op, **fields):
+        if op == "records":
+            return [wrong]
+        return call(op, **fields)
+
+    monkeypatch.setattr(reader, "call", misdirect)
+    with pytest.raises(IntegrityError, match="integrity"):
+        getattr(db, method)([A] if method == "get_many" else A)
+
+
 def test_definitions_require_document_support_and_an_unambiguous_reading():
     docs = [dict(title="Study", abstract="Graph Neural Networks (GNNs). " * 50)]
     assert not vocabulary(docs)[1]
