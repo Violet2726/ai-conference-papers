@@ -270,6 +270,12 @@ test('PDF coverage is bounded by the selected edition and distinguishes retained
   assert.ok(
     reviewSignals({ ...report, coverage: { ...coverage, verified: 9 }, level: 'checked', reasons: [] }),
   )
+  const checked = { ...report, level: 'checked', reasons: [] }
+  assert.ok(reviewSignals(checked))
+  const part = { ...coverage, verified: 9, checked_pages: 0 }
+  assert.ok(reviewSignals({ ...report, coverage: part }))
+  assert.ok(!reviewSignals({ ...checked, coverage: part }))
+  assert.ok(!reviewSignals({ ...checked, coverage: { checked_pages: 0 } }))
   for (const invalid of [
     { required: 7 },
     { verified: 10 },

@@ -135,7 +135,9 @@ Task status moves from `queued` to `running` and then to `succeeded` or `failed`
 
 `terminology_inconsistent` compares validated rows with a suggested spelling. A name or a word with several meanings can legitimately differ. Show the literal counts and link to the supplied pages. They identify occurrences with an exact source and translation pair in the PDF tracking records. One pair can recur on multiple pages, and a merged row can have no confirmed location. Never infer missing pages from the counts.
 
-A checked report has no findings. Each listed term has at least one source row, and its literal matches cannot exceed that count. The list can be shorter than the reported number of terms. An offline edition can retain just the counts and page locations.
+A checked report has no findings. When supplied, `coverage.checked_pages` must then equal the length of `page_mapping`, and `verified` must equal `required` if both counts are present. A review may cover fewer pages or units. An absent count is unknown. Do not attribute findings without page evidence to the current page.
+
+Each listed term has at least one source row, and its literal matches cannot exceed that count. The list can be shorter than the reported number of terms. An offline edition can retain just the counts and page locations.
 
 Errors use `application/problem+json` and a matching X-Request-ID. Handle 401 by reconnecting, 403 by checking the registered model or origin, 409 by checking the key or snapshot, 410 by reviewing retention, 413 by reducing input, 422 by correcting fields, 429 by waiting, and 503 by hiding unavailable features. A failure after admission appears inside the task. Check usage before offering another operation.
 

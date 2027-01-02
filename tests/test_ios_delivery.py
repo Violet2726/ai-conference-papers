@@ -47,6 +47,8 @@ def _capture_run(tmp_path, required):
     for test, final in required.items():
         captures = []
         for checkpoint in (*EXTRA.get(test, ()), final):
+            if checkpoint.endswith("offline review"):
+                checkpoint += "_other"
             filename = f"{len(rows)}-{len(captures)}.png"
             (tmp_path / filename).write_bytes(b"test")
             captures.append(
@@ -245,6 +247,16 @@ def test_delivery_requires_real_reader_checkpoints_and_no_skipped_cases(tmp_path
     manifest.write_text(json.dumps(rows))
     reviews = tmp_path / "reviews.json"
     reports = json.loads(reviews.read_bytes())
+    reports["Full"]["reasons"] = [
+        {"code": "terminology_incomplete"},
+        {"code": "upstream_fallback_used", "source_pages": [1, 2]},
+    ]
+    reviews.write_text(json.dumps(reports))
+    with pytest.raises(ValueError, match="Full offline review_current"):
+        verify(tmp_path, True)
+    manifest.write_text(json.dumps(rows).replace("Full offline review_other", "Full offline review_current"))
+    verify(tmp_path, True)
+    manifest.write_text(json.dumps(rows))
     reports["Full"]["reasons"] = [{"code": "pdf_math_symbols", "source_pages": [1]}]
     reviews.write_text(json.dumps(reports))
     with pytest.raises(ValueError, match="Full review page 1"):

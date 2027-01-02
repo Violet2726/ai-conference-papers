@@ -290,7 +290,9 @@ export function reviewSignals(x: unknown): x is NonNullable<Task['quality']> {
       (retained != null && !nonnegativeInteger(retained)) ||
       (source_pages != null && source_pages !== mapping.length) ||
       (checked_pages != null &&
-        (!nonnegativeInteger(checked_pages) || checked_pages > mapping.length)) ||
+        (!nonnegativeInteger(checked_pages) ||
+          checked_pages > mapping.length ||
+          (x.level === 'checked' && checked_pages !== mapping.length))) ||
       (required != null && !nonnegativeInteger(required)) ||
       (verified != null && !nonnegativeInteger(verified))
     )

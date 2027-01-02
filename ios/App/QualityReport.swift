@@ -112,9 +112,26 @@ func reviewLabel(_ code: String) -> String {
 struct QualityReport: View {
     let report: TranslationJob.Quality
     let edition: PDFKind?
+    var currentSource: Int? = nil
     let locate: (Int) -> Void
     let repair: ((Int) -> Void)?
     @Environment(\.dynamicTypeSize) private var textSize
+
+    private var position: String? {
+        guard let edition, let currentSource,
+              let row = report.page_mapping.first(where: { $0.source_page == currentSource }) else { return nil }
+        let page = "\(edition.label)第 \(row.output_page) 页"
+        return row.output_page == currentSource ? page : "\(page) · 原文第 \(currentSource) 页"
+    }
+
+    // A document-wide notice has no page evidence. Keep it visible without
+    // attributing it to the reader's current page.
+    private var findings: [(index: Int, pages: [Int], here: Bool)] {
+        report.reasons.enumerated().map { index, reason in
+            let pages = report.pages(for: reason)
+            return (index: index, pages: pages, here: currentSource.map(pages.contains) ?? false)
+        }.sorted { $0.here && !$1.here }
+    }
 
     private func actions(for page: Int) -> some View {
         let layout = textSize.isAccessibilitySize
@@ -123,18 +140,19 @@ struct QualityReport: View {
         let output = page - (report.page_mapping.first?.source_page ?? 1) + 1
         return layout {
             if let edition {
+                let title = page == currentSource ? "返回当前页" : "前往\(edition.label)第 \(output) 页"
                 Button { locate(page) } label: {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("核对原文第 \(page) 页")
-                        if page != output {
-                            Text("\(edition.label)第 \(output) 页").font(.caption).foregroundStyle(.secondary)
+                        Text(title)
+                        if page != output || page == currentSource {
+                            Text("原文第 \(page) 页").font(.caption).foregroundStyle(.secondary)
                         }
                     }
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .contentShape(Rectangle())
                 }
                 .accessibilityIdentifier("reviewSource-\(page)")
-                .accessibilityLabel("核对原文第 \(page) 页，打开\(edition.label)第 \(output) 页")
+                .accessibilityLabel("\(title)，原文第 \(page) 页")
             } else {
                 Text("原文第 \(page) 页").frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -169,9 +187,12 @@ struct QualityReport: View {
                     }
                 }.font(.subheadline).monospacedDigit()
             }
-            ForEach(Array(report.reasons.enumerated()), id: \.offset) { _, reason in
+            ForEach(findings, id: \.index) { item in
+                let reason = report.reasons[item.index]
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(reviewLabel(reason.code)).font(.headline)
+                    Text((item.here ? "本页 · " : "") + reviewLabel(reason.code))
+                        .font(.headline).accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("reviewReason")
                     if let fields = reason.fields, !fields.isEmpty {
                         Text(fields.map { $0 == "title" ? "题名" : $0 == "abstract" ? "摘要" : $0 }.joined(separator: "、"))
                     }
@@ -188,7 +209,7 @@ struct QualityReport: View {
                             .font(.callout).textSelection(.enabled)
                             .accessibilityLabel("\(term.src)，建议译为\(term.tgt)，共 \(term.source_rows) 处，字面匹配 \(term.rendered_rows) 处")
                     }
-                    let pages = report.pages(for: reason)
+                    let pages = item.pages
                     if pages.count == 1, let page = pages.first {
                         actions(for: page)
                     } else if !pages.isEmpty {
@@ -198,7 +219,13 @@ struct QualityReport: View {
                     }
                 }.font(.subheadline)
             }
-        } header: { Text("质量检查") }
+        } header: {
+            if let position {
+                Text(position).accessibilityIdentifier("reviewPosition")
+            } else {
+                Text("质量检查")
+            }
+        }
         footer: { Text("自动检查未评估语义准确性。引用实验结果与结论前，请对照原文。") }
     }
 }

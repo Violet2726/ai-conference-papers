@@ -222,6 +222,8 @@ def _run(folder: Path, required: dict[str, str]) -> None:
             label = final.split()[0]
             report = reviews[label]
             resumed = report["page_mapping"][1]["source_page"]
+            here = any(resumed in issue.get("source_pages", []) for issue in report["reasons"])
+            checkpoints.append(f"{label} offline review_{'current' if here else 'other'}")
             for issue in report["reasons"]:
                 pages = issue.get("source_pages", [])
                 if len(pages) == 1 and pages[0] != resumed:

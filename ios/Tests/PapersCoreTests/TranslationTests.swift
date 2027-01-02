@@ -134,6 +134,23 @@ import Testing
     #expect(throws: TranslationError.quality) { try invalid.checkCoverage() }
 }
 
+@Test func checkedReportsCannotContradictTheirOwnPageCount() throws {
+    func validate(_ coverage: String, level: String = "checked") throws {
+        let json = """
+        {"level":"\(level)","semantic_review":"not_performed","coverage":\(coverage),
+         "page_mapping":[{"output_page":1,"source_page":17}],"reasons":[]}
+        """
+        let report = try JSONDecoder().decode(TranslationJob.Quality.self, from: Data(json.utf8))
+        try report.check(summary: false, start: 17, end: 17)
+    }
+    try validate("null")
+    try validate(#"{"checked_pages":1,"source_pages":1}"#)
+    let partial = #"{"required":9,"verified":9,"retained":13,"checked_pages":0,"source_pages":1}"#
+    try validate(partial, level: "review")
+    #expect(throws: TranslationError.quality) { try validate(partial) }
+    #expect(throws: TranslationError.quality) { try validate(#"{"checked_pages":0}"#) }
+}
+
 @Test func reviewCanListASubsetOfTermsWithoutInflatingMatches() throws {
     let text = #"""
         {"level":"review","semantic_review":"not_performed","page_mapping":[{"source_page":7,"output_page":1}],

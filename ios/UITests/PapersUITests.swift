@@ -780,7 +780,12 @@ final class PapersUITests: XCTestCase {
         let coverage = app.descendants(matching: .any).matching(identifier: "reviewCoverage").firstMatch
         XCTAssertTrue(coverage.waitForExistence(timeout: 12))
         XCTAssertEqual(coverage.value as? String, "\(pages) / \(pages)")
-        capture(name + " offline review")
+        let position = app.descendants(matching: .any).matching(identifier: "reviewPosition").firstMatch
+        XCTAssertTrue(position.waitForExistence(timeout: 12))
+        XCTAssertEqual(position.label, "译文第 2 页" + (start == 1 ? "" : " · 原文第 \(start + 1) 页"))
+        let first = app.descendants(matching: .any).matching(identifier: "reviewReason").firstMatch
+        let here = first.exists && first.label.hasPrefix("本页 · ")
+        capture(name + " offline review_" + (here ? "current" : "other"))
         // Follow the actual report. A fully checked edition need not
         // have any page findings. Never manufacture one to check a jump.
         let target = app.buttons.matching(NSPredicate(

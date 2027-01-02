@@ -104,8 +104,11 @@ public struct TranslationJob: Decodable, Identifiable, Sendable {
             guard let counts = coverage else { return }
             let values = [counts.required, counts.verified, counts.retained, counts.source_pages, counts.checked_pages]
             guard values.compactMap({ $0 }).allSatisfy({ $0 >= 0 }),
-                  counts.source_pages == nil || counts.source_pages == page_mapping.count,
-                  (counts.checked_pages ?? 0) <= page_mapping.count else { throw TranslationError.quality }
+                  counts.source_pages == nil || counts.source_pages == page_mapping.count else { throw TranslationError.quality }
+            if let checked = counts.checked_pages {
+                guard checked <= page_mapping.count, level != .checked || checked == page_mapping.count
+                else { throw TranslationError.quality }
+            }
             if let required = counts.required, let verified = counts.verified {
                 guard verified <= required, level != .checked || verified == required else { throw TranslationError.quality }
             }
