@@ -248,3 +248,71 @@ def test_an_optional_wording_must_not_replace_a_validated_short_translation(monk
     out = json.loads(t.do_llm_translate(_batch_prompt(rows), {"request_json_mode": True}))
     assert out[0]["output"] == "如所需。"
     assert t.do_translate(rows[0]["input"]) == "如所需。"
+
+
+@pytest.mark.parametrize("labels", [("title", "table_cell"), ("table_cell", "title")])
+def test_failed_batches_keep_the_stricter_role_for_an_untagged_callback(monkeypatch, labels):
+    # A heading can also occur in a diagram. Individual callbacks omit the
+    # row ID, so a late optional cell must not license an untranslated title.
+    source = "Feature Map"
+    calls = []
+
+    def complete(messages, **options):
+        if options["request_kind"] == "paragraph_batch":
+            return "invalid"
+        calls.append(options["request_kind"])
+        return "特征图"
+
+    translator = _translator_with_completion(monkeypatch, complete)
+    for label in labels:
+        row = {"id": 4, "input": source, "layout_label": label}
+        with pytest.raises(ServiceError) as exc:
+            translator.do_llm_translate(_batch_prompt([row]), {"request_json_mode": True})
+        assert exc.value.code == "MODEL_OUTPUT_INVALID"
+    assert translator.do_translate(source) == "特征图"
+    assert translator.do_translate(source) == "特征图"
+    assert calls == ["paragraph_fallback"]
+
+
+def test_failed_heading_can_use_an_exact_checked_term_only(monkeypatch):
+    from scisvc.translation.routing import RowContext
+
+    def complete(messages, **options):
+        assert options["request_kind"] == "paragraph_fallback"
+        return "特征映射"
+
+    translator = _translator_with_completion(monkeypatch, complete)
+    heading = RowContext("title")
+    source = "Feature Map"
+    term = {"src": source, "tgt": "特征图"}
+    translator.terminology._terms = [term]
+    assert translator._single_row(source, context=heading) == "特征图"
+    assert translator.terminology.heading("Feature Map Analysis") is None
+    assert translator.terminology.heading("Feature map") is None
+    for invalid in (
+        [term, dict(term, tgt="不同的结果")],
+        [dict(term, tgt=source)],
+        [dict(term, tgt="特征图 2024")],
+        [dict(term, tgt="特征图 [[V3]]")],
+    ):
+        fresh = _translator_with_completion(monkeypatch, complete)
+        fresh.terminology._terms = invalid
+        assert fresh._single_row(source, context=heading) == "特征映射"
+
+
+def test_unidentified_fallback_cannot_inherit_another_rows_values_or_neighbour():
+    from itertools import permutations
+
+    from scisvc.translation.routing import RowContext
+
+    source = "Feature Map {v2}"
+    rows = (
+        RowContext("title", frozenset({2}), "First", formulas={"{v2}": "p"}),
+        RowContext("table_cell", frozenset({3}), "Second", formulas={"{v2}": "q"}),
+        RowContext("plain text", frozenset({5}), "First", formulas={"{v2}": "p"}),
+    )
+    for a, b, c in permutations(rows):
+        combined = a.combined(source, b).combined(source, c)
+        assert combined == RowContext("title", frozenset({2, 3, 5}))
+    assert rows[0].formulas == {"{v2}": "p"}
+    assert rows[0].preceding == "First"

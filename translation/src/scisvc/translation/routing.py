@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from scisvc.classification.annotations import inline_annotation_parts
@@ -43,6 +43,38 @@ class RowContext:
     annotation: tuple[str, str, str, str] | None = None
     formulas: dict[str, str] | None = None
     fixed_prefix: str = ""
+
+    def combined(self, source: str, other: RowContext) -> RowContext:
+        """A callback without an ID may be any occurrence of this text."""
+
+        def priority(label: str):
+            role = classify_row(source, label)
+            # Never let an optional cell license an untranslated heading.
+            # Break ties between equally strict labels independently of arrival.
+            return (
+                role.should_translate,
+                label == KEYWORD_LIST_LABEL,
+                label == "title",
+                label.endswith("_caption"),
+                not role.preserve,
+                label,
+            )
+
+        label = self.label
+        if label != other.label:
+            label = max(label, other.label, key=priority)
+        return RowContext(
+            label,
+            pages=self.pages | other.pages if self.pages and other.pages else None,
+            preceding=self.preceding if self.preceding == other.preceding else None,
+            formulas=self.formulas if self.formulas == other.formulas else None,
+            annotation=self.annotation if self.annotation == other.annotation else None,
+            fixed_prefix=(
+                self.fixed_prefix
+                if self.formulas == other.formulas and self.fixed_prefix == other.fixed_prefix
+                else literal_heading(source, label)
+            ),
+        )
 
 
 @dataclass(slots=True)
@@ -278,18 +310,16 @@ def plan_batch(session: BoundedOpenAITranslator, source_rows: list[dict]) -> Bat
         }
         model_rows.append(row)
 
-    # Single-row callbacks have no row ID. A slot number in repeated
-    # prose is evidence only if its reading agrees across occurrences.
-    for row in source_rows:
-        source = row["input"]
-        context = contexts[row["id"]]
-        prior = session._batch_rows.get(source)
-        if prior is not None and prior.formulas != context.formulas:
-            context = replace(
-                context, formulas=None, fixed_prefix=literal_heading(source, context.label)
-            )
-        if prior is not None or len(session._batch_rows) < 20_000:
-            session._batch_rows[source] = context
+    # Publish all roles before dispatch. A second worker may be retrying
+    # another occurrence while this batch is being prepared.
+    with session._batch_rows_lock:
+        for row in source_rows:
+            source = row["input"]
+            context = contexts[row["id"]]
+            if prior := session._batch_rows.get(source):
+                session._batch_rows[source] = prior.combined(source, context)
+            elif len(session._batch_rows) < 20_000:
+                session._batch_rows[source] = context
 
     continuation_groups = group_continuations(
         session,

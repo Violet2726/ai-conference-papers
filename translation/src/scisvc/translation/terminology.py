@@ -329,6 +329,20 @@ class DocumentGlossary:
                 self.status = "complete"
             return self._terms
 
+    def heading(self, source: str) -> str | None:
+        """A failed batch may contain a heading already translated as a complete term."""
+        if not self._terms or not re.fullmatch(r"[A-Za-z][A-Za-z '’-]*", source):
+            return None
+        targets = {term["tgt"] for term in self._terms if term["src"] == source}
+        if len(targets) != 1:
+            return None
+        text = targets.pop()
+        try:
+            validate_paragraph(source, text, layout_label="title", required=True)
+        except ServiceError:
+            return None
+        return text
+
     def label(self, source: str, layout_label: str, *, reference: bool) -> str | None:
         """Reuse an exact isolated label only if it passes the normal translation gate."""
         fixed = fixed_label(source, layout_label)

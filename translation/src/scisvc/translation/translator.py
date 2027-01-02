@@ -88,6 +88,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
         # The engine retries rejected batches through callbacks that have
         # no metadata. Retain the label and page context only for this job.
         self._batch_rows: dict[str, RowContext] = {}
+        self._batch_rows_lock = threading.Lock()
         self.fatal_provider_error: ServiceError | None = None
         self.heading_contexts: dict[str, str] = {}
         self.document_labels: set[str] = set()
@@ -270,7 +271,9 @@ class BoundedOpenAITranslator(OpenAITranslator):
 
     def _single_row(self, text: str, *, titles: str = "", context: RowContext | None = None) -> str:
         """Apply the same ownership, reuse and validation policy to both callback forms."""
-        context = context or self._batch_rows.get(text) or RowContext("")
+        if context is None:
+            with self._batch_rows_lock:
+                context = self._batch_rows.get(text) or RowContext("")
         label = context.label
         if self._is_keyword_row(text):
             label = KEYWORD_LIST_LABEL
@@ -299,7 +302,9 @@ class BoundedOpenAITranslator(OpenAITranslator):
             # returning its original wording is permissible.
             if classification.allows_unchanged:
                 return self.retained_optional(text, context.formulas)
-            if parts := context.annotation or inline_annotation_parts(text):
+            if label == "title" and (heading := self.terminology.heading(text)):
+                translated = heading
+            elif parts := context.annotation or inline_annotation_parts(text):
                 translated = self._translate_inline_annotation(parts, label)
             else:
                 prefix = context.fixed_prefix or literal_heading(text, label)
@@ -328,7 +333,6 @@ class BoundedOpenAITranslator(OpenAITranslator):
                     formulas=context.formulas,
                 )
             self.translations.remember(text, label, translated, context.formulas)
-            context.preceding = None
         return (
             render_inline_values(text, translated, context.formulas) if translated != text else text
         )
