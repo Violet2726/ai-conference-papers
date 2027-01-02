@@ -26,6 +26,10 @@ enum Command {
     ReadingSpans {
         text: String,
     },
+    FilterAuthors {
+        text: String,
+        names: Vec<String>,
+    },
     FindText {
         text: String,
         limit: usize,
@@ -212,6 +216,9 @@ impl Session {
             }
             Command::MathSpans { text } => response(crate::math::spans(&text)),
             Command::ReadingSpans { text } => response(crate::math::reading(&text)),
+            Command::FilterAuthors { text, names } => {
+                response(crate::reading::authors::filter(&names, &text))
+            }
             Command::FindText {
                 text,
                 limit,

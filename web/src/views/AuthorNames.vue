@@ -4,6 +4,7 @@ import type { Match } from '../../../contracts/catalog.ts'
 import { findAuthor, info } from '../workspace.ts'
 import { emptyQuery } from '../../../contracts/query.ts'
 import { searchPath } from '../data/exchange.ts'
+import { localCore } from '../data/local.ts'
 import { t } from '../ui/preferences.ts'
 import Modal from '../ui/Modal.vue'
 import LocalSearch from '../ui/LocalSearch.vue'
@@ -17,14 +18,16 @@ watch(term, () => find.value?.parentElement?.scrollTo(0, 0), { flush: 'post' })
 // Very long bylines would push the article and the disclosure button several screens away.
 const long = computed(() => props.names.length > 30)
 const inline = computed(() => expanded.value && !long.value)
-const fold = (s: string) => s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
-const authors = computed(() => {
-  const words = fold(term.value).trim().split(/\s+/)
-  return props.names.flatMap((name, i) => {
-    const label = fold(name)
-    return words.every((word) => label.includes(word)) ? [{ i, name }] : []
-  })
+const filtered = computed(() => {
+  if (!term.value) return
+  try {
+    return localCore()?.scalar<number[]>({ op: 'filter_authors', text: term.value, names: props.names })
+  } catch {
+    // Reading the complete byline still works if the local module is unavailable.
+    return undefined
+  }
 })
+const authors = computed(() => filtered.value ?? Array.from(props.names.keys()))
 function toggle() {
   term.value = ''
   expanded.value = !expanded.value
@@ -95,7 +98,10 @@ const visible = computed(() => {
     <div ref="find" class="byline-search">
       <LocalSearch v-model="term" :label="t('在署名中查找', 'Find an author')" />
     </div>
-    <p v-if="term" role="status" :class="authors.length ? 'sr' : 'hint'">
+    <p v-if="term && !filtered" role="status" class="hint">
+      {{ t('暂时无法筛选，已显示全部署名。', 'Search unavailable. Showing all authors.') }}
+    </p>
+    <p v-else-if="term" role="status" :class="authors.length ? 'sr' : 'hint'">
       {{
         authors.length
           ? t('找到 ' + authors.length + ' 位作者', 'Authors found · ' + authors.length)
@@ -103,16 +109,16 @@ const visible = computed(() => {
       }}
     </p>
     <ol class="author-order">
-      <li v-for="{ name, i } in authors" :key="i" :value="i + 1" lang="en">
+      <li v-for="i in authors" :key="i" :value="i + 1" lang="en">
         <a
           v-if="hits"
-          :href="authorHref(name)"
-          @click.exact.prevent="lookup(name)"
-          :title="t('在全库查找署名 ', 'Find this name across the catalog ') + name"
+          :href="authorHref(names[i]!)"
+          @click.exact.prevent="lookup(names[i]!)"
+          :title="t('在全库查找署名 ', 'Find this name across the catalog ') + names[i]"
         >
-          {{ name }}
+          {{ names[i] }}
         </a>
-        <span v-else>{{ name }}</span>
+        <span v-else>{{ names[i] }}</span>
       </li>
     </ol>
   </Modal>

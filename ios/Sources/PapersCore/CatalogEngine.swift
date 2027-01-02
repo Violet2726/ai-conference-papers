@@ -9,6 +9,7 @@ final class CatalogEngine {
         var snapshot: String?
         var synthetic: Bool?
         var text: String?
+        var names: [String]?
         var editions: [String]?
         var query: Query?
         var ids: [String]?

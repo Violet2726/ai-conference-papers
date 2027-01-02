@@ -1,6 +1,15 @@
 import Testing
 @testable import PapersCore
 
+@Test func findAuthorsOnDeviceInPublicationOrder() throws {
+    let names = ["David Liu", "Afonso Simplício", "Li Li", "Li Li", "David Adelani", "Lili", "Cecilia Liu"]
+    #expect(try SearchEvidence.authorIndices(names, matching: "David David") == [])
+    #expect(try SearchEvidence.authorIndices(names, matching: "Li Li") == [2, 3])
+    #expect(try SearchEvidence.authorIndices(names, matching: "simplicio, Afo") == [1])
+    #expect(try SearchEvidence.authorIndices(names, matching: "adelani David") == [4])
+    #expect(try SearchEvidence.authorIndices(names, matching: "") == Array(names.indices))
+}
+
 @Test func separateBylineCreditsRetainTheirOriginalEvidence() {
     func hit(_ index: Int?, _ word: String, start: Int = 0, field: String = "author") -> SearchMatch {
         SearchMatch(field: field, term: word, expanded: false, start: start,

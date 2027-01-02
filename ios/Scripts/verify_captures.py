@@ -10,6 +10,7 @@ from pathlib import Path
 REQUIRED = {
     "PapersUITests/testCatalogDownload()": "Offline catalog",
     "PapersUITests/testCatalogTabs()": "Restored catalog year",
+    "PapersUITests/testFindAuthorInLongByline()": "Filtered byline",
     "PapersUITests/testNativeMathAndLiteralSource()": "Large type notation",
     "PapersUITests/testPrintedNameAndLiteralSearch()": "Printed model name",
     "PapersUITests/testPublishedPDFAndOfflineResume()": "Jump to Equations",

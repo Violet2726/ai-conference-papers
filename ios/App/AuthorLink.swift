@@ -108,10 +108,15 @@ private struct Authors: View {
     var body: some View {
         let authors = paper.authors
         let hits = Set(matches.compactMap(\.author_index))
-        let rows = authors.indices.filter { text.isEmpty || authors[$0].localizedStandardContains(text) }
+        let filtered = try? SearchEvidence.authorIndices(authors, matching: text)
+        let rows = filtered ?? Array(authors.indices)
         List {
+            if filtered == nil {
+                Text("暂时无法筛选，已显示全部署名。").foregroundStyle(.secondary)
+            }
             if rows.isEmpty {
                 ContentUnavailableView.search(text: text)
+                    .accessibilityIdentifier("noAuthors")
             } else {
                 Section {
                     ForEach(rows, id: \.self) { index in
@@ -140,7 +145,8 @@ private struct Authors: View {
         .navigationTitle("作者 · \(paper.authors.count)")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
-        .searchable(text: $text, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "在本文作者中查找")
+        .searchable(text: $text, placement: .navigationBarDrawer(displayMode: authors.count > 7 ? .always : .automatic),
+                    prompt: "在本文作者中查找")
         .textInputAutocapitalization(.never).autocorrectionDisabled()
     }
 }

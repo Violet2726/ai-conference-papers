@@ -11,6 +11,12 @@ public struct SearchMatch: Hashable, Sendable, Decodable {
 }
 
 public struct SearchEvidence: Equatable, Sendable {
+    /// Filter the printed credits, retaining the same indices as search evidence.
+    public static func authorIndices(_ names: [String], matching text: String) throws -> [Int] {
+        if text.isEmpty { return Array(names.indices) }
+        return try CatalogEngine().call(.init(op: "filter_authors", text: text, names: names))
+    }
+
     public enum Row: Equatable, Sendable {
         case field(SearchMatch)
         case author(index: Int, hits: [SearchMatch])

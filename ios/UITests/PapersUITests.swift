@@ -272,6 +272,36 @@ final class PapersUITests: XCTestCase {
         XCTAssertFalse(literal.exists)
     }
 
+    func testFindAuthorInLongByline() throws {
+        let app = launch()
+        let elements = app.descendants(matching: .any)
+        type("neurips-2026-TGSeFxFoPi", in: app.searchFields.firstMatch, app: app)
+        let paper = elements.matching(identifier: "hit-neurips-2026-TGSeFxFoPi").firstMatch
+        XCTAssertTrue(paper.waitForExistence(timeout: 25))
+        paper.tap()
+        let authors = elements.matching(identifier: "authors").firstMatch
+        XCTAssertTrue(authors.waitForExistence(timeout: 12))
+        authors.tap()
+        let first = elements.matching(identifier: "author-0").firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 12))
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        let repeated = "David David"
+        type(repeated, in: field, app: app)
+        let empty = elements.matching(identifier: "noAuthors").firstMatch
+        XCTAssertTrue(empty.waitForExistence(timeout: 10))
+        XCTAssertFalse(first.exists)
+        // Keep the original position while typing the surname first.
+        app.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: repeated.count) + "adelani Dav")
+        let last = elements.matching(identifier: "author-336").firstMatch
+        XCTAssertTrue(last.waitForExistence(timeout: 10))
+        XCTAssertTrue(last.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertTrue(last.label.contains("David Adelani"))
+        XCTAssertFalse(empty.exists)
+        XCTAssertFalse(first.exists)
+        capture("Filtered byline")
+    }
+
     func testSearchAndEvidence() throws {
         let app = launch()
         let field = app.searchFields.firstMatch

@@ -1,12 +1,9 @@
 //! Literal search in a single extracted page. Keep the source immutable:
 //! PDFKit and the browser both select in UTF-16, including the line ends.
 use crate::error::{Result, fail};
-use crate::text::fold;
+use crate::text::{fold, latin_base};
 use serde::Serialize;
-use unicode_normalization::{
-    UnicodeNormalization,
-    char::{decompose_canonical, is_combining_mark},
-};
+use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 mod preview;
 
@@ -40,16 +37,7 @@ fn letter(c: char) -> char {
         '‘'..='‛' => '\'',
         '“'..='‟' => '"',
         '！'..='～' => char::from_u32(c as u32 - 0xfee0).unwrap(),
-        'À'..='ɏ' | 'Ḁ'..='ỿ' => {
-            let mut base = c;
-            decompose_canonical(c, |part| {
-                if part.is_ascii_alphabetic() {
-                    base = part;
-                }
-            });
-            base
-        }
-        _ => c,
+        _ => latin_base(c),
     }
 }
 

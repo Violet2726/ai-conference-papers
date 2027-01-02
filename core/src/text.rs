@@ -32,13 +32,32 @@ pub(crate) fn fold(c: char, out: &mut String) {
     }
 }
 
+/// Ignore common Latin diacritics when finding text within a document.
+/// Vowels and other marks in different writing systems can change the word.
+pub(crate) fn latin_base(c: char) -> char {
+    let mut base = c;
+    if matches!(c, 'À'..='ɏ' | 'Ḁ'..='ỿ') {
+        unicode_normalization::char::decompose_canonical(c, |part| {
+            if part.is_ascii_alphabetic() {
+                base = part;
+            }
+        });
+    }
+    base
+}
+
 pub fn normalize(value: &str) -> String {
+    normalized_with(value, std::convert::identity)
+}
+
+/// Both callers leave ASCII intact before case folding.
+pub(crate) fn normalized_with(value: &str, map: impl Fn(char) -> char) -> String {
     if value.is_ascii() {
         return value.to_ascii_lowercase();
     }
     let mut out = String::with_capacity(value.len());
     for c in value.nfkc() {
-        fold(c, &mut out);
+        fold(map(c), &mut out);
     }
     out
 }

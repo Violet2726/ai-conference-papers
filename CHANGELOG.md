@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Find a name in long author lists on iPhone and the Web. Core 2.12.0 matches a single fragment or several name prefixes in any order, ignores common Latin accents and keeps duplicate credits in their printed positions.
 - Find authors whose names repeat a word, such as Li Li. Core 2.11.2 requires distinct matches within one name, even when a search allows accent variants.
 - Read formulas in saved notes on iPhone and the Web. Copy a typeset expression with its original delimiters or edit the exact source, including any PDF excerpt links.
 - Reopen papers from verified results and reading lists without fetching their identifier blocks again. Core 2.11.1 shares this shortcut across the SDK, Web and iPhone within an open snapshot.
