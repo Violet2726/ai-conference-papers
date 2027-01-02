@@ -148,6 +148,17 @@ To continue an interrupted local PDF, point to its individual directory. This re
 
 This explicit action reuses recorded replies, runs PDF checks again and may issue new requests to the local model. It skips summaries and counts new usage separately from reused responses. Keep the original receipts. No hosted or potentially billed request is resumed by this tool.
 
+To measure a worker change with the original drafts held fixed, first try the [offline replay](#offline-replay-of-public-responses). If the changed worker needs new replies, explicitly select a **comparison** with one trusted, completed, fresh public study. Verify the source archive against its Actions digest first. Use the same engine, thread count, context size and page selection.
+
+```sh
+.venv/bin/python -m scripts.live_regression "$HOME/papers-study/compared" \
+  --engine qwen3 --sample article --compare-from "$HOME/papers-study/baseline/article"
+```
+
+The study code can differ. The local server answers misses only after the first match. Prose matches include context, output mode and occurrence. The glossary is reused by document part and system prompt and revalidated against the text. Use a fresh run to evaluate terminology extraction or a changed first prompt. Neither imported mode sends summaries.
+
+`inference.json` identifies fresh runs, comparisons and continuations. For an import, keep the parent study and checkpoint digests alongside the receipts. Subtract `paper.json` usage.reused from `inference.json` imported_replies to count unused replies. The new checkpoint retains unused replies for interruption recovery. Its per-purpose totals therefore describe the pool, not the work in this run. Use `usage-by-purpose.json` for new dispatches. A comparison, even with zero new calls, cannot establish fresh-run throughput, cost or robustness.
+
 During the public PDF run, `last-observation.json` records progress and usage from the most recent sampled task update. It can lag a dispatch or a checkpoint. An interruption can leave unreported requests even if the previous sample was complete. Only the verified checkpoint can supply replies for a continuation. A terminal `paper.json` replaces the sample as the record of that attempt.
 
 ### Evaluating unfamiliar layouts

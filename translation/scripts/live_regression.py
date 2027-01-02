@@ -47,18 +47,47 @@ def freeze(target: Path):
     return root, digest.hexdigest()
 
 
-def continuation(directory: Path, sample: dict, profile: dict, scratch: Path) -> Path:
-    """Only a deliberate continuation of an interrupted local PDF, in a new directory."""
-    if (directory / "paper.json").exists():
+def continuation(
+    directory: Path, sample: dict, profile: dict, scratch: Path, *, compare: bool = False
+) -> tuple[Path, dict]:
+    """Pin imported replies before loading the model. Only comparisons may change the code."""
+    terminal = (directory / "paper.json").is_file()
+    if terminal and not compare:
         raise ValueError("This paper already has a terminal receipt")
+    if compare and not terminal:
+        raise ValueError("Compare against a completed study")
     identity = dict(profile, llama_cpp=BUILD, source_sha256=sample["sha256"], pages=sample["pages"])
+    if compare:
+        del identity["study_sha256"]
     prior = json.loads((directory / "inference.json").read_bytes())
     if not isinstance(prior, dict) or any(prior.get(k) != v for k, v in identity.items()):
         raise ValueError("Study inputs or model settings changed")
     previous = scratch / "previous.json"
     shutil.copyfile(directory / "checkpoint.json", previous)
-    benchmark_checkpoint.read(sample["sha256"], previous, resume=True)
-    return previous
+    memory = benchmark_checkpoint.read(sample["sha256"], previous, resume=True)
+    count = len(memory.previous)
+    if compare:
+        paper = benchmark_checkpoint.receipt(sample, directory)
+        usage = paper.get("usage")
+        if (
+            not isinstance(prior.get("study_sha256"), str)
+            or not re.fullmatch("[a-f0-9]{64}", prior["study_sha256"])
+            or prior.get("resumed") is not False
+            or prior.get("mode", "fresh") != "fresh"
+            or paper.get("model") != profile["model"]
+            or not isinstance(usage, dict)
+            or usage.get("reused") != 0
+            or type(usage.get("model_requests")) is not int
+            or usage["model_requests"] < count
+        ):
+            raise ValueError("Comparison requires a fresh, completed run of the same model")
+    origin = dict(
+        mode="comparison" if compare else "continuation",
+        parent_study_sha256=prior["study_sha256"],
+        parent_checkpoint_sha256=hashlib.sha256(previous.read_bytes()).hexdigest(),
+        imported_replies=count,
+    )
+    return previous, origin
 
 
 def timings(log: Path, *, model_requests: int | None = None) -> dict:
@@ -219,6 +248,12 @@ def main():
         "--prepare-only", action="store_true", help="Cache the engine and any selected papers"
     )
     mode.add_argument("--resume-from", type=Path, metavar="INTERRUPTED_DIRECTORY")
+    mode.add_argument(
+        "--compare-from",
+        type=Path,
+        metavar="COMPLETED_DIRECTORY",
+        help="Reuse matching replies from a fresh public study and run changed requests locally",
+    )
     parser.add_argument("--threads", type=int, default=cpu_threads())
     parser.add_argument(
         "--tokens-per-slot",
@@ -239,8 +274,8 @@ def main():
     elif not args.output or args.output.exists() or not args.sample:
         parser.error("Provide a new directory and --sample for a fresh evaluation")
     else:
-        if args.resume_from and len(names) != 1:
-            parser.error("Select exactly one interrupted paper to continue")
+        if (args.resume_from or args.compare_from) and len(names) != 1:
+            parser.error("Select exactly one paper when importing replies")
         args.output = args.output.resolve()
         args.assets = Path(os.environ["SCISVC_TEST_ASSETS"]).resolve(strict=True)
         args.bwrap = Path(os.environ["SCISVC_TEST_BWRAP"]).resolve(strict=True)
@@ -273,10 +308,17 @@ def main():
             tokens_per_slot=args.tokens_per_slot,
         )
         previous = None
-        if args.resume_from:
-            previous = continuation(
-                args.resume_from, public_benchmark.PUBLIC_PAPERS[names[0]], profile, root
+        if directory := args.resume_from or args.compare_from:
+            previous, origin = continuation(
+                directory,
+                public_benchmark.PUBLIC_PAPERS[names[0]],
+                profile,
+                root,
+                compare=args.compare_from is not None,
             )
+            profile.update(origin)
+        else:
+            profile["mode"] = "fresh"
         pdfs = public_benchmark.sources(names, cache, root)
         archive = SERVER.fetch(cache)
         model = spec.fetch(cache)
@@ -289,7 +331,7 @@ def main():
                 root, archive, model, spec.name, args.threads, tokens_per_slot=args.tokens_per_slot
             ) as (port, key, seconds):
                 args.port = port
-                profile.update(startup_seconds=seconds, resumed=bool(previous))
+                profile.update(startup_seconds=seconds, resumed=args.resume_from is not None)
                 model_requests = public_benchmark.evaluate(
                     args,
                     pdfs,

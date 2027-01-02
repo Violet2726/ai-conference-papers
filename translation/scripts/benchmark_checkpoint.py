@@ -84,6 +84,19 @@ def fingerprint(data: dict) -> str:
     return hashlib.sha256(encoded.encode()).hexdigest()
 
 
+def receipt(sample: dict, artifact: Path) -> dict:
+    receipt = json.loads((artifact / "paper.json").read_bytes())
+    if (
+        not isinstance(receipt, dict)
+        or receipt.get("status") != "succeeded"
+        or receipt.get("pages") != sample["pages"]
+        or receipt.get("source_pages") != sample["source_pages"]
+        or receipt.get("source_sha256") != sample["sha256"]
+    ):
+        raise ValueError("Expected a complete evaluation of this public paper and page range")
+    return receipt
+
+
 def read(checksum: str, file: Path, *, resume: bool = False) -> SavedCompletions:
     history = json.loads(file.read_bytes())
     if isinstance(history, dict) and (resume or "sha256" in history):

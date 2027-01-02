@@ -395,7 +395,9 @@ async def test_continue_only_an_interrupted_matching_study_and_keep_both_request
     for changed in (dict(pages="all"), dict(sha256="f" * 64)):
         with pytest.raises(ValueError, match="changed"):
             live_regression.continuation(old, sample | changed, profile, tmp_path)
-    previous = live_regression.continuation(old, sample, profile, tmp_path)
+    previous, origin = live_regression.continuation(old, sample, profile, tmp_path)
+    assert origin["mode"] == "continuation"
+    assert origin["imported_replies"] == 1
     resumed, output = await record(tmp_path, previous)
     assert resumed.previous == memory.saved
     assert output.read_bytes() == before
@@ -412,6 +414,85 @@ async def test_continue_only_an_interrupted_matching_study_and_keep_both_request
     (old / "paper.json").write_text("{}")
     with pytest.raises(ValueError, match="terminal"):
         live_regression.continuation(old, sample, profile, tmp_path)
+
+
+def test_comparison_requires_a_fresh_completed_study_and_records_exact_import(tmp_path):
+    sample = public_benchmark.PUBLIC_PAPERS["article"]
+    profile = dict(
+        study_sha256="a" * 64,
+        model_sha256="b" * 64,
+        model="cpu",
+        threads=4,
+        tokens_per_slot=8192,
+        slots=2,
+        binary_sha256="c" * 64,
+    )
+    old = tmp_path / "completed"
+    old.mkdir()
+    digest = sample["sha256"]
+    inputs = dict(
+        profile,
+        study_sha256="d" * 64,
+        llama_cpp=BUILD,
+        source_sha256=digest,
+        pages=sample["pages"],
+        resumed=False,
+    )
+    receipt = dict(
+        status="succeeded",
+        model="cpu",
+        source_pages=sample["source_pages"],
+        source_sha256=digest,
+        pages=sample["pages"],
+        usage=dict(reused=0, model_requests=1),
+    )
+    replies = dict(source_sha256=digest, completed={"glossary": 1}, replies={"e" * 64: "[]"})
+    replies["sha256"] = benchmark_checkpoint.fingerprint(replies)
+    checkpoint = old / "checkpoint.json"
+    checkpoint.write_text(json.dumps(replies))
+    before = checkpoint.read_bytes()
+
+    def compare(**changes):
+        (old / "inference.json").write_text(json.dumps(inputs | changes))
+        return live_regression.continuation(old, sample, profile, tmp_path, compare=True)
+
+    with pytest.raises(ValueError):
+        compare()
+    for change in (
+        dict(status="failed"),
+        dict(model="other"),
+        dict(pages={}),
+        dict(usage=dict(reused=1, model_requests=0)),
+        dict(usage=dict(model_requests=0)),
+    ):
+        (old / "paper.json").write_text(json.dumps(receipt | change))
+        with pytest.raises(ValueError):
+            compare()
+    (old / "paper.json").write_text(json.dumps(receipt))
+    for change in (
+        dict(resumed=True),
+        dict(study_sha256="bad"),
+        dict(threads=3),
+        dict(model_sha256="f" * 64),
+        dict(binary_sha256="0" * 64),
+        dict(slots=1),
+        dict(tokens_per_slot=16384),
+        dict(llama_cpp="other"),
+        dict(mode="comparison"),
+    ):
+        with pytest.raises(ValueError):
+            compare(**change)
+    previous, origin = compare()
+    assert previous != checkpoint and previous.read_bytes() == before == checkpoint.read_bytes()
+    assert origin == dict(
+        mode="comparison",
+        parent_study_sha256=inputs["study_sha256"],
+        parent_checkpoint_sha256=hashlib.sha256(before).hexdigest(),
+        imported_replies=1,
+    )
+    checkpoint.write_bytes(before.replace(b"[]", b"{}"))
+    with pytest.raises(ValueError, match="Damaged"):
+        compare()
 
 
 def test_frozen_worker_does_not_depend_on_live_source_paths(tmp_path):

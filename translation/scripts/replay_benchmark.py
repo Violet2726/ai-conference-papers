@@ -35,14 +35,7 @@ class ReplayOnly:
 
 
 def recorded(sample: dict, artifact: Path) -> SavedCompletions:
-    receipt = json.loads((artifact / "paper.json").read_bytes())
-    if (
-        receipt["status"] != "succeeded"
-        or receipt["pages"] != sample["pages"]
-        or receipt["source_pages"] != sample["source_pages"]
-        or receipt["source_sha256"] != sample["sha256"]
-    ):
-        raise ValueError("Expected a complete evaluation of this public paper and page range")
+    benchmark_checkpoint.receipt(sample, artifact)
     return benchmark_checkpoint.read(sample["sha256"], artifact / "checkpoint.json")
 
 
