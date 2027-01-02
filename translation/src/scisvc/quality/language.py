@@ -49,12 +49,17 @@ def incomplete_clause(source: str, translated: str) -> bool:
             m[1] in empty and any(c.isalpha() for c in m[2]) for m in _INLINE_RUN.finditer(source)
         ):
             return True
-    if "…" in translated and "…" not in source and "..." not in source:
-        # An ellipsis between words of prose is different from one
-        # inside a series, formula, code sample or a contents leader.
-        if re.search(r"[\u3400-\u9fff]\s*…+\s*[\u3400-\u9fff]", translated):
-            return True
-    return unfinished_link(source, translated)
+    return prose_gap(source, translated) or unfinished_link(source, translated)
+
+
+def prose_gap(source: str, translated: str) -> bool:
+    """An added ellipsis between words, distinct from a series, formula or leader."""
+    return (
+        "…" in translated
+        and "…" not in source
+        and "..." not in source
+        and re.search(r"[\u3400-\u9fff]\s*…+\s*[\u3400-\u9fff]", translated) is not None
+    )
 
 
 def unfinished_link(source: str, translated: str) -> bool:

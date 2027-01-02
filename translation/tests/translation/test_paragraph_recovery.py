@@ -1185,3 +1185,66 @@ def test_indivisible_rates_preserve_surrounding_claim_and_reject_ambiguous_group
         changed = markers | {key: value}
         assert not timing_roles(source, changed)
         assert bind_measurements(source, changed, 1) == (source, changed)
+
+
+@pytest.mark.parametrize("repeat", [True, False])
+def test_neighbour_gaps_cannot_replace_a_complete_sentence_or_enter_the_cache(monkeypatch, repeat):
+    from scisvc.translation.sentence_repair import translate_piece
+
+    requests = []
+    neighbours = {
+        "before": "The taller trees grew … faster than the seedlings.",
+        "after": "Shade was a possible cause.",
+    }
+    piece = "We could not distinguish this effect from a sampling error."
+    leaked = "较高的树比幼苗……长得更快。可能的原因是遮荫。"
+    target = "我们无法区分这种效应和抽样误差。"
+
+    def complete(messages, **opts):
+        assert opts["request_kind"] == "paragraph_sentence_repair"
+        data = json.loads(messages[-1]["content"])
+        requests.append(data)
+        return json.dumps({"translation": leaked if len(requests) == 1 or repeat else target})
+
+    session = _translator_with_completion(monkeypatch, complete)
+    for _ in range(2):
+        translated = translate_piece(
+            session,
+            piece,
+            {},
+            neighbours=neighbours,
+            opening="",
+            closing="",
+            layout_label="plain text",
+            piece_index=1,
+            piece_count=3,
+        )
+        assert translated == (None if repeat else target)
+    assert [q["protected_source"] for q in requests] == [piece, piece]
+    assert [q["paragraph_context"] for q in requests] == [neighbours, {}]
+    assert "trees" not in str(requests[1])
+
+
+def test_ellipsis_in_the_requested_sentence_still_belongs_to_the_author(monkeypatch):
+    from scisvc.translation.sentence_repair import translate_piece
+
+    calls = []
+    quoted = "受访者回答说：“我觉得……已经太晚了。”"
+
+    def complete(messages, **opts):
+        calls.append(messages)
+        return json.dumps({"translation": quoted})
+
+    session = _translator_with_completion(monkeypatch, complete)
+    translated = translate_piece(
+        session,
+        "The participant replied, “I think ... it is too late.”",
+        {},
+        neighbours={"before": "The interview took … minutes."},
+        opening="",
+        closing="",
+        layout_label="plain text",
+        piece_index=1,
+        piece_count=2,
+    )
+    assert translated == quoted and len(calls) == 1

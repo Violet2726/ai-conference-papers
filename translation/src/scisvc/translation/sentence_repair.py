@@ -12,6 +12,7 @@ from scisvc.errors import ServiceError
 from scisvc.paragraph_validation import validate_paragraph
 from scisvc.protection import restore
 from scisvc.quality.claims import assignment_evidence
+from scisvc.quality.language import prose_gap
 from scisvc.quality.numbers import prose_counts
 from scisvc.quality.rich_text import fit_formula_styles
 from scisvc.text_shape import MARKER_PATTERN, NUMBER_PATTERN, source_sentences
@@ -169,10 +170,22 @@ def translate_piece(
     if saved is not None:
         return saved
 
+    masked_context = any("…" in value for value in neighbours.values())
+
     def checked(candidate: str) -> str:
         text, _ = restore_model_text(session, candidate, piece, piece_markers, formulas=formulas)
         original = restore(piece, piece_markers)
         text = fit_formula_styles(original, text.strip())
+        # Neighbours contain gaps in place of protected material. A model
+        # can translate those sentences instead of the requested one. Never
+        # cache their gaps as an acceptable repair of complete prose.
+        if masked_context and prose_gap(original, text):
+            raise ServiceError(
+                "MODEL_OUTPUT_INCOMPLETE",
+                "The sentence contains gaps absent from the source.",
+                422,
+                details={"context_gap": True},
+            )
         validate_paragraph(
             opening + original + closing,
             opening + text + closing,
@@ -267,6 +280,13 @@ def translate_piece(
                 # Transport errors and malformed replies never reach here.
                 session.translations.remember_piece(key, None)
                 return None
+            if (piece_error.details or {}).get("context_gap"):
+                neighbours = {}
+                feedback = (
+                    " Translate protected_source alone, without adding surrounding "
+                    "sentences or replacing any words with ellipses."
+                )
+                continue
             if (piece_error.details or {}).get("detached_quantity") and (
                 counts := _printable_counts(prose)
             ):
