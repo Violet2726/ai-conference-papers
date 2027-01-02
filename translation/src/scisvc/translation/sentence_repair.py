@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 from scisvc.errors import ServiceError
 from scisvc.paragraph_validation import validate_paragraph
-from scisvc.protection import restore
+from scisvc.protection import named_slot, restore
 from scisvc.quality.claims import assignment_evidence
 from scisvc.quality.language import prose_gap
 from scisvc.quality.numbers import prose_counts
@@ -116,15 +116,19 @@ def repair_short_line(
 
 
 def _printable_counts(prose: Prose) -> dict[str, str]:
-    # A mixed row can contain role-bearing values, style tags, citations or
-    # formulas. Keep those opaque. Never reveal a marker in the instructions.
+    # Every digit in the printed sentence must belong to a bare count.
+    # A neutral name can accompany it only if ordinary spelling recovery
+    # can prove each copy. Keep styles, roles and all other values opaque.
     counts = prose_counts(prose.text, prose.markers)
-    if (
-        counts != prose.markers
-        or not all(re.fullmatch(r"\[\[V\d+\]\]", token) for token in counts)
-        or re.search(r"\d", MARKER_PATTERN.sub("", prose.text))
-    ):
+    if not counts or re.search(r"\d", MARKER_PATTERN.sub("", prose.text)):
         return {}
+    for token, value in prose.markers.items():
+        if not re.fullmatch(r"\[\[V\d+\]\]", token):
+            return {}
+        if token not in counts and not (
+            named_slot(value) and not value.endswith("-") and not re.search(r"\d", value)
+        ):
+            return {}
     return counts
 
 
@@ -280,24 +284,29 @@ def translate_piece(
                 # Transport errors and malformed replies never reach here.
                 session.translations.remember_piece(key, None)
                 return None
-            if (piece_error.details or {}).get("context_gap"):
+            details = piece_error.details or {}
+            if details.get("context_gap"):
                 neighbours = {}
                 feedback = (
                     " Translate protected_source alone, without adding surrounding "
                     "sentences or replacing any words with ellipses."
                 )
                 continue
-            if (piece_error.details or {}).get("detached_quantity") and (
-                counts := _printable_counts(prose)
+            if (
+                (details.get("detached_quantity") or details.get("missing_marker_count"))
+                and not details.get("duplicated_marker_count")
+                and (counts := _printable_counts(prose))
             ):
                 # The same opaque request can lose the quantity twice. Use the
                 # existing final attempt to translate the intact noun phrase.
-                request = Prose(restore(prose.text, counts), {})
+                request = Prose(restore(prose.text, prose.markers), {})
                 context = session.terminology.context(request.text)
                 feedback = (
                     "Keep every printed count as digits with the noun it modifies. "
                     "Preserve the scope of each quantity, including subsets and exceptions."
                 )
+                if counts != prose.markers:
+                    feedback += " Copy each technical identifier exactly as printed."
                 continue
             feedback = _piece_failure_feedback(piece_error)
             extras = Counter(MARKER_PATTERN.findall(result)) - Counter(prose.markers.keys())

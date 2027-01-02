@@ -955,6 +955,46 @@ def test_missing_prose_count_uses_the_last_attempt_with_exact_numbers(monkeypatc
     assert text == (reply if reply == "研究人员在7个城市调查了32所学校。" else None)
 
 
+@pytest.mark.parametrize("first", ["我们用FFT评估了流域。", "我们评估了[[V7]]个流域。"])
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "我们用FFT评估了7个流域。",
+        "我们用Fft评估了7个流域。",
+        "我们用[[FFT]]评估了7个流域。",
+        "我们用FFT和FFT评估了7个流域。",
+        "我们用FFT评估了6个流域。",
+        "我们评估了7个流域。",
+    ],
+)
+def test_count_retry_rechecks_every_acronym_and_count(monkeypatch, first, answer):
+    from scisvc.translation.sentence_repair import translate_piece
+
+    requests = []
+
+    def complete(messages, **opts):
+        requests.append(json.loads(messages[-1]["content"]))
+        assert "FFT" not in messages[0]["content"]
+        return json.dumps({"translation": first if len(requests) == 1 else answer})
+
+    session = _translator_with_completion(monkeypatch, complete)
+    result = translate_piece(
+        session,
+        "We evaluated [[V7]] watersheds using [[V1]].",
+        {"[[V1]]": "FFT", "[[V7]]": "7"},
+        neighbours={},
+        opening="",
+        closing="",
+        layout_label="plain text",
+        piece_index=1,
+        piece_count=2,
+    )
+    assert len(requests) == 2
+    assert requests[1]["protected_source"] == "We evaluated 7 watersheds using FFT."
+    assert requests[1]["expected_markers"] == []
+    assert result == (answer if answer == "我们用FFT评估了7个流域。" else None)
+
+
 def test_count_retry_never_opens_opaque_or_mixed_content():
     from scisvc.translation.markers import Prose
     from scisvc.translation.sentence_repair import _printable_counts
@@ -966,6 +1006,10 @@ def test_count_retry_never_opens_opaque_or_mixed_content():
         ("Test [[V2]] examples with [[V3]].", {"[[V2]]": "7", "[[V3]]": "{v1}"}),
         ("Test [[V2]] examples from part 2.", {"[[V2]]": "7"}),
         ("Test [[V2]] examples [[V3]].", {"[[V2]]": "7", "[[V3]]": "[3]"}),
+        ("Test [[V2]] examples with [[V3]].", {"[[V2]]": "7", "[[V3]]": "GPU-2"}),
+        ("Test [[V2]] examples with [[V3]].", {"[[V2]]": "7", "[[V3]]": "ID-"}),
+        ("Test [[V2]] examples with [[Role_V3]].", {"[[V2]]": "7", "[[Role_V3]]": "CPU"}),
+        ("Test [[V3]].", {"[[V3]]": "CPU"}),
     ):
         assert not _printable_counts(Prose(text, markers))
 
