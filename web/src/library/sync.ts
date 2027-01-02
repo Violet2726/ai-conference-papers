@@ -39,6 +39,26 @@ async function localStatus(db: IDBDatabase) {
   readStatus(tx)
   await done(tx)
 }
+// Re-read the committed outbox and cursor in one snapshot. A broadcast
+// from the tab that saved a new note may not have arrived here yet.
+export async function confirmedRevision() {
+  const db = await connect()
+  if (!db || !owner || expired.value || offline.value) throw new Error('LIBRARY_BUSY')
+  const tx = db.transaction(statusTables)
+  readStatus(tx)
+  const cursor = tx.objectStore('sync').get('cursor')
+  await done(tx)
+  const revision = cursor.result ?? 0
+  if (
+    pendingCount.value ||
+    conflicts.value.length ||
+    syncReset.value ||
+    !Number.isSafeInteger(revision) ||
+    revision < 0
+  )
+    throw new Error('LIBRARY_BUSY')
+  return revision as number
+}
 // One write at most can win a given base revision. Remember only IDs,
 // never old note bodies, when a reply may be lost between edits.
 type Submissions = { base: number; ids: Set<string> }

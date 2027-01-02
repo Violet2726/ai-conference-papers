@@ -9,7 +9,7 @@ import {
   sendCode,
   verify,
 } from '../cloud/auth.ts'
-import { endpoint, json, Problem, reply } from '../cloud/http.ts'
+import { endpoint, json, Problem, reply, requireThat } from '../cloud/http.ts'
 import { listModels, updateModel } from '../cloud/models.ts'
 import { sync } from '../cloud/library.ts'
 
@@ -32,8 +32,13 @@ export default endpoint(async (request, path, cookies) => {
     return reply()
   }
   if (path === 'erase' && method === 'POST') {
-    const { code } = await json(request, 256)
-    await eraseRecords(account.id, await confirmErasure(account, code, cookies))
+    const { code, revision } = await json(request, 256)
+    requireThat(
+      typeof revision === 'number' && Number.isSafeInteger(revision) && revision >= 0,
+      'LIBRARY_CHANGED',
+      409,
+    )
+    await eraseRecords(account.id, revision, await confirmErasure(account, code, cookies))
     return reply()
   }
   if (path === 'session' && method === 'DELETE') {

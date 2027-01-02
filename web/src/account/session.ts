@@ -26,6 +26,7 @@ function cachedOwner() {
 // A document has one fixed cache namespace throughout its lifetime. Neither a
 // delayed edit nor a response from another tab can write to a new account.
 export const owner = cachedOwner()
+export const currentWorkspace = () => owner === cachedOwner()
 export const account = shallowRef<Account>()
 export const expired = ref(false)
 export async function accountCall<T>(
@@ -93,11 +94,21 @@ export async function restoreAccount() {
 }
 export function switchOwner(id?: string, backTo = '', paperId?: string) {
   if (id) localStorage.setItem(pointer, id)
-  else localStorage.removeItem(pointer)
-  if (backTo) sessionStorage.setItem('papers.after-login', JSON.stringify({ backTo, paperId }))
+  else if (currentWorkspace()) localStorage.removeItem(pointer)
+  try {
+    if (backTo) sessionStorage.setItem('papers.after-login', JSON.stringify({ backTo, paperId }))
+  } catch {
+    // A reload still has to leave this namespace if tab storage is disabled.
+  }
   location.reload()
 }
-if (accountsEnabled)
+if (accountsEnabled) {
+  function checkWorkspace() {
+    if (!currentWorkspace()) location.reload()
+  }
   window.addEventListener('storage', (e) => {
-    if ((e.key === pointer || e.key === null) && cachedOwner() !== owner) location.reload()
+    if (e.key === pointer || e.key === null) checkWorkspace()
   })
+  // A frozen document may have missed the sign-out or account switch.
+  window.addEventListener('pageshow', checkWorkspace)
+}

@@ -1,4 +1,5 @@
-import { reactive, computed } from 'vue'
+import { reactive, computed, watch } from 'vue'
+import { libraryAccess } from './database.ts'
 import { items, saveNote } from './library.ts'
 import type { Card } from '../../../contracts/catalog.ts'
 import { CatalogFailure } from '../../../contracts/catalog.ts'
@@ -15,6 +16,17 @@ const timers = new Map<string, ReturnType<typeof setTimeout>>()
 // One unsaved edit per paper, shared by the reader and comparison.
 // Clean text always comes straight from the committed library.
 export const pending = computed(() => drafts.size > 0)
+// A draft may not have reached IndexedDB yet. Protect it across tabs
+// from the first keystroke through saving or deliberate dismissal.
+watch(
+  pending,
+  (dirty, _, cleanup) => {
+    if (!dirty) return
+    const saved = new Promise<void>((resolve) => cleanup(resolve))
+    void libraryAccess('shared', () => saved).catch(() => {})
+  },
+  { flush: 'sync' },
+)
 export const unsaved = computed(() =>
   [...drafts.values()].some((d) => d.state === 'conflict' || d.state === 'error'),
 )

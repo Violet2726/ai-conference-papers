@@ -83,9 +83,11 @@ export function exportRecords(account: Account, request?: AbortSignal) {
   })
 }
 
-export async function eraseRecords(owner: string, revoke: () => Promise<void>) {
+export async function eraseRecords(owner: string, revision: number, revoke: () => Promise<void>) {
   const paths = await database().begin(async (tx) => {
-    await lockAccount(tx, owner)
+    // A device may commit an edit after the last browser sync. Check
+    // the same revision protected by the library's write lock.
+    requireThat((await lockAccount(tx, owner)) === revision, 'LIBRARY_CHANGED', 409)
     const [busy] =
       await tx`select 1 from jobs where owner=${owner} and status in ('queued','running','cancelling') limit 1`
     requireThat(!busy, 'CLOUD_BUSY', 409)

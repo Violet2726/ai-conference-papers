@@ -350,13 +350,13 @@ test(
       assert(fields.tasks.some((item: typeof accepted) => item.id === after.id))
       let revoked = false
       await assert.rejects(
-        eraseRecords(owner, async () => {
+        eraseRecords(owner, 0, async () => {
           revoked = true
         }),
         /CLOUD_BUSY/,
       )
       assert.equal(revoked, false)
-      await eraseRecords(other, async () => {
+      await eraseRecords(other, 0, async () => {
         revoked = true
       })
       assert.equal(revoked, true)

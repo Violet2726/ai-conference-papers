@@ -1,4 +1,4 @@
-import { owner } from '../account/session.ts'
+import { currentWorkspace, owner } from '../account/session.ts'
 import { shallowRef } from 'vue'
 import type { Records } from '../../../contracts/backup.ts'
 import { fail } from '../../../contracts/catalog.ts'
@@ -90,15 +90,25 @@ export function connect() {
   return (ready ??= openDatabase())
 }
 export async function discardAccountCache() {
-  if (!owner) return
+  if (!owner) return true
   const db = await connect().catch(() => undefined)
+  // A suspended tab can keep deleteDatabase blocked. Empty this one
+  // namespace atomically while our connection is still open.
+  const emptied =
+    db &&
+    (await new Promise<boolean>((resolve) => {
+      const tx = db.transaction(db.objectStoreNames, 'readwrite', { durability: 'strict' })
+      tx.oncomplete = () => resolve(true)
+      tx.onabort = () => resolve(false)
+      for (const name of db.objectStoreNames) tx.objectStore(name).clear()
+    }).catch(() => false))
   channel?.close()
   db?.close()
-  // Other tabs close on versionchange. Their account pointer also changes.
-  await new Promise<void>((resolve) => {
+  return new Promise<boolean>((resolve) => {
     const removal = indexedDB.deleteDatabase(cacheName)
-    removal.onsuccess = removal.onblocked = removal.onerror = () => resolve()
-  })
+    removal.onsuccess = () => resolve(true)
+    removal.onblocked = removal.onerror = () => resolve(!!emptied)
+  }).catch(() => !!emptied)
 }
 function read<T>(db: IDBDatabase, table: Collection, query: (store: IDBObjectStore) => IDBRequest<T>) {
   return new Promise<T>((resolve, reject) => {
@@ -179,8 +189,40 @@ export type PendingEdit = {
   mutation: string
   value: Record<string, unknown> | null
 }
-function writing(db: IDBDatabase, tables: string[]) {
-  return db.transaction(owner ? [...tables, 'outbox'] : tables, 'readwrite')
+// Local edits can proceed in parallel. Only the final account erasure
+// needs exclusive access. A new edit waiting behind it may belong to a
+// document that is about to reload into a different namespace.
+export async function libraryAccess<T>(mode: LockMode, work: () => Promise<T>): Promise<T> {
+  if (!owner || !navigator.locks) return work()
+  return navigator.locks.request(
+    'papers.edit.' + owner,
+    { mode, ifAvailable: mode === 'exclusive' },
+    (lock) => {
+      if (!lock) throw new Error('LIBRARY_BUSY')
+      if (!currentWorkspace()) throw new Error('ACCOUNT_CHANGED')
+      return work()
+    },
+  )
+}
+function writing<T>(
+  db: IDBDatabase,
+  tables: string[],
+  prepare: (tx: IDBTransaction, resolve: (value: T) => void, reject: (reason: unknown) => void) => void,
+) {
+  return libraryAccess(
+    'shared',
+    () =>
+      new Promise<T>((resolve, reject) => {
+        const tx = db.transaction(owner ? [...tables, 'outbox'] : tables, 'readwrite')
+        tx.onabort = () => reject(tx.error ?? new Error('storage aborted'))
+        try {
+          prepare(tx, resolve, reject)
+        } catch (error) {
+          tx.abort()
+          reject(error)
+        }
+      }),
+  )
 }
 export function queueEdit(tx: IDBTransaction, table: Collection, key: string, value: unknown) {
   if (!owner || table === 'operations') return
@@ -203,8 +245,7 @@ export async function change<T>(table: Collection, key: string, fn: Mutate<T>): 
     announce({ collection: table, key })
     return next
   }
-  return new Promise((resolve, reject) => {
-    const tx = writing(db, [table])
+  return writing<T | undefined>(db, [table], (tx, resolve, reject) => {
     const store = tx.objectStore(table)
     const req = store.get(key)
     let result: T | undefined
@@ -245,9 +286,7 @@ export async function editHistory<T>(edit: (row: T) => T | undefined) {
       }
     }
   } else {
-    await new Promise<void>((resolve, reject) => {
-      const tx = writing(db, [...tables])
-      tx.onabort = () => reject(tx.error ?? new Error('storage aborted'))
+    await writing<void>(db, [...tables], (tx, resolve) => {
       tx.oncomplete = () => resolve()
       for (const table of tables) {
         const req = tx.objectStore(table).openCursor()
@@ -271,8 +310,7 @@ export async function wipe(table: Collection) {
   const db = await connect()
   if (!db) volatile.get(table)!.clear()
   else
-    await new Promise<void>((resolve, reject) => {
-      const tx = writing(db, [table])
+    await writing<void>(db, [table], (tx, resolve) => {
       const store = tx.objectStore(table)
       if (owner && table !== 'operations') {
         const keys = store.getAllKeys()
@@ -281,7 +319,6 @@ export async function wipe(table: Collection) {
         }
       }
       store.clear()
-      tx.onabort = () => reject(tx.error)
       tx.oncomplete = () => resolve()
     })
   announce({ collection: table, key: null })
@@ -292,8 +329,7 @@ export async function restore(rows: Batch[]) {
   const db = await connect()
   if (!db) return fail('STORAGE_UNAVAILABLE')
   const conflicts: string[] = []
-  await new Promise<void>((resolve, reject) => {
-    const tx = writing(db, ['papers', 'queries', 'translations'])
+  await writing<void>(db, ['papers', 'queries', 'translations'], (tx, resolve) => {
     for (const r of rows) {
       const store = tx.objectStore(r.table)
       const check = store.getKey(r.key)
@@ -306,7 +342,6 @@ export async function restore(rows: Batch[]) {
         queueEdit(tx, r.table, r.key, r.value)
       }
     }
-    tx.onabort = () => reject(tx.error)
     tx.oncomplete = () => resolve()
   })
   for (const table of new Set(rows.map((r) => r.table))) announce({ collection: table, key: null })

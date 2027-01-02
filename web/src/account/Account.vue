@@ -3,7 +3,7 @@ import { ref, watch } from 'vue'
 import type { RecordValue } from '../../../contracts/library.ts'
 import type { Resolution } from '../library/exchange.ts'
 import { CloudCheck, CloudOff, RefreshCw, LogOut, Languages, UserRound } from '@lucide/vue'
-import { discardAccountCache } from '../library/database.ts'
+import { discardAccountCache, libraryAccess } from '../library/database.ts'
 import { t, language, download } from '../ui/preferences.ts'
 import {
   owner,
@@ -17,6 +17,7 @@ import {
 } from './session.ts'
 import {
   syncNow,
+  confirmedRevision,
   syncReset,
   syncFailed,
   syncing,
@@ -43,6 +44,7 @@ function choose(item: Dispute, action: Resolution) {
 }
 const confirming = ref<'everywhere' | 'erase' | ''>('')
 const erasureCode = ref('')
+let requestedAtRevision: number | undefined
 const importing = ref(false)
 const retentionChoice = ref(account.value?.preferences?.retain === true)
 const updatingRetention = ref(false)
@@ -77,6 +79,21 @@ async function run(action: () => Promise<void>) {
       error.value = t(
         '其他窗口已处理这条冲突，已刷新书库。',
         'Another window updated this conflict. The list has been refreshed.',
+      )
+      return
+    }
+    if (e instanceof Error && e.message === 'LIBRARY_BUSY') {
+      error.value = t(
+        '其他窗口可能还有未保存的编辑。请先保存并同步所有更改。',
+        'Another tab may have unsaved edits. Save and sync all changes first.',
+      )
+      return
+    }
+    if (e instanceof Error && e.message === 'LIBRARY_CHANGED') {
+      cancelConfirmation()
+      error.value = t(
+        '书库已更新，账号未删除。请核对新内容后重新获取验证码。',
+        'The library changed. Your account is intact. Review the changes and request a new code.',
       )
       return
     }
@@ -147,7 +164,14 @@ function bring() {
 }
 async function ensureSynced() {
   await syncNow()
-  if (offline.value || pendingCount.value || conflicts.value.length) {
+  if (
+    offline.value ||
+    expired.value ||
+    syncReset.value ||
+    pending.value ||
+    pendingCount.value ||
+    conflicts.value.length
+  ) {
     error.value = t(
       '请先同步待提交的更改并处理冲突。',
       'Sync pending changes and resolve conflicts first.',
@@ -168,12 +192,14 @@ function exportAccount() {
   })
 }
 function cancelConfirmation() {
+  requestedAtRevision = undefined
   confirming.value = ''
   erasureCode.value = ''
 }
 function confirmDelete() {
   void run(async () => {
     if (!account.value || !(await ensureSynced())) return
+    requestedAtRevision = await confirmedRevision()
     await accountCall('code', { email: account.value.email })
     erasureCode.value = ''
     confirming.value = 'erase'
@@ -181,10 +207,15 @@ function confirmDelete() {
 }
 function erase() {
   void run(async () => {
-    await accountCall('erase', { code: erasureCode.value })
-    erasureCode.value = ''
-    await discardAccountCache().catch(() => {})
-    switchOwner()
+    if (!account.value || !(await ensureSynced())) return
+    await libraryAccess('exclusive', async () => {
+      const revision = await confirmedRevision()
+      if (revision !== requestedAtRevision) throw new Error('LIBRARY_CHANGED')
+      await accountCall('erase', { code: erasureCode.value, revision })
+      cancelConfirmation()
+      const cleared = await discardAccountCache()
+      switchOwner(undefined, cleared ? '' : 'cleanup')
+    })
   })
 }
 function logout(all = false) {
@@ -360,8 +391,8 @@ function openTranslation() {
             <p class="error">
               {{
                 t(
-                  '永久删除本站的个人资料、书库、模型与密钥、任务和私有文件。登录服务的邮箱身份保留。此操作无法撤销。',
-                  'Permanently delete your app profile, library, models, keys, jobs and private files. The email identity remains with the sign-in provider. This cannot be undone.',
+                  '永久删除本站的个人资料、书库、模型与密钥和任务。私有文件将从存储中清除，其他设备可能仍有离线副本。登录服务保留邮箱身份。此操作无法撤销。',
+                  'Permanently delete your profile, library, models, keys and jobs. Private files will be removed from storage. Other devices may keep offline copies. The sign-in provider retains your email identity. This cannot be undone.',
                 )
               }}
             </p>

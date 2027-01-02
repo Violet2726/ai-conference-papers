@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { gunzipSync } from 'node:zlib'
 import type { Card } from '../../contracts/catalog.ts'
 import { database } from '../../cloud/db.ts'
+import { eraseRecords } from '../../cloud/account-data.ts'
 import { sync } from '../../cloud/library.ts'
 import { listModels, updateModel } from '../../cloud/models.ts'
 import { features, initial, orderFor } from '../../cloud/policy.ts'
@@ -1670,4 +1671,153 @@ test('retention shows the pending choice and restores the last confirmed setting
   await field.uncheck()
   await expect(page.getByText(/未完成，请检查网络/)).toBeVisible()
   await expect(field).toBeChecked()
+})
+
+test('account erasure protects an unsaved peer, offline edits and a new remote revision', async ({
+  page,
+  context,
+  person,
+  sql,
+}) => {
+  let offline = false,
+    requests = 0,
+    revoked = 0
+  const owner = person.id
+  const note = async () =>
+    (
+      await sql`select value->>'note' note from library where owner=${owner}
+    and collection='papers'`
+    )[0]?.note
+  await context.route('**/api/**', async (route) => {
+    const req = route.request(),
+      url = new URL(req.url()),
+      path = url.searchParams.get('path')
+    if (url.pathname === '/api/translation')
+      return route.fulfill({
+        json: {
+          client_id: owner,
+          features,
+          account: person,
+          models: [],
+          uploads: [],
+          active: [],
+          recent: [],
+        },
+      })
+    if (path === 'library') {
+      if (offline) return route.abort()
+      return route.fulfill({ json: await sync(owner, req.postDataJSON()) })
+    }
+    if (path === 'code') return route.fulfill({ status: 204 })
+    if (path === 'erase') {
+      requests++
+      expect(req.headers()['x-acp-account']).toBe(owner)
+      const { revision } = req.postDataJSON()
+      expect(Number.isSafeInteger(revision)).toBe(true)
+      if (requests === 1) {
+        // A device commits after the browser's final read, before the
+        // server obtains the account lock. Use the real sync transaction.
+        const [row] = await sql`select key,revision,value from library
+          where owner=${owner} and collection='papers'`
+        const result = await sync(owner, {
+          cursor: revision,
+          edits: [
+            {
+              table: 'papers',
+              key: row!.key,
+              base: Number(row!.revision),
+              mutation: randomUUID(),
+              value: {
+                ...row!.value,
+                note: 'new on device',
+                version: row!.value.version + 1,
+                modified: Date.now(),
+              },
+            },
+          ],
+        })
+        expect(result.accepted).toHaveLength(1)
+      }
+      try {
+        await eraseRecords(owner, revision, async () => {
+          revoked++
+        })
+        return route.fulfill({ status: 204 })
+      } catch (e) {
+        if (!(e instanceof Error && e.message === 'LIBRARY_CHANGED')) throw e
+        return route.fulfill({ status: 409, json: { code: e.message } })
+      }
+    }
+    return route.fulfill({ json: person })
+  })
+  await openPaper(page)
+  await page.locator('#paper-notes').fill('guest stays on this device')
+  await expect(page.getByText('已保存在本机', { exact: true })).toBeVisible()
+  await page.goto('/')
+  await button(page, '登录').first().click()
+  await page.getByLabel('邮箱地址').fill(person.email)
+  await button(page, '发送验证码').click()
+  await page.locator('[autocomplete=one-time-code]').fill('123456')
+  await button(page, '验证并登录').click()
+  await expect(page.locator('input[autocomplete=nickname]')).toBeEnabled()
+  const peer = await context.newPage()
+  await openPaper(peer)
+  const editor = peer.locator('#paper-notes')
+  await expect(editor).toHaveValue('')
+  await editor.fill('original')
+  await expect.poll(note).toBe('original')
+  await page.getByText('导出资料与账号管理').click()
+  const ask = async () => {
+    await button(page, '获取验证码并删除账号数据').click()
+    await page.locator('[autocomplete=one-time-code]').fill('123456')
+  }
+  const confirm = button(page, '永久删除账号数据')
+  await ask()
+  // Quota trouble leaves a real draft in the peer, before the IDB outbox.
+  await peer.evaluate(() => {
+    const put = IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.name === 'outbox' && args[0]?.value?.note === 'uncommitted')
+        throw new DOMException('storage full', 'QuotaExceededError')
+      return put.apply(this, args)
+    }
+  })
+  await editor.fill('uncommitted')
+  await expect(peer.getByText('保存失败', { exact: true })).toBeVisible()
+  await confirm.click()
+  await expect(page.getByText(/其他窗口可能还有未保存/)).toBeVisible()
+  await expect(editor).toHaveValue('uncommitted')
+  expect(requests).toBe(0)
+  offline = true
+  await editor.fill('saved offline')
+  await expect(peer.getByText('已存本机，同步失败')).toBeVisible()
+  await confirm.click()
+  await expect(page.getByText('请先同步待提交的更改并处理冲突。')).toBeVisible()
+  expect(requests).toBe(0)
+  offline = false
+  await confirm.click()
+  const changed = page.getByText(/书库已更新，账号未删除/)
+  await expect(changed).toBeVisible()
+  expect(await note()).toBe('saved offline')
+  expect(requests).toBe(0)
+  await ask()
+  await confirm.click()
+  await expect(changed).toBeVisible()
+  expect(requests).toBe(1)
+  expect(revoked).toBe(0)
+  await ask()
+  await expect(editor).toHaveValue('new on device')
+  await confirm.click()
+  await expect(button(page, '登录').first()).toBeVisible()
+  await expect(button(peer, '登录').first()).toBeVisible()
+  expect(requests).toBe(2)
+  expect(revoked).toBe(1)
+  expect((await sql`select 1 from accounts where id=${owner}`).length).toBe(0)
+  const snapshot = await context.storageState({ indexedDB: true })
+  expect(snapshot.origins[0]?.indexedDB?.some((db) => db.name === 'conference-papers')).toBe(true)
+  expect(snapshot.origins[0]?.indexedDB?.some((db) => db.name === 'conference-papers:' + owner)).toBe(
+    false,
+  )
+  await expect(editor).toHaveValue('guest stays on this device')
+  await peer.close()
 })

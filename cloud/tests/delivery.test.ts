@@ -282,7 +282,7 @@ test(
           try {
             const file = await privateUpload(account)
             await assert.rejects(
-              eraseRecords(account, async () => {
+              eraseRecords(account, 0, async () => {
                 throw Error('logout unavailable')
               }),
               /logout unavailable/,
@@ -294,7 +294,17 @@ test(
             assert.deepEqual(objects.get(file.path), original)
             assert.ok(!removed.includes(file.path))
             await assert.rejects(removeUpload(other, file.id), /NOT_FOUND/)
-            await eraseRecords(account, async () => {})
+            await sql`update accounts set revision=1 where id=${account}`
+            let revoked = false
+            await assert.rejects(
+              eraseRecords(account, 0, async () => {
+                revoked = true
+              }),
+              /LIBRARY_CHANGED/,
+            )
+            assert.equal(revoked, false)
+            assert.deepEqual(objects.get(file.path), original)
+            await eraseRecords(account, 1, async () => {})
             assert.equal((await sql`select 1 from accounts where id=${account}`).length, 0)
             assert.equal(removed.filter((p) => p === file.path).length, 1)
           } finally {
@@ -357,7 +367,7 @@ test(
                 throw Error('partial response lost')
               }
             }
-            await eraseRecords(account, async () => {})
+            await eraseRecords(account, 0, async () => {})
             assert.equal(visible, false)
             assert.deepEqual(
               batches.map((batch) => batch.length),

@@ -764,6 +764,14 @@ export async function launch() {
       const resume: unknown = JSON.parse(saved)
       if (!isObject(resume) || sheet.value) return
       const { backTo, paperId } = resume
+      if (backTo === 'cleanup') {
+        notify(
+          t(
+            '账号已删除，但无法确认此设备的账号缓存已清空。检查网站存储前请备份匿名书库。',
+            'Account deleted. Local cleanup was not confirmed. Back up your guest library before managing site storage.',
+          ),
+        )
+      }
       if (backTo === 'account') sheet.value = 'account'
       if (backTo === 'translate' || backTo === 'translate-pdf') {
         // The result list can finish before its reader request. Preserve the
