@@ -188,6 +188,7 @@ def repair_translation(
     *,
     layout_label: str = "",
     validation_details: dict[str, object] | None = None,
+    paragraph_context: dict[str, str] | None = None,
 ) -> str:
     # A correction must not turn a fixed label back into a free number.
     # If the draft lost a boundary, ask for the body from source alone.
@@ -363,6 +364,12 @@ def repair_translation(
         "duplicated_literals": duplicated,
         **session.terminology.context(source_request, expected_markers),
     }
+    if paragraph_context:
+        request["paragraph_context"] = paragraph_context
+        system_prompt += (
+            " Translate only protected_source. Use paragraph_context to resolve "
+            "references and comparison subjects. Do not translate the context."
+        )
     for key, values in (
         ("extra_markers", list(actual - expected)),
         ("missing_markers", list(expected - actual) if candidate else []),

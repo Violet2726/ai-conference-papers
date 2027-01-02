@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import json
 from collections import Counter
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from scisvc.errors import ServiceError
 from scisvc.paragraph_validation import validate_paragraph
 from scisvc.protection import restore
+from scisvc.quality.claims import assignment_evidence
 from scisvc.quality.rich_text import fit_formula_styles
-from scisvc.text_shape import MARKER_PATTERN
+from scisvc.text_shape import MARKER_PATTERN, source_sentences
 from scisvc.translation.markers import model_prose
 from scisvc.translation.pieces import (
     _MAX_DECOMPOSITION_PIECES,
@@ -249,6 +251,82 @@ def translate_piece(
     return None
 
 
+def _in_piece(piece: str, markers: dict[str, str]) -> dict[str, str]:
+    return {marker: original for marker, original in markers.items() if marker in piece}
+
+
+def _neighbours(frames: list[tuple[str, str, str]], index: int) -> dict[str, str]:
+    # Context from other slices must not supply copyable marker IDs.
+    return {
+        role: MARKER_PATTERN.sub("…", frames[i][1])
+        for role, i in (("before", index - 1), ("after", index + 1))
+        if 0 <= i < len(frames)
+    }
+
+
+def _join(translated_pieces: list[str]) -> str:
+    translated = translated_pieces[0]
+    for piece_translation in translated_pieces[1:]:
+        if (
+            translated
+            and piece_translation
+            and translated[-1].isascii()
+            and translated[-1].isalnum()
+            and piece_translation[0].isascii()
+            and piece_translation[0].isalnum()
+        ):
+            translated += " "
+        translated += piece_translation
+    return translated.strip()
+
+
+@dataclass(frozen=True, slots=True)
+class SentenceRecovery:
+    """Keep the actual correspondence until the whole paragraph passes review."""
+
+    frames: list[tuple[str, str, str]]
+    parts: list[str]
+
+    @property
+    def text(self) -> str:
+        return _join(self.parts)
+
+    def conflict(
+        self, source: str, markers: dict[str, str], evidence: dict[str, bool]
+    ) -> int | None:
+        # A split clause or merged frame can move the comparison outside this slice.
+        if [piece for _, piece, _ in self.frames] != list(source_sentences(source)):
+            return None
+        changed = {key for key, ok in evidence.items() if not ok}
+        index = None
+        for i, ((opening, piece, closing), text) in enumerate(
+            zip(self.frames, self.parts, strict=True)
+        ):
+            original = restore(piece, _in_piece(piece, markers))
+            local = assignment_evidence(opening + original + closing, opening + text + closing)
+            if all(local.values()):
+                continue
+            if index is not None or {key for key, ok in local.items() if not ok} != changed:
+                return None
+            index = i
+        return index
+
+    def scope(
+        self, index: int, markers: dict[str, str]
+    ) -> tuple[str, dict[str, str], dict[str, str]]:
+        piece = self.frames[index][1]
+        return piece, _in_piece(piece, markers), _neighbours(self.frames, index)
+
+    def replacing(self, index: int, text: str, markers: dict[str, str], layout_label: str) -> str:
+        opening, piece, closing = self.frames[index]
+        original = restore(piece, markers)
+        text = fit_formula_styles(original, text.strip())
+        validate_paragraph(
+            opening + original + closing, opening + text + closing, layout_label=layout_label
+        )
+        return _join([*self.parts[:index], text, *self.parts[index + 1 :]])
+
+
 def translate_by_sentence(
     session: BoundedOpenAITranslator,
     source: str,
@@ -259,7 +337,7 @@ def translate_by_sentence(
     layout_label: str = "",
     minimum_han_source: str | None = None,
     formulas: dict[str, str] | None = None,
-) -> str | None:
+) -> SentenceRecovery | None:
     pieces = sentence_frames(protected_source, markers)
     if len(pieces) < 2 or len(pieces) > _MAX_DECOMPOSITION_PIECES:
         session._record_repair_diagnostic(
@@ -273,20 +351,11 @@ def translate_by_sentence(
     drafts = intact_sentences(pieces, protected_source, markers, draft)
     translated_pieces: list[str] = []
     for piece_index, (opening, piece, closing) in enumerate(pieces):
-        # Context from other slices must not supply copyable marker IDs.
-        neighbours = {
-            role: MARKER_PATTERN.sub("…", pieces[index][1])
-            for role, index in (("before", piece_index - 1), ("after", piece_index + 1))
-            if 0 <= index < len(pieces)
-        }
-        piece_markers = {
-            marker: original for marker, original in markers.items() if marker in piece
-        }
         piece_translation = translate_piece(
             session,
             piece,
-            piece_markers,
-            neighbours=neighbours,
+            _in_piece(piece, markers),
+            neighbours=_neighbours(pieces, piece_index),
             opening=opening,
             closing=closing,
             layout_label=layout_label,
@@ -298,19 +367,8 @@ def translate_by_sentence(
         if piece_translation is None:
             return None
         translated_pieces.append(piece_translation)
-    translated = translated_pieces[0]
-    for piece_translation in translated_pieces[1:]:
-        if (
-            translated
-            and piece_translation
-            and translated[-1].isascii()
-            and translated[-1].isalnum()
-            and piece_translation[0].isascii()
-            and piece_translation[0].isalnum()
-        ):
-            translated += " "
-        translated += piece_translation
-    translated = translated.strip()
+    recovery = SentenceRecovery(pieces, translated_pieces)
+    translated = recovery.text
     try:
         validate_paragraph(
             source,
@@ -328,4 +386,4 @@ def translate_by_sentence(
             }
         )
         return None
-    return translated
+    return recovery

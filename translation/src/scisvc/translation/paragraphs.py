@@ -122,6 +122,7 @@ def validate_candidate(
             )
             translated = ""
 
+    recovery = None
     if not translated:
         draft = candidate
         try:
@@ -158,7 +159,7 @@ def validate_candidate(
             # Sentence recovery supplies restored text, not one protected
             # candidate. A model must not review the rejected paragraph.
             candidate = ""
-            translated = translate_by_sentence(
+            recovery = translate_by_sentence(
                 session,
                 source,
                 protected_source,
@@ -168,6 +169,7 @@ def validate_candidate(
                 formulas=formulas,
                 minimum_han_source=minimum_han_source,
             )
+            translated = recovery.text if recovery else None
             if translated is None:
                 # An empty or echoed short line cannot be split. Translate
                 # from the source once without anchoring on the bad draft.
@@ -217,20 +219,27 @@ def validate_candidate(
         # keeping it for review if the edit loses content or introduces
         # a new warning. Never start a cascade of speculative repairs.
         try:
+            # A single, independently localised conflict gets the existing
+            # review call. Do not regenerate other accepted sentences.
+            index = recovery.conflict(protected_source, markers, evidence) if recovery else None
+            request, slots, context = protected_source, markers, None
+            if recovery and index is not None:
+                request, slots, context = recovery.scope(index, markers)
             if revision is None:
                 revision = repair_translation(
                     session,
-                    protected_source,
+                    request,
                     # Do not prime a new translation with the wrong assignments.
                     "" if conflicts else candidate,
-                    markers,
+                    slots,
+                    paragraph_context=context,
                     layout_label=layout_label,
                     validation_details={"incomplete_clause": bool(unfinished), **conflicts},
                 )
-            revision = restore_marker_labels(revision, markers)
-            revised = restore(
-                normalize_marker_context(revision, protected_source, markers), markers
-            )
+            revision = restore_marker_labels(revision, slots)
+            revised = restore(normalize_marker_context(revision, request, slots), slots)
+            if recovery and index is not None:
+                revised = recovery.replacing(index, revised, slots, layout_label)
             revised = checked(revised)
             # A revision must also preserve the other assignments we
             # could verify before the edit. Losing evidence is not a fix.

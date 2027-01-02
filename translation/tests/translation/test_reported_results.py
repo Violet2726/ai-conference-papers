@@ -420,3 +420,39 @@ def test_reassignment_gets_one_independent_revision_and_needs_positive_evidence(
     assert len(calls) == 1
     assert result_alignment(PAIR, result) is accepted
     assert needs_claim_review(PAIR, result) is not accepted
+
+
+def test_only_an_independently_identifiable_sentence_can_own_a_conflict():
+    from scisvc.translation.sentence_repair import SentenceRecovery
+
+    first = "Our first system used [[V1]] examples."
+    row = "The systems achieved [[Score_V2]] on [[Setting_V3]] and [[Score_V4]], respectively."
+    last = "The other trials used [[V5]] examples."
+    markers = {
+        "[[V1]]": "10",
+        "[[Score_V2]]": "8.2 WER",
+        "[[Setting_V3]]": "CORPUS-A",
+        "[[Score_V4]]": "6.4 WER",
+        "[[V5]]": "80",
+    }
+    parts = [
+        "第一个系统使用了 10 个示例。",
+        "系统分别在 CORPUS-A 和 6.4 WER 上达到 8.2 WER。",
+        "其他试验使用了 80 个示例。",
+    ]
+    source = " ".join((first, row, last))
+    recovery = SentenceRecovery([("", part, "") for part in (first, row, last)], parts)
+    assert recovery.conflict(source, markers, {"results": False}) == 1
+    assert recovery.conflict(source, markers, {"results": False, "timing": False}) is None
+    assert (
+        recovery.conflict(source.replace("examples.", "examples,", 1), markers, {"results": False})
+        is None
+    )
+    piece, slots, context = recovery.scope(1, markers)
+    assert piece == row and list(slots.values()) == ["8.2 WER", "CORPUS-A", "6.4 WER"]
+    assert context == {
+        "before": "Our first system used … examples.",
+        "after": "The other trials used … examples.",
+    }
+    both = SentenceRecovery([("", row, ""), ("", row, "")], [parts[1], parts[1]])
+    assert both.conflict(f"{row} {row}", markers, {"results": False}) is None

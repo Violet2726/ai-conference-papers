@@ -167,7 +167,7 @@ def test_partial_repair_keeps_only_confirmed_sentences_with_identical_context(mo
     session = _translator_with_completion(monkeypatch, complete)
     assert translate_by_sentence(session, source, source, {}) is None
     assert len(requests) == 3 and not session.translations.pairs()
-    assert translate_by_sentence(session, source, source, {}) == "我们收集样本。我们评估模型。"
+    assert translate_by_sentence(session, source, source, {}).text == "我们收集样本。我们评估模型。"
     assert len(requests) == 4 and requests[-1] == "We evaluate the model."
     changed = source.replace("the model", "the model again")
     translate_by_sentence(session, changed, changed, {})
@@ -754,7 +754,7 @@ def test_sentence_checks_span_pdf_runs_without_leaking_surrounding_markers(monke
     masked, markers = session._protect_engine_input(src)
     out = translate_by_sentence(session, src, masked, markers)
     assert calls == [[], ["[[V3]]"], ["[[V4]]"]]
-    assert out == (
+    assert out.text == (
         "<style id='1'>检索结果。</style><style id='3'>我们在 16 个数据集上测量了召回率。"
         "输出在 5 次试验中保持稳定。</style>"
     )
@@ -833,7 +833,7 @@ def test_sentence_repair_keeps_local_notation_and_checks_condition_direction(mon
     result = translate_by_sentence(
         session, source, masked, markers, formulas={"{v1}": "X", "{v2}": "Y", "{v3}": "Z"}
     )
-    assert result == "给定{v2}，我们计算{v1}的概率。我们还测量{v3}。"
+    assert result.text == "给定{v2}，我们计算{v1}的概率。我们还测量{v3}。"
     assert calls == ["paragraph_sentence_repair", "paragraph_repair", "paragraph_sentence_repair"]
 
 
@@ -1015,7 +1015,8 @@ def test_sentence_recovery_keeps_an_indivisible_rate_with_its_subject(monkeypatc
     assert result.startswith("我们测量了执行时间。")
 
 
-def test_sentence_recovery_reviews_the_actual_reconstructed_rates(monkeypatch):
+@pytest.mark.parametrize("revision", ["correct", "missing", "unresolved", "conflicting"])
+def test_sentence_recovery_reviews_the_actual_reconstructed_rates(monkeypatch, revision):
     from scisvc.quality.measurements import timing_alignment
     from scisvc.translation.paragraphs import validate_candidate
 
@@ -1045,14 +1046,24 @@ def test_sentence_recovery_reviews_the_actual_reconstructed_rates(monkeypatch):
         else:
             assert payload["candidate"] == ""
             assert payload["expected_markers"] == list(markers)
+            assert payload["protected_source"] == protected.split(". ", 1)[1]
+            assert payload["paragraph_context"] == {"before": "We measured execution time."}
             assert payload["time_by_method"] == {
                 "V2": "V1 seconds per batch",
                 "V5": "V3 V4 per image",
             }
             text = (
-                "我们测量了执行时间。使用 [[V2]] 时，每个批次耗时 [[V1]] 秒。"
+                "使用 [[V2]] 时，每个批次耗时 [[V1]] 秒。"
                 "使用 [[V5]] 时，每张图像耗时 [[V3]] [[V4]]。"
             )
+            if revision == "missing":
+                text = text.split("。")[0] + "。"
+            elif revision == "unresolved":
+                text = "我们对 [[V2]] 和 [[V5]] 进行了测量，结果为 [[V1]] 秒和 [[V3]] [[V4]]。"
+            elif revision == "conflicting":
+                text = (
+                    text.replace("[[V2]]", "X").replace("[[V5]]", "[[V2]]").replace("X", "[[V5]]")
+                )
         return json.dumps({"translation": text})
 
     session = _translator_with_completion(monkeypatch, complete)
@@ -1064,8 +1075,11 @@ def test_sentence_recovery_reviews_the_actual_reconstructed_rates(monkeypatch):
         "paragraph_sentence_repair",
         "paragraph_repair",
     ]
-    assert timing_alignment(source, result) is True
+    assert timing_alignment(source, result) is (revision == "correct")
     assert result.startswith("我们测量了执行时间。")
+    assert result.count("我们测量了执行时间。") == 1
+    if revision != "correct":
+        assert "推理时间约为" in result
 
 
 def test_recovered_markers_do_not_hide_reassigned_measurements(monkeypatch):
