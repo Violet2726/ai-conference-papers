@@ -47,7 +47,7 @@ def restore_model_text(
     # Initial replies, paragraph revisions and sentence repairs must
     # all preserve the direction of a conditional relationship. Never
     # infer a swap from a change in word order alone.
-    translated, candidate = _restore_markers(candidate, source_request, markers, formulas)
+    translated, candidate = _restore_markers(session, candidate, source_request, markers, formulas)
     pair = reversed_condition(source_request, candidate)
     if pair:
         try:
@@ -63,6 +63,7 @@ def restore_model_text(
 
 
 def _restore_markers(
+    session: BoundedOpenAITranslator,
     candidate: str,
     source_request: str,
     markers: dict[str, str],
@@ -87,7 +88,12 @@ def _restore_markers(
             raise
         missing = {token: value for token, value in markers.items() if token not in present}
         spelled = restore_spelled_identifiers(
-            candidate, source_request, missing, markers, formulas=formulas
+            candidate,
+            source_request,
+            missing,
+            markers,
+            formulas=formulas,
+            glossary=session.terminology.entries if session is not None else (),
         )
         if spelled is not None:
             spelled = normalize_marker_context(spelled, source_request, markers)

@@ -1263,3 +1263,31 @@ def test_spelled_metrics_require_a_complete_matching_cutoff_and_each_name(monkey
     ):
         assert bind(answer.replace(metric, other), source, slots, slots) is None
     assert bind(answer.replace("River-NET", "NET"), source, slots, slots) is None
+
+
+def test_translated_modifier_requires_the_exact_whole_term_and_unambiguous_id(monkeypatch):
+    session = _translator_with_completion(
+        monkeypatch, lambda *_a, **_k: pytest.fail("unexpected call")
+    )
+    text, names = protect("We measured energy consumption on Desktop-TPU.")
+    assert list(names.values()) == ["TPU"]
+    approved = {"src": "Desktop-TPU", "tgt": "桌面端 TPU"}
+    candidate = "我们测量了桌面端 TPU 的能耗。"
+    session.terminology._terms = [approved]
+    restored, bound = restore_model_text(session, candidate, text, names)
+    assert restored == candidate
+    assert bound == candidate.replace("TPU", "[[V1]]")
+    assert restore_model_text(session, bound, text, names) == (restored, bound)
+    for terms, draft in [
+        ([], candidate),
+        ([approved], candidate.replace("桌面端", "移动端")),
+        ([approved], candidate.replace("TPU", "TPU-XL")),
+        ([approved], candidate.replace("TPU", "TPU TPU")),
+        ([dict(approved, tgt="TPU")], candidate),
+        ([dict(approved, src="Mobile-TPU")], candidate),
+        ([approved, dict(approved, tgt="台式 TPU")], candidate),
+    ]:
+        session.terminology._terms = terms
+        with pytest.raises(ServiceError) as failure:
+            restore_model_text(session, draft, text, names)
+        assert failure.value.code == "PROTECTED_CONTENT_MISMATCH"

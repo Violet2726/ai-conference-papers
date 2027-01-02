@@ -3,7 +3,7 @@
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from itertools import pairwise
 
@@ -596,6 +596,24 @@ def _name_edges(text: str, start: int, end: int) -> tuple[str, str]:
     return (left[0][::-1] if left else "", right[0] if right else "")
 
 
+def _translated_compound(
+    hit: re.Match, edges: tuple[str, str], glossary: Sequence[dict[str, str]]
+) -> bool:
+    """Prove the entire surrounding translation without editing the printed name."""
+    word = hit[0]
+    if not any(edges) or "-" in edges or not word.isupper():
+        return False
+    source = edges[0] + word + edges[1]
+    targets = {entry["tgt"] for entry in glossary if entry["src"] == source}
+    if len(targets) != 1:
+        return False
+    target = targets.pop()
+    if not re.search(r"[㐀-鿿]", target) or target.count(word) != 1:
+        return False
+    start = hit.start() - target.index(word)
+    return start >= 0 and hit.string.startswith(target, start)
+
+
 def restore_spelled_identifiers(
     candidate: str,
     source: str,
@@ -603,6 +621,7 @@ def restore_spelled_identifiers(
     markers: dict[str, str],
     *,
     formulas: dict[str, str] | None = None,
+    glossary: Sequence[dict[str, str]] = (),
 ) -> str | None:
     """Rebind exact source spellings in place without changing visible content."""
     # A short styled heading can spell the same acronym as the body. Its
@@ -701,10 +720,19 @@ def restore_spelled_identifiers(
             copies.setdefault(edges, []).append(token)
         replacements = []
         for hit in found:
-            matching = copies.get(_name_edges(candidate, *hit.span()))
-            if not matching:
+            edges = _name_edges(candidate, *hit.span())
+            matching = copies.get(edges)
+            if matching:
+                replacements.append(matching.pop())
+            elif (
+                len(tokens) == 1
+                and sum(value == word for value in markers.values()) == 1
+                and not any(edges)
+                and _translated_compound(hit, next(iter(copies)), glossary)
+            ):
+                replacements.append(tokens[0])
+            else:
                 return None
-            replacements.append(matching.pop())
         sequence = iter(replacements)
         candidate = re.sub(pattern, lambda _, sequence=sequence: next(sequence), candidate)
     return candidate
