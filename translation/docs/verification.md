@@ -220,7 +220,7 @@ Before seeing translations, record the evidence to inspect in both files. Keep t
 | MEC | 7–8 | Read Figure 4's discussion across the page turn. Compare the printed bullets, CPU speedups and their baselines. Identify which GPU method has the least overhead and which incurs a large overhead. Confirm the scope of the percentage in (f), the count of layers in (c) and the exact code identifiers. Inspect both PDFs for missing prose and broken item boundaries. |
 | Tree canopy height | 18 | Read the full table caption. Locate the initialization labels, ten training runs, standard deviations across runs and two standard errors for ties. Check which layers were tuned. |
 | Tree canopy height | 19 | Bind each improvement in metres to the correct metric, percentage and comparison group. Separate the comparison against the best global product from the one against the best locally fine-tuned model. |
-| Grenade | 6 | Check the legend, symbols and exceptions for Table 3. How does the gap to GIANT and GLEM change with the number of labels? Distinguish node classification from clustering. |
+| Grenade | 6 | Check the legend, symbols and exceptions for Table 2. Read the clustering scores in Table 3. How does the gap to GIANT and GLEM change with the number of labels? Distinguish node classification from clustering. |
 | Grenade | 7 | Trace the cluster label assignment across pages. Which method is excluded and why? Verify Table 4's scores, one or two positives against 1,000 negatives per query, and what MRR measures. |
 | Rock glaciers | 6 | Identify the eastern exception, then match the two altitude differences to the correct activity classes. Inspect the figure labels, comparison group and approximation signs. |
 | Rock glaciers | 7–8 | Match each region's share to its volume range and unit. Read both estimates across the page turn. Verify which method gives a ratio of 1.1 to 1, and which type of glacier has 1.69 times as much water in the other comparison. Check the uncertainty and the table notes. |
@@ -262,6 +262,24 @@ Compare emphasised phrases in the rendered paper with both the initial response 
 For a controlled comparison, hold the first drafts fixed and measure every newly dispatched correction, including sentence fallback. Then translate unseen papers from the original PDFs without replay. Compare both editions, review reasons, requests and tokens for the same pages and provider settings. Unused replies in a historical checkpoint alone cannot establish a saving.
 
 Check that a failed paragraph revision does not force a second translation of every sentence. Reuse is local to that recovery. It requires corresponding sentence boundaries and a content anchor in each damaged sentence. A candidate sentence must contain exactly its source markers, including at least one content anchor. It passes the same checks as a new sentence and the assembled paragraph is checked again. Move an anchor across a boundary, split a sentence, or insert an extra number to test rejection. Verify the subjects of comparisons against the rendered page even when all markers survive.
+
+### First readings of the graph and rock glacier samples
+
+Both runs generated new replies with Qwen3.5-4B-Q4_K_M, llama.cpp b13852, four threads and two 16,384-token slots. The study SHA-256 was `ea3a00d54edba8dbc86659647089002c6035253e5fe49d3f6f3b314acecdbd28` in both receipts. Neither run reused replies, truncated context or stopped at the output limit. Each sample has one observation on a hosted runner. The times include the study, the memory figure is maximum child RSS, and no monetary rate was supplied.
+
+| Run | Pages | Required units verified | Requests (sentence repair) | Prompt + output tokens | Seconds | KiB |
+|---|---|---:|---:|---:|---:|---:|
+| [407](https://github.com/Violet2726/ai-conference-papers/actions/runs/53261322170), `1e570416` | 6–7 | 14/14 | 20 (9) | 21,804 + 2,948 | 920.95 | 6,564,080 |
+| [408](https://github.com/Violet2726/ai-conference-papers/actions/runs/53261588643), `e7a6d1e8` | 6–8 | 22/25 | 54 (26) | 57,246 + 6,707 | 1,531.57 | 6,615,116 |
+
+A separate AI inspection compared the publisher text with the translated text and rendered pages against the questions above. Both receipts remain under review with `semantic_review=not_performed`. These are selective checks. Neither paper has a human adequacy rating.
+
+* **Graph, p. 6.** Table 2 has the release stars and missing GLEM results, with their explanation intact. Table 3 reports clustering. More labels narrow the gap while Grenade retains its advantage. However, the second list marker lost its parentheses and both comparison methods appear twice. The duplicate names are visible on the page.
+* **Graph, p. 7.** The majority-label rule moved to the end of p. 6, intact. GLEM needs labels during representation learning and is excluded from clustering. The ten runs, Table 4 values and provenance symbols, one or two positives against 1,000 negatives per query, MRR definition and at least 4% improvement survive. The evaluation phrase repeats a word across columns.
+* **Rock glaciers, p. 6.** The higher proportion of relict forms in the east survives. The active versus transitional and relict differences (about 76 and 195 m) remain in English. The percent sign after 26 wraps to another line. The exponent in the total area reads as an inline digit.
+* **Rock glaciers, pp. 7–8.** The central, western and eastern shares and ranges (about 80%, 2.78–4.17 km³, 9%, 0.31–0.46 km³, about 11%, 0.37–0.55 km³) remain in English. So do the weighted 1.1 to 1 comparison and the plastic model's 16.40 ± 3.4 m. The sentence switches languages at the page boundary. Its conclusion correctly assigns about 1.69 times the rock glacier water equivalent to glaciers. Table 4 retains the concentrations and regional data, but the caption loses the qualifier “ice”. The translation reproduces the unusual within/between degrees of freedom printed on p. 8. The journal name in the footer changed.
+
+All five pages had zero differing pixels in each comparison at 144 dpi. Six in-range graph links matched on each side. Sixteen source links were outside the selection. The glacier pages had no link annotations. Per-page multisets of unsigned numeric strings, allowing whitespace before %, matched in both samples. That check cannot verify signs, exponents, regional assignments or whether any prose was translated. Reuse these cases for regression once they guide changes.
 
 ### Offline replay of public responses
 
