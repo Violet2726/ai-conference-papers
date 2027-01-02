@@ -1,4 +1,4 @@
-"""Recompile a verified release locally, optionally applying reviewed publisher titles."""
+"""Recompile a verified release locally, optionally applying reviewed publication corrections."""
 
 from __future__ import annotations
 
@@ -7,13 +7,15 @@ import json
 from datetime import date
 from pathlib import Path
 
+from paperdata.codec import digest, encode
 from paperdata.snapshot import Store
 from paperdata.verify import verify
 
 from .abstracts import title_key
 from .acquire.acm_metadata import from_metadata
 from .compile import build_release
-from .records import DECISIONS
+from .dataset import EDITIONS, FIELDS
+from .records import DECISIONS, UNRESOLVED, admit
 
 
 def reviewed_title(row: dict, work: dict) -> dict:
@@ -58,7 +60,48 @@ def reviewed_title(row: dict, work: dict) -> dict:
     }
 
 
-def apply_reviews(rows: list[dict], deposits: list[Path]) -> None:
+def reviewed_byline(row: dict, volume: Path, program: Path) -> dict:
+    """Re-admit a publication whose secondary byline admitted a different preprint."""
+    review = DECISIONS.get(row["id"], {})
+    evidence = row["evidence"]
+    credit = evidence["abstract"] or {}
+    authors = review.get("authors", [])
+    if (
+        review.get("previous_sha256") != digest(encode(row, sort=True))
+        or not row["doi"]
+        or row["status"] != "published"
+        or evidence["notice"]
+        or evidence["effective_on"]
+        or credit.get("provider") != "arxiv"
+        or credit["locator"] != review.get("rejected_preprint")
+        or not review.get("exclude_preprint")
+        or not review.get("basis")
+        or len(authors) != len(row["authors"])
+        or sum(a != b for a, b in zip(authors, row["authors"], strict=True)) != 1
+        or set(authors) == set(row["authors"])
+        or date.fromisoformat(review["effective_on"]) < date.fromisoformat(credit["observed_on"])
+        or not review.get("notice")
+        or not review.get("corroboration")
+        or review.get("sha256") == review.get("corroboration_sha256")
+        or digest(volume.read_bytes()) != review.get("sha256")
+        or digest(program.read_bytes()) != review.get("corroboration_sha256")
+    ):
+        raise ValueError(f"{row['id']}: byline review requires the previous record and both sources")
+    source = {field: row[field] for field in FIELDS}
+    source["abstract"] = None
+    if row["doi"] in UNRESOLVED["records"]:
+        source["url"] = UNRESOLVED["resolver"] + row["doi"]
+    key = evidence["source"]
+    corrected = admit(source, key, EDITIONS[key])
+    for field in row.keys() - {"authors", "abstract", "evidence"}:
+        if row[field] != corrected[field]:
+            raise ValueError(f"{row['id']}: unrelated change to {field} during byline review")
+    return corrected
+
+
+def apply_reviews(
+    rows: list[dict], deposits: list[Path], bylines: list[list[str]] | None = None
+) -> None:
     pending = {}
     for path in deposits:
         work = json.loads(path.read_bytes())["message"]
@@ -66,12 +109,17 @@ def apply_reviews(rows: list[dict], deposits: list[Path]) -> None:
         if doi in pending:
             raise ValueError("duplicate title deposit")
         pending[doi] = work
+    proofs = {pid: (Path(volume), Path(program)) for pid, volume, program in bylines or []}
+    if len(proofs) != len(bylines or []):
+        raise ValueError("duplicate byline review")
     changes = {}
     for i, row in enumerate(rows):
         doi = row["doi"]
         if doi in pending:
             changes[i] = reviewed_title(row, pending[doi])
-    if len(changes) != len(pending):
+        elif row["id"] in proofs:
+            changes[i] = reviewed_byline(row, *proofs[row["id"]])
+    if len(changes) != len(pending) + len(proofs):
         raise ValueError("each deposit needs a matching publication")
     for index, correction in changes.items():
         rows[index] = correction
@@ -83,17 +131,19 @@ def rebuild(
     destination: Path,
     *,
     deposits: list[Path] | None = None,
+    bylines: list[list[str]] | None = None,
     release: str | None = None,
 ) -> dict:
     verify(root, pin)
     store = Store(root, pin)
-    if bool(deposits) != bool(release) or (
-        deposits and (store.manifest["synthetic"] or release == store.manifest["release"])
+    reviewing = bool(deposits or bylines)
+    if reviewing != bool(release) or (
+        reviewing and (store.manifest["synthetic"] or release == store.manifest["release"])
     ):
-        raise ValueError("title reviews require a real publication and a new release name")
+        raise ValueError("metadata reviews require a real publication and a new release name")
     rows = list(store.records())
-    if deposits:
-        apply_reviews(rows, deposits)
+    if reviewing:
+        apply_reviews(rows, deposits or [], bylines)
     result = build_release(
         destination,
         rows,
@@ -101,7 +151,7 @@ def rebuild(
         release or store.manifest["release"],
         example=store.manifest["synthetic"],
     )
-    if not deposits and result["snapshot"] != pin:
+    if not reviewing and result["snapshot"] != pin:
         raise ValueError(
             "different release bytes. Use the exact contracts, compiler and toolchain for this pin."
         )
@@ -114,12 +164,20 @@ if __name__ == "__main__":
     parser.add_argument("--snapshot", required=True)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--title-deposit", action="append", type=Path)
-    parser.add_argument("--release", help="new version for reviewed title corrections only")
+    parser.add_argument(
+        "--byline-review", nargs=3, action="append", metavar=("PAPER_ID", "VOLUME", "PROGRAM")
+    )
+    parser.add_argument("--release", help="new version for reviewed publication corrections only")
     args = parser.parse_args()
     print(
         json.dumps(
             rebuild(
-                args.root, args.snapshot, args.output, deposits=args.title_deposit, release=args.release
+                args.root,
+                args.snapshot,
+                args.output,
+                deposits=args.title_deposit,
+                bylines=args.byline_review,
+                release=args.release,
             )
         )
     )

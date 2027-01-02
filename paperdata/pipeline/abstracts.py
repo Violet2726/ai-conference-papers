@@ -43,6 +43,8 @@ def title_key(value: str) -> str:
 def _attach(row: dict, provider: str, locator: str, abstract: str | None, date: str) -> None:
     if row["abstract"] is not None or row["status"] in INACTIVE:
         return
+    if provider == "arxiv" and DECISIONS.get(row["id"], {}).get("exclude_preprint"):
+        return
     if text := clean_abstract(abstract):
         if known_incomplete(row["id"], text):
             row["evidence"]["missing"]["abstract"] = "unverified"

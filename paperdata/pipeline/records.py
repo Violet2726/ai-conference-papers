@@ -65,6 +65,8 @@ def admit(row: dict, edition: str, meta: dict, *, synthetic: bool = False) -> di
     missing = {k: "not_provided" for k, v in record.items() if v is None}
     if status in INACTIVE or incomplete:
         missing["abstract"] = "unverified"
+    elif not record["abstract"] and decision.get("rejected_preprint"):
+        missing["abstract"] = "ambiguous"
     source = {} if synthetic else publication(edition, record)
     credit = None
     if record["abstract"]:

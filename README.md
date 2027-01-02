@@ -51,7 +51,7 @@ confpapers search --author 'Bernhard Scholkopf' --fields title,authors,match
 
 ## 确认数据范围
 
-内置目录覆盖 2023–2026 年的 11 个会议、42 个届次。**97,150 条书目中有 97,036 条带摘要**。其余 114 条仍可按题名、署名和标识查找。`--with-abstract` 只看有摘要的候选。检索范围不包含 PDF 正文。
+内置目录覆盖 2023–2026 年的 11 个会议、42 个届次。**97,150 条书目中有 97,035 条带摘要**。其余 115 条仍可按题名、署名和标识查找。`--with-abstract` 只看有摘要的候选。检索范围不包含 PDF 正文。
 
 数据位于 `paperdata/release/`，清单指纹在 `paperdata/pin.json`。普通查询只校验读取的分块。要检查全部文件、查阅各届覆盖范围，可运行下列命令。
 

@@ -190,7 +190,10 @@ private struct EvidenceView: View {
                     if let url = secure(paper.evidence?.publication) { Link("出版记录", destination: url) }
                     if let observed = paper.evidence?.observed_on { LabeledContent("采集日期", value: observed) }
                     if let date = paper.evidence?.effective_on { LabeledContent("变更日期", value: date) }
-                    if let notice = secure(paper.evidence?.notice) { Link("出版方声明", destination: notice) }
+                    if let notice = secure(paper.evidence?.notice) {
+                        Link(["withdrawn", "retracted"].contains(paper.status) ? "出版方声明" : "订正依据",
+                             destination: notice)
+                    }
                 }
                 MatchedFields(matches: matches, paper: paper)
                 if let credit = paper.evidence?.abstract {

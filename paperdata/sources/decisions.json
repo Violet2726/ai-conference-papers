@@ -1919,6 +1919,24 @@
     "sha256": "44163eda0f16fa34929b98fb13343013d471498c1ca05f212b69b7d686299fce",
     "title": "Fate: Fast Edge Inference of Mixture-of-Experts Models via Cross-Layer Gate"
   },
+  "www-2026-3774904.3792603": {
+    "authors": [
+      "Zhibo Wu",
+      "Yunfan Wu",
+      "Yang Chang",
+      "Ping Yang",
+      "Yao Hu"
+    ],
+    "basis": "The printed proceedings contents for page 6678 and the conference schedule list Yang Chang third. DBLP and the October preprint credit Lin Jiang instead. Keep the conference credit and leave the preprint abstract unassigned.",
+    "corroboration": "https://www2026.thewebconf.org/program/full-schedule.html",
+    "corroboration_sha256": "c9b0963fbf8292a1ba282a6587f5163aadfd6de2069aa83613645601cab800fe",
+    "effective_on": "2027-01-02",
+    "exclude_preprint": true,
+    "notice": "https://publications.hse.ru/pubs/share/direct/1152301113.pdf#page=81",
+    "previous_sha256": "11b588f675028c71e3f32380b234a07b46eb2cdb24a09910d23bf88cfeabb1f2",
+    "rejected_preprint": "https://arxiv.org/abs/2510.14641v1",
+    "sha256": "44163eda0f16fa34929b98fb13343013d471498c1ca05f212b69b7d686299fce"
+  },
   "www-2026-3774904.3792711": {
     "basis": "The proceedings show a hyphen where the bibliographic feed has a question mark.",
     "effective_on": "2026-12-28",

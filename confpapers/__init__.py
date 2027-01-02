@@ -7,7 +7,7 @@ from .install import sync
 from .pagination import Page, Record
 from .query import Query
 
-__version__ = "2027.1.1"
+__version__ = "2027.1.2"
 __all__ = [
     "Catalog",
     "Page",

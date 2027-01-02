@@ -2206,6 +2206,15 @@ test('preprint identity and unresolved identifiers stay distinct from the confer
     await details.locator('summary').click()
   await expect(reader.locator('.source-list')).toContainText('DOI 未解析')
   await expect(reader.locator('a[href="https://doi.org/10.1145/3774904.3792600"]')).toHaveCount(0)
+  await search('10.1145/3774904.3792603', 'www-2026-3774904.3792603')
+  await expect(reader.locator('.missing')).toContainText('无法确认这份摘要是否属于该论文')
+  await expect(reader).toContainText('Yang Chang')
+  await expect(reader).not.toContainText('Lin Jiang')
+  await expect(reader.getByRole('link', { name: /书目核对/ })).toHaveAttribute(
+    'href',
+    'https://publications.hse.ru/pubs/share/direct/1152301113.pdf#page=81',
+  )
+  await expect(reader.locator('a[href*="2510.14641"]')).toHaveCount(0)
   await search('iclr-2026-Bp3I456do5', 'iclr-2026-Bp3I456do5')
   await expect(reader.locator('.abstract-block')).toContainText('DDR-IMVC')
   await expect(reader.locator('.abstract-block')).not.toContainText('LLM-DAMVC')

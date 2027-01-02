@@ -47,7 +47,7 @@ confpapers verify
 confpapers search '"high dimensional spheres"' --edition iclr/2023
 ~~~
 
-The catalog spans **97,150 records from 42 editions of 11 conferences** in 2023–2026. Of these, **97,036 include an abstract**. Search the rest by title, author or identifier. Use `--with-abstract` for candidates with text. Check `status --detail` for coverage and publication status. PDF text is outside the search scope.
+The catalog spans **97,150 records from 42 editions of 11 conferences** in 2023–2026. Of these, **97,035 include an abstract**. Search the rest by title, author or identifier. Use `--with-abstract` for candidates with text. Check `status --detail` for coverage and publication status. PDF text is outside the search scope.
 
 For a title copied from a bibliography, use `--title` in search, link or export. It treats punctuation and words such as OR as part of the title text. See the [Python and CLI examples](docs/quickstart.en.md).
 

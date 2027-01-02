@@ -268,8 +268,8 @@ const sourceOpen = computed(() => !!p.value && !p.value.abstract)
 const scopeText = computed(() =>
   p.value?.evidence.missing.abstract === 'ambiguous'
     ? t(
-        '摘要与出版稿不符，已暂停展示。请以论文原文为准。',
-        'The source abstract conflicts with the paper. Check the published PDF.',
+        '无法确认这份摘要是否属于该论文。请核对出版记录。',
+        'We could not confirm that this abstract belongs to the paper. Check the publication record.',
       )
     : p.value?.evidence.missing.abstract === 'unverified'
       ? t(

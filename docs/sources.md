@@ -41,7 +41,7 @@
 
 ## 摘要与证据
 
-本次收录 97,036 条摘要。WWW 2026 有 113 篇尚缺可核实的摘要。NeurIPS 2026 一条记录在词中截断，仅保留书目和来源。按论文 ID 可从 `evidence.abstract` 核实所用文本的来源、链接和观察日期。
+本次收录 97,035 条摘要。WWW 2026 有 114 篇尚缺可核实的摘要，其中 1 篇因署名分歧无法确认预印本归属。NeurIPS 2026 一条记录在词中截断，仅保留书目和来源。按论文 ID 可从 `evidence.abstract` 核实所用文本的来源、链接和观察日期。
 
 | 来源 | 条数 | 核对方式 |
 |---|---:|---|
@@ -51,9 +51,11 @@
 | 出版稿首页 | 30 | PDF 和校阅文本分别校验。修复截断、错贴摘要和丢失的脚注链接 |
 | [ACM MM 日程](https://2026.acmmm.org/site/technical-programme.html)与 [SIGIR 日程](https://sigir2026.org/program.html) | 654 | 以出版记录核对日程。SIGIR 采用 623 条日程摘要，另两条空缺和一条截断使用核实过的其他来源 |
 | [Semantic Scholar](https://www.semanticscholar.org/) 与 [OpenAlex](https://openalex.org/) | 135 | 本届 DOI 与题名一致，保留单条来源 |
-| [arXiv 元数据](https://arxiv.org/) | 165 | 保留版本号，要求题名唯一、署名次序相符且无冲突 DOI |
+| [arXiv 元数据](https://arxiv.org/) | 164 | 保留版本号，要求题名唯一、署名次序相符且无冲突 DOI |
 
 [WWW 2026 主卷目录](https://publications.hse.ru/pubs/share/direct/1152301113.pdf)的 950 篇论文逐项以 DOI 核对，另有 4 场主题演讲。按出版稿首页核对了[自拍碳足迹研究](https://www.iztok-jr-fister.eu/static/publications/357.pdf)和 [CityVerse](https://ndownloader.figshare.com/files/61572697) 的摘要与署名。[From Token to Item](https://arxiv.org/abs/2603.19693v1) 的 v1 与卷册题名和五位作者顺序一致，摘要明确标注为该版预印本。
+
+2027 年 1 月 2 日复核 WWW 2026 主卷 950 个 DOI，其中 947 个也出现在[大会日程](https://www2026.thewebconf.org/program/full-schedule.html)的主卷链接中。日程含卷外项目，有的报告仅列题名，出版归属和顺序以主卷为准。对照题名和全体署名后，确认 *Causality Enhancement for Cross-Domain Recommendation* 存在版本差异。[主卷目录第 81 页](https://publications.hse.ru/pubs/share/direct/1152301113.pdf#page=81)和日程均将第三作者列为 Yang Chang。[DBLP 条目](https://dblp.org/rec/conf/www/WuWJYH26)和[较早的预印本](https://arxiv.org/abs/2510.14641v1)列为 Lin Jiang。本目录采用主卷署名，保留书目定位与 DOI 未解析记录，不再把该预印本摘要关联到会议论文。
 
 题名排印以出版方登记为依据。[Smaller but Better](https://doi.org/10.1145/3774904.3792073) 在主卷目录第 60 页和 ACM 登记中均无导出时混入的问号。[AC²L-GAD](https://doi.org/10.1145/3774904.3792482) 的 ACM 登记将数字 2 标为上标，与[预印本首页](https://arxiv.org/pdf/2601.21171v1#page=1)一致。这两项订正只更新题名及其证据，原始署名、摘要与论文身份保持不变。
 
