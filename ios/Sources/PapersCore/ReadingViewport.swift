@@ -5,13 +5,14 @@ import Foundation
 public struct ReadingViewport: Sendable, Equatable {
     public let page: Int
     public let point: PDFPoint?
+    public static let maximumWidthRatio = 12.0
     public let widthRatio: Double?
     public let region: Int?
 
     public init(page: Int, point: PDFPoint? = nil, widthRatio: Double? = nil, region: Int? = nil) {
         self.page = page
         self.point = point
-        self.widthRatio = widthRatio.flatMap { $0.isFinite && $0 > 0 ? min(12, max(0.92, $0)) : nil }
+        self.widthRatio = widthRatio.flatMap { $0.isFinite && $0 > 0 ? min(Self.maximumWidthRatio, max(0.92, $0)) : nil }
         self.region = region.flatMap { $0 >= 0 ? $0 : nil }
     }
 

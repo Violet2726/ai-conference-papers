@@ -68,6 +68,43 @@ import Testing
     #expect(ReadingLayout.regions(gray: pixels, width: width, height: height, characters: 2600) == [.full])
 }
 
+@Test func smallSearchHitsReachBodySizeWithoutLeavingTheirEdition() {
+    let screen = CGSize(width: 400, height: 740)
+    for translated in [false, true] {
+        let side = ReadingRegion.full.inSpread(translated: translated)
+        for scale in [0.5, 1.0, 3.5] {
+            // The view may already be panned and zoomed when a result is tapped.
+            let page = CGRect(x: -73, y: 44, width: 1000 * scale, height: 700 * scale)
+            for x in [side.x, side.x + 0.24, side.right - 0.02] {
+                let hit = CGRect(x: page.minX + x * page.width, y: 75, width: 20 * scale, height: 8 * scale)
+                let region = side.framing(hit, on: page, viewport: screen, lineHeight: hit.height, preferred: 20)
+                #expect(region.x >= side.x && region.right <= side.right)
+                #expect(region.x <= x + 0.000001 && region.right >= x + 0.019999)
+                let factor = screen.width / ((region.right - region.x) * page.width)
+                #expect(abs(hit.height * factor - 20) < 0.000001)
+            }
+        }
+    }
+}
+
+@Test func framingAnExcerptKeepsBothEdgesAndWrappedLines() {
+    let side = ReadingRegion.full.inSpread(translated: false)
+    let page = CGRect(x: 0, y: 0, width: 1200, height: 800)
+    let screen = CGSize(width: 700, height: 320)
+    for hit in [CGRect(x: 90, y: 70, width: 440, height: 24),
+                CGRect(x: 200, y: 40, width: 90, height: 190)] {
+        let region = side.framing(hit, on: page, viewport: screen, lineHeight: 9, preferred: 44)
+        let factor = screen.width / ((region.right - region.x) * page.width)
+        #expect(region.x * page.width <= hit.minX && region.right * page.width >= hit.maxX)
+        #expect(hit.width * factor < screen.width && hit.height * factor < screen.height)
+    }
+    let across = CGRect(x: 550, y: 210, width: 152, height: 11)
+    let result = side.framing(across, on: page, viewport: screen, lineHeight: 11, preferred: 22)
+    #expect(result.x * page.width < across.minX && result.right * page.width > across.maxX)
+    #expect(side.framing(across, on: .zero, viewport: screen, lineHeight: 1, preferred: 22) == side)
+    #expect(side.framing(across, on: page, viewport: screen, lineHeight: .nan, preferred: 22) == side)
+}
+
 @Test func viewportsFollowTheSourcePageThroughBilingualAndPartialFiles() {
     let original = ReadingViewport(page: 12, point: PDFPoint(x: 0.72, y: 0.33), widthRatio: 2.42, region: 1)
     let left = original.mapped(to: 3, fromSpread: false, toSpread: true, translated: false)

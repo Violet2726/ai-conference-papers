@@ -52,6 +52,8 @@ EXTRA = {
         "Partial downloaded editions",
         "Partial downloads",
         "Partial offline review",
+        "Partial search results",
+        "Partial search selection",
     ),
     "PapersUITests/testNativeMathAndLiteralSource()": (
         "Inline notation",

@@ -173,7 +173,7 @@ final class ReadingSession {
         let fit = view.bounds.width / w
         view.autoScales = false
         view.minScaleFactor = max(0.01, fit * (spread ? 0.98 : 0.92))
-        view.maxScaleFactor = max(8, fit * 12)
+        view.maxScaleFactor = max(8, fit * ReadingViewport.maximumWidthRatio)
         let ratio = widthRatio ?? (1 / (region.right - region.x))
         view.scaleFactor = min(view.maxScaleFactor, max(view.minScaleFactor, fit * ratio))
         view.layoutIfNeeded()
@@ -382,6 +382,10 @@ final class ReadingSession {
         guard bounds.width > 0, bounds.height > 0, bounds.intersects(match) else { throw PDFError.mapping }
         let focus = PDFPoint(x: (match.midX - bounds.minX) / bounds.width,
                              y: (match.midY - bounds.minY) / bounds.height)
+        let lines = mark.selectionsByLine()
+        let marks = lines.isEmpty ? [mark] : lines
+        let heights = marks.map { view.convert($0.bounds(for: current), from: current).standardized.height }
+            .filter { $0.isFinite && $0 > 0 }.sorted()
         let right = spread && focus.x >= 0.5
         let list = try await analysis.regions(target, spread: spread, translated: right)
         try Task.checkCancellation()
@@ -396,15 +400,17 @@ final class ReadingSession {
         focusing = column != nil
         areas = list
         area = column ?? 0
-        let region = column.map { list[$0] } ?? base
+        let region = column.map { list[$0] } ?? base.framing(
+            match, on: bounds, viewport: view.bounds.size,
+            lineHeight: heights.isEmpty ? match.height : heights[heights.count / 2],
+            preferred: UIFont.preferredFont(forTextStyle: .body, compatibleWith: view.traitCollection).lineHeight
+        )
         let center = PDFPoint(x: (region.x + region.right) / 2, y: focus.y)
         position(at: target, region: region, point: center)
         // On iOS the current selection can still supply the correct excerpt
         // without drawing any visible fill. Keep the search marks separate,
         // with individual line bounds for hyphenated words. No PDF mutation.
         view.setCurrentSelection(mark, animate: false)
-        let lines = mark.selectionsByLine()
-        let marks = lines.isEmpty ? [mark] : lines
         for line in marks { line.color = UIColor.systemYellow.withAlphaComponent(0.56) }
         view.highlightedSelections = marks
         updateSelection()

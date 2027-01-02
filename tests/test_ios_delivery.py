@@ -259,6 +259,7 @@ def test_delivery_requires_real_reader_checkpoints_and_no_skipped_cases(tmp_path
         "Formula excerpt",
         "Partial translation resumed",
         "Partial offline review",
+        "Partial search selection",
         "Full downloaded editions",
         "Full downloads",
         "Partial downloaded editions",

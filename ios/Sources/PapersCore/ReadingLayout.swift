@@ -20,6 +20,26 @@ public struct ReadingRegion: Sendable, Equatable {
         return Self(part: part, x: start + x / 2, y: y, right: start + right / 2, bottom: bottom)
     }
 
+    /// Outside a readable column, frame small print at the user's text size.
+    /// All measurements use one PDFView coordinate space, independent of prior zoom.
+    public func framing(_ match: CGRect, on page: CGRect, viewport: CGSize,
+                        lineHeight: CGFloat, preferred: CGFloat) -> Self {
+        guard page.width > 0, viewport.width > 0, viewport.height > 0,
+              !match.isEmpty, page.intersects(match), lineHeight.isFinite, lineHeight > 0,
+              preferred.isFinite, preferred > 0 else { return self }
+        let leftEdge = (match.minX - page.minX) / page.width
+        let rightEdge = (match.maxX - page.minX) / page.width
+        // A selection may cross the fold of a bilingual spread.
+        let bounds = leftEdge >= x && rightEdge <= right ? self : .full
+        let target = viewport.width * (lineHeight / preferred)
+        // Leave breathing room for a wrapped excerpt in either orientation.
+        let minimum = max(match.width / 0.9, match.height * viewport.width / (0.85 * viewport.height))
+        let width = max(1 / ReadingViewport.maximumWidthRatio, max(target, minimum) / page.width)
+        guard width < bounds.right - bounds.x else { return bounds }
+        let origin = min(bounds.right - width, max(bounds.x, (leftEdge + rightEdge - width) / 2))
+        return Self(part: bounds.part, x: origin, y: bounds.y, right: origin + width, bottom: bounds.bottom)
+    }
+
     public func contains(_ point: PDFPoint) -> Bool {
         point.x >= x && point.x <= right && point.y >= y && point.y <= bottom
     }

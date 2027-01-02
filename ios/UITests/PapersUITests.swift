@@ -766,7 +766,10 @@ final class PapersUITests: XCTestCase {
             capture("Partial search results")
             hit.tap()
             expect("双语对照", page: 1, source: start)
-            XCTAssertTrue(app.buttons["excerpt"].waitForExistence(timeout: 10))
+            let selection = app.buttons["excerpt"]
+            XCTAssertTrue(selection.waitForExistence(timeout: 10))
+            let selected = try XCTUnwrap(selection.value as? String)
+            XCTAssertEqual(selected.lowercased().trimmingCharacters(in: .whitespacesAndNewlines), "prompt")
             capture("Partial search selection")
             let back = app.buttons["readerBack"]
             XCTAssertTrue(back.waitForExistence(timeout: 12))
