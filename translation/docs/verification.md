@@ -263,6 +263,35 @@ For a controlled comparison, hold the first drafts fixed and measure every newly
 
 Check that a failed paragraph revision does not force a second translation of every sentence. Reuse is local to that recovery. It requires corresponding sentence boundaries and a content anchor in each damaged sentence. A candidate sentence must contain exactly its source markers, including at least one content anchor. It passes the same checks as a new sentence and the assembled paragraph is checked again. Move an anchor across a boundary, split a sentence, or insert an extra number to test rejection. Verify the subjects of comparisons against the rendered page even when all markers survive.
 
+### Paired readings against source pages
+
+For trusted, locally verified study artifacts, set the questions before reading either translation. Use the regression [questions](review-questions.json) or make a new plan of the same shape for a previously unseen paper. These questions stay outside the worker and its prompts. A reviewer needs only the `packet/` directory and `answers.json`. The coordinator keeps `key.json` private until both readings have been recorded.
+
+~~~sh
+.venv/bin/python -m scripts.review_study prepare indic "$PDF" "$FIRST" "$SECOND" \
+  --questions docs/review-questions.json --output "$OUT/pair"
+.venv/bin/python -m scripts.review_study report "$OUT/pair" \
+  --answers "$OUT/pair/answers.json" > "$OUT/paired-reading.json"
+~~~
+
+Each pair uses one randomized order throughout the document. For each question, compare the source with A and B using the 144 dpi page images and extracted text. File numbers refer to the original physical pages even for a range. Record the source finding, an observation for each translation, and one verdict per side. Use `pass` for the specific check, `minor` for a defect that leaves the claim clear, `major` for missing or misleading content, and `uncertain` when the evidence is insufficient. Record `reviewer` as `human` or `ai` and disclose prior exposure in `previously_seen`. The counts are per dimension. An entire English paragraph may retain every number and still fail the omission check.
+
+The tool checks source identity, page correspondence and both output digests. It rejects changed materials, incomplete forms and conflicting inference receipts. Verify the origin of the artifacts separately before opening PDFs. Rendering a packet does not test clickable links or the reader's search navigation. Inspect those in the original files with the edition checks and clients. A reading never changes the engine's `semantic_review` field. Synthetic fixtures remain in the deterministic corpus. Older real runs without a mode are reported as `legacy`. A comparison bills the new requests only. Study time and child RSS may include other papers or summaries in a grouped study. Offline replay reports no new model usage and requires a replay receipt with the two PDF digests.
+
+### Paired regression findings
+
+These were source-based AI readings with prior exposure. Six pairs covered 22 questions. The first four comparisons matched the exact parent checkpoint and used the same weights as that parent. The results identify defects and local changes. They do not establish an independent benchmark win.
+
+| Original run | Comparison | Reused / new PDF requests | New tokens | Structurally verified before → after | Source observation |
+| --- | --- | ---: | ---: | ---: | --- |
+| 353 | Scoped repair | 62 / 11 | 13,802 | 121/121 → 121/121 | Both prints still list 42.19 EM alongside the dataset on p. 5, misassigning the 40.91 result. The extracted text agrees with the visible error. |
+| 396 | Context gap check | 91 / 5 | 4,300 | 124/126 → 125/126 | The p. 4–5 explanation now distinguishes no bias from too little data. The source words are inconsistently glossed. Both readings preserve separate SGNS, GloVe and preparation times on p. 8. |
+| 402 | Metrics and counts | 78 / 23 | 19,751 | 47/54 → 48/54 | The dataset construction paragraph on p. 2 is translated, but the first contribution and the language-specific comparison on p. 5 remain English. |
+| 407 | List labels and names | 19 / 1 | 916 | 14/14 → 14/14 | The second item label is intact and the two method names appear once each. Their separator is weak, and p. 7 still repeats the evaluation label at the column change. |
+| 408 | Offline replay | 11 / 0 | 0 | 22/25 → 25/25 | The plastic model's thickness is correctly translated. The altitude relation still needs review as described below. |
+
+Two additional fresh runs on IndicIRSuite used Qwen3-4B (405, 103 requests, 120,502 tokens, 47/54) and Gemma 4 E4B (414, 67 requests, 80,654 tokens, 51/54). Both reproduce the scaled passage, query and triplet counts. The second translates both contribution bullets on p. 2. Both leave the p. 5 ranking and correlations in English. The engine revision also changed between these runs, so the difference cannot be attributed to the model alone.
+
 ### First readings of the graph and rock glacier samples
 
 Both runs generated new replies with Qwen3.5-4B-Q4_K_M, llama.cpp b13852, four threads and two 16,384-token slots. The study SHA-256 was `ea3a00d54edba8dbc86659647089002c6035253e5fe49d3f6f3b314acecdbd28` in both receipts. Neither run reused replies, truncated context or stopped at the output limit. Each sample has one observation on a hosted runner. The times include the study, the memory figure is maximum child RSS, and no monetary rate was supplied.

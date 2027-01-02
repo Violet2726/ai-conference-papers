@@ -79,6 +79,11 @@ def check_usage(output: Path, checksum: str, usage: dict) -> None:
             raise ValueError(f"Dispatch report disagrees with the task receipt for {key}")
 
 
+def file_digest(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
 def fingerprint(data: dict) -> str:
     encoded = json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(encoded.encode()).hexdigest()

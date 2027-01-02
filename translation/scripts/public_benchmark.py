@@ -39,14 +39,13 @@ def sources(names: list[str], cache: Path, scratch: Path) -> dict[str, Path]:
     return pdfs
 
 
-def prepare(name: str, directory: Path, model: str, *, summaries: bool = True) -> None:
+def attribution(name: str) -> list[str]:
     sample = PUBLIC_PAPERS[name]
     if name in READER_PAPERS:
         year = sample["paper"].split("-")[1]
         rights = f"© {year} Association for Computational Linguistics"
     else:
         rights = sample["copyright"]
-    directory.mkdir(parents=True, exist_ok=False)
     lines = [
         "Unreviewed automatic Chinese translations for evaluation. Errors may be present.",
         sample["title"],
@@ -54,10 +53,6 @@ def prepare(name: str, directory: Path, model: str, *, summaries: bool = True) -
         f"{rights}. {sample['url']}",
         f"CC BY 4.0 {LICENSE}",
         "Changes include machine translation, reflow and a side-by-side layout.",
-        "checkpoint.json records unreviewed replies and acknowledged glossary length stops.",
-        "It may include rejected translations and incomplete phrases.",
-        "usage-by-purpose.json counts this run's PDF model dispatches. Timings can overlap.",
-        f"{model}. No model weights included.",
     ]
     if (pages := sample["pages"]) != "all":
         lines.append(f"Translated source pages {pages['first']}–{pages['last']}.")
@@ -65,6 +60,17 @@ def prepare(name: str, directory: Path, model: str, *, summaries: bool = True) -
         lines.append("Publisher PDF " + sample["pdf_url"])
     if "license_notice" in sample:
         lines.append(sample["license_notice"])
+    return lines
+
+
+def prepare(name: str, directory: Path, model: str, *, summaries: bool = True) -> None:
+    directory.mkdir(parents=True, exist_ok=False)
+    lines = attribution(name) + [
+        "checkpoint.json records unreviewed replies and acknowledged glossary length stops.",
+        "It may include rejected translations and incomplete phrases.",
+        "usage-by-purpose.json counts this run's PDF model dispatches. Timings can overlap.",
+        f"{model}. No model weights included.",
+    ]
     if summaries and name in READER_PAPERS:
         references = [
             {key: record[key] for key in ("paper_id", "authors", "source_url", "title", "abstract")}

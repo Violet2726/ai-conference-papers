@@ -1,0 +1,46 @@
+{
+  "article": [
+    {"pages":[5],"dimension":"assignment","question":"Identify each answer selection strategy and the ablation. Match every EM score to a strategy or baseline and name the evaluation set."},
+    {"pages":[5],"dimension":"meaning","question":"Explain how the second strategy combines its inputs and which alternatives use additional training signals."},
+    {"pages":[5],"dimension":"extraction","question":"Copy the comparison across line or style boundaries. Check the extracted scores, labels, punctuation and ordering against the printed page."}
+  ],
+  "statistics": [
+    {"pages":[4,5],"dimension":"omission","question":"Is every alternative explanation for an inconclusive bias measurement present? Check the clauses on both sides."},
+    {"pages":[8],"dimension":"assignment","question":"Which training times belong to each embedding method? Distinguish the time unit, training step and separate preparation work."},
+    {"pages":[8],"dimension":"quantity","question":"Compare all training durations, counts, approximation signs and qualifiers with the source."}
+  ],
+  "range": [
+    {"pages":[4,5],"dimension":"math","question":"Trace the notation in the feature extractor and training objective. Match indices, operations, conditionals and equation references."},
+    {"pages":[6],"dimension":"assignment","question":"Match each inference time, model size and retrieval score in the speed comparison to its own column and method."},
+    {"pages":[6,7],"dimension":"figures","question":"Check the headings, table boundaries, caption references and which prompt settings the ablation compares."}
+  ],
+  "indic": [
+    {"pages":[1,2],"dimension":"quantity","question":"Identify the units for each dataset size, count per language and development split. Check every change of scale."},
+    {"pages":[2,3],"dimension":"terminology","question":"Distinguish the dataset, retrieval model, translation systems, evaluation metrics and cutoffs. Check consistency between headings and body."},
+    {"pages":[2],"dimension":"omission","question":"Which parts of dataset construction and retrieval evaluation remain in English? Distinguish proper names, citations and prose."},
+    {"pages":[5],"dimension":"assignment","question":"Reconstruct the machine translation ranking, evaluation set and metric. Match each qualifier and reference to the right claim."},
+    {"pages":[5],"dimension":"direction","question":"Compare the relationship between translation quality and retrieval effectiveness for each language. Are both direction and uncertainty explicit?"}
+  ],
+  "bitnet": [
+    {"pages":[13,14],"dimension":"quantity","question":"Locate each memory and time ratio with its bit width, hardware, model size and baseline. Check both tables against the text."},
+    {"pages":[14],"dimension":"references","question":"Are the footnotes, dataset names, citations and references to the quantization procedure legible and attached to the correct statements?"}
+  ],
+  "mec": [
+    {"pages":[7,8],"dimension":"direction","question":"Follow the Figure 4 discussion across the page break. Compare GPU overheads per method and CPU speedups per baseline."},
+    {"pages":[7,8],"dimension":"layout","question":"Does each bullet keep its own text and qualifiers, including on the continuation page?"}
+  ],
+  "canopy": [
+    {"pages":[18],"dimension":"figures","question":"Verify the definition of uncertainty, ties, training runs and layer settings against the caption and column labels."},
+    {"pages":[19],"dimension":"assignment","question":"Match each improvement in metres and percent to its metric and local or global comparison group."}
+  ],
+  "graph": [
+    {"pages":[6],"dimension":"layout","question":"Inspect the two-part explanation following the scores. Check line starts, list labels, separators and the number of occurrences of each method name."},
+    {"pages":[6,7],"dimension":"meaning","question":"Trace the label-count explanation and clustering evaluation over the column and page boundaries. Which methods are excluded and why?"},
+    {"pages":[7],"dimension":"extraction","question":"Compare the extracted prose with the start and end of each printed column, including the evaluation procedure."}
+  ],
+  "glaciers": [
+    {"pages":[6],"dimension":"meaning","question":"Which altitude observations refer to which glacier classes and locations? What relationship does the source assert between them?"},
+    {"pages":[6,7],"dimension":"assignment","question":"Which estimates depend on the thickness model and ice content? Compare their units, uncertainty and direction."},
+    {"pages":[7,8],"dimension":"figures","question":"Match the water-storage estimates and ratios to the supporting tables and catchments. Inspect table and caption readability."}
+  ]
+}

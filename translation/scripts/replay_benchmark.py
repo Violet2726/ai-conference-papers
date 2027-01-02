@@ -2,7 +2,6 @@
 
 import argparse
 import asyncio
-import hashlib
 import json
 import shutil
 import tempfile
@@ -41,16 +40,19 @@ def recorded(sample: dict, artifact: Path) -> SavedCompletions:
 
 async def replay(args):
     sample = PUBLIC_PAPERS[args.paper]
+    checkpoint = args.artifact / "checkpoint.json"
+    checksum = benchmark_checkpoint.file_digest(checkpoint)
     memory = recorded(sample, args.artifact)
+    if benchmark_checkpoint.file_digest(checkpoint) != checksum:
+        raise ValueError("Checkpoint changed while reading")
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
         job = root / "work"
         job.mkdir()
         source = job / "source.pdf"
         shutil.copyfile(args.pdf, source)
-        with source.open("rb") as stream:
-            if hashlib.file_digest(stream, "sha256").hexdigest() != sample["sha256"]:
-                raise ValueError("PDF does not match the pinned publication")
+        if benchmark_checkpoint.file_digest(source) != sample["sha256"]:
+            raise ValueError("PDF does not match the pinned publication")
         settings = Settings(
             _env_file=None,
             providers=[],
@@ -80,6 +82,10 @@ async def replay(args):
         requested = range(selection.first, selection.last + 1)
         report = dict(
             mode="offline-replay",
+            checkpoint_sha256=checksum,
+            pdf_sha256={
+                kind: benchmark_checkpoint.file_digest(file) for kind, file in files.items()
+            },
             paper=sample["paper"],
             source_sha256=sample["sha256"],
             reused=gateway.count,
