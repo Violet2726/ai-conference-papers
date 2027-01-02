@@ -2283,8 +2283,13 @@ test('one strict match can be broadened explicitly and restored without reinterp
   await expect(explore).toHaveCount(0)
   await page.goBack()
   await expect(page).toHaveURL(strict)
+  // History updates before the worker commits the strict page. The old
+  // rows can still be in the DOM (inert) while the request is running.
+  await expect(title(page)).toHaveCount(1)
   await expect(title(page)).toHaveAttribute('data-open', first!)
   await expect(explore).toBeVisible()
+  await expect(page.locator('.topic-info')).toHaveCount(0)
+  await expect(page.locator('.results-scroll')).toHaveAttribute('aria-busy', 'false')
   const input = page.locator('#query')
   await input.fill('retrieval -unknownexampleterm')
   await expect(explore).toHaveCount(0)
