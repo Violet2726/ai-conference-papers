@@ -10,7 +10,7 @@ from scisvc.classification.surface import (
 )
 from scisvc.literals import literal_source_values
 from scisvc.text_shape import ENGINE_PLACEHOLDER_PATTERN, RICH_TAG_PATTERN
-from scisvc.translation.markers import _drop_literal_marker_duplicates
+from scisvc.translation.markers import drop_glyph_echoes
 from scisvc.translation.term_candidates import row_terms
 from scisvc.vocabulary import REFERENCE_NAMES
 
@@ -128,37 +128,8 @@ def render_inline_values(source: str, translated: str, formulas: dict[str, str] 
             and source[first.end() :].lstrip()[:1].isalpha()
         ):
             translated = re.sub(rf"^{re.escape(first[0])}\s*[,，]\s*", first[0], translated)
-    # A boxed acronym can be printed twice when the model spells out
-    # its glyph hint next to the slot. Match complete uppercase labels
-    # only, never a variable, operator or a literal also in the source.
-    labels = {
-        slot: value.strip()
-        for slot, value in formulas.items()
-        if slot in source and re.fullmatch("[A-Z]{3,}", value.strip())
-    }
-    if labels:
-        translated = _drop_literal_marker_duplicates(translated, labels, source)
-
-    # A draft can repeat a variable beside its restored glyph.
-    # The source must not have
-    # that standalone letter, and a product, word or spaced symbol is
-    # not evidence of a duplicate.
-    for slot, value in formulas.items():
-        glyph = unicodedata.normalize("NFKC", value.strip())
-        if (
-            len(glyph) != 1
-            or not glyph.isalpha()
-            or slot + glyph not in translated
-            or slot not in source
-        ):
-            continue
-        if re.search(rf"(?<![A-Za-z0-9_]){re.escape(glyph)}(?![A-Za-z0-9_])", source):
-            continue
-        translated = re.sub(
-            rf"{re.escape(slot)}{re.escape(glyph)}(?=[ ,.;:，。；：]|$)",
-            slot,
-            translated,
-        )
+    # Reused rows and split titles can recover their own readings only here.
+    translated = drop_glyph_echoes(translated, source, formulas)
 
     def render(match: re.Match) -> str:
         slot, layout = match.groups()

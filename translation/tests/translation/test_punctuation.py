@@ -31,6 +31,8 @@ def test_only_strip_an_immediate_spelling_of_a_verified_glyph_label():
     assert render_inline_values(source + " INPUT and CLASS", out, labels) == out
     for other in (
         "保持 {v1} INPUTS 和 SUBCLASS {v2}",
+        "保持 {v1}INPUT(x) 和 CLASS²{v2}",
+        "保持 {v1}INPUTα 和 βCLASS{v2}",
         "{v1}，即 INPUT 和 CLASS。{v2}",
         "{v1} x = {v2}",
     ):
@@ -58,6 +60,49 @@ def test_model_echoes_of_boxed_labels_are_not_printed_twice(monkeypatch):
     )
     assert data == [{"id": 0, "output": "标注员识别 {v1} 和 {v2} 标签来决定相关性。"}]
     assert requests == ["paragraph_batch"]
+
+
+def test_exact_inline_readings_are_not_extra_measurements(monkeypatch):
+    def complete(messages, **options):
+        assert options["request_kind"] == "paragraph_batch"
+        return json.dumps(
+            {"0": "我们评估 [[V1]]GraphSAGE 的前提是 [[V2]]n ≥ 17 且误差低于 [[V3]]δ。"}
+        )
+
+    row = dict(
+        id=0,
+        input="We evaluate {v1}<style id='2'> only when </style>{v4}"
+        "<style id='5'> and the error stays below </style>{v7}.",
+        formula_placeholders_hint=str({"{v1}": "GraphSAGE", "{v4}": "n ≥ 17", "{v7}": "δ"}),
+    )
+    translator = _translator_with_completion(monkeypatch, complete)
+    result = translator.do_llm_translate(_batch_prompt([row]), {"request_json_mode": True})
+    assert json.loads(result)[0]["output"] == (
+        "我们评估 {v1}<style id='2'> 的前提是 </style>{v4}<style id='5'> 且误差低于 </style>{v7}。"
+    )
+
+
+def test_equation_echo_needs_a_whole_reading_and_a_clean_boundary():
+    from scisvc.translation.recovery import restore_model_text
+
+    def recover(text, value="n ≥ 17", prefix="Test ", marked="{v1}"):
+        return restore_model_text(
+            None, text, prefix + "[[V1]].", {"[[V1]]": marked}, formulas={"{v1}": value}
+        )[1]
+
+    copied = "检验 [[V1]]n ≥ 17。"
+    assert recover(copied) == "检验 [[V1]]。"
+    assert recover(copied, prefix="Compare n ≥ 17 to ") == copied
+    assert recover(copied, marked="{v1} and") == copied
+    assert recover(copied, value="n ≥ 17%") == copied
+    for extension in ("0", ".6", ",000", "×", "%", "ms", "+m", "–19", "(k)"):
+        different = "检验 [[V1]]n ≥ 17" + extension + "。"
+        assert recover(different) == different
+    assert recover("[[V1]]5。", value="5") == "[[V1]]5。"
+    assert recover("[[V1]] x。", value="x") == "[[V1]] x。"
+    for reading in ("x(cid:23)", "n�", "™"):
+        text = "{v1}" + ("TM" if reading == "™" else reading) + "。"
+        assert render_inline_values("Test {v1}.", text, {"{v1}": reading}) == text
 
 
 def test_reused_text_renders_with_the_citation_in_each_row(monkeypatch):

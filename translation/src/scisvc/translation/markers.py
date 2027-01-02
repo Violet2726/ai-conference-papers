@@ -23,7 +23,7 @@ from scisvc.text_shape import (
     RICH_TAG_PATTERN,
     UNCLOSED_MARKER,
 )
-from scisvc.translation.roles import readings
+from scisvc.translation.roles import legible_reading, readings
 
 
 @dataclass(slots=True, frozen=True)
@@ -167,6 +167,41 @@ def resolve_acronym_copies(
     return MARKER_PATTERN.sub(expand, text)
 
 
+def drop_glyph_echoes(
+    candidate: str,
+    source: str,
+    formulas: dict[str, str],
+    markers: dict[str, str] | None = None,
+) -> str:
+    """Remove a whole printed reading glued to its own slot, never a nearby value."""
+    labels = {}
+    for token, raw in (markers if markers is not None else formulas).items():
+        # Before validation a marker can close and reopen the surrounding
+        # style. Its entire visible payload must be a single PDF slot.
+        value = raw if markers is None else formulas.get(RICH_TAG_PATTERN.sub("", raw).strip(), "")
+        if not legible_reading(value) or token not in source or token not in candidate:
+            continue
+        value = value.strip()
+        if re.fullmatch("[A-Z]{3,}", value):
+            labels[token] = value
+            continue
+        # A mathematical letter may be typed in its ordinary form. Do not
+        # normalize entire expressions or guess missing signs and units.
+        if len(value) == 1:
+            value = unicodedata.normalize("NFKC", value)
+            if len(value) != 1:
+                continue
+        if not value[:1].isalpha() or token + value not in candidate:
+            continue
+        literal = re.escape(value)
+        if re.search(rf"(?<![A-Za-z0-9_]){literal}(?![A-Za-z0-9_])", source):
+            continue
+        candidate = re.sub(
+            rf"{re.escape(token)}{literal}(?=[ ;:，。；：]|[,.](?!\d)|$)", token, candidate
+        )
+    return _drop_literal_marker_duplicates(candidate, labels, source) if labels else candidate
+
+
 def _literal_variants(plain: str) -> list[str]:
     """Spellings of a protected value the model may write literally.
 
@@ -189,6 +224,9 @@ def _literal_echoes(
     # Slot numbers and style IDs are not printed values.
     source = LAYOUT_TOKEN_PATTERN.sub(" ", MARKER_PATTERN.sub(" ", source))
     visible = LAYOUT_TOKEN_PATTERN.sub(" ", MARKER_PATTERN.sub(" ", candidate))
+    # Chinese prose can touch a name. A Greek letter, superscript or
+    # function argument can instead be part of a different identifier.
+    component = r"(?:[^\W\u3400-\u9fff]|[@+−–×/-])"
     for marker, original in markers.items():
         plain = original.strip()
         if not plain or "<" in plain or plain in source or marker not in candidate:
@@ -198,8 +236,8 @@ def _literal_echoes(
                 continue
             # A sign, unit, decimal, range or compound is a different value.
             word = (
-                rf"(?<![A-Za-z0-9_@+−–×/-])(?<!\d[.,]){re.escape(literal)}"
-                r"(?![A-Za-z0-9_@+−–×/%％-]|[.,]\d)"
+                rf"(?<!{component})(?<!\d[.,]){re.escape(literal)}"
+                rf"(?!{component}|[%％]|[.,]\d|\(\w)"
             )
             if re.search(word, visible):
                 yield marker, literal, word

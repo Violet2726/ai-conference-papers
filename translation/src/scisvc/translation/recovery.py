@@ -16,6 +16,7 @@ from scisvc.text_shape import ENGINE_PLACEHOLDER_PATTERN, MARKER_PATTERN, RICH_T
 from scisvc.translation.markers import (
     _drop_literal_marker_duplicates,
     _duplicated_literals,
+    drop_glyph_echoes,
     model_prose,
     normalize_marker_context,
     resolve_acronym_copies,
@@ -71,6 +72,9 @@ def _restore_markers(
     candidate = resolve_acronym_copies(candidate, source_request, markers)
     candidate = unwrap_marker_echoes(candidate, source_request, markers)
     candidate = _drop_literal_marker_duplicates(candidate, markers, source_request)
+    if formulas:
+        # A copied equation would otherwise be reported as added numbers.
+        candidate = drop_glyph_echoes(candidate, source_request, formulas, markers)
     candidate = normalize_marker_context(candidate, source_request, markers)
     try:
         return restore(candidate, markers), candidate
