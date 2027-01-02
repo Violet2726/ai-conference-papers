@@ -122,7 +122,7 @@ extension Catalog {
         for (index, block) in blocks.enumerated() {
             if index.isMultiple(of: 64) { await Task.yield() }
             try Task.checkCancellation()
-            if !disk.has(block) {
+            if try !disk.has(block) {
                 missing.append(block)
                 required += ((block.bytes + 4095) / 4096) * 4096
             }

@@ -25,7 +25,7 @@ extension Catalog {
             let pages = Set(ids.map { $0 / 32 }).sorted()
             let full: [CatalogBlock] = try await request(.init(op: "blocks", role: "details", pages: pages))
             guard full.count == pages.count else { throw CatalogError.integrity }
-            let available = Set(zip(pages, full).compactMap { disk.has($1) ? $0 : nil })
+            let available = try Set(zip(pages, full).compactMap { try disk.has($1) ? $0 : nil })
             var indexed = [Int: CatalogRow]()
             for useDetails in [true, false] {
                 let subset = ids.filter { available.contains($0 / 32) == useDetails }

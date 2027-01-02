@@ -177,6 +177,77 @@ private actor Delivery {
     #expect(state.entries[card.id]?.tags == ["evidence"])
 }
 
+@Test func unreadableCatalogPathDoesNotRequestAReplacementOrEraseAnUnknownDirectory() async throws {
+    let host = try Delivery()
+    let root = TemporaryCatalog()
+    let db = try host.open(in: root.url)
+    let plan = try await db.plan()
+    let block = try #require(plan.layout.shared.first { $0.path.contains("search/terms/") })
+    let occupied = root.url.appending(path: "blocks/" + block.sha256)
+    let unrelated = occupied.appending(path: "keep.txt")
+    try FileManager.default.createDirectory(at: occupied, withIntermediateDirectories: false)
+    try Data("keep".utf8).write(to: unrelated)
+    await host.interrupt(after: 0)
+    await #expect(throws: CatalogDeliveryError.storage) {
+        _ = try await db.install(plan, editions: ["acl/2023"])
+    }
+    #expect(await host.requested.isEmpty)
+    #expect(!FileManager.default.fileExists(atPath: root.url.appending(path: "selection.json").path))
+    // A prior release could already have recorded this key as pending.
+    // A discard must never recurse through a non-file at the same path.
+    let disk = try CatalogDisk(root: root.url, seed: host.manifest)
+    #expect(throws: CatalogDeliveryError.storage) { try disk.remove([block.sha256]) }
+    #expect(try Data(contentsOf: unrelated) == Data("keep".utf8))
+}
+
+@Test func catalogRejectsRedirectedStorageAndDistinguishesAnInvalidReceipt() throws {
+    let host = try Delivery()
+    let root = TemporaryCatalog()
+    let files = FileManager.default
+    let existing = root.url.appending(path: "existing")
+    let objects = root.url.appending(path: "blocks")
+    let receipt = root.url.appending(path: "selection.json")
+    try files.createDirectory(at: existing, withIntermediateDirectories: true)
+    try files.createSymbolicLink(at: objects, withDestinationURL: existing)
+    #expect(throws: CatalogDeliveryError.storage) { _ = try host.open(in: root.url) }
+    try files.removeItem(at: objects)
+    try files.createDirectory(at: receipt, withIntermediateDirectories: false)
+    #expect(throws: CatalogDeliveryError.storage) { _ = try host.open(in: root.url) }
+    try files.removeItem(at: receipt)
+    let truncated = Data("{".utf8)
+    try truncated.write(to: receipt)
+    let disk = try CatalogDisk(root: root.url, seed: host.manifest)
+    #expect(try disk.status().needsRepair)
+    #expect(try Data(contentsOf: receipt) == truncated)
+
+    let key = host.manifest.info.snapshot
+    let other = existing.appending(path: key)
+    try Data("keep".utf8).write(to: other)
+    try files.removeItem(at: objects)
+    try files.createSymbolicLink(at: objects, withDestinationURL: existing)
+    #expect(throws: CatalogDeliveryError.storage) { try disk.remove([key]) }
+    #expect(try Data(contentsOf: other) == Data("keep".utf8))
+}
+
+@Test func editedBlockWithRestoredModificationDateIsReverified() throws {
+    let host = try Delivery()
+    let root = TemporaryCatalog()
+    let disk = try CatalogDisk(root: root.url, seed: host.manifest)
+    struct Roots: Decodable { let files: [CatalogBlock] }
+    let files = try JSONDecoder().decode(Roots.self, from: host.manifest.data).files
+    let block = try #require(files.first)
+    var bytes = try Data(contentsOf: source.appending(path: block.path))
+    try disk.store(bytes, as: block)
+    let path = root.url.appending(path: "blocks/" + block.sha256)
+    let stamp = Date(timeIntervalSince1970: 1_700_000_000)
+    try FileManager.default.setAttributes([.modificationDate: stamp], ofItemAtPath: path.path)
+    #expect(try disk.cached(block) == bytes)
+    bytes[0] ^= 1
+    try bytes.write(to: path)
+    try FileManager.default.setAttributes([.modificationDate: stamp], ofItemAtPath: path.path)
+    #expect(try disk.cached(block) == nil)
+}
+
 @Test func badDigestNeverPublishesAndUpdateCanBeResumedAfterRelaunch() async throws {
     let host = try Delivery()
     let root = TemporaryCatalog()

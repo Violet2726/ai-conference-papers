@@ -69,22 +69,25 @@ final class CatalogDisk {
         stateURL = root.appending(path: "selection.json")
         state = CatalogState(current: CatalogSelection(seed))
         if let activating { state = activating }
-        else if files.fileExists(atPath: stateURL.path) {
+        else if try Self.metadata(stateURL.path) != nil {
+            let data: Data
+            do { data = try Data(contentsOf: stateURL) }
+            catch { throw CatalogDeliveryError.storage }
             do {
-                let saved = try JSONDecoder().decode(CatalogState.self, from: Data(contentsOf: stateURL))
+                let saved = try JSONDecoder().decode(CatalogState.self, from: data)
                 _ = try saved.current.checked(allowFixture: seed.info.synthetic, seed: seed)
                 state.current = saved.current
                 _ = try saved.pending?.checked(allowFixture: seed.info.synthetic, seed: seed)
                 state.pending = saved.pending
-            } catch let error as CocoaError where error.code == .fileReadNoPermission {
-                throw error
             } catch {
                 // Keep existing files intact. Only an explicit repair or removal
                 // may discard the original selection after a damaged receipt.
                 damaged = true
             }
         }
-        try files.createDirectory(at: objects, withIntermediateDirectories: true)
+        if try Self.metadata(objects.path, directory: true) == nil {
+            try files.createDirectory(at: objects, withIntermediateDirectories: true)
+        }
         #if os(iOS)
         var root = root
         var attributes = URLResourceValues()
@@ -144,7 +147,7 @@ final class CatalogDisk {
             checked.removeValue(forKey: hash)
             invalid.insert(hash)
             return nil
-        }
+        } catch { throw CatalogDeliveryError.storage }
     }
 
     func read(_ block: CatalogBlock) throws -> Data {
@@ -152,13 +155,14 @@ final class CatalogDisk {
         return bytes
     }
 
-    func has(_ block: CatalogBlock) -> Bool {
+    func has(_ block: CatalogBlock) throws -> Bool {
         let key = block.sha256
-        guard let stamp = try? item(key), stamp.bytes == block.bytes else {
+        guard let stamp = try item(key) else {
             checked.removeValue(forKey: key)
             return false
         }
-        return checked[key] == stamp || (try? read(block)) != nil
+        if stamp.bytes == block.bytes, checked[key] == stamp { return true }
+        return try cached(block) != nil
     }
 
     @discardableResult
@@ -180,28 +184,37 @@ final class CatalogDisk {
         let hash: String
         let bytes: Int
         let inode: UInt64
-        let modified: timespec
+        let modified, changed: timespec
         static func == (lhs: Self, rhs: Self) -> Bool {
             lhs.inode == rhs.inode && lhs.hash == rhs.hash && lhs.bytes == rhs.bytes &&
-                lhs.modified.tv_sec == rhs.modified.tv_sec && lhs.modified.tv_nsec == rhs.modified.tv_nsec
+                lhs.modified.tv_sec == rhs.modified.tv_sec && lhs.modified.tv_nsec == rhs.modified.tv_nsec &&
+                lhs.changed.tv_sec == rhs.changed.tv_sec && lhs.changed.tv_nsec == rhs.changed.tv_nsec
         }
     }
 
-    // One no-follow metadata read per file. A replaced or edited object must
-    // earn its verified status again, even within the same running process.
-    private func item(_ hash: String) throws -> Item? {
+    // Only absence is a cache miss. Never download over an unreadable
+    // object, a directory or a link, or follow a redirected blocks folder.
+    private static func metadata(_ path: String, directory: Bool = false) throws -> stat? {
         var info = stat()
-        guard lstat(objectPath + hash, &info) == 0 else {
+        guard lstat(path, &info) == 0 else {
             if errno == ENOENT { return nil }
             throw CatalogDeliveryError.storage
         }
-        guard info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else { return nil }
+        guard info.st_mode & mode_t(S_IFMT) == mode_t(directory ? S_IFDIR : S_IFREG)
+        else { throw CatalogDeliveryError.storage }
+        return info
+    }
+
+    // The change timestamp also moves when a same-size edit restores mtime.
+    private func item(_ hash: String) throws -> Item? {
+        guard let info = try Self.metadata(objectPath + hash) else { return nil }
         #if canImport(Darwin)
-        let modified = info.st_mtimespec
+        let modified = info.st_mtimespec, changed = info.st_ctimespec
         #else
-        let modified = info.st_mtim
+        let modified = info.st_mtim, changed = info.st_ctim
         #endif
-        return Item(hash: hash, bytes: Int(info.st_size), inode: UInt64(info.st_ino), modified: modified)
+        return Item(hash: hash, bytes: Int(info.st_size), inode: UInt64(info.st_ino),
+                    modified: modified, changed: changed)
     }
 
     private func inventory() throws -> [Item] {
@@ -238,11 +251,16 @@ final class CatalogDisk {
 
     func remove(_ hashes: Set<String>) throws {
         let retained = state.current.hashes.union(state.pending?.hashes ?? [])
-        for key in hashes.subtracting(retained) where key.isDigest {
+        let unwanted = hashes.subtracting(retained)
+        guard !unwanted.isEmpty else { return }
+        let directory = open(objects.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard directory >= 0 else { throw CatalogDeliveryError.storage }
+        defer { _ = close(directory) }
+        for key in unwanted where key.isDigest {
             checked.removeValue(forKey: key)
             invalid.remove(key)
-            do { try files.removeItem(at: objects.appending(path: key)) }
-            catch let error as CocoaError where error.code == .fileNoSuchFile { continue }
+            // A receipt authorizes a single block, never recursive removal.
+            if unlinkat(directory, key, 0) != 0 && errno != ENOENT { throw CatalogDeliveryError.storage }
         }
     }
 

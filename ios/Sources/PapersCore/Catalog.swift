@@ -202,7 +202,7 @@ public actor Catalog {
     private func acquire(_ batch: CatalogBatch, snapshot: String, cellular: Bool) async throws {
         try Task.checkCancellation()
         guard !retired else { throw CatalogDeliveryError.outdated }
-        if batch.blocks.allSatisfy(disk.has) { return }
+        if try batch.blocks.allSatisfy(disk.has) { return }
         let user = UUID()
         // An unmetered transfer never joins an unrestricted request.
         let path = "snapshots/" + snapshot + "/" + batch.path

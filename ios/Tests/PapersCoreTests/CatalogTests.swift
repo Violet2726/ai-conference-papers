@@ -142,7 +142,7 @@ extension Catalog {
     fileprivate func containsRoot(_ name: String) throws -> Bool {
         struct Roots: Decodable { let files: [CatalogBlock] }
         let files = try JSONDecoder().decode(Roots.self, from: manifest.data).files
-        return files.contains { $0.role == name && disk.has($0) }
+        return try files.contains { try $0.role == name && disk.has($0) }
     }
 }
 

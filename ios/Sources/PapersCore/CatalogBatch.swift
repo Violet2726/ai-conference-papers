@@ -44,7 +44,7 @@ struct CatalogBatch: Sendable {
         for block in blocks {
             try Task.checkCancellation()
             let end = start + block.bytes
-            if !disk.has(block) {
+            if try !disk.has(block) {
                 let data = blocks.count == 1 ? bytes : bytes.subdata(in: start..<end)
                 try disk.store(data, as: block)
             }
