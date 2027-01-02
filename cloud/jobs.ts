@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import { del } from '@vercel/blob'
 import type { CloudModel } from '../contracts/model.ts'
 import type { Order, Task } from '../contracts/translation.ts'
 import { ongoing, paperOf } from '../contracts/translation.ts'
@@ -7,7 +6,8 @@ import { isId } from '../contracts/catalog.ts'
 import { readingPlace, type PdfPosition } from '../contracts/position.ts'
 import { database, lockAccount, retryDatabase, type Tx } from './db.ts'
 import { bindModel } from './models.ts'
-import { deletablePaths } from './originals.ts'
+import { removeJobFiles } from './originals.ts'
+import { removeCommitted } from './removals.ts'
 import {
   activeTask,
   filesFor,
@@ -395,15 +395,16 @@ export async function artifact(owner: string, id: string, kind: string) {
   })
 }
 export async function removeJob(owner: string, id: string) {
-  await database().begin(async (tx) => {
+  const paths = await database().begin(async (tx) => {
     const { task } = await getJob(tx, owner, id, true)
     requireThat(!ongoing(task), 'CLOUD_BUSY', 409)
     const [child] =
       await tx`select 1 from jobs where owner=${owner} and (task->>'resumed_from'=${id} or task->>'repair_from'=${id})
         and status in ('queued','running','cancelling') limit 1`
     requireThat(!child, 'CLOUD_BUSY', 409)
-    const paths = await deletablePaths(tx, owner, id)
-    if (paths.length) await del(paths)
+    const detached = await removeJobFiles(tx, owner, id)
     await tx`delete from jobs where owner=${owner} and id=${id}`
+    return detached
   })
+  await removeCommitted(paths)
 }

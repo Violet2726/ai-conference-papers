@@ -57,7 +57,9 @@ test(
     const { database } = await import('../db.ts')
     const { advance } = await import('../runner.ts')
     const { artifact, taskFor, removeJob, cancel, keep, submit } = await import('../jobs.ts')
-    const { jobPath } = await import('../storage.ts')
+    const { jobPath, uploadPath, removeUpload } = await import('../storage.ts')
+    const { eraseRecords } = await import('../account-data.ts')
+    const { queueRemovals, retryRemovals } = await import('../removals.ts')
     const { importUrl } = await import('../uploads.ts')
     const { expireOriginals } = await import('../originals.ts')
     const sql = database()
@@ -129,6 +131,14 @@ test(
         ...(summary ? {} : { original: sample(original) }),
       }
       return { id, attempt, send, record, order }
+    }
+    async function privateUpload(account: string) {
+      const id = randomUUID(),
+        path = uploadPath(account, id)
+      await sql`insert into files(owner,id,kind,path,bytes,sha256,pages)
+        values(${account},${id},'upload',${path},${original.length},${hash(original)},1)`
+      objects.set(path, original)
+      return { id, path }
     }
     async function donor() {
       const job = await running()
@@ -264,6 +274,112 @@ test(
           assert.equal(removed.filter((p) => p === parent.path).length, 1)
         },
       )
+      await t.test(
+        'revocation failure rolls back account erasure without deleting any object',
+        async () => {
+          const account = randomUUID()
+          await sql`insert into accounts(id,subject,email) values(${account},${account},'delete@example.org')`
+          try {
+            const file = await privateUpload(account)
+            await assert.rejects(
+              eraseRecords(account, async () => {
+                throw Error('logout unavailable')
+              }),
+              /logout unavailable/,
+            )
+            assert.equal(
+              (await sql`select 1 from files where owner=${account} and id=${file.id}`).length,
+              1,
+            )
+            assert.deepEqual(objects.get(file.path), original)
+            assert.ok(!removed.includes(file.path))
+            await assert.rejects(removeUpload(other, file.id), /NOT_FOUND/)
+            await eraseRecords(account, async () => {})
+            assert.equal((await sql`select 1 from accounts where id=${account}`).length, 0)
+            assert.equal(removed.filter((p) => p === file.path).length, 1)
+          } finally {
+            await sql`delete from accounts where id=${account}`
+          }
+        },
+      )
+      await t.test(
+        'a lost commit acknowledgement cannot lose cleanup or remove a live file',
+        async () => {
+          const kept = await privateUpload(owner),
+            lost = await privateUpload(owner)
+          await assert.rejects(
+            sql.begin((tx) => queueRemovals(tx, other, [kept.path])),
+            /INVALID_RESULT/,
+          )
+          const detach = async (rollback: boolean) =>
+            sql.begin(async (tx) => {
+              await tx`delete from files where id=${lost.id}`
+              const scheduled = await queueRemovals(tx, owner, [kept.path, lost.path, lost.path])
+              assert.deepEqual(scheduled, [lost.path])
+              if (rollback) throw Error('rollback')
+            })
+          await assert.rejects(detach(true), /rollback/)
+          assert.equal((await sql`select 1 from files where id=${lost.id}`).length, 1)
+          assert.equal(
+            (await sql`select 1 from pending_file_deletions where path=${lost.path}`).length,
+            0,
+          )
+          // Commit and exit before the submitter can call the object store.
+          await detach(false)
+          assert.ok(objects.has(lost.path))
+          await sql`update pending_file_deletions set retry_at=now() where path=${lost.path}`
+          await Promise.all([retryRemovals(), retryRemovals()])
+          assert.equal(removed.filter((p) => p === lost.path).length, 1)
+          assert.deepEqual(objects.get(kept.path), original)
+          await removeUpload(owner, kept.id)
+          assert.ok(!objects.has(kept.path))
+        },
+      )
+      await t.test(
+        'partial storage failure after account deletion leaves only unconfirmed paths',
+        async () => {
+          const account = randomUUID()
+          const ids = Array.from({ length: 103 }, () => randomUUID())
+          const paths = ids.map((id) => uploadPath(account, id))
+          const batches: string[][] = []
+          await sql`insert into accounts(id,subject,email) values(${account},${account},'deferred@example.org')`
+          try {
+            await sql`insert into files(owner,id,kind,path,bytes,sha256,pages)
+            select ${account},id,'upload',path,${original.length},${hash(original)},1
+            from unnest(${ids}::uuid[],${paths}::text[]) f(id,path)`
+            for (const path of paths) objects.set(path, original)
+            let visible = false
+            transport.beforeDelete = async (batch) => {
+              batches.push(batch)
+              visible ||= (await sql`select 1 from accounts where id=${account}`).length !== 0
+              if (batches.length === 2) {
+                objects.delete(batch[0]!)
+                throw Error('partial response lost')
+              }
+            }
+            await eraseRecords(account, async () => {})
+            assert.equal(visible, false)
+            assert.deepEqual(
+              batches.map((batch) => batch.length),
+              [100, 3],
+            )
+            assert.equal(paths.filter((path) => objects.has(path)).length, 2)
+            const deferred = await sql`update pending_file_deletions set retry_at=now()
+            where path=any(${paths}::text[]) returning path`
+            assert.deepEqual(new Set(deferred.map((row) => row.path)), new Set(batches[1]))
+            await retryRemovals()
+            assert.equal(paths.filter((path) => objects.has(path)).length, 0)
+            assert.equal(
+              (await sql`select 1 from pending_file_deletions where path=any(${paths}::text[])`).length,
+              0,
+            )
+          } finally {
+            delete transport.beforeDelete
+            await sql`delete from accounts where id=${account}`
+            await sql`delete from pending_file_deletions where path=any(${paths}::text[])`
+          }
+        },
+      )
       await t.test('an expired, too-short or concurrently removed source is a miss', async () => {
         const parent = await donor(),
           child = await running()
@@ -323,7 +439,15 @@ test(
           await expireOriginals()
           assert.ok(objects.has(parent.path))
           transport.unavailable = false
-          await expireOriginals()
+          assert.equal((await sql`select 1 from files where path=${parent.path}`).length, 0)
+          assert.equal(
+            (
+              await sql`update pending_file_deletions set retry_at=now()
+            where path=${parent.path} returning path`
+            ).length,
+            1,
+          )
+          await retryRemovals()
           assert.equal(removed.filter((p) => p === parent.path).length, 1)
         },
       )

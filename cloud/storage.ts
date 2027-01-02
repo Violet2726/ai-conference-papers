@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { del, get, issueSignedToken, presignUrl, put, setTtl } from '@vercel/blob'
+import { queueRemovals, removeCommitted } from './removals.ts'
+import { get, issueSignedToken, presignUrl, put, setTtl } from '@vercel/blob'
 import { readLimited } from '../contracts/bytes.ts'
 import { isPin } from '../contracts/catalog.ts'
 import { translated, type Task, type Upload, type Output } from '../contracts/translation.ts'
@@ -299,14 +300,15 @@ export async function keepFiles(sql: Tx, owner: string, files: StoredFile[]) {
   }
 }
 export async function removeUpload(owner: string, id: string) {
-  await database().begin(async (tx) => {
+  const paths = await database().begin(async (tx) => {
     const [row] =
       await tx`select path from files where owner=${owner} and id=${id} and kind='upload' for update`
     requireThat(row, 'NOT_FOUND', 404)
     const [used] =
       await tx`select 1 from jobs where owner=${owner} and upload_id=${id} and status in ('queued','running','cancelling') limit 1`
     requireThat(!used, 'CLOUD_BUSY', 409)
-    await del(row.path)
     await tx`delete from files where owner=${owner} and id=${id}`
+    return queueRemovals(tx, owner, [row.path])
   })
+  await removeCommitted(paths)
 }

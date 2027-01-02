@@ -79,6 +79,13 @@ CREATE TABLE IF NOT EXISTS files (
   CHECK ((kind = 'upload') = (job IS NULL))
 );
 
+-- A private object may outlive its last committed reference. Keep only
+-- its opaque pathname and retry time, even after the account is gone.
+CREATE TABLE IF NOT EXISTS pending_file_deletions (
+  path text PRIMARY KEY,
+  retry_at timestamptz NOT NULL DEFAULT now() + interval '5 minutes'
+);
+
 -- Different submissions can refer to the same active job or verified upload.
 -- Keeping a receipt across deletion prevents a late retry from charging twice.
 CREATE TABLE IF NOT EXISTS operations (
@@ -168,6 +175,10 @@ BEGIN
     CREATE INDEX IF NOT EXISTS timeline ON jobs(owner,created_at DESC,id DESC);
     CREATE INDEX IF NOT EXISTS paper_timeline ON jobs(owner,paper,created_at DESC,id DESC);
     CREATE INDEX IF NOT EXISTS pending_ticks ON jobs(wake_at) WHERE wake_at IS NOT NULL;
+  END IF;
+  IF to_regclass('file_deletions_due') IS NULL THEN
+    LOCK TABLE pending_file_deletions IN SHARE MODE NOWAIT;
+    CREATE INDEX file_deletions_due ON pending_file_deletions(retry_at);
   END IF;
   IF to_regclass('uploads') IS NULL OR to_regclass('expiring_files') IS NULL
      OR to_regclass('private_file_path') IS NULL OR to_regclass('original_content') IS NULL

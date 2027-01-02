@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { del } from '@vercel/blob'
+import { queueRemovals, removeCommitted } from './removals.ts'
 import { isPin } from '../contracts/catalog.ts'
 import { hash, Problem, requireThat } from './http.ts'
 import { database, lockAccount } from './db.ts'
@@ -87,9 +87,16 @@ export async function inspect(owner: string, id: string) {
         e.message,
       )
     ) {
-      const rejected =
-        await database()`delete from files where id=${id} and owner=${owner} and pages is null returning path`
-      if (rejected.length && item.path) await del(item.path).catch(() => {})
+      const paths = await database().begin(async (tx) => {
+        const rejected = await tx<{ path: string }[]>`delete from files
+          where id=${id} and owner=${owner} and kind='upload' and pages is null returning path`
+        return queueRemovals(
+          tx,
+          owner,
+          rejected.map((file) => file.path),
+        )
+      })
+      await removeCommitted(paths)
     }
     throw e
   }
@@ -157,10 +164,14 @@ async function importOriginal(
       503,
     )
   } else await verifyFile(path, result)
+  let redundant: string[] = []
   const item = await database().begin(async (tx) => {
     await lockAccount(tx, owner)
     const prior = await receipt(tx, owner, key, 'upload', fingerprint)
-    if (prior) return publicUpload(await findUpload(tx, owner, prior))
+    if (prior) {
+      if (!matched) redundant = await queueRemovals(tx, owner, [path])
+      return publicUpload(await findUpload(tx, owner, prior))
+    }
     if (matched) {
       if (!lease || !candidate) return
       const [row] = await tx<
@@ -182,6 +193,6 @@ async function importOriginal(
   // Only a removal racing the download requires one fresh acquisition.
   // This path never submits a model call and never offers the same candidate twice.
   if (!item) return importOriginal(owner, key, fingerprint, url)
-  if (!matched && item.upload_id !== id) await del(path).catch(() => {})
+  await removeCommitted(redundant)
   return item
 }

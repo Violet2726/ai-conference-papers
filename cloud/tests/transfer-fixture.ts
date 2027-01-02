@@ -7,6 +7,7 @@ export const boxes = new Map<string, { status: string; row?: unknown; stop(): Pr
 export const transport: {
   expires?: Date
   beforeRead?: () => Promise<void>
+  beforeDelete?: (paths: string[]) => Promise<void>
   unavailable?: boolean
   remote?: Buffer
   uploads?: number
@@ -24,6 +25,7 @@ export async function get(path: string) {
 export const head = async () => ({ expiresAt: transport.expires })
 export async function del(paths: string | string[]) {
   if (transport.unavailable) throw Error('offline')
+  await transport.beforeDelete?.([paths].flat())
   for (const path of [paths].flat()) {
     removed.push(path)
     objects.delete(path)

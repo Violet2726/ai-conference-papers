@@ -1,4 +1,4 @@
-import { del } from '@vercel/blob'
+import { queueRemovals, removeCommitted } from './removals.ts'
 import { database, lockAccount } from './db.ts'
 import { requireThat, report, fault } from './http.ts'
 import type { Account } from './auth.ts'
@@ -84,15 +84,19 @@ export function exportRecords(account: Account, request?: AbortSignal) {
 }
 
 export async function eraseRecords(owner: string, revoke: () => Promise<void>) {
-  await database().begin(async (tx) => {
+  const paths = await database().begin(async (tx) => {
     await lockAccount(tx, owner)
     const [busy] =
       await tx`select 1 from jobs where owner=${owner} and status in ('queued','running','cancelling') limit 1`
     requireThat(!busy, 'CLOUD_BUSY', 409)
     const files = await tx`select path from files where owner=${owner} and path is not null for update`
-    const paths = [...new Set<string>(files.map((f) => f.path))]
-    for (let i = 0; i < paths.length; i += 100) await del(paths.slice(i, i + 100))
     await revoke()
     await tx`delete from accounts where id=${owner}`
+    return queueRemovals(
+      tx,
+      owner,
+      files.map((f) => f.path),
+    )
   })
+  await removeCommitted(paths)
 }

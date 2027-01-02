@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { APIError, type Sandbox } from '@vercel/sandbox'
-import { del } from '@vercel/blob'
+import { queueRemovals, removeCommitted } from './removals.ts'
 import { isObject, isPin } from '../contracts/catalog.ts'
 import { task, ongoing, type Task, type Order } from '../contracts/translation.ts'
 import { database, type Tx } from './db.ts'
@@ -613,6 +613,7 @@ export async function advance(message: Wake, delivery = 1, enqueue: Publish = pu
       // Subsequent retention changes update the task without moving the
       // original publication instant. Include queue time and final verification.
       if (job.task.status === 'succeeded') job.task.published_at = job.task.updated_at
+      if (stage.discard?.length) stage.discard = await queueRemovals(tx, job.owner, stage.discard)
       const next = job.tick + 1
       const due = stage.delay === undefined ? null : new Date(Date.now() + stage.delay * 1000)
       await tx`update jobs set task=${tx.json(job.task)},request=${tx.json(job.request)},attempt=${job.attempt},
@@ -657,5 +658,5 @@ export async function advance(message: Wake, delivery = 1, enqueue: Publish = pu
       )
   if (stage.delay !== undefined)
     await notify({ id: message.id, tick: message.tick + 1 }, stage.delay, enqueue)
-  if (stage.discard?.length) await del([...new Set(stage.discard)]).catch(() => {})
+  if (stage.discard?.length) await removeCommitted(stage.discard)
 }

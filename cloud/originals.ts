@@ -1,4 +1,5 @@
-import { del, head } from '@vercel/blob'
+import { head } from '@vercel/blob'
+import { queueRemovals, removeCommitted } from './removals.ts'
 import { database, type Tx } from './db.ts'
 import { fault, report } from './http.ts'
 import { fileExpiry, verifyFile, type FileInfo } from './storage.ts'
@@ -58,15 +59,16 @@ export async function attachOriginal(tx: Tx, job: SourceJob, info: FileInfo) {
   return hit.length === 1
 }
 
-// The caller removes the job in this same transaction. Never hand a shared
-// pathname to del(), even when both jobs are deleted concurrently.
-export async function deletablePaths(tx: Tx, owner: string, id: string) {
+// Remove the references and check remaining leases under the same lock.
+export async function removeJobFiles(tx: Tx, owner: string, id: string) {
   await lockSources(tx, owner)
-  const rows = await tx<{ path: string }[]>`select f.path from files f
-    where owner=${owner} and job=${id} and path is not null and
-      (kind<>'original' or not exists(select from files s where s.owner=f.owner
-        and s.kind='original' and s.path=f.path and s.job<>f.job))`
-  return rows.map((f) => f.path)
+  const rows = await tx<{ path: string | null }[]>`delete from files
+    where owner=${owner} and job=${id} returning path`
+  return queueRemovals(
+    tx,
+    owner,
+    rows.flatMap((row) => (row.path ? [row.path] : [])),
+  )
 }
 
 // A permanent copy may still be on loan when its last saved job is removed.
@@ -75,24 +77,26 @@ export async function deletablePaths(tx: Tx, owner: string, id: string) {
 export async function expireOriginals() {
   const candidates = await database()<{ owner: string }[]>`select distinct owner from files
     where kind='original' and expires_at<=now() limit 32`
+  const pending: string[] = []
   for (const { owner } of candidates) {
     try {
-      await database().begin(async (tx) => {
+      const paths = await database().begin(async (tx) => {
         await lockSources(tx, owner)
         const removed = await tx<{ path: string }[]>`delete from files f where f.id in
           (select s.id from files s join jobs j on j.id=s.job
             where s.owner=${owner} and s.kind='original' and s.expires_at<=now()
               and j.status not in ('queued','running','cancelling')
             order by s.expires_at limit 100 for update of j skip locked) returning path`
-        if (!removed.length) return
-        const paths = [...new Set(removed.map((f) => f.path))]
-        const held = await tx`select path from files where owner=${owner} and kind='original'
-          and path=any(${paths}::text[])`
-        const unused = paths.filter((path) => !held.some((f) => f.path === path))
-        if (unused.length) await del(unused)
+        return queueRemovals(
+          tx,
+          owner,
+          removed.map((f) => f.path),
+        )
       })
+      pending.push(...paths)
     } catch (e) {
       report('original.cleanup', { code: fault(e) }, 'warn')
     }
   }
+  await removeCommitted(pending)
 }

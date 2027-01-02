@@ -79,7 +79,7 @@ test(
       // no-op ALTER and CREATE INDEX IF NOT EXISTS can queue behind it.
       const current = async () =>
         isolated(async (writer) => {
-          await writer`lock table accounts, library, models, jobs, files, operations in row exclusive mode`
+          await writer`lock table accounts, library, models, jobs, files, operations, pending_file_deletions in row exclusive mode`
           await isolated(upgrade)
         })
       await current()

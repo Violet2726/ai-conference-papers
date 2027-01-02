@@ -3,6 +3,7 @@ import { waitUntil } from '@vercel/functions'
 import { setTimeout as delay } from 'node:timers/promises'
 import { database } from './db.ts'
 import { expireOriginals } from './originals.ts'
+import { retryRemovals } from './removals.ts'
 import { fault, report } from './http.ts'
 
 export type Wake = { id: string; tick: number }
@@ -61,7 +62,8 @@ export async function recoverOverdue(enqueue: Publish = publish) {
     }
   }
   if (due.length) report('queue.reconciled', { calls: due.length })
-  if (failed) throw Error('QUEUE_DEFERRED')
+  await retryRemovals()
   await expireOriginals()
+  if (failed) throw Error('QUEUE_DEFERRED')
   return due.length
 }
