@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A separate iPhone and the accepted version's actual core, app and UI tests.
+# A separate iPhone with the accepted version's actual core and app.
 # The candidate is the same simulator product tested on a clean installation.
 set -euo pipefail
 phase='Previously accepted build selection'
@@ -15,6 +15,24 @@ product="$out/Candidate/Papers.app"
 test -f "$product/Papers"
 
 cd "$old/ios"
+phase='Shared installation check in the previous UI test runner'
+# Both apps expose the same verification controls. Use one XCTest scenario
+# against both binaries. All other interactions belong to the old UI.
+python3 - "$out/../UITests/PapersUITests.swift" <<'PY'
+import sys
+from pathlib import Path
+
+def scenario(path):
+    header = "    func testVerifyLocalInstallation() throws {"
+    before, body = path.read_text().split(header)
+    steps, after = body.split("\n    }", 1)
+    return before + header, steps, "\n    }" + after
+
+driver = Path("UITests/PapersUITests.swift")
+before, _, after = scenario(driver)
+driver.write_text(before + scenario(Path(sys.argv[1]))[1] + after)
+PY
+git diff --exit-code HEAD -- App Sources Papers.xcodeproj ../core
 phase='Previous core, simulator and application build'
 Scripts/build-core.sh simulator
 created=$(xcrun simctl create PapersUpgrade com.apple.CoreSimulator.SimDeviceType.iPhone-17 com.apple.CoreSimulator.SimRuntime.iOS-26-5)

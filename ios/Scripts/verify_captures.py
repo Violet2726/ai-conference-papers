@@ -37,6 +37,7 @@ BASELINE = json.loads(Path(__file__).with_name("baseline.json").read_bytes())
 FORMULA = r"$\{(x_1, y_1), \ldots, (x_n, y_n)\}$"
 
 EXTRA = {
+    "PapersUITests/testVerifyLocalInstallation()": ("Offline verification", "Upgrade comparison"),
     "PapersUITests/testCatalogTabs()": ("Translation tab",),
     "PapersUITests/testSharedSearchLink()": ("Verified link",),
     "PapersUITests/testFullTranslation()": (

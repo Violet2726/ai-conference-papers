@@ -786,18 +786,20 @@ final class PapersUITests: XCTestCase {
         XCTAssertTrue(saved.waitForExistence(timeout: 12))
         capture("Upgrade comparison")
         let measure = app.buttons["measureCatalog"]
-        if !measure.exists || !measure.isHittable { app.swipeUp() }
-        XCTAssertTrue(measure.waitForExistence(timeout: 15))
-        if !measure.isHittable { app.swipeUp() }
-        measure.tap()
-        // A virtualized List only exposes rows near the viewport. Wait
-        // for the first result before scrolling down to the final row.
-        let first = app.descendants(matching: .any).matching(identifier: "firstMeasurement").firstMatch
+        // Bring the last section and its footer into view while the list
+        // is still. The first result replaces part of the footer's space.
         app.swipeUp()
+        XCTAssertTrue(measure.waitForExistence(timeout: 15))
+        XCTAssertTrue(measure.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        measure.tap()
+        // Scrolling as the progress rows disappear and the results arrive
+        // can stall XCTest's accessibility snapshot during the list update.
+        let first = app.descendants(matching: .any).matching(identifier: "firstMeasurement").firstMatch
         XCTAssertTrue(first.waitForExistence(timeout: 150))
         let share = app.descendants(matching: .any).matching(identifier: "shareMeasurements").firstMatch
-        if !share.exists || !share.isHittable { app.swipeUp() }
+        app.swipeUp()
         XCTAssertTrue(share.waitForExistence(timeout: 12))
+        XCTAssertTrue(share.wait(for: \.isHittable, toEqual: true, timeout: 10))
         capture("Fixed query timings")
     }
 }
