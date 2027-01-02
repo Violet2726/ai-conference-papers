@@ -109,6 +109,22 @@ public struct PDFFile: Codable, Identifiable, Hashable, Sendable {
                                toSpread: origin.kind == .bilingual, translated: translated)
     }
 
+    /// Use a fresh single-scope grant for this opening only. Reject an
+    /// overlapping but distinct excerpt even if it contains the same page.
+    public func opening(at hint: PDFPosition) -> PDFFile {
+        guard hint.others == nil, hint.at > visited,
+              hint.first == nil || (hint.first == origin.first && hint.last == origin.last),
+              let location = position(for: hint) else { return self }
+        var next = self
+        next.page = location.page
+        next.visited = hint.at
+        next.x = location.point?.x
+        next.y = location.point?.y
+        next.region = nil
+        next.widthRatio = nil
+        return next
+    }
+
     public func startPosition(in entry: LibraryEntry?) -> ReadingViewport {
         guard let saved = entry?.pdfPosition?.match(source, first: origin.first, last: origin.last),
               saved.at > visited, let place = position(for: saved) else {

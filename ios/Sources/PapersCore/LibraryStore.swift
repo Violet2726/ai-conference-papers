@@ -5,6 +5,8 @@ import CPlatform
 public actor LibraryStore {
     public nonisolated let owner: String?
     private let db: PrivateDatabase
+    private let pdfs: PDFIndex
+    public nonisolated let pdfDirectory: URL
     private var cached: LibrarySnapshot?
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
@@ -28,6 +30,8 @@ public actor LibraryStore {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let file = directory.appending(path: (owner ?? "device") + ".sqlite")
         db = try PrivateDatabase(file)
+        pdfDirectory = directory.appending(path: "PDF").appending(path: owner ?? "device", directoryHint: .isDirectory)
+        pdfs = PDFIndex(directory: pdfDirectory, db: db)
     }
 
     /// SQLite's page checks cannot detect a well-formed record filed under
@@ -99,10 +103,49 @@ public actor LibraryStore {
     /// the disk write or the final SQLite commit fails.
     private func transaction<T>(_ body: () throws -> T) throws -> T {
         do { return try db.transaction(body) }
-        catch { cached = nil; throw error }
+        catch { cached = nil; pdfs.invalidate(); throw error }
     }
 
     // Device-only metadata. Kept outside synchronized rows, exports and the outbox.
+    public func pdfFiles() throws -> [PDFFile] { try pdfs.list() }
+
+    /// The caller has checked the staged bytes, PDF structure and grant.
+    /// Without staging, only an existing identical copy can gain a review.
+    public func installPDF(_ file: PDFFile, from staging: URL? = nil) throws -> PDFFile {
+        try pdfs.migrate()
+        return try transaction { try pdfs.install(file, from: staging) }
+    }
+
+    public func associatePDF(_ file: PDFFile, with paper: Paper, replacing prior: String?) throws -> PDFFile {
+        try pdfs.migrate()
+        return try transaction { try pdfs.associate(file, with: paper, replacing: prior) }
+    }
+
+    public func removePDF(_ file: PDFFile) throws { try pdfs.remove(file) }
+
+    /// Never commit the screen-local zoom separately from the page shared
+    /// with other devices. Imported files without a paper stay local.
+    @discardableResult
+    public func saveReading(_ file: PDFFile, viewport: ReadingViewport, at: Int, card: Paper?, snapshot: String) throws -> Bool {
+        try pdfs.migrate()
+        return try transaction {
+            guard let current = try pdfs.record(file, viewport: viewport, at: at) else { return false }
+            if let card {
+                guard card.id == current.origin.paper else { throw LibraryError.invalid }
+                let copy = current.origin.task.map {
+                    PDFPosition.Copy(id: $0, kind: current.origin.kind.rawValue, point: viewport.point)
+                }
+                let next = PDFPosition(sha256: current.source, page: current.sourcePage(for: viewport.page), at: at,
+                                       first: current.origin.first, last: current.origin.last, copy: copy)
+                try change(card: card, snapshot: snapshot, refreshCard: false) {
+                    $0.opened = max($0.opened, at)
+                    $0.pdfPosition = $0.pdfPosition?.merged(with: next) ?? next
+                }
+            }
+            return true
+        }
+    }
+
     public func requiresSyncReview() throws -> Bool {
         try db.get("local/syncReview") != nil
     }
@@ -129,6 +172,7 @@ public actor LibraryStore {
     public func verify() throws -> LibrarySnapshot {
         try db.verify()
         cached = nil
+        pdfs.invalidate()
         let state = try snapshot()
         for entry in state.entries.values { try LibraryValue.paper(entry).checked() }
         for saved in state.queries { try LibraryValue.query(saved).checked() }
@@ -161,11 +205,19 @@ public actor LibraryStore {
 
     @discardableResult
     public func change(card: Paper, snapshot: String, _ edit: @Sendable (inout LibraryEntry) throws -> Void) throws -> LibraryEntry {
+        try change(card: card, snapshot: snapshot, refreshCard: true, edit)
+    }
+
+    @discardableResult
+    private func change(card: Paper, snapshot: String, refreshCard: Bool,
+                        _ edit: @Sendable (inout LibraryEntry) throws -> Void) throws -> LibraryEntry {
         var current = try row("papers", card.id)
         var entry = LibraryEntry(card: card, snapshot: snapshot)
         if case .paper(let old) = current.value {
             entry = old
-            if entry.snapshot != snapshot {
+            // A PDF visit may use an older card than a concurrent sync.
+            // Keep the actual saved metadata and its abstract anchor together.
+            if refreshCard && entry.snapshot != snapshot {
                 entry.snapshot = snapshot
                 entry.card = card.libraryCard
                 entry.position = nil
@@ -206,7 +258,9 @@ public actor LibraryStore {
 
     public func clearHistory() throws {
         let state = try snapshot()
+        try pdfs.migrate()
         try transaction {
+            try pdfs.clear { _ in true }
             for q in state.queries where !q.pinned { try remove(.query(q)) }
             for entry in state.entries.values where entry.opened > 0 || entry.position != nil || entry.searchId != nil {
                 if entry.tags?.isEmpty != false && entry.saved == 0 && entry.note.isEmpty && entry.version == 0 && !entry.read {
@@ -322,7 +376,11 @@ public actor LibraryStore {
     public func apply(_ result: SyncResult, sent: SyncBatch, owner expected: String) throws {
         guard owner == expected else { throw LibraryError.wrongAccount }
         let incoming = try result.validated(for: sent)
+        // An unreadable legacy index must not block unrelated notes.
+        // A clear, however, cannot advance the cursor without the index.
+        let migration = Result { try pdfs.migrate() }
         try transaction {
+            var forgotten = [String: PDFIndex.Removal]()
             guard try cursor() == sent.cursor else { throw LibraryError.invalid }
             for remote in incoming {
                 var current = try row(remote.table, remote.key)
@@ -347,7 +405,18 @@ public actor LibraryStore {
                 if prior.mutation != nil { try db.delete(slot) }
                 current.revision = remote.revision
                 current.shadow = remote.value
+                if let removed = PDFIndex.Removal(from: prior.value, to: current.value,
+                                                  base: prior.shadow, incoming: remote.value) {
+                    forgotten[current.key] = removed
+                }
                 try write(current, over: prior)
+            }
+            if !forgotten.isEmpty {
+                try migration.get()
+                try pdfs.clear { file in
+                    guard let paper = file.origin.paper else { return false }
+                    return forgotten[paper]?.includes(file) == true
+                }
             }
             try db.put("cursor", encoder.encode(result.cursor))
         }
@@ -358,6 +427,7 @@ public actor LibraryStore {
     }
 
     public func resolve(_ dispute: LibraryConflict, choosing action: Resolution) throws {
+        let migration = Result { try pdfs.migrate() }
         try transaction {
             let slot = "dispute/" + dispute.id
             guard let data = try db.get(slot) else { throw LibraryError.conflict }
@@ -370,6 +440,10 @@ public actor LibraryStore {
                 if result.changed {
                     let prior = current
                     current.edit(result.value, sync: true)
+                    if let removed = PDFIndex.Removal(from: prior.value, to: current.value) {
+                        try migration.get()
+                        try pdfs.clear { $0.origin.paper == current.key && removed.includes($0) }
+                    }
                     try write(current, over: prior)
                 }
             }

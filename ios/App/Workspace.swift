@@ -34,6 +34,7 @@ final class Workspace {
     private var dirty = false
     private var active = true
     private var refreshNumber = 0
+    private var fileRefresh = 0
     private var clearedAt = 0
 
     init(downloads: CatalogDownloads, cloud: Cloud, account: Account?) async throws {
@@ -42,11 +43,11 @@ final class Workspace {
         self.account = account
         let started = ContinuousClock.now
         let root = URL.applicationSupportDirectory.appending(path: "Library", directoryHint: .isDirectory)
-        let documents = PDFLibrary(root: root, owner: account?.id ?? "device")
+        let library = try await LibraryStore.open(root, owner: account?.id)
+        let documents = PDFLibrary(store: library)
         async let initialFiles = documents.list()
         directory = root
         pdfs = documents
-        let library = try await LibraryStore.open(root, owner: account?.id)
         store = library
         syncRequiresReview = try await library.requiresSyncReview()
         translations = TranslationCenter(cloud: cloud, store: library)
@@ -83,25 +84,24 @@ final class Workspace {
         refreshNumber += 1
         let ticket = refreshNumber
         let state = try await store.snapshot()
-        if ticket == refreshNumber && active { data = state }
+        guard ticket == refreshNumber, active else { return }
+        data = state
+        do { try await refreshFiles() }
+        catch { handle(error) }
     }
 
     func refreshFiles() async throws {
-        documents = try await pdfs.list()
+        fileRefresh += 1
+        let ticket = fileRefresh
+        let files = try await pdfs.list()
+        if ticket == fileRefresh && active && documents != files { documents = files }
     }
 
     func saveReading(_ file: PDFFile, viewport: ReadingViewport, stamp: Int, card: Paper?) async throws {
-        guard tracking, active, stamp > clearedAt,
-              try await pdfs.progress(file, viewport: viewport, at: stamp) else { return }
-        try await refreshFiles()
-        guard let card, tracking, stamp > clearedAt else { return }
-        let copy = file.origin.task.map { PDFPosition.Copy(id: $0, kind: file.origin.kind.rawValue, point: viewport.point) }
-        let next = PDFPosition(sha256: file.source, page: file.sourcePage(for: viewport.page), at: stamp,
-                               first: file.origin.first, last: file.origin.last, copy: copy)
-        try await edit(card) {
-            $0.opened = max($0.opened, stamp)
-            $0.pdfPosition = $0.pdfPosition?.merged(with: next) ?? next
-        }
+        guard tracking, active, stamp > clearedAt else { return }
+        guard try await store.saveReading(file, viewport: viewport, at: stamp, card: card, snapshot: pin) else { return }
+        if card == nil { try await refreshFiles() }
+        else { try await changed() }
     }
 
     func handle(_ error: Error) {
@@ -224,8 +224,6 @@ final class Workspace {
     func clearHistory() async throws {
         clearedAt = now
         try await store.clearHistory()
-        try await pdfs.clearPositions()
-        try await refreshFiles()
         try await changed()
     }
 
@@ -235,7 +233,7 @@ final class Workspace {
         do {
             let searchID = try await remember(query ?? Query())
             let known = Set(data.queries.filter { $0.snapshot == pin }.map(\.id))
-            guard tracking else { return }
+            guard tracking, stamp > clearedAt else { return }
             try await edit(card) {
                 if $0.opened > stamp { return }
                 $0.opened = stamp
@@ -286,7 +284,7 @@ final class Workspace {
         let records = try await store.importMissing(additions)
         try await changed()
         guard includingPDFs else { return (records, 0, []) }
-        let source = PDFLibrary(root: directory, owner: "device")
+        let source = PDFLibrary(store: local)
         let items = try await source.list()
         let report = try await restorePDFs(items, from: source.directory, progress: progress)
         return (records, report.imported, report.failed)

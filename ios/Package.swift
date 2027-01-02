@@ -9,6 +9,6 @@ let package = Package(
         .systemLibrary(name: "CPlatform"),
         .target(name: "PapersCore", dependencies: ["CPlatform"],
                 linkerSettings: [.linkedLibrary("crypto", .when(platforms: [.linux]))]),
-        .testTarget(name: "PapersCoreTests", dependencies: ["PapersCore"])
+        .testTarget(name: "PapersCoreTests", dependencies: ["PapersCore", "CPlatform"])
     ]
 )

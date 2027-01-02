@@ -46,6 +46,7 @@ public struct PDFPosition: Codable, Equatable, Sendable {
     }
 
     private var all: [PDFPosition] { [single] + (others ?? []) }
+    var scopes: Set<String> { Set(all.map(\.key)) }
 
     public func merged(with next: PDFPosition) -> PDFPosition {
         var newest = [String: PDFPosition]()

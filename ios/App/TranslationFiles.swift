@@ -86,6 +86,7 @@ extension TranslationCenter {
         guard !job.summary, original || (job.readable && job.available_outputs.contains(kind.rawValue)) else {
             throw TranslationError.invalid
         }
+        let revision = workspace.data.entryRevision
         let spec: FileGrant = try await cloud.request(.translation, "translations/\(job.id)/artifacts/" + kind.rawValue)
         guard job.source_sha256.isDigest, job.source_sha256 != String(repeating: "0", count: 64),
               !original || spec.sha256 == job.source_sha256 else { throw TranslationError.source }
@@ -98,13 +99,13 @@ extension TranslationCenter {
                                     hash: job.source_sha256, first: ranged ? job.start : nil, last: ranged ? job.end : nil,
                                     review: original ? nil : job.quality)
         let result = try await workspace.pdfs.download(spec, origin: origin) { job.matchesPDF($0) }
-        // The per-file grant can carry a more recent desktop position than the last sync.
-        if link != nil, let position = spec.position, position.sha256 == result.source, position.at > result.visited,
-           let location = result.position(for: position), workspace.tracking {
-            try await workspace.pdfs.progress(result, viewport: location, at: position.at)
-        }
         try await workspace.refreshFiles()
-        return workspace.documents.first(where: { $0.id == result.id }) ?? result
+        let local = workspace.documents.first(where: { $0.id == result.id }) ?? result
+        // A grant is a hint for this opening, never a new local visit.
+        // A history clear or sync during transfer supersedes the old hint.
+        guard link != nil, workspace.tracking, revision == workspace.data.entryRevision,
+              let hint = spec.position else { return local }
+        return local.opening(at: hint)
     }
 }
 

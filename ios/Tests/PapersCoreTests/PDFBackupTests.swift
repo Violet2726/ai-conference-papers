@@ -203,3 +203,72 @@ private let aclDigest = "d4e9e7ebb223af1fcdb4933e9a177e62a304647576984bcba6615bd
         #expect(throws: LibraryError.invalid) { try PDFBackup.read(Data(edited.utf8)) }
     }
 }
+
+@Test func legacyPDFManifestIsAtomicAndRecoverableAcrossTheCommitBoundary() async throws {
+    let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    let files = FileManager.default
+    defer { try? files.removeItem(at: directory) }
+    let library = try LibraryStore(directory: directory)
+    let folder = library.pdfDirectory
+    try files.createDirectory(at: folder, withIntermediateDirectories: true)
+    let manifest = folder.appending(path: "index.json")
+    var file = PDFFile(origin: .init(title: "本机阅读"),
+                       digest: aclDigest, pages: 18, bytes: 1024, added: .now)
+    file.visited = 23
+    file.page = 12
+    let damaged = try JSONEncoder().encode([file, file])
+    try damaged.write(to: manifest)
+    await #expect(throws: LibraryError.invalid) { try await library.pdfFiles() }
+    #expect(try Data(contentsOf: manifest) == damaged)
+    let disk = try PrivateDatabase(directory.appending(path: "device.sqlite"))
+    #expect(try disk.get("local/pdf/" + file.id) == nil)
+
+    let backup = try JSONEncoder().encode([file])
+    try backup.write(to: manifest)
+    #expect(try await library.pdfFiles() == [file])
+    #expect(!files.fileExists(atPath: manifest.path))
+    // A termination after the transaction but before removing the manifest.
+    try backup.write(to: manifest)
+    let reopened = try LibraryStore(directory: directory)
+    #expect(try await reopened.pdfFiles() == [file])
+    #expect(!files.fileExists(atPath: manifest.path))
+    try await reopened.clearHistory()
+    #expect(try await reopened.pdfFiles().first?.visited == 0)
+    // A different record under the same key must never be silently overwritten.
+    try backup.write(to: manifest)
+    let conflicting = try LibraryStore(directory: directory)
+    await #expect(throws: LibraryError.invalid) { try await conflicting.pdfFiles() }
+    #expect(try Data(contentsOf: manifest) == backup)
+    let stored = try #require(try disk.get("local/pdf/" + file.id))
+    #expect(try JSONDecoder().decode(PDFFile.self, from: stored).visited == 0)
+}
+
+@Test func reassigningAndRemovingIndexedCopiesPreservesTheRemainingDigest() async throws {
+    let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    let files = FileManager.default
+    defer { try? files.removeItem(at: directory) }
+    let library = try LibraryStore(directory: directory)
+    let folder = library.pdfDirectory
+    try files.createDirectory(at: folder, withIntermediateDirectories: true)
+    let bytes = Data("%PDF-1.7\n".utf8)
+    let file = PDFFile(origin: .init(title: "下载"), digest: fingerprint(bytes), pages: 9, bytes: bytes.count, added: .now)
+    let url = folder.appending(path: file.digest + ".pdf")
+    let stage = folder.appending(path: UUID().uuidString + ".part")
+    try bytes.write(to: stage)
+    _ = try await library.installPDF(file, from: stage)
+    let catalog = try testCatalog()
+    let paper = try await catalog.paper(id: "acl-2023-short.133")
+    let linked = try await library.associatePDF(file, with: paper, replacing: nil)
+    try await library.saveReading(linked, viewport: .init(page: 8), at: 900, card: paper, snapshot: catalog.info.snapshot)
+    try bytes.write(to: stage)
+    _ = try await library.installPDF(file, from: stage)
+    #expect(try await library.pdfFiles().count == 2)
+    try await library.removePDF(file)
+    try linked.verifyContents(at: url)
+    let remaining = try #require(try await library.pdfFiles().first)
+    #expect(remaining.id == linked.id && remaining.page == 8)
+    try await library.removePDF(linked)
+    #expect(try await library.pdfFiles().isEmpty)
+    #expect(!files.fileExists(atPath: url.path))
+    #expect(try await library.snapshot().entries[paper.id]?.pdfPosition?.page == 8)
+}

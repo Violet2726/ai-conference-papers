@@ -1,4 +1,5 @@
 import Foundation
+import CPlatform
 import Testing
 @testable import PapersCore
 
@@ -135,6 +136,27 @@ func lostReplyMustNotUndoTheReadersLaterEdits(anotherWriter: Bool) async throws 
     defer { try? FileManager.default.removeItem(at: directory) }
     let (catalog, paper, db) = try await stores(directory)
     let hash = String(repeating: "a", count: 64)
+    let origin = PDFFile.Origin(title: paper.title, paper: paper.id, kind: .bilingual,
+                                task: UUID().uuidString.lowercased(), hash: hash, first: 2, last: 4)
+    var download = PDFFile(origin: origin, digest: String(repeating: "d", count: 64), pages: 3,
+                           bytes: 4096, added: .now)
+    download.visited = 33
+    download.page = 2
+    download.x = 0.17; download.y = 0.42; download.region = 1; download.widthRatio = 2
+    let folder = directory.appending(path: "PDF").appending(path: owner)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let manifest = folder.appending(path: "index.json")
+    var fullFile = PDFFile(origin: .init(title: paper.title, paper: paper.id), digest: hash,
+                           pages: 12, bytes: 4096, added: .now)
+    fullFile.visited = 31
+    fullFile.page = 10
+    let translation = PDFFile.Origin(title: paper.title, paper: paper.id, kind: .monolingual,
+                                     task: UUID().uuidString.lowercased(), hash: hash)
+    var other = PDFFile(origin: translation, digest: String(repeating: "c", count: 64),
+                        pages: 12, bytes: 4096, added: .now)
+    other.visited = 30
+    other.page = 6
+    try JSONEncoder().encode([download, fullFile, other]).write(to: manifest)
     let excerpt = PDFPosition(sha256: hash, page: 3, at: 33, first: 2, last: 4)
     let full = PDFPosition(sha256: hash, page: 10, at: 31)
     let initial = try await db.change(card: paper, snapshot: catalog.info.snapshot) {
@@ -144,10 +166,8 @@ func lostReplyMustNotUndoTheReadersLaterEdits(anotherWriter: Bool) async throws 
     let batch = try await db.batch()
     try await db.apply(receipt(batch, revision: 1), sent: batch, owner: owner)
     let resumed = PDFPosition(sha256: hash, page: 11, at: 37)
-    try await db.change(card: paper, snapshot: catalog.info.snapshot) {
-        $0.opened = 37
-        $0.pdfPosition = $0.pdfPosition?.merged(with: resumed)
-    }
+    try await db.saveReading(fullFile, viewport: .init(page: 11, widthRatio: 1.9), at: 37,
+                             card: paper, snapshot: catalog.info.snapshot)
     var cleared = initial
     cleared.opened = 0
     cleared.pdfPosition = nil
@@ -159,10 +179,91 @@ func lostReplyMustNotUndoTheReadersLaterEdits(anotherWriter: Bool) async throws 
     let snapshot = try await reopened.snapshot()
     let entry = try #require(snapshot.entries[paper.id])
     #expect(entry.pdfPosition == resumed)
+    #expect(!FileManager.default.fileExists(atPath: manifest.path))
+    let files = try await reopened.pdfFiles()
+    let clearedFile = try #require(files.first { $0.id == download.id })
+    let recent = try #require(snapshot.mostRecentlyRead(in: files))
+    #expect(recent.id == fullFile.id && recent.page == 11 && recent.widthRatio == 1.9)
+    #expect(snapshot.mostRecentlyRead(in: files.filter { $0.id != fullFile.id }) == nil)
+    #expect(files.first { $0.id == other.id }?.visited == 0)
+    #expect(clearedFile.id == download.id && clearedFile.visited == 0 && clearedFile.page == 1)
+    #expect(clearedFile.point == nil && clearedFile.region == nil && clearedFile.widthRatio == nil)
     #expect(entry.note == "笔记" && entry.saved == 1)
     let retry = try await reopened.batch()
     #expect(retry.edits.first?.base == 2)
     #expect(retry.edits.first?.value == .paper(entry))
+}
+
+private func runSQL(_ sql: String, in folder: URL) throws {
+    var handle: OpaquePointer?
+    defer { sqlite3_close(handle) }
+    let file = folder.appending(path: owner + ".sqlite")
+    guard sqlite3_open_v2(file.path, &handle, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK,
+          sqlite3_exec(handle, sql, nil, nil, nil) == SQLITE_OK else { throw LibraryError.storage }
+}
+
+@Test func pdfAndLibraryProgressCommitOrRollBackWithTheCursor() async throws {
+    let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let (catalog, paper, db) = try await stores(directory)
+    let pin = catalog.info.snapshot
+    let bytes = Data("%PDF-1.7\n".utf8)
+    let file = PDFFile(origin: .init(title: paper.title, paper: paper.id), digest: fingerprint(bytes),
+                       pages: 8, bytes: bytes.count, added: .now)
+    let folder = db.pdfDirectory
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let staging = folder.appending(path: UUID().uuidString + ".part")
+    try bytes.write(to: staging)
+    _ = try await db.installPDF(file, from: staging)
+    try await db.change(card: paper, snapshot: pin) {
+        $0.saved = 1; $0.note = "保留"; $0.version = 1; $0.tags = ["重要"]
+    }
+    let read = ReadingViewport(page: 7, point: PDFPoint(x: 0.2, y: 0.8), widthRatio: 2, region: 1)
+    try await db.saveReading(file, viewport: read, at: 48, card: paper, snapshot: String(repeating: "1", count: 64))
+    #expect(try await db.snapshot().entries[paper.id]?.snapshot == pin)
+    let before = try await db.pdfFiles()
+    #expect(before.first?.startPosition(in: nil) == read)
+    let batch = try await db.batch()
+    #expect(batch.edits.count == 1 && batch.edits.first?.table == "papers")
+    try await db.apply(receipt(batch, revision: 1), sent: batch, owner: owner)
+
+    // Fail after changing the device-local viewport but before the paper can commit.
+    try runSQL("""
+        CREATE TRIGGER fail_paper BEFORE INSERT ON records WHEN NEW.slot GLOB 'papers/*'
+        BEGIN SELECT RAISE(ABORT, 'paper'); END
+        """, in: directory)
+    await #expect(throws: LibraryError.storage) {
+        try await db.saveReading(file, viewport: .init(page: 8), at: 55, card: paper, snapshot: pin)
+    }
+    await #expect(throws: LibraryError.storage) { try await db.clearHistory() }
+    #expect(try await db.pdfFiles() == before)
+    try runSQL("DROP TRIGGER fail_paper", in: directory)
+
+    let state = try await db.snapshot()
+    var cleared = try #require(state.entries[paper.id])
+    #expect(cleared.pdfPosition?.page == 7)
+    cleared.opened = 0
+    cleared.pdfPosition = nil
+    let request = try await db.batch()
+    let result = SyncResult(cursor: 2, more: false, changes: [remote(cleared, 2)], conflicts: [], accepted: [])
+    try runSQL("""
+        CREATE TRIGGER fail_cursor BEFORE INSERT ON records WHEN NEW.slot='cursor'
+        BEGIN SELECT RAISE(ABORT, 'cursor'); END
+        """, in: directory)
+    await #expect(throws: LibraryError.storage) { try await db.apply(result, sent: request, owner: owner) }
+    #expect(try await db.pdfFiles() == before)
+    #expect(try await db.snapshot().entries == state.entries)
+    let reopened = try LibraryStore(directory: directory, owner: owner)
+    #expect(try await reopened.pdfFiles() == before)
+    #expect(try await reopened.batch().cursor == request.cursor)
+    try runSQL("DROP TRIGGER fail_cursor", in: directory)
+    try await reopened.apply(result, sent: request, owner: owner)
+    let fresh = try LibraryStore(directory: directory, owner: owner)
+    #expect(try await fresh.batch().cursor == 2)
+    #expect(try await fresh.snapshot().entries[paper.id] == cleared)
+    #expect(try await fresh.pdfFiles() == [file])
+    try file.verifyContents(at: folder.appending(path: file.digest + ".pdf"))
+    #expect(try await LibraryStore(directory: directory).pdfFiles().isEmpty)
 }
 
 @Test func twoWritersPreserveTagsProgressAndConflictingNotes() async throws {

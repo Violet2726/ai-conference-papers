@@ -54,7 +54,7 @@ def installed(version):
     return identity(app, version)
 
 
-def snapshot():
+def snapshot(*, legacy=False):
     root = Path(simulator("get_app_container", bundle, "data")) / "Library/Application Support/Library"
     directory = root.parent / "Catalog"
     receipt = json.loads((directory / "selection.json").read_bytes())
@@ -77,16 +77,27 @@ def snapshot():
     if total != current["bytes"] or not total:
         raise ValueError("offline receipt has the wrong size")
     print(f"Verified {len(current['hashes'])} downloaded blocks ({total} bytes).")
-    rows, files = library(root)
+    rows, files = library(root, legacy=legacy)
     return rows, files, receipt
 
 
-def library(root):
+def library(root, *, legacy):
     db = sqlite3.connect((root / "device.sqlite").as_uri() + "?mode=ro", uri=True)
     try:
         if db.execute("PRAGMA quick_check").fetchone()[0] != "ok":
             raise ValueError("damaged library")
-        rows = {key: json.loads(blob) for key, blob in db.execute("SELECT slot, payload FROM records")}
+        rows = {}
+        indexed = []
+        for key, blob, pending in db.execute("SELECT slot, payload, pending FROM records"):
+            item = json.loads(blob)
+            if key.startswith("local/pdf/"):
+                origin = item["origin"]
+                file_id = "/".join((origin.get("paper", ""), origin.get("task", ""), origin["kind"], item["digest"]))
+                if pending or key != "local/pdf/" + file_id:
+                    raise ValueError("unexpected PDF identity or upload")
+                indexed.append(item)
+            else:
+                rows[key] = item
     finally:
         db.close()
     receipt = rows["local/comparison"]
@@ -105,7 +116,11 @@ def library(root):
     if not previous and not re.match(r"^【#S[0-9a-f]{24}(?:/\d+)? · 原文第 1 页】\n“", acl["note"]):
         raise ValueError("missing position-bound source excerpt")
     pdf = root / "PDF/device"
-    files = json.loads((pdf / "index.json").read_bytes())
+    manifest = pdf / "index.json"
+    if manifest.exists() != legacy or legacy and indexed:
+        raise ValueError("missing or incomplete migration of the offline PDF index")
+    files = json.loads(manifest.read_bytes()) if legacy else indexed
+    files.sort(key=lambda f: (f["digest"], f["origin"].get("task", ""), f["origin"].get("paper", "")))
     original = next(f for f in files if f["origin"].get("paper") == "acl-2023-short.133")
     if original["page"] != 3 or acl["pdfPosition"]["sha256"] != original["digest"]:
         raise ValueError("different source or page")
@@ -147,7 +162,7 @@ if previous:
     if (prior != identity(source, build) or prior["uuid"] == candidate["uuid"]
             or hashlib.sha256(seed).hexdigest() != baseline["snapshot"]):
         raise ValueError("expected two different releases and a pinned catalog")
-before = snapshot()
+before = snapshot(legacy=previous)
 if not previous:
     verify_formula_note(before[0]["papers/icml-2023-23694"]["value"]["note"])
 simulator("install", product)
