@@ -2262,7 +2262,16 @@ test('exploring a question keeps its scope, evidence and mode through history an
 test('one strict match can be broadened explicitly and restored without reinterpreting edits', async ({
   page,
 }) => {
-  const text = full ? 'long document summarization factual consistency' : 'retrieval agents'
+  if (example) {
+    // A common term alone can fall below the minimum coverage weight.
+    await lookup(page, 'retrieval agents')
+    await expect(title(page)).toHaveCount(1)
+    await btn(page, '按主题探索').click()
+    await expect(page.locator('.topic-info')).toContainText('retrieval · agent')
+    await expect(title(page)).toHaveAttribute('data-open', 'iclr-2025-a')
+    await expect(btn(page, '按主题探索')).toHaveCount(0)
+  }
+  const text = full ? 'long document summarization factual consistency' : 'retrieval rag agents'
   await lookup(page, text)
   await expect(title(page)).toHaveCount(1)
   const first = await title(page).getAttribute('data-open')
